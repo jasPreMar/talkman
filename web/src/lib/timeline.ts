@@ -1,0 +1,55 @@
+// The recording of a session: every state that reached the screen, in order.
+// These functions are pure so scrubbing and replay are easy to reason about.
+import type { StateFields } from "./protocol";
+
+export type DesignState = StateFields & { at: number };
+
+export type Timeline = {
+  states: DesignState[];
+  /** Index of the state on screen, or -1 when there are none. */
+  view: number;
+  /** True while the screen tracks the newest state. */
+  following: boolean;
+};
+
+export const EMPTY: Timeline = { states: [], view: -1, following: true };
+
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+/** A new state always comes to the screen, wherever the designer had scrubbed. */
+export function append(t: Timeline, state: DesignState): Timeline {
+  return { states: [...t.states, state], view: t.states.length, following: true };
+}
+
+export function scrubTo(t: Timeline, index: number): Timeline {
+  if (t.states.length === 0) return t;
+  const view = clamp(Math.round(index), 0, t.states.length - 1);
+  return { ...t, view, following: view === t.states.length - 1 };
+}
+
+export function follow(t: Timeline): Timeline {
+  return scrubTo(t, t.states.length - 1);
+}
+
+export function viewed(t: Timeline): DesignState | null {
+  return t.states[t.view] ?? null;
+}
+
+export type ReplayFrame = { index: number; atMs: number };
+
+export const REPLAY_MS_PER_STATE = 120;
+export const REPLAY_MIN_MS = 2000;
+export const REPLAY_MAX_MS = 8000;
+
+export function replayDuration(count: number): number {
+  return clamp(count * REPLAY_MS_PER_STATE, REPLAY_MIN_MS, REPLAY_MAX_MS);
+}
+
+/** A time-lapse: first state to last in a few seconds, whatever the session's real length. */
+export function replayFrames(t: Timeline): ReplayFrame[] {
+  const count = t.states.length;
+  if (count === 0) return [];
+  if (count === 1) return [{ index: 0, atMs: 0 }];
+  const total = replayDuration(count);
+  return t.states.map((_, index) => ({ index, atMs: Math.round((index * total) / (count - 1)) }));
+}

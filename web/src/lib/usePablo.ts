@@ -1,0 +1,414 @@
+"use client";
+
+// Wires the canvas frame, the LiveKit room and the timeline together.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ParticipantKind, Room, RoomEvent, Track, type RemoteTrack } from "livekit-client";
+import { FrameBridge } from "./frame";
+import {
+  TOPIC_FROM_AGENT,
+  TOPIC_TO_AGENT,
+  type ActivityStatus,
+  type AgentMessage,
+  type ClientMessage,
+  type StateFields,
+} from "./protocol";
+import { clearSession, loadSession, saveSession } from "./storage";
+import { EMPTY, append, replayDuration, replayFrames, scrubTo, type DesignState, type Timeline } from "./timeline";
+
+export type Connection = "connecting" | "waiting" | "ready" | "offline" | "error";
+
+export type Caption = { key: string; text: string; final: boolean; at: number };
+
+export type LogEntry =
+  | { id: number; kind: "user"; text: string; typed: boolean }
+  | { id: number; kind: "op"; label: string; stateId: string; stateKind: DesignState["kind"] }
+  | { id: number; kind: "say"; text: string }
+  | { id: number; kind: "note"; text: string };
+
+export type Activity = { status: ActivityStatus; detail: string };
+
+/** Consecutive states from the same words stay on screen at least this long, so options are legible. */
+const DWELL_MS = 300;
+const HELLO_RETRY_MS = 1500;
+const VIEW_DEBOUNCE_MS = 200;
+
+const stateFields = (s: StateFields): StateFields => ({
+  id: s.id,
+  parent: s.parent,
+  code: s.code,
+  label: s.label,
+  cause: s.cause,
+  kind: s.kind,
+});
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export function usePablo(getFrameWindow: () => Window | null | undefined) {
+  const [timeline, setTimeline] = useState<Timeline>(EMPTY);
+  const [connection, setConnection] = useState<Connection>("connecting");
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [captions, setCaptions] = useState<Caption[]>([]);
+  const [activity, setActivity] = useState<Activity>({ status: "idle", detail: "" });
+  const [log, setLog] = useState<LogEntry[]>([]);
+  const [mic, setMicState] = useState(false);
+  const [voice, setVoiceState] = useState(false);
+  const [replaying, setReplaying] = useState(false);
+  // Bumping this reconnects: a fresh room and agent, rebuilt from the saved session.
+  const [attempt, setAttempt] = useState(0);
+
+  const tl = useRef<Timeline>(EMPTY);
+  const bridge = useRef<FrameBridge | null>(null);
+  const room = useRef<Room | null>(null);
+  const stateQueue = useRef<Promise<void>>(Promise.resolve());
+  const lastShown = useRef({ at: 0, cause: "" });
+  const replayTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const viewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const logId = useRef(0);
+  const typedCount = useRef(0);
+  const wanted = useRef({ mic: false, voice: false });
+  const autoRetries = useRef(0);
+
+  const update = useCallback((next: Timeline) => {
+    tl.current = next;
+    setTimeline(next);
+  }, []);
+
+  const addLog = useCallback((entry: Record<string, unknown>) => {
+    const id = ++logId.current;
+    setLog((entries) => [...entries.slice(-400), { ...entry, id } as LogEntry]);
+  }, []);
+
+  const send = useCallback((message: ClientMessage) => {
+    const local = room.current?.localParticipant;
+    if (!local || room.current?.state !== "connected") return;
+    local.sendText(JSON.stringify(message), { topic: TOPIC_TO_AGENT }).catch(() => {});
+  }, []);
+
+  const sendView = useCallback(
+    (id: string) => {
+      if (viewTimer.current) clearTimeout(viewTimer.current);
+      viewTimer.current = setTimeout(() => send({ t: "view", id }), VIEW_DEBOUNCE_MS);
+    },
+    [send],
+  );
+
+  const show = useCallback(
+    (index: number) => {
+      const next = scrubTo(tl.current, index);
+      update(next);
+      const state = next.states[next.view];
+      if (state) void bridge.current?.apply(state.id, state.code, false);
+      return state ?? null;
+    },
+    [update],
+  );
+
+  const stopReplay = useCallback(() => {
+    replayTimers.current.splice(0).forEach(clearTimeout);
+    setReplaying(false);
+  }, []);
+
+  const scrub = useCallback(
+    (index: number) => {
+      stopReplay();
+      const state = show(index);
+      if (state) sendView(state.id);
+    },
+    [show, sendView, stopReplay],
+  );
+
+  const replay = useCallback(() => {
+    stopReplay();
+    const frames = replayFrames(tl.current);
+    if (frames.length < 2) return;
+    setReplaying(true);
+    for (const frame of frames) {
+      replayTimers.current.push(setTimeout(() => show(frame.index), frame.atMs));
+    }
+    replayTimers.current.push(
+      setTimeout(() => {
+        setReplaying(false);
+        const last = tl.current.states.at(-1);
+        if (last) sendView(last.id);
+      }, replayDuration(frames.length) + 60),
+    );
+  }, [show, sendView, stopReplay]);
+
+  // A new state from the agent: validate off-screen, then show and record it.
+  const receiveState = useCallback(
+    async (message: Extract<AgentMessage, { t: "state" }>) => {
+      if (tl.current.states.some((s) => s.id === message.id)) return;
+      stopReplay();
+      const sameWords = message.cause !== "" && message.cause === lastShown.current.cause;
+      if (sameWords) {
+        const wait = lastShown.current.at + DWELL_MS - performance.now();
+        if (wait > 0) await sleep(wait);
+      }
+      const validate = message.kind !== "jump";
+      const result = await bridge.current!.apply(message.id, message.code, validate);
+      if (!result.ok) {
+        send({ t: "result", id: message.id, ok: false, error: result.error });
+        return;
+      }
+      lastShown.current = { at: performance.now(), cause: message.cause };
+      const next = append(tl.current, { ...stateFields(message), at: Date.now() });
+      update(next);
+      void saveSession({ states: next.states, view: next.view });
+      send({ t: "result", id: message.id, ok: true });
+      if (message.kind !== "start") {
+        addLog({ kind: "op", label: message.label, stateId: message.id, stateKind: message.kind });
+      }
+    },
+    [addLog, send, stopReplay, update],
+  );
+
+  const onAgentMessage = useCallback(
+    (message: AgentMessage, helloDone: () => void) => {
+      switch (message.t) {
+        case "ready":
+          helloDone();
+          setConnection("ready");
+          autoRetries.current = 0;
+          // Restore what the designer had switched on before a reconnect.
+          if (wanted.current.voice) send({ t: "config", voice: true });
+          if (wanted.current.mic) {
+            room.current?.localParticipant
+              .setMicrophoneEnabled(true)
+              .then(() => setMicState(true))
+              .catch(() => setMicState(false));
+          }
+          break;
+        case "state":
+          stateQueue.current = stateQueue.current.then(() => receiveState(message)).catch(console.error);
+          break;
+        case "replay":
+          stateQueue.current = stateQueue.current.then(() => replay());
+          break;
+        case "heard": {
+          const key = `v${message.seg}`;
+          setCaptions((list) => {
+            const caption = { key, text: message.text, final: message.final, at: Date.now() };
+            const rest = list.filter((c) => c.key !== key);
+            return [...rest, caption].slice(-4);
+          });
+          if (message.final) addLog({ kind: "user", text: message.text, typed: false });
+          break;
+        }
+        case "say":
+          addLog({ kind: "say", text: message.text });
+          break;
+        case "activity":
+          setActivity({ status: message.status, detail: message.detail });
+          break;
+        case "drop":
+          addLog({ kind: "note", text: `Could not apply${message.label ? ` "${message.label}"` : " a change"}.` });
+          break;
+      }
+    },
+    [addLog, receiveState, replay, send],
+  );
+
+  // Latest handler without re-running the connection effect.
+  const handlerRef = useRef(onAgentMessage);
+  useEffect(() => {
+    handlerRef.current = onAgentMessage;
+  }, [onAgentMessage]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let helloTimer: ReturnType<typeof setInterval> | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    // The agent went away (a restart, a dropped connection). Come back on our own a few times.
+    const lost = () => {
+      if (cancelled) return;
+      setConnection("offline");
+      setMicState(false);
+      setActivity({ status: "idle", detail: "" });
+      if (autoRetries.current >= 4 || retryTimer) return;
+      autoRetries.current += 1;
+      retryTimer = setTimeout(() => setAttempt((n) => n + 1), 1200 * autoRetries.current);
+    };
+
+    const frame = new FrameBridge(getFrameWindow);
+    bridge.current = frame;
+    frame.onRuntimeError = (_id, error) => console.warn("[pablo] design error:", error);
+    // A frame that has just loaded (or reloaded) is empty: give it the state on screen.
+    frame.onReady = () => {
+      const state = tl.current.states[tl.current.view];
+      if (state) void frame.apply(state.id, state.code, false);
+    };
+
+    const lk = new Room();
+
+    const stopHello = () => {
+      if (helloTimer) clearInterval(helloTimer);
+      helloTimer = null;
+    };
+
+    const sendHello = () => {
+      const hasAgent = [...lk.remoteParticipants.values()].some((p) => p.kind === ParticipantKind.AGENT);
+      if (!hasAgent || lk.state !== "connected") return;
+      const t = tl.current;
+      const states = t.states.map(stateFields);
+      const hello: ClientMessage = { t: "hello", states, view: t.states[t.view]?.id ?? null };
+      lk.localParticipant.sendText(JSON.stringify(hello), { topic: TOPIC_TO_AGENT }).catch(() => {});
+    };
+
+    (async () => {
+      const saved = await loadSession();
+      if (cancelled) return;
+      if (saved?.states.length) {
+        const restored = scrubTo({ states: saved.states, view: 0, following: false }, saved.view);
+        tl.current = restored;
+        setTimeline(restored);
+        // Rebuild the session log from the recording, once per page load.
+        if (logId.current === 0) {
+          const entries: LogEntry[] = [];
+          let lastCause = "";
+          for (const saved of restored.states) {
+            if (saved.kind === "start") continue;
+            if (saved.cause && saved.cause !== lastCause) {
+              entries.push({ id: ++logId.current, kind: "user", text: saved.cause, typed: false });
+              lastCause = saved.cause;
+            }
+            entries.push({
+              id: ++logId.current,
+              kind: "op",
+              label: saved.label,
+              stateId: saved.id,
+              stateKind: saved.kind,
+            });
+          }
+          setLog(entries.slice(-400));
+        }
+        const state = restored.states[restored.view];
+        void frame.apply(state.id, state.code, false);
+      }
+
+      try {
+        const response = await fetch("/api/token", { method: "POST" });
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error ?? "Could not get a token");
+        if (cancelled) return;
+
+        lk.registerTextStreamHandler(TOPIC_FROM_AGENT, async (reader) => {
+          try {
+            const message = JSON.parse(await reader.readAll()) as AgentMessage;
+            handlerRef.current(message, stopHello);
+          } catch (error) {
+            console.warn("[pablo] bad agent message", error);
+          }
+        });
+        lk.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
+          if (track.kind === Track.Kind.Audio) {
+            const element = track.attach();
+            element.style.display = "none";
+            document.body.appendChild(element);
+          }
+        });
+        lk.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
+          track.detach().forEach((element) => element.remove());
+        });
+        lk.on(RoomEvent.ParticipantDisconnected, (participant) => {
+          if (participant.kind === ParticipantKind.AGENT) lost();
+        });
+        lk.on(RoomEvent.Disconnected, lost);
+
+        await lk.connect(body.url, body.token);
+        if (cancelled) {
+          await lk.disconnect();
+          return;
+        }
+        room.current = lk;
+        setConnection("waiting");
+        sendHello();
+        helloTimer = setInterval(sendHello, HELLO_RETRY_MS);
+      } catch (error) {
+        if (cancelled) return;
+        setErrorText(error instanceof Error ? error.message : String(error));
+        setConnection("error");
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      stopHello();
+      if (retryTimer) clearTimeout(retryTimer);
+      frame.dispose();
+      void lk.disconnect();
+      if (room.current === lk) room.current = null;
+    };
+    // The frame window getter is stable for the life of the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attempt]);
+
+  const sendText = useCallback(
+    (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      send({ t: "text", text: trimmed });
+      const key = `t${++typedCount.current}`;
+      setCaptions((list) => [...list, { key, text: trimmed, final: true, at: Date.now() }].slice(-4));
+      addLog({ kind: "user", text: trimmed, typed: true });
+    },
+    [addLog, send],
+  );
+
+  const setMic = useCallback(
+    async (on: boolean) => {
+      const local = room.current?.localParticipant;
+      if (!local) return;
+      wanted.current.mic = on;
+      try {
+        await local.setMicrophoneEnabled(on);
+        setMicState(on);
+      } catch {
+        wanted.current.mic = false;
+        setMicState(false);
+        addLog({ kind: "note", text: "The microphone is not available. Check the browser's permission." });
+      }
+    },
+    [addLog],
+  );
+
+  const setVoice = useCallback(
+    (on: boolean) => {
+      wanted.current.voice = on;
+      setVoiceState(on);
+      send({ t: "config", voice: on });
+      if (on) void room.current?.startAudio();
+    },
+    [send],
+  );
+
+  const reconnect = useCallback(() => {
+    autoRetries.current = 0;
+    setAttempt((n) => n + 1);
+  }, []);
+
+  const newSession = useCallback(async () => {
+    await clearSession();
+    window.location.reload();
+  }, []);
+
+  return {
+    timeline,
+    connection,
+    errorText,
+    captions,
+    activity,
+    log,
+    mic,
+    voice,
+    replaying,
+    scrub,
+    replay,
+    stopReplay,
+    sendText,
+    setMic,
+    setVoice,
+    reconnect,
+    newSession,
+  };
+}
