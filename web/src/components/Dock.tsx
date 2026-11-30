@@ -112,7 +112,7 @@ export function Dock({ inputRef, history, ...props }: Props) {
         </div>
       )}
       <form
-        className="flex items-center gap-0"
+        className="flex items-center gap-2"
         onSubmit={(event) => {
           event.preventDefault();
           submit();
