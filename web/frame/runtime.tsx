@@ -163,20 +163,7 @@ window.addEventListener("message", (event) => {
   if (event.source !== window.parent) return;
   const message = event.data as ApplyMessage | { type: "ping" } | undefined;
   if (message?.type === "apply") queue = queue.then(() => apply(message));
-  else if (message?.type === "ping") // Undo and redo belong to Pablo's history, wherever the keyboard focus is. The
-// one exception is a field in the design that is being typed in, which keeps
-// its own undo.
-window.addEventListener("keydown", (event) => {
-  if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-  const key = event.key.toLowerCase();
-  if (key !== "z" && key !== "y") return;
-  const target = event.target as Element | null;
-  if (target?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
-  event.preventDefault();
-  post({ type: "key", key, shift: event.shiftKey });
-});
-
-post({ type: "ready" });
+  else if (message?.type === "ping") post({ type: "ready" });
 });
 
 // Undo and redo belong to Pablo's history, wherever the keyboard focus is. The
