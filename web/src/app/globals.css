@@ -16,3 +16,10 @@ body {
   color: light-dark(#171717, #f5f5f5);
   font-family: var(--font-sans);
 }
+
+/* Pablo's own pointer, over everything of Pablo's except where text is typed. Buttons and
+   links would otherwise ask for the system's arrow or hand. */
+.pablo-pointer,
+.pablo-pointer :is(button, a, summary, label, [role="button"]) {
+  cursor: var(--pablo-cursor, default);
+}

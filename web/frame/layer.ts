@@ -55,7 +55,7 @@ function start() {
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent) return;
     const message = event.data as
-      | { type?: string; n?: number; picking?: boolean; names?: string[]; file?: string; surface?: string }
+      | { type?: string; n?: number; picking?: boolean; talking?: boolean; names?: string[]; file?: string; surface?: string }
       | undefined;
     if (message?.type === "ping") post({ type: "ready" });
     else if (message?.type === "pointing") pointer.configure(message);

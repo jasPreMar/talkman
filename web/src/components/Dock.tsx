@@ -151,7 +151,6 @@ export function Dock({ inputRef, history, ...props }: Props) {
         </button>
 
         <div
-          data-fly-target
           className={`relative flex h-9 min-w-0 shrink items-center rounded-full bg-black/5 dark:bg-white/10 transition-[width] duration-200 ease-out motion-reduce:transition-none focus-within:ring-2 focus-within:ring-neutral-900 dark:focus-within:ring-white ${
             props.selection ? "pl-1.5" : props.textMode ? "pl-3.5" : ""
           } ${props.textMode ? "w-[22rem] pr-1" : props.selection ? "w-64" : "w-36"}`}

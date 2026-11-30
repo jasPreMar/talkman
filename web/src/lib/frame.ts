@@ -33,7 +33,7 @@ export class FrameBridge {
   onCursor: (at: { x: number; y: number } | null) => void = () => {};
   /** The design's own size, and whether it asks for the whole viewport the way a page does. */
   onSize: (size: { width: number; height: number; page: boolean }) => void = () => {};
-  private pointing = { picking: false };
+  private pointing = { picking: false, talking: false };
   private stage: { layout: "fill" | "fit"; surface: string } = { layout: "fill", surface: "#ffffff" };
 
   constructor(private getWindow: () => Window | null | undefined) {
@@ -99,7 +99,7 @@ export class FrameBridge {
   /**
    * While `picking`, the next click on the design selects an element.
    */
-  setPointing(next: { picking?: boolean }) {
+  setPointing(next: { picking?: boolean; talking?: boolean }) {
     Object.assign(this.pointing, next);
     this.getWindow()?.postMessage({ type: "pointing", ...this.pointing }, "*");
   }

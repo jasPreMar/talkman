@@ -136,9 +136,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
   const pointTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // For drawing spoken words leaving the pointer: where it is, how many words of
   // each stretch of speech have been seen, and who wants to hear about new ones.
-  const cursor = useRef<{ x: number; y: number } | null>(null);
-  const heardWords = useRef(new Map<number, number>());
-  const onPointedWords = useRef<(words: string[], at: { x: number; y: number }) => void>(() => {});
+  const onCursor = useRef<(at: { x: number; y: number } | null) => void>(() => {});
 
   const update = useCallback((next: Timeline) => {
     tl.current = next;
@@ -349,15 +347,6 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
           stateQueue.current = stateQueue.current.then(() => replay());
           break;
         case "heard": {
-          // Words said while pointing at something in the design go with what is
-          // pointed at. Hand the new ones over, with where the pointer was.
-          const words = message.text.split(/\s+/).filter(Boolean);
-          const seen = heardWords.current.get(message.seg) ?? 0;
-          if (words.length > seen && point.current.hover && cursor.current) {
-            onPointedWords.current(words.slice(seen), cursor.current);
-          }
-          if (message.final) heardWords.current.delete(message.seg);
-          else heardWords.current.set(message.seg, Math.max(seen, words.length));
           const key = `v${message.seg}`;
           setCaptions((list) => {
             const caption = { key, text: message.text, final: message.final, at: Date.now() };
@@ -439,9 +428,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
       setContent((now) =>
         now.width === size.width && now.height === size.height && now.page === size.page ? now : size,
       );
-    frame.onCursor = (at) => {
-      cursor.current = at;
-    };
+    frame.onCursor = (at) => onCursor.current(at);
     frame.onPoint = (hover, pin) => {
       const pinChanged = JSON.stringify(pin) !== JSON.stringify(point.current.pin);
       point.current = { hover, pin };
@@ -633,9 +620,9 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
     [send],
   );
 
-  /** Called with each new word said while the pointer is on something in the design. */
-  const setPointedWordsHandler = useCallback((handler: (words: string[], at: { x: number; y: number }) => void) => {
-    onPointedWords.current = handler;
+  /** Called with where the pointer is inside the design's frame, as it moves there. Null when it leaves. */
+  const setCursorHandler = useCallback((handler: (at: { x: number; y: number } | null) => void) => {
+    onCursor.current = handler;
   }, []);
 
   /** How the design sits in the canvas: filling it, or centred at its natural size. */
@@ -643,6 +630,11 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
     stage.current = { layout, surface };
     bridge.current?.setStage(layout, surface);
   }, []);
+
+  // While the microphone is open the pointer over the design shows it.
+  useEffect(() => {
+    bridge.current?.setPointing({ talking: mic });
+  }, [mic]);
 
   const setPicking = useCallback((on: boolean) => {
     setPickingState(on);
@@ -679,7 +671,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
     picking,
     content,
     setStage,
-    setPointedWordsHandler,
+    setCursorHandler,
     setPicking,
     clearSelection,
     scrub,

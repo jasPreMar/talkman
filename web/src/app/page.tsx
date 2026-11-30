@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { PanelLeft } from "lucide-react";
 import { Captions } from "@/components/Captions";
 import { Dock } from "@/components/Dock";
@@ -13,9 +13,10 @@ import { componentNames } from "@/lib/components";
 import { usePreview } from "@/lib/usePreview";
 import { ComponentStart } from "@/components/ComponentStart";
 import { NewComponentDialog } from "@/components/NewComponentDialog";
-import { flyWords } from "@/lib/flyWords";
+import { CursorWords } from "@/components/CursorWords";
+import { CURSORS } from "../../frame/cursors";
 import { useHost, useWhere, type Host } from "@/lib/host";
-import { usePablo, type Connection, type DesignTarget } from "@/lib/usePablo";
+import { usePablo, type Caption, type Connection, type DesignTarget } from "@/lib/usePablo";
 import type { View } from "@/lib/view";
 
 const CONNECTION_TEXT: Record<Connection, string> = {
@@ -103,6 +104,8 @@ type WorkbenchProps = {
   setChatOpen: (open: boolean) => void;
 };
 
+const NO_CAPTIONS: Caption[] = [];
+
 function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setChatOpen }: WorkbenchProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   // A session's project, running. Pablo's layer on that page talks to this window.
@@ -126,23 +129,25 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
         : { kind: "none" },
   );
   const pablo = usePablo(() => (currentId ? running.current : frame.current)?.contentWindow, target);
-  // Words said while pointing fly from the pointer into the toolbar.
-  const flyLayer = useRef<HTMLDivElement>(null);
-  const { setPointedWordsHandler } = pablo;
+  // The designer's words show beside their pointer, which over the design belongs to the design's frame.
+  const canvasRect = useCallback(
+    () => (currentId ? running.current : frame.current)?.getBoundingClientRect(),
+    [currentId],
+  );
+  // Holding Option measures, and the pointer says so.
+  const [optionHeld, setOptionHeld] = useState(false);
   useEffect(() => {
-    setPointedWordsHandler((words, at) => {
-      const layer = flyLayer.current;
-      const canvas = (currentId ? running.current : frame.current)?.getBoundingClientRect();
-      const toolbar = document.querySelector("[data-fly-target]")?.getBoundingClientRect();
-      if (!layer || !canvas || !toolbar) return;
-      flyWords(
-        layer,
-        words,
-        { x: canvas.left + at.x, y: canvas.top + at.y },
-        { x: toolbar.left + toolbar.width / 2, y: toolbar.top + toolbar.height / 2 },
-      );
-    });
-  }, [setPointedWordsHandler, currentId]);
+    const onKey = (event: KeyboardEvent) => setOptionHeld(event.altKey);
+    const onBlur = () => setOptionHeld(false);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKey);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKey);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
   const session = host.state.sessions.find((s) => s.id === currentId && !s.archived) ?? null;
   // Whether there is something here that words can change: the scratch design, or a picked component.
   const designing = target.kind !== "none";
@@ -399,7 +404,10 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
   const failed = pablo.connection === "offline" || pablo.connection === "error";
 
   return (
-    <main className="fixed inset-0 flex flex-col bg-white dark:bg-neutral-900">
+    <main
+      className="pablo-pointer fixed inset-0 flex flex-col bg-white dark:bg-neutral-900"
+      style={{ "--pablo-cursor": CURSORS[pablo.picking || optionHeld ? "measure" : pablo.mic ? "talk" : "arrow"] } as CSSProperties}
+    >
       {/* The design owns the whole window. Pablo's own interface floats over it. */}
       <div className="relative min-h-0 flex-1">
         {/* The stage. A viewport of a chosen size sits centred on it and scrolls when it
@@ -592,8 +600,13 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
           onJump={scrub}
         />
 
-        {/* Difference blending keeps the flying words readable on any design, light or dark. */}
-        <div ref={flyLayer} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 overflow-hidden mix-blend-difference" />
+        {/* Always there, so it knows where the pointer is: while looking at the past it shows no words. */}
+        <CursorWords
+          captions={reviewing ? NO_CAPTIONS : pablo.captions}
+          canvas={canvasRect}
+          onFrameCursor={pablo.setCursorHandler}
+          talking={pablo.mic}
+        />
 
         {/* Pablo's own interface floats over the bottom of the design: what was said, then the toolbar. */}
         {/* With no component picked there is nothing for words to change, so the toolbar is not shown. */}
@@ -612,7 +625,7 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
               {sayText}
             </p>
           )}
-          <Captions captions={pablo.captions} cause={reviewing ? (state?.cause ?? "") : null} result={result} />
+          <Captions cause={reviewing ? (state?.cause ?? "") : null} result={result} />
 
           {status && (
             <span

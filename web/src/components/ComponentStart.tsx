@@ -4,8 +4,11 @@ import { useEffect, useState } from "react";
 import { Component, Plus } from "lucide-react";
 import type { Host } from "@/lib/host";
 
-/** How many components show at first, and how many more each "Load more" adds. */
-const PAGE = 5;
+/** The height of one row, and how many show before the list scrolls: the half row says there is more. */
+const ROW = 52;
+const ROWS = 5.5;
+/** How far from its end the list fades out. */
+const FADE = 44;
 
 type Props = {
   host: Host;
@@ -28,7 +31,8 @@ const folderOf = (file: string) => file.slice(0, Math.max(0, file.lastIndexOf("/
 export function ComponentStart({ host, sessionId, onPick, onCreate }: Props) {
   const [files, setFiles] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [shown, setShown] = useState(PAGE);
+  // The list fades out at its lower edge while there is more below it.
+  const [more, setMore] = useState(true);
   const { files: listFiles } = host;
 
   useEffect(() => {
@@ -42,8 +46,9 @@ export function ComponentStart({ host, sessionId, onPick, onCreate }: Props) {
     };
   }, [sessionId, listFiles]);
 
-  const visible = (files ?? []).slice(0, shown);
-  const left = (files?.length ?? 0) - visible.length;
+  const visible = files ?? [];
+  const scrolls = visible.length > ROWS;
+  const fade = scrolls && more ? `linear-gradient(to bottom, black calc(100% - ${FADE}px), transparent)` : undefined;
 
   return (
     <section aria-labelledby="component-start-title" className="w-full max-w-sm">
@@ -68,13 +73,23 @@ export function ComponentStart({ host, sessionId, onPick, onCreate }: Props) {
       )}
 
       {visible.length > 0 && (
-        <ul aria-label="Components" className="mt-3 flex flex-col gap-0.5">
+        <ul
+          aria-label="Components"
+          onScroll={(event) => {
+            const list = event.currentTarget;
+            setMore(list.scrollHeight - list.scrollTop - list.clientHeight > 4);
+          }}
+          // The padding leaves room for a row's focus ring, which the scrolling edge would cut off.
+          style={{ maxHeight: ROW * ROWS + 4, maskImage: fade, WebkitMaskImage: fade }}
+          className="mt-3 flex flex-col overflow-y-auto p-1"
+        >
           {visible.map((file) => (
             <li key={file}>
               <button
                 type="button"
                 onClick={() => onPick(file)}
-                className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-black/5 dark:hover:bg-white/10 ${focusRing}`}
+                style={{ height: ROW }}
+                className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 text-left hover:bg-black/5 dark:hover:bg-white/10 ${focusRing}`}
               >
                 <Component size={15} aria-hidden="true" className="shrink-0 text-neutral-500 dark:text-neutral-400" />
                 <span className="min-w-0 flex-1">
@@ -91,17 +106,10 @@ export function ComponentStart({ host, sessionId, onPick, onCreate }: Props) {
         </ul>
       )}
 
-      <div className="mt-3 flex flex-col gap-2">
-        {left > 0 && (
-          <button type="button" onClick={() => setShown(shown + PAGE)} className={secondary}>
-            Load more
-          </button>
-        )}
-        <button type="button" onClick={onCreate} className={secondary}>
-          <Plus size={15} aria-hidden="true" />
-          Create new component
-        </button>
-      </div>
+      <button type="button" onClick={onCreate} className={`mt-3 ${secondary}`}>
+        <Plus size={15} aria-hidden="true" />
+        Create new component
+      </button>
     </section>
   );
 }

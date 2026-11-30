@@ -23,6 +23,7 @@ from .budget import Budget, QuotaLog, shared_path
 from .director import Director
 from .pointing import parse_target
 from .preview import answer as answer_preview
+from .speech import speech_problem
 from .prompts import STARTER_CODE
 
 load_dotenv(".env.local")
@@ -105,6 +106,23 @@ async def entrypoint(ctx: JobContext) -> None:
             director.on_final(text)
         else:
             director.on_interim(text)
+
+    heard_problem = {"text": "", "at": 0.0}
+
+    def on_speech_failure(ev) -> None:
+        # Speech-to-text failing looks, to the designer, like Pablo ignoring them.
+        error = getattr(ev, "error", None)
+        if error is None or "stt" not in f"{getattr(error, 'type', '')} {type(error).__name__}".lower():
+            return
+        text = speech_problem(str(getattr(error, "error", error)))
+        now = time.monotonic()
+        if text == heard_problem["text"] and now - heard_problem["at"] < 30:
+            return
+        heard_problem.update(text=text, at=now)
+        outbox.put_nowait({"t": "problem", "text": text, "at": time.time()})
+
+    session.on("error", on_speech_failure)
+    session.on("close", on_speech_failure)
 
     async def handle(reader: rtc.TextStreamReader) -> None:
         try:

@@ -5,6 +5,7 @@
 // to the parent, and draws the outline that shows what "this" means. The
 // outline lives outside the design's root and never takes pointer events, so
 // the design itself is not changed by being pointed at.
+import { CURSORS } from "./cursors";
 import { SOURCE_LINE } from "./source";
 import { createMeasurer, show as showSize } from "./measure";
 
@@ -209,8 +210,13 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
   document.documentElement.appendChild(layer);
 
   // While selecting, the cursor says so over every element, whatever cursor it sets itself.
+  // The pointer is Pablo's own. An element that asks for a cursor of its own (a link's hand, a
+  // field's text bar) keeps it, except while talking, when the pointer shows the voice everywhere.
   const cursor = document.createElement("style");
-  cursor.textContent = "html[data-pablo-selecting], html[data-pablo-selecting] * { cursor: crosshair !important; }";
+  cursor.textContent =
+    `html { cursor: ${CURSORS.arrow}; }` +
+    `html[data-pablo-talking], html[data-pablo-talking] * { cursor: ${CURSORS.talk} !important; }` +
+    `html[data-pablo-selecting], html[data-pablo-selecting] * { cursor: ${CURSORS.measure} !important; }`;
   document.head.appendChild(cursor);
 
   const makeBox = (selected: boolean) => {
@@ -279,12 +285,12 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
 
   // -- the pointer --------------------------------------------------------------------
 
-  // The page draws the designer's words leaving the pointer, so it needs to know
-  // where the pointer is. A few times a second is plenty.
+  // The page shows the designer's words beside the pointer, so it needs to know
+  // where the pointer is, often enough that the words keep up with it.
   let cursorTold = 0;
   const tellCursor = () => {
     const now = performance.now();
-    if (!at || now - cursorTold < 60) return;
+    if (!at || now - cursorTold < 16) return;
     cursorTold = now;
     post({ type: "cursor", at });
     // The pointer may have moved onto other words inside the same element.
@@ -407,8 +413,9 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
         }),
       );
     },
-    configure(next: { picking?: boolean }) {
+    configure(next: { picking?: boolean; talking?: boolean }) {
       if (next.picking !== undefined) picking = next.picking;
+      if (next.talking !== undefined) document.documentElement.toggleAttribute("data-pablo-talking", next.talking);
       redraw();
     },
     unpin() {

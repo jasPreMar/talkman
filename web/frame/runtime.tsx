@@ -16,7 +16,7 @@ type ApplyMessage = { type: "apply"; id: string; code: string; validate: boolean
 type ParentMessage =
   | ApplyMessage
   | { type: "ping" }
-  | { type: "pointing"; picking?: boolean }
+  | { type: "pointing"; picking?: boolean; talking?: boolean }
   | { type: "stage"; layout: StageLayout; surface: string }
   | { type: "unpin" };
 
