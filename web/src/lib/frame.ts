@@ -5,7 +5,8 @@ export type ApplyResult = { ok: boolean; error?: string };
 type FrameMessage =
   | { type: "ready" }
   | { type: "applied"; id: string; ok: boolean; error?: string }
-  | { type: "runtime-error"; id: string | null; error: string };
+  | { type: "runtime-error"; id: string | null; error: string }
+  | { type: "key"; key: string; shift: boolean };
 
 export class FrameBridge {
   private ready = false;
@@ -15,6 +16,8 @@ export class FrameBridge {
   onRuntimeError: (id: string | null, error: string) => void = () => {};
   /** Called every time the frame announces itself, including after it reloads. */
   onReady: () => void = () => {};
+  /** Undo or redo pressed while the keyboard focus was inside the design. */
+  onHistoryKey: (direction: -1 | 1) => void = () => {};
 
   constructor(private getWindow: () => Window | null | undefined) {
     window.addEventListener("message", this.onMessage);
@@ -47,6 +50,9 @@ export class FrameBridge {
       this.pending.get(message.id)?.shift()?.({ ok: message.ok, error: message.error });
     } else if (message.type === "runtime-error") {
       this.onRuntimeError(message.id, message.error);
+    } else if (message.type === "key") {
+      const redo = message.key === "y" || (message.key === "z" && message.shift);
+      this.onHistoryKey(redo ? 1 : -1);
     }
   };
 

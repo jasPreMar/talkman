@@ -1,12 +1,14 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Pause, Play } from "lucide-react";
+import { ChevronLast, Pause, Play } from "lucide-react";
 import type { Timeline } from "@/lib/timeline";
 
 type Props = {
   timeline: Timeline;
   replaying: boolean;
+  /** Work is under way: the playhead pulses where the next state will land. */
+  busy: boolean;
   onScrub: (index: number) => void;
   onReplay: () => void;
   onStopReplay: () => void;
@@ -14,7 +16,8 @@ type Props = {
 
 const MAX_TICKS = 160;
 
-export function Scrubber({ timeline, replaying, onScrub, onReplay, onStopReplay }: Props) {
+/** History as a video scrubber: drag it, step it with the arrow keys, or play it. */
+export function Scrubber({ timeline, replaying, busy, onScrub, onReplay, onStopReplay }: Props) {
   const track = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
   const count = timeline.states.length;
@@ -28,15 +31,17 @@ export function Scrubber({ timeline, replaying, onScrub, onReplay, onStopReplay 
     return Math.round(ratio * (count - 1));
   };
 
-  const showLabel = dragging || replaying || !timeline.following;
+  const pulsing = busy && !dragging && !replaying && timeline.following;
 
   return (
-    <div className="flex items-center gap-2 px-1">
+    <div className="flex items-center gap-2">
       <button
         type="button"
         onClick={replaying ? onStopReplay : onReplay}
+        disabled={count < 2}
         aria-label={replaying ? "Stop replay" : "Replay from the start"}
-        className="grid size-7 shrink-0 place-items-center rounded-full text-neutral-600 hover:bg-black/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900"
+        title={replaying ? "Stop replay (Space)" : "Replay from the start (Space)"}
+        className="grid size-7 shrink-0 place-items-center rounded-full text-neutral-600 hover:bg-black/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 disabled:opacity-30"
       >
         {replaying ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}
       </button>
@@ -87,21 +92,31 @@ export function Scrubber({ timeline, replaying, onScrub, onReplay, onStopReplay 
             />
           ))}
         <div
-          className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-neutral-900 shadow ring-2 ring-white"
+          className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2"
           style={{ left: `${percent}%` }}
-        />
-        {showLabel && state && (
-          <div
-            className="pointer-events-none absolute bottom-full mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-md bg-neutral-900 px-2 py-1 text-xs font-medium text-white shadow"
-            style={{ left: `clamp(3rem, ${percent}%, calc(100% - 3rem))` }}
-          >
-            {state.label}
-          </div>
-        )}
+        >
+          {pulsing && (
+            <span className="absolute inset-0 animate-ping rounded-full bg-neutral-900/40 motion-reduce:hidden" />
+          )}
+          <span className="relative block size-3 rounded-full bg-neutral-900 shadow ring-2 ring-white" />
+        </div>
       </div>
 
-      <div className="w-14 shrink-0 text-right text-xs tabular-nums text-neutral-500">
-        {timeline.view + 1} / {count}
+      <div className="flex w-20 shrink-0 items-center justify-end gap-1 text-xs tabular-nums text-neutral-500">
+        <span>
+          {timeline.view + 1} / {count}
+        </span>
+        {!timeline.following && !replaying && (
+          <button
+            type="button"
+            onClick={() => onScrub(count - 1)}
+            aria-label="Go to the latest state"
+            title="Latest (End)"
+            className="grid size-6 place-items-center rounded-full text-neutral-900 hover:bg-black/5 focus-visible:outline-2 focus-visible:outline-neutral-900"
+          >
+            <ChevronLast size={15} />
+          </button>
+        )}
       </div>
     </div>
   );

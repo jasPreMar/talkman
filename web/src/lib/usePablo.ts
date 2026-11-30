@@ -30,6 +30,7 @@ export type Activity = { status: ActivityStatus; detail: string };
 /** Consecutive states from the same words stay on screen at least this long, so options are legible. */
 const DWELL_MS = 300;
 const HELLO_RETRY_MS = 1500;
+const MIC_KEY = "pablo.mic";
 const VIEW_DEBOUNCE_MS = 200;
 
 const stateFields = (s: StateFields): StateFields => ({
@@ -51,6 +52,11 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
   const [activity, setActivity] = useState<Activity>({ status: "idle", detail: "" });
   const [log, setLog] = useState<LogEntry[]>([]);
   const [mic, setMicState] = useState(false);
+  // The live microphone track, for showing its level.
+  const [micTrack, setMicTrack] = useState<MediaStreamTrack | null>(null);
+  // When the designer last moved through history, and the newest state to arrive.
+  const [scrubbedAt, setScrubbedAt] = useState(0);
+  const [landed, setLanded] = useState<{ id: string; label: string; at: number } | null>(null);
   const [voice, setVoiceState] = useState(false);
   const [replaying, setReplaying] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -67,6 +73,8 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
   const logId = useRef(0);
   const typedCount = useRef(0);
   const wanted = useRef({ mic: false, voice: false });
+  const readyRef = useRef(false);
+  const queued = useRef<string[]>([]);
   const autoRetries = useRef(0);
 
   const update = useCallback((next: Timeline) => {
@@ -114,9 +122,21 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
       stopReplay();
       const state = show(index);
       if (state) sendView(state.id);
+      setScrubbedAt(Date.now());
     },
     [show, sendView, stopReplay],
   );
+
+  // Turn the microphone on or off and keep the track for the level meter.
+  const applyMic = useCallback(async (on: boolean) => {
+    const local = room.current?.localParticipant;
+    if (!local) return false;
+    await local.setMicrophoneEnabled(on);
+    const track = on ? local.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack : null;
+    setMicTrack(track ?? null);
+    setMicState(on);
+    return true;
+  }, []);
 
   const replay = useCallback(() => {
     stopReplay();
@@ -152,6 +172,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
         return;
       }
       lastShown.current = { at: performance.now(), cause: message.cause };
+      if (message.kind !== "start") setLanded({ id: message.id, label: message.label, at: Date.now() });
       setProblem(null);
       const state = { ...stateFields(message), at: Date.now() };
       const next = message.replaces ? amend(tl.current, state, message.replaces) : append(tl.current, state);
@@ -173,14 +194,16 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
         case "ready":
           helloDone();
           setConnection("ready");
+          readyRef.current = true;
           autoRetries.current = 0;
+          for (const text of queued.current.splice(0)) send({ t: "text", text });
           // Restore what the designer had switched on before a reconnect.
           if (wanted.current.voice) send({ t: "config", voice: true });
           if (wanted.current.mic) {
-            room.current?.localParticipant
-              .setMicrophoneEnabled(true)
-              .then(() => setMicState(true))
-              .catch(() => setMicState(false));
+            applyMic(true).catch(() => {
+              setMicState(false);
+              setMicTrack(null);
+            });
           }
           break;
         case "state":
@@ -214,8 +237,13 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
           break;
       }
     },
-    [addLog, receiveState, replay, send],
+    [addLog, applyMic, receiveState, replay, send],
   );
+
+  const scrubRef = useRef(scrub);
+  useEffect(() => {
+    scrubRef.current = scrub;
+  }, [scrub]);
 
   // Latest handler without re-running the connection effect.
   const handlerRef = useRef(onAgentMessage);
@@ -227,12 +255,19 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     let cancelled = false;
     let helloTimer: ReturnType<typeof setInterval> | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      if (window.localStorage.getItem(MIC_KEY) === "1") wanted.current.mic = true;
+    } catch {
+      /* storage unavailable */
+    }
 
     // The agent went away (a restart, a dropped connection). Come back on our own a few times.
     const lost = () => {
       if (cancelled) return;
+      readyRef.current = false;
       setConnection("offline");
       setMicState(false);
+      setMicTrack(null);
       setActivity({ status: "idle", detail: "" });
       if (autoRetries.current >= 4 || retryTimer) return;
       autoRetries.current += 1;
@@ -242,6 +277,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     const frame = new FrameBridge(getFrameWindow);
     bridge.current = frame;
     frame.onRuntimeError = (_id, error) => console.warn("[pablo] design error:", error);
+    frame.onHistoryKey = (direction) => scrubRef.current(tl.current.view + direction);
     // A frame that has just loaded (or reloaded) is empty: give it the state on screen.
     frame.onReady = () => {
       const state = tl.current.states[tl.current.view];
@@ -356,7 +392,9 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     (text: string) => {
       const trimmed = text.trim();
       if (!trimmed) return;
-      send({ t: "text", text: trimmed });
+      // Typed before the agent is ready: keep it and send it the moment it is.
+      if (readyRef.current) send({ t: "text", text: trimmed });
+      else queued.current.push(trimmed);
       const key = `t${++typedCount.current}`;
       setCaptions((list) => [...list, { key, text: trimmed, final: true, at: Date.now() }].slice(-4));
       addLog({ kind: "user", text: trimmed, typed: true });
@@ -366,19 +404,28 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
 
   const setMic = useCallback(
     async (on: boolean) => {
-      const local = room.current?.localParticipant;
-      if (!local) return;
       wanted.current.mic = on;
+      // Remembered, so the next visit starts listening without a click.
       try {
-        await local.setMicrophoneEnabled(on);
+        window.localStorage.setItem(MIC_KEY, on ? "1" : "0");
+      } catch {
+        /* storage unavailable */
+      }
+      if (!readyRef.current) {
+        // Not connected yet: show the choice now, it takes effect on connecting.
         setMicState(on);
+        return;
+      }
+      try {
+        await applyMic(on);
       } catch {
         wanted.current.mic = false;
         setMicState(false);
+        setMicTrack(null);
         addLog({ kind: "note", text: "The microphone is not available. Check the browser's permission." });
       }
     },
-    [addLog],
+    [addLog, applyMic],
   );
 
   const setVoice = useCallback(
@@ -409,9 +456,12 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     activity,
     log,
     mic,
+    micTrack,
     voice,
     replaying,
     problem,
+    scrubbedAt,
+    landed,
     scrub,
     replay,
     stopReplay,

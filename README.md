@@ -34,10 +34,22 @@ lk app env -w -d .env.local
 
 - Click the microphone and think out loud, or type in the box. Both do the same thing.
 - List options ("should it say send, submit, create?") and each one appears in turn. Choosing one that was already shown ("send, I guess") goes back to it instantly.
-- Drag the scrubber, or use the left and right arrow keys, to move through history. The play button replays the whole session in a few seconds. Saying "how it started", "where it got" or "play it back" does the same by voice.
+- Drag the scrubber to move through history. The play button replays the whole session in a few seconds. Saying "how it started", "where it got" or "play it back" does the same by voice.
 - Speaking while you are looking at an earlier state continues from that state. Nothing is deleted.
+- The line above the scrubber shows what you said and, next to it, what that became: the name of each change as it lands, or "Building" while longer work is under way. Pablo's own interface stays in the bar under the canvas and never covers the design.
+- The microphone button's ring moves with your voice, so you can see you are being heard. Pablo remembers whether the microphone was on and restores it next time.
 - The speaker button turns spoken replies on. They are off by default.
 - The chat button opens the session log: what you said and every change it caused.
+
+| Key | Does |
+| --- | --- |
+| Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z | Undo and redo: one step back or forward in history. Works even when the keyboard focus is inside the design. |
+| Left, Right, Home, End | Step through history, or jump to the start or the latest state. |
+| Space | Replay, or stop a replay. |
+| M | Microphone on or off. |
+| / | Type a change. Escape leaves the box. |
+
+The single-key shortcuts work when the keyboard focus is in Pablo's bar or on the page, not inside the design, where keys belong to the design.
 - The design can be anything: a button, a component, a landing page, a dashboard, a small app.
 
 ## How it works
