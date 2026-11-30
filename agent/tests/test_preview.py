@@ -143,3 +143,11 @@ async def test_a_model_that_fails_is_reported_in_words_the_designer_can_read():
     limited = await answer(MESSAGE, refused)
     assert limited["n"] == 4 and "rate limited" in limited["error"] and "429" not in limited["error"]
     assert "connection reset" in (await answer(MESSAGE, broke))["error"]
+
+
+async def test_used_up_credits_are_not_reported_as_a_limit_that_clears():
+    async def refused(system: str, user: str) -> str:
+        raise RuntimeError("Error code: 429, body=LLM token credit quota exceeded, category: MaxGatewayCredits")
+
+    error = (await answer(MESSAGE, refused))["error"]
+    assert "credits are used up" in error and "minute" not in error

@@ -135,6 +135,9 @@ def _why(err: BaseException) -> str:
     """A failure of the model service, in words for the designer."""
     detail = str(err.__cause__ or err)
     lowered = detail.lower()
+    if "credit" in lowered:
+        # Not a limit that lifts by itself: the project has no model credits left.
+        return "The LiveKit Inference model credits are used up, so the model cannot write the preview."
     if "rate limit" in lowered or "429" in lowered or "tpm" in lowered:
         return "The model service is rate limited: too many tokens in the last minute. Try again in a minute."
     return f"The model could not write it: {detail[:160]}"
