@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Built from frame/ by scripts/build-frame.mjs, and not kept in git.
+    "public/frame/**",
   ]),
 ]);
 

@@ -58,9 +58,14 @@ export type DesignTarget =
 
 const SCRATCH: DesignTarget = { kind: "scratch" };
 
+/** What the agent is sent in order to write a preview of a component. */
+export type PreviewRequest = Omit<Extract<ClientMessage, { t: "preview" }>, "t" | "n">;
+/** A preview is one call to the slower model, which can take a while on a large component. */
+const PREVIEW_WAIT_MS = 90_000;
+
 let asked = 0;
 /** Ask Pablo's layer on a project's page whether the page is showing an error. */
-function askForError(page: Window | null | undefined): Promise<string | null> {
+export function askForError(page: Window | null | undefined): Promise<string | null> {
   if (!page) return Promise.resolve(null);
   const n = ++asked;
   return new Promise((resolve) => {
@@ -121,6 +126,9 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
   const typedCount = useRef(0);
   const wanted = useRef({ mic: false, voice: false });
   const readyRef = useRef(false);
+  // Previews the agent is writing, by the number of the request.
+  const previewAsks = useRef(new Map<number, (result: { code?: string; error?: string }) => void>());
+  const previewSeq = useRef(0);
   const queued = useRef<string[]>([]);
   const autoRetries = useRef(0);
   const point = useRef<{ hover: PointTarget | null; pin: PointTarget | null }>({ hover: null, pin: null });
@@ -147,6 +155,29 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
     if (!local || room.current?.state !== "connected") return;
     local.sendText(JSON.stringify(message), { topic: TOPIC_TO_AGENT }).catch(() => {});
   }, []);
+
+  /** Have the agent write a preview of a component. Resolves with the text of the preview's file. */
+  const writePreview = useCallback(
+    (request: PreviewRequest) =>
+      new Promise<string>((resolve, reject) => {
+        if (!readyRef.current) {
+          reject(new Error("The agent is not connected, so the preview could not be written."));
+          return;
+        }
+        const n = ++previewSeq.current;
+        const timer = setTimeout(() => {
+          previewAsks.current.delete(n);
+          reject(new Error("Writing the preview took too long."));
+        }, PREVIEW_WAIT_MS);
+        previewAsks.current.set(n, (result) => {
+          clearTimeout(timer);
+          if (result.code) resolve(result.code);
+          else reject(new Error(result.error || "The preview could not be written."));
+        });
+        send({ t: "preview", n, ...request });
+      }),
+    [send],
+  );
 
   // Tell the agent what the pointer is on and what is selected.
   const sendPoint = useCallback(() => {
@@ -345,6 +376,10 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
         case "problem":
           setProblem(message.text);
           addLog({ kind: "note", text: message.text });
+          break;
+        case "preview":
+          previewAsks.current.get(message.n)?.(message);
+          previewAsks.current.delete(message.n);
           break;
         case "drop":
           addLog({ kind: "note", text: `Could not apply${message.label ? ` "${message.label}"` : " a change"}.` });
@@ -651,6 +686,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
     replay,
     stopReplay,
     sendText,
+    writePreview,
     setMic,
     setVoice,
     reconnect,

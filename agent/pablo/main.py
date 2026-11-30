@@ -19,8 +19,10 @@ from livekit.agents import Agent, AgentServer, AgentSession, JobContext, inferen
 from livekit.agents.voice import room_io
 
 from .brains import InferenceBrain
+from .budget import Budget, QuotaLog, shared_path
 from .director import Director
 from .pointing import parse_target
+from .preview import answer as answer_preview
 from .prompts import STARTER_CODE
 
 load_dotenv(".env.local")
@@ -78,8 +80,12 @@ async def entrypoint(ctx: JobContext) -> None:
             except Exception:
                 log.exception("say failed")
 
-    brain = InferenceBrain()
-    director = Director(brain, send, speak, starter=STARTER_CODE)
+    # One count for both: the brain charges every request, the director slows down by it.
+    budget = Budget(path=shared_path())
+    # The SDK logs the limits the service stamps on a refusal, and nothing else carries them.
+    logging.getLogger("livekit.agents").addHandler(QuotaLog(budget))
+    brain = InferenceBrain(budget=budget)
+    director = Director(brain, send, speak, starter=STARTER_CODE, budget=budget)
     director.fanout = int(os.getenv("PABLO_FANOUT", str(director.fanout)))
     log.info("brains: fast=%s slow=%s", brain.fast_model, brain.slow_model)
     warm_task = asyncio.create_task(brain.warm(), name="pablo-warm")
@@ -126,6 +132,9 @@ async def entrypoint(ctx: JobContext) -> None:
             )
         elif kind == "config":
             voice["on"] = bool(msg.get("voice"))
+        elif kind == "preview":
+            # A page of the project that draws one component by itself. The slower model writes it.
+            await send(await answer_preview(msg, brain.write))
 
     tasks: set[asyncio.Task] = set()
 

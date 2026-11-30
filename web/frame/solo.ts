@@ -152,6 +152,7 @@ export function setupSolo(post: Post) {
   let shift = { x: 0, y: 0 };
   let told = "";
   let frame = 0;
+  let watch = 0;
   let looked = 0;
 
   const unmark = () => {
@@ -193,13 +194,8 @@ export function setupSolo(post: Post) {
     document.documentElement.setAttribute(ON, "");
   };
 
-  /** Keep the component in the middle, wherever its own layout puts it. */
-  const centre = () => {
-    frame = 0;
-    if (!wanted) return;
-    // Looking through the page is not free: when the component is not there, look again only now and then.
-    const lost = !roots.length || roots.some((root) => !root.isConnected);
-    if (lost && (roots.length || performance.now() - looked > 600)) mark();
+  /** Put the component in the middle, wherever its own layout puts it, and say how large it is. */
+  const place = () => {
     if (roots.length) {
       const rects = roots.map((root) => root.getBoundingClientRect());
       const left = Math.min(...rects.map((r) => r.left)) - shift.x;
@@ -216,6 +212,22 @@ export function setupSolo(post: Post) {
       }
       tell({ type: "soloed", found: true, width: Math.round(width * 10) / 10, height: Math.round(height * 10) / 10 });
     }
+  };
+
+  /** Find the component again when it has gone, then place it. */
+  const settle = (now: boolean) => {
+    if (!wanted) return;
+    // Looking through the page is not free: when the component is not there, look again only now and then.
+    const lost = !roots.length || roots.some((root) => !root.isConnected);
+    if (lost && (now || roots.length || performance.now() - looked > 600)) mark();
+    place();
+  };
+
+  /** Keep it in the middle as the page moves under it. */
+  const centre = () => {
+    frame = 0;
+    if (!wanted) return;
+    settle(false);
     frame = requestAnimationFrame(centre);
   };
 
@@ -225,7 +237,12 @@ export function setupSolo(post: Post) {
       wanted = { names, file, surface };
       told = "";
       mark();
+      // Said straight away, not on the next frame: a page in a background tab draws no frames.
+      place();
       if (!frame) frame = requestAnimationFrame(centre);
+      // For the same reason a timer keeps looking too: a component that appears
+      // only once the page has finished starting up is still found in a hidden tab.
+      if (!watch) watch = window.setInterval(() => settle(false), 500);
     },
     /** Put the whole page back. */
     clear() {
@@ -233,10 +250,13 @@ export function setupSolo(post: Post) {
       told = "";
       cancelAnimationFrame(frame);
       frame = 0;
+      window.clearInterval(watch);
+      watch = 0;
       unmark();
     },
     /** The page changed: the component's elements may be new ones. */
     refresh() {
+      settle(true);
       if (wanted && !frame) frame = requestAnimationFrame(centre);
     },
   };

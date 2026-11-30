@@ -1,11 +1,17 @@
-"""A brain can run on this machine: `local:<name>` goes to an OpenAI-compatible server."""
+"""Where a brain's calls go: LiveKit Inference, or `local:<name>` for an
+OpenAI-compatible server on this machine. Only the first counts against the
+project's per-minute limit."""
 
 import json
+import logging
 
 import pytest
 from aiohttp import web
 
-from pablo.brains import InferenceBrain, LocalLLM, make_llm
+from livekit.agents import APIError, inference
+
+from pablo.brains import InferenceBrain, LocalLLM, make_llm, texts
+from pablo.budget import Budget, QuotaLog
 from pablo.director import BrainContext
 from pablo.ops import Patch, Sub
 
@@ -54,3 +60,150 @@ async def test_the_fast_brain_streams_operations_from_a_local_server(server, mon
     assert request["model"] == "inkling-2-mini" and request["stream"] is True
     assert [m["role"] for m in request["messages"]] == ["system", "user"]
     assert "<new>make it say send</new>" in request["messages"][1]["content"]
+
+
+def _chunk(**fields) -> bytes:
+    body = {"id": "x", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": [], **fields}
+    return f"data: {json.dumps(body)}\n\n".encode()
+
+
+@pytest.fixture
+async def gateway(unused_tcp_port):
+    """A stand-in for LiveKit Inference: streams a reply in two pieces, then says what it used."""
+
+    async def chat(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await response.prepare(request)
+        for piece in ["<wait", "/>"]:
+            await response.write(_chunk(choices=[{"index": 0, "delta": {"content": piece}, "finish_reason": None}]))
+        await response.write(_chunk(usage={"prompt_tokens": 900, "completion_tokens": 30, "total_tokens": 930}))
+        await response.write(b"data: [DONE]\n\n")
+        return response
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", chat)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", unused_tcp_port).start()
+    yield f"http://127.0.0.1:{unused_tcp_port}/v1"
+    await runner.cleanup()
+
+
+CTX = BrainContext(code="<button>Go</button>\n", head_id="s1", states=[], handled="", new="hmm")
+
+
+async def test_a_call_through_livekit_inference_is_charged_what_the_service_reports(gateway, monkeypatch):
+    monkeypatch.setenv("LIVEKIT_INFERENCE_URL", gateway)
+    monkeypatch.setenv("LIVEKIT_API_KEY", "key")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "s" * 32)
+    budget = Budget(100_000)
+    brain = InferenceBrain(fast_model="any/model", slow_model="any/model", budget=budget)
+    assert [op async for op in brain.fast(CTX)] == []
+    assert (budget.requests(), budget.used()) == (1, 930)
+
+
+async def test_a_call_dropped_part_way_is_charged_for_what_was_sent_and_what_came_back(gateway):
+    budget = Budget(100_000, chars_per_token=1.0)
+    model = inference.LLM(model="any/model", base_url=gateway, api_key="key", api_secret="s" * 32)
+    stream = texts(model, "s" * 400, "u" * 600, budget)
+    first = await anext(stream)
+    await stream.aclose()
+    assert first == "<wait"
+    assert (budget.requests(), budget.used()) == (1, 1_000 + len(first))
+
+
+async def test_a_model_on_this_machine_is_not_charged(server, monkeypatch):
+    url, _ = server
+    monkeypatch.setenv("PABLO_LOCAL_URL", url)
+    budget = Budget(100_000)
+    brain = InferenceBrain(fast_model="local:inkling-2-mini", slow_model="local:inkling-2-mini", budget=budget)
+    assert len([op async for op in brain.fast(CTX)]) == 1
+    assert budget.requests() == 0
+
+
+# What LiveKit Inference sent with a refusal on 2026-11-30, identifiers masked.
+REFUSED = (
+    "LLM token/min rate limit exceeded, category: MaxConcurrentGatewayLLMTpm, remaining_limit: 0, "
+    "current_usage: 218232, session_id: masked, project_id: p_masked, status: QuotaStatusExceeded"
+)
+STAMPED = {"X-LiveKit-Inference-TPM-Limit": "200000", "X-LiveKit-Inference-TPM-Used": "218232"}
+
+
+@pytest.fixture
+async def moody(unused_tcp_port):
+    """A stand-in for LiveKit Inference that answers each request as `plan` says:
+    "refuse" (over the per-minute limit), "fail" (a server error), otherwise a reply."""
+    plan: list[str] = []
+    seen: list[dict] = []
+
+    async def chat(request: web.Request) -> web.StreamResponse:
+        seen.append(await request.json())
+        mood = plan.pop(0) if plan else "ok"
+        if mood == "refuse":
+            return web.Response(status=429, text=REFUSED, headers=STAMPED)
+        if mood == "fail":
+            return web.Response(status=500, text="upstream unavailable")
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await response.prepare(request)
+        await response.write(_chunk(choices=[{"index": 0, "delta": {"content": "<wait/>"}, "finish_reason": None}]))
+        await response.write(_chunk(usage={"prompt_tokens": 900, "completion_tokens": 30, "total_tokens": 930}))
+        await response.write(b"data: [DONE]\n\n")
+        return response
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", chat)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", unused_tcp_port).start()
+    model = inference.LLM(
+        model="any/model", base_url=f"http://127.0.0.1:{unused_tcp_port}/v1", api_key="key", api_secret="s" * 32
+    )
+    yield model, plan, seen
+    await runner.cleanup()
+
+
+async def test_a_request_the_service_refuses_is_not_sent_again(moody):
+    model, plan, seen = moody
+    plan += ["refuse", "refuse", "refuse", "refuse"]
+    budget = Budget(600_000)
+    with pytest.raises(APIError) as refusal:
+        [text async for text in texts(model, "system words", "user words", budget)]
+    assert len(seen) == 1  # sending it again would only add to a full minute
+    # The error still says how full the minute is, which is what the budget goes by.
+    assert budget.learn(str(refusal.value.__cause__ or refusal.value)) is True
+    assert budget.used() == 218_232
+
+
+async def test_a_request_that_fails_some_other_way_is_sent_again(moody):
+    model, plan, seen = moody
+    plan += ["fail"]
+    budget = Budget(600_000)
+    said = "".join([text async for text in texts(model, "system words", "user words", budget)])
+    assert said == "<wait/>"
+    assert len(seen) == 2
+    assert budget.requests() == 2  # both were sent, so both count
+
+
+async def test_the_limits_the_service_stamps_on_a_refusal_reach_the_budget(moody):
+    model, plan, _ = moody
+    plan += ["refuse"]
+    budget = Budget(600_000)
+    sdk_log = logging.getLogger("livekit.agents")
+    listener = QuotaLog(budget)
+    sdk_log.addHandler(listener)
+    try:
+        with pytest.raises(APIError):
+            [text async for text in texts(model, "system words", "user words", budget)]
+    finally:
+        sdk_log.removeHandler(listener)
+    assert (budget.limit, budget.used()) == (200_000, 218_232)
+
+
+async def test_the_slower_model_can_be_asked_for_a_whole_reply(server, monkeypatch):
+    """Work that is not an edit, such as writing a preview of a component, reads the reply as one text."""
+    url, seen = server
+    monkeypatch.setenv("PABLO_LOCAL_URL", url)
+    brain = InferenceBrain(fast_model="local:fast", slow_model="local:slow")
+    assert await brain.write("instructions", "the request") == '<sub line="1" label="Send">Go ==> Send</sub>'
+    assert seen[0]["model"] == "slow"
+    assert [m["content"] for m in seen[0]["messages"]] == ["instructions", "the request"]

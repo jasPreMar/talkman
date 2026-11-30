@@ -25,7 +25,9 @@ export type AgentMessage =
   | { t: "say"; text: string }
   | { t: "activity"; status: ActivityStatus; detail: string }
   | { t: "drop"; id: string | null; label?: string; reason: string }
-  | { t: "problem"; text: string };
+  | { t: "problem"; text: string }
+  // The answer to a `preview` request: the file's text, or why it could not be written.
+  | { t: "preview"; n: number; code?: string; error?: string };
 
 /** An element of the design, described by where it is written in the source. */
 export type PointTarget = {
@@ -52,4 +54,17 @@ export type ClientMessage =
   | { t: "result"; id: string; ok: boolean; error?: string }
   | { t: "text"; text: string }
   | { t: "view"; id: string }
-  | { t: "config"; voice: boolean };
+  | { t: "config"; voice: boolean }
+  // Write a preview of the component in `path`: a file that draws just it, with example content.
+  | {
+      t: "preview";
+      n: number;
+      path: string;
+      code: string;
+      names: string[];
+      importPath: string;
+      rules: string;
+      uses: { file: string; text: string }[];
+      previous?: string;
+      error?: string;
+    };

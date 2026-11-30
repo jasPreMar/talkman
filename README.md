@@ -73,15 +73,17 @@ Pablo can also open code that is already on your machine.
 - A folder that is not a git repository still opens. Its session works in the folder itself, with no branch and no commit button.
 - A session starts from your last commit. Changes you have not committed in your own checkout are not in it, and its details say how many were left behind.
 
-- **Diving into a component.** "Choose a component" at the top right lists the project's component and page files. Picking one is diving in: the toolbar, the history and the record are then about that file. The component is pulled out on its own: everything else on the page is hidden and it sits in the middle on a plain surface, at the size the app gives it. It is still the real, live component with the app's own props and styles. What you say or type changes its file in the session's worktree, and the project's own dev server rebuilds it in place. The view switcher's Fill, tablet and phone show it where the app uses it instead. Undo, redo and the scrubber rewrite the file. The cross beside the name leaves the component.
+- **Diving into a component.** "Choose a component" at the top right lists the project's component and page files. Picking one is diving in: the toolbar, the history and the record are then about that file. The component is pulled out on its own: everything else on the page is hidden and it sits in the middle on a plain surface, at the size the app gives it. It is still the real, live component with the app's own props and styles. When the app is not drawing it at that moment, a preview of it shows instead (see below). What you say or type changes its file in the session's worktree, and the project's own dev server rebuilds it in place. The view switcher's Fill, tablet and phone show it where the app uses it instead. Undo, redo and the scrubber rewrite the file. The cross beside the name leaves the component.
 - **Pointing in a project.** Pointing, selecting and measuring work on a project's page too. Pablo did not build that page, so it knows an element by its tag, text and class names and finds it in the file by those, with no line number. An element written in another file cannot be changed from the one you dived into.
 - **When an edit breaks the project.** After each change Pablo asks the page whether it is showing an error, such as the dev server's build error. If it is, the previous content of the file goes back and the change is tried again. The broken state can be visible for a moment, unlike in a scratch design, which is checked out of sight first.
 
-- **A component has to be on the page to be pulled out.** Pablo finds what a file draws from the framework's development build: by component name in React, by file in Vue and Svelte. If the component is not on the page that is showing (a closed dialog, another route), the whole page shows and a note says so: go to where the app uses it. A plain HTML file is its own page, so it shows whole.
+- **A component the app is not drawing gets a preview.** Pablo finds what a file draws from the framework's development build: by component name in React, by file in Vue and Svelte. When the component is not on the screen the app is showing (a closed popover, another route, something no screen uses yet), Pablo shows a page that draws just that component with example content. The agent writes that page the first time, from the component's source and the places the app uses it, which takes a few seconds. After that it is kept and opens at once. A preview that breaks, on the first attempt or later when the component's inputs change, is written again with what went wrong, up to three times. Fill, tablet and phone still show the app itself.
+- **Where previews live.** In folders named `pablo-preview` inside the session's copy of the project, served by the project's own dev server, so the component has the project's real styles and fonts. Pablo writes the page around the preview and the agent writes only what is drawn. Git is told to ignore those folders through the repository's own `.git/info/exclude`, which no project file tracks, so previews are never committed or merged.
+- **Which projects get previews.** Adding a page is the one step that depends on the framework, so each kind of project has a small recipe in `host/preview.mjs`. Next.js is built, with either of its routers. In any other project the whole app shows with a note saying so, and the component is pulled out when the app comes to draw it. A plain HTML file is its own page, so it shows whole.
 
-Not built yet: a preview for a component that is not used on any page, and pull requests.
+Not built yet: previews in projects that are not Next.js, changing a preview's example content by voice, and pull requests.
 
-`host/server.mjs` does all of this. It is a small server on this machine only, started by `./dev.sh`. It keeps its list in `~/.pablo/state.json`, answers only requests from Pablo's own page that carry a secret kept in `~/.pablo/token`, and stops every dev server it started when it stops. `host/proxy.mjs` sits in front of each project's dev server so the page can be shown in the canvas and given Pablo's layer; hot reload passes straight through. That layer is `web/frame/layer.ts`, built by `pnpm frame` along with the canvas. On the agent's side a project file gets its own instructions (`_PROJECT_RULES` in `agent/pablo/prompts.py`): keep the file's imports, exports and conventions, and never replace it whole.
+`host/server.mjs` does all of this. It is a small server on this machine only, started by `./dev.sh`. It keeps its list in `~/.pablo/state.json`, answers only requests from Pablo's own page that carry a secret kept in `~/.pablo/token`, and stops every dev server it started when it stops. `host/proxy.mjs` sits in front of each project's dev server so the page can be shown in the canvas and given Pablo's layer; hot reload passes straight through. That layer is `web/frame/layer.ts`, built by `pnpm frame` along with the canvas. On the agent's side a project file gets its own instructions (`_PROJECT_RULES` in `agent/pablo/prompts.py`): keep the file's imports, exports and conventions, and never replace it whole. Previews are written by the slower model from `agent/pablo/preview.py`, and `web/src/lib/preview.ts` is the order they are opened, written and checked in.
 
 ## How it works
 
@@ -107,6 +109,7 @@ browser                                   agent (Python, LiveKit Agents)
 - Designs need no import lines: React and every lucide-react icon are already in scope in the canvas.
 - Pointing works through source lines. The canvas compiles each design so that every rendered element carries the line it was written on (`web/frame/compile.ts`), and `web/frame/pointer.ts` reports the element under the pointer and draws the outline. `agent/pablo/pointing.py` remembers where the pointer rested and hands the brains what was pointed at while the words were being said, with the line to edit. When a loop draws the element several times, it says so, and which copy was meant.
 - `agent/pablo/brains.py` calls the models through LiveKit Inference. `agent/pablo/prompts.py` holds the prompts.
+- `agent/pablo/budget.py` counts what was sent to the model service in the last minute, so the edit loop slows down before the service's per-minute limit instead of being refused. See [Cost and credits](#cost-and-credits).
 - `web/frame/` runs inside the canvas frame. It compiles the design with Sucrase, checks each new state off-screen, and swaps it in with react-refresh so the DOM and component state survive.
 - `web/src/lib/usePablo.ts` connects the room, the frame and the timeline.
 
@@ -121,6 +124,8 @@ Set these in `agent/.env.local` to change models:
 | `PABLO_FAST_MODEL` | `deepseek-ai/deepseek-v4.1-flash` | Small edits. Chosen for the lowest and steadiest time to first edit. |
 | `PABLO_SLOW_MODEL` | `google/gemma-4-31b-it` | Structural changes and repairs. Chosen because it reliably finishes multi-step builds. `google/gemini-4-hydrogen` builds richer results and takes two to three times as long. |
 | `PABLO_FANOUT` | `2` | Identical fast calls raced per set of words. A single call is slow about one time in eight; the best of two almost never is. Set to `1` to halve the fast brain's cost. |
+| `PABLO_TPM_LIMIT` | `200000` | The project's limit on LLM tokens per minute. Pablo slows down as it nears this. Set it to your project's own figure (LiveKit Cloud, Settings, Project). |
+| `PABLO_RPM_LIMIT` | `100` | The project's limit on LLM requests per minute. |
 | `PABLO_STT_MODEL` | `deepgram/nova-3` | Speech-to-text. |
 | `PABLO_TTS_MODEL` | `cartesia/sonic-3` | Spoken replies. |
 
@@ -154,7 +159,26 @@ Acting this early means acting on words speech-to-text may still change. When it
 
 ## Cost and credits
 
-Every model call is billed to the LiveKit Cloud project as LiveKit Inference usage. The free Build plan includes $2.50 of Inference credits, which is roughly an hour of designing. When the credits run out, every model call is refused and Pablo says so on screen. A separate cap limits tokens per minute (200,000 on this project); hitting it shows a rate-limit message and clears within a minute. The benchmark tools below call many models and can use the credits up quickly, especially `bench lab` with the larger models.
+Every model call is billed to the LiveKit Cloud project as LiveKit Inference usage. The free Build plan includes $2.50 of Inference credits, which is roughly an hour of designing. When the credits run out, every model call is refused and Pablo says so on screen. The benchmark tools below call many models and can use the credits up quickly, especially `bench lab` with the larger models.
+
+### The per-minute limit
+
+Separately from credits, LiveKit Inference refuses requests once a project has sent a set number of LLM tokens, or made a set number of LLM requests, in any 60 seconds. Asking on every word reaches that quickly: each request carries the instructions and the whole file, and the service counts it in full even when Pablo cancels it a moment later. On a 260-line project file one request is about 5,500 tokens, so a limit of 200,000 allows roughly 36 requests a minute.
+
+Pablo keeps the same count the service keeps and slows down as the minute fills:
+
+| Share of the limit used | What changes |
+| --- | --- |
+| Under half | Nothing. Every new word is asked about, twice over. |
+| Half | Each question is asked once instead of being raced. |
+| Three quarters | Only the end of a phrase is acted on, not each word. Typed instructions always count as the end of a phrase. |
+| Another request would pass nine tenths | Pablo waits, says how long on screen, and asks about the same words once there is room. |
+
+If the service refuses a request anyway, Pablo takes the limit and the count the refusal reports, waits, and asks again, so the words are not lost. A refused request is not sent again at once: left to itself the SDK would send it up to four times, which only adds to a full minute. Other failures are still tried again, and every try is counted. The level changes are logged by `pablo.director` as `budget eased: …`.
+
+The limit belongs to the project and every room runs in its own agent process, so the count is shared: each process appends to `~/.pablo/tokens.log` (under `PABLO_HOME` if that is set). It only knows about requests made from this machine by the agent; the benchmark tools do not add to it yet. Set `PABLO_TPM_LIMIT` and `PABLO_RPM_LIMIT` to your project's figures.
+
+With a large file, sustained speaking spends most of its time at the "end of a phrase" level. The limit itself is what makes that so; the ways past it are sending less of the file with each request, not asking about fragments that cannot be an instruction yet, or a plan with a higher limit.
 
 ## Tests and measurements
 

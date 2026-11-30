@@ -41,6 +41,22 @@ export type Session = {
 
 export type HostState = { workspaces: Workspace[]; sessions: Session[] };
 
+/** What the host knows about one file's preview: a page of the project that draws just that component. */
+export type PreviewInfo =
+  | { supported: false; reason: string }
+  | {
+      supported: true;
+      kind: string;
+      /** Where the preview's file is in the session, and the address the project serves it at. */
+      file: string;
+      url: string;
+      exists: boolean;
+      /** What the agent needs to write it: the framework's rules, the import, and where the app uses the component. */
+      rules: string;
+      importPath: string;
+      uses: { file: string; text: string }[];
+    };
+
 const EMPTY: HostState = { workspaces: [], sessions: [] };
 const POLL_MS = 2000;
 
@@ -129,6 +145,20 @@ export function useHost() {
       [call],
     ),
     merge: useCallback((id: string) => act<Session>("POST", `/sessions/${id}/merge`), [act]),
+    previewInfo: useCallback(
+      (id: string, path: string, names: string[]) =>
+        call<PreviewInfo>(
+          "GET",
+          `/sessions/${id}/preview?path=${encodeURIComponent(path)}&names=${encodeURIComponent(names.join(","))}`,
+        ),
+      [call],
+    ),
+    savePreview: useCallback(
+      async (id: string, path: string, code: string) => {
+        await call("PUT", `/sessions/${id}/preview`, { path, code });
+      },
+      [call],
+    ),
   };
 }
 

@@ -10,17 +10,25 @@ cancelled.
 Only one writer runs at a time. While it applies operations (or the slow
 brain builds, or a repair runs) no new call starts; the words that arrive in
 the meantime are picked up as soon as it finishes.
+
+The model service refuses requests past a number of tokens a minute, and
+asking on every word spends them quickly. The loop keeps a budget and slows
+down as the minute fills: first it stops racing two calls, then it waits for
+the end of a phrase, and when another request would be refused it waits for
+room and asks then. Slower for a few seconds, instead of words that are lost.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from .budget import Budget, Level
 from .doc import Doc, State
 from .ops import Edit, Escalate, Insert, Lines, Malformed, Op, Patch, Replay, Rewrite, Say, Show, Sub
 from .patching import Numbered, PatchError, apply_edits
@@ -36,6 +44,8 @@ FANOUT = 2
 """Identical fast calls raced for each set of words. The first answer wins."""
 MAX_TEXTS = 2
 """Different sets of words that may be in flight at once."""
+HOLD_CHECK_S = 1.0
+"""While waiting for room under the per-minute limit, how often to look again."""
 POINT_LOOKBACK_S = 1.0
 """How far before words were heard the pointer still counts as pointing for them.
 Words are heard about half a second after they are said, and a hand tends to
@@ -111,8 +121,14 @@ class Director:
         starter: str,
         doc: Doc | None = None,
         clock: Callable[[], float] = time.monotonic,
+        budget: Budget | None = None,
     ) -> None:
         self.brain = brain
+        self.budget = budget or Budget()
+        """What the brain's calls have cost in the last minute. The brain charges it."""
+        self.hold_check_s = HOLD_CHECK_S
+        self._level = Level.OPEN
+        self._holding = False
         self.send = send
         self.speak = speak
         self.starter = starter
@@ -304,6 +320,7 @@ class Director:
         t = self.transcript
         if not t.has_new():
             self._final_pending = False
+            self._holding = False
             return
         new = t.new_text()
         if new == self._attempted:
@@ -318,6 +335,13 @@ class Director:
                 self._forget_attempt()
             self._final_pending = False
             return
+        level = self._pace()
+        if level is Level.FULL:
+            await self._hold()
+            return  # the words keep: they are asked once there is room
+        self._holding = False
+        if level is Level.TIGHT and not self._final_pending:
+            return  # only the end of a phrase is acted on now, and it wakes the loop
         if not self._final_pending:
             fresh = t.word_count() - self._attempted_upto
             wait = self.settle_s - (self.clock() - self._interim_changed_at)
@@ -346,7 +370,9 @@ class Director:
                 [f"<{r.target.tag}> line {r.target.line}" for r in pointed.rests],
                 pointed.selected and f"<{pointed.selected.tag}> line {pointed.selected.line}",
             )
-        for _ in range(max(1, self.fanout)):
+        # Racing two calls buys speed with tokens, so only while there are plenty.
+        copies = self.fanout if level is Level.OPEN else 1
+        for _ in range(max(1, copies)):
             call = _Call(
                 new=new,
                 sentence=sentence,
@@ -360,6 +386,33 @@ class Director:
             call.task = self._spawn(self._fast_call(call))
         await self._activity("thinking")
 
+    def _pace(self) -> Level:
+        """How close the last minute is to the model service's limit."""
+        level = self.budget.level()
+        if level != self._level:
+            self._level = level
+            log.info(
+                "budget %s: %d of %d tokens, %d of %d requests in the last minute",
+                level.name.lower(),
+                self.budget.used(),
+                self.budget.limit,
+                self.budget.requests(),
+                self.budget.request_limit,
+            )
+        return level
+
+    async def _hold(self) -> None:
+        """Another request would be refused. Say so once, then look again when there is room."""
+        wait = self.budget.wait()
+        if not self._holding:
+            self._holding = True
+            seconds = max(1, math.ceil(wait))
+            log.info("waiting %d s for room under the per-minute limit", seconds)
+            unit = "second" if seconds == 1 else "seconds"
+            text = f"Near the model service's per-minute limit. Carrying on in about {seconds} {unit}."
+            await self.send({"t": "say", "text": text})
+        self._wake_later(min(wait, self.hold_check_s))
+
     def _cancel(self, call: _Call) -> None:
         self._drop(call)
         if call.task:
@@ -372,6 +425,7 @@ class Director:
     async def _fast_call(self, call: _Call) -> None:
         claimed = False
         lost = False
+        refused = False
 
         def claim() -> bool:
             """Called before this call's first operation is applied."""
@@ -399,11 +453,24 @@ class Director:
                 self._writing = False
             raise
         except Exception as err:
-            log.exception("fast call failed")
-            await self._problem(err)
+            if self.budget.learn(str(err.__cause__ or err)):
+                log.warning("the model service turned a request away: over its per-minute limit")
+                # It lifts by itself. If nothing was done yet, the words are asked again then.
+                refused = not claimed or len(self.doc.order) == call.first_state
+            else:
+                log.exception("fast call failed")
+            if not refused:
+                await self._problem(err)
 
         t = self.transcript
-        if claimed:
+        if refused:
+            if claimed:
+                self._writing = False
+            self._drop(call)
+            self._forget_attempt()
+            # The end of the phrase already came and went: it still counts when these are asked again.
+            self._final_pending = self._final_pending or call.only_final
+        elif claimed:
             t.mark_handled(call.upto)
             self._forget_attempt()
             self._writing = False

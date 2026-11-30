@@ -1,7 +1,10 @@
 import asyncio
+import logging
 
 import pytest
+from livekit.agents import APIStatusError
 
+from pablo.budget import Budget
 from pablo.director import MAX_REPAIRS, Director
 from pablo.ops import Edit, Escalate, Insert, Lines, Patch, Replay, Say, Show, Sub
 
@@ -9,7 +12,8 @@ STARTER = "<button>Go</button>\n"
 
 
 class FakeBrain:
-    """Plays scripted operations. A gate holds a fast call silent until it is set."""
+    """Plays scripted operations. A gate holds a fast call silent until it is set.
+    An exception in a script is raised when the call reaches it."""
 
     def __init__(self):
         self.fast_script: list[list] = []
@@ -23,6 +27,8 @@ class FakeBrain:
 
     async def _play(self, script):
         for op in script.pop(0) if script else []:
+            if isinstance(op, Exception):
+                raise op
             yield op
 
     async def fast(self, ctx):
@@ -33,6 +39,8 @@ class FakeBrain:
             if gate:
                 await gate.wait()
             for op in script:
+                if isinstance(op, Exception):
+                    raise op
                 yield op
         except (asyncio.CancelledError, GeneratorExit):
             self.cancelled.append(ctx.new)
@@ -743,3 +751,141 @@ async def test_a_project_file_keeps_its_own_content_and_is_named_to_the_brains()
     assert ctx.code == "export function Dock() {}\n"  # not swapped for the empty starter
     assert ctx.project == "web/src/components/Dock.tsx"
     await d.aclose()
+
+
+# -- slowing down near the model service's per-minute limit ------------------
+
+def refusal() -> Exception:
+    """What the SDK raises when the service turns a request away, built the way
+    the SDK builds it, with the body the service sent on 2026-11-30."""
+    body = (
+        "LLM token/min rate limit exceeded, category: MaxConcurrentGatewayLLMTpm, remaining_limit: 0, "
+        "current_usage: 218232, session_id: masked, project_id: p_masked, status: QuotaStatusExceeded"
+    )
+    return APIStatusError("Error code: 429", status_code=429, request_id=None, body=body, retryable=True)
+
+
+class Clock:
+    def __init__(self, at: float = 1_000.0) -> None:
+        self.at = at
+
+    def __call__(self) -> float:
+        return self.at
+
+    def tick(self, seconds: float) -> None:
+        self.at += seconds
+
+
+def with_budget(d: Director, used: int) -> Clock:
+    """Give the director a limit of 1,000 tokens a minute, `used` of them already sent."""
+    clock = Clock()
+    d.budget = Budget(1_000, requests=1_000_000, clock=clock, chars_per_token=1.0)
+    for _ in range(used // 10):
+        d.budget.spend(10)
+    return clock
+
+
+def said(sent):
+    return [m["text"] for m in sent if m["t"] == "say"]
+
+
+async def test_past_half_the_limit_a_question_is_asked_once_instead_of_raced(rig):
+    d, brain, sent, _ = rig
+    d.fanout = 2
+    with_budget(d, 500)
+    gates = [asyncio.Event(), asyncio.Event()]
+    brain.fast_gates = list(gates)
+    brain.fast_script = [[swap("Go", "Send")]]
+    d.on_final("make it say send")
+    await asyncio.sleep(0.02)  # long enough for every copy to have been asked
+    assert brain.kinds() == ["fast"]
+    for gate in gates:
+        gate.set()
+    await d.wait_idle()
+    assert states(sent)[-1]["code"] == "<button>Send</button>\n"
+
+
+async def test_past_three_quarters_only_the_end_of_a_phrase_is_acted_on(rig):
+    d, brain, sent, _ = rig
+    with_budget(d, 750)
+    brain.fast_script = [[swap("Go", "Send")]]
+    d.on_interim("make it say")
+    await asyncio.sleep(0.08)  # long enough for the words to settle
+    await d.wait_idle()
+    assert brain.kinds() == []
+    d.on_final("make it say send")
+    await d.wait_idle()
+    assert brain.kinds() == ["fast"]
+    assert states(sent)[-1]["code"] == "<button>Send</button>\n"
+
+
+async def test_typed_words_are_acted_on_past_three_quarters(rig):
+    d, brain, sent, _ = rig
+    with_budget(d, 750)
+    brain.fast_script = [[swap("Go", "Send")]]
+    d.on_typed("make it say send")
+    await d.wait_idle()
+    assert states(sent)[-1]["code"] == "<button>Send</button>\n"
+
+
+async def test_at_the_limit_it_says_it_is_waiting_then_asks_once_there_is_room(rig):
+    d, brain, sent, _ = rig
+    d.hold_check_s = 0.01
+    clock = with_budget(d, 950)
+    brain.fast_script = [[swap("Go", "Send")]]
+    d.on_final("make it say send")
+    await asyncio.sleep(0.03)
+    await d.wait_idle()
+    assert brain.kinds() == []
+    assert len(said(sent)) == 1 and "per-minute limit" in said(sent)[0]
+    assert not [m for m in sent if m["t"] == "problem"]  # waiting is not a failure
+    clock.tick(61)
+    await asyncio.sleep(0.05)
+    await d.wait_idle()
+    assert [c[1].new for c in brain.calls] == ["make it say send"]
+    assert states(sent)[-1]["code"] == "<button>Send</button>\n"
+    assert len(said(sent)) == 1  # said once, not every time it looked
+
+
+async def test_a_refused_call_is_asked_again_once_there_is_room(rig):
+    d, brain, sent, _ = rig
+    d.hold_check_s = 0.01
+    clock = with_budget(d, 0)
+    brain.fast_script = [[refusal()], [swap("Go", "Send")]]
+    d.on_final("make it say send")
+    await asyncio.sleep(0.03)
+    await d.wait_idle()
+    assert brain.kinds() == ["fast"]
+    assert d.budget.used() == 218_232  # what the service said it had counted
+    assert len(said(sent)) == 1 and "per-minute limit" in said(sent)[0]
+    assert not [m for m in sent if m["t"] == "problem"]
+    clock.tick(61)
+    await asyncio.sleep(0.05)
+    await d.wait_idle()
+    assert [c[1].new for c in brain.calls] == ["make it say send", "make it say send"]
+    assert states(sent)[-1]["code"] == "<button>Send</button>\n"
+
+
+async def test_a_refusal_after_part_of_the_work_landed_is_reported_and_not_repeated(rig):
+    d, brain, sent, _ = rig
+    d.hold_check_s = 0.01
+    clock = with_budget(d, 0)
+    brain.fast_script = [[swap("Go", "Send"), refusal()]]
+    d.on_final("make it say send and add a second button")
+    await asyncio.sleep(0.03)
+    await d.wait_idle()
+    assert states(sent)[-1]["code"] == "<button>Send</button>\n"
+    assert "rate limited" in [m for m in sent if m["t"] == "problem"][0]["text"]
+    clock.tick(61)
+    await asyncio.sleep(0.05)
+    await d.wait_idle()
+    assert brain.kinds() == ["fast"]  # doing the first part twice would be worse
+
+
+async def test_the_log_says_when_the_level_changes(rig, caplog):
+    d, brain, sent, _ = rig
+    caplog.set_level(logging.INFO, logger="pablo.director")
+    with_budget(d, 500)
+    d.on_final("make it say send")
+    await d.wait_idle()
+    assert any("eased" in r.getMessage() and "500 of 1000" in r.getMessage() for r in caplog.records)

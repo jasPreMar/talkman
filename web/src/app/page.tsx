@@ -10,6 +10,7 @@ import { Scrubber } from "@/components/Scrubber";
 import { SidePanel } from "@/components/SidePanel";
 import { ViewControls } from "@/components/ViewControls";
 import { componentNames } from "@/lib/components";
+import { usePreview } from "@/lib/usePreview";
 import { flyWords } from "@/lib/flyWords";
 import { useHost, useWhere, type Host } from "@/lib/host";
 import { usePablo, type Connection, type DesignTarget } from "@/lib/usePablo";
@@ -209,8 +210,27 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [file, previewReady, alone, names, dark]);
-  /** The picked component is not on the page that is showing, so it cannot be shown on its own. */
-  const notOnPage = alone && solo !== null && !solo.found;
+  // When the app is not drawing the picked component, a page of the project that
+  // draws just it takes the app's place. The agent writes that page the first time.
+  const componentPreview = usePreview({
+    host,
+    sessionId: currentId,
+    file,
+    names,
+    code,
+    alone,
+    found: solo ? solo.found : null,
+    agentReady: pablo.connection === "ready",
+    write: pablo.writePreview,
+    page: () => running.current?.contentWindow,
+  });
+  const missing = alone && solo !== null && !solo.found;
+  /** There will be no preview either, so the whole app shows and a note says why. */
+  const noPreview = componentPreview.status === "failed" || componentPreview.status === "unsupported";
+  const notOnPage = missing && noPreview;
+  /** Until the component is there to show on its own, the stage is a plain surface, not the whole app. */
+  const awaitingPreview = missing && !noPreview;
+  const fileName = file ? file.slice(file.lastIndexOf("/") + 1) : "";
 
   const natural = file ? (solo?.found ? solo : null) : pablo.content.width > 0 ? pablo.content : null;
   const readout = view.kind === "size" ? view : view.kind === "fit" && natural ? natural : stageSize;
@@ -399,7 +419,7 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
               <iframe
                 key={session.id}
                 ref={running}
-                src={preview.url}
+                src={componentPreview.path ? preview.url.replace(/\/$/, "") + componentPreview.path : preview.url}
                 title={`${session.name} running`}
                 allow="clipboard-read; clipboard-write; microphone; camera"
                 style={sized ? { width: view.width, height: view.height } : undefined}
@@ -416,6 +436,18 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
         {!currentId && count <= 1 && (
           <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-white px-6 text-center text-neutral-400 dark:bg-neutral-950 dark:text-neutral-500">
             {showHint && <p>Hold space and speak your design into existence, or type it.</p>}
+          </div>
+        )}
+
+        {/* A picked component the app is not drawing: a plain surface while its preview opens or is written. */}
+        {session && preview?.status === "ready" && awaitingPreview && (
+          <div className="absolute inset-0 z-10 grid place-items-center bg-white px-6 dark:bg-neutral-950">
+            {(componentPreview.status === "opening" || componentPreview.status === "making") && (
+              <p className="flex items-center gap-2 text-sm text-neutral-500 dark:text-neutral-400" role="status">
+                <span className="size-1.5 animate-pulse rounded-full bg-amber-500" />
+                {componentPreview.status === "opening" ? `Opening ${fileName}` : `Making a preview of ${fileName}`}…
+              </p>
+            )}
           </div>
         )}
 
@@ -469,12 +501,37 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
         )}
 
         {notOnPage && file && (
-          <p className="pointer-events-none absolute inset-x-0 top-14 z-20 flex justify-center px-3" role="status">
-            <span className="max-w-md rounded-lg border border-black/10 bg-white px-3 py-2 text-center text-xs leading-5 text-neutral-600 shadow-sm dark:border-white/15 dark:bg-neutral-900 dark:text-neutral-300">
-              {file.slice(file.lastIndexOf("/") + 1)} is not on this page, so the whole page is showing. Go to where
-              the app uses it and it will be pulled out on its own.
-            </span>
-          </p>
+          <div className="pointer-events-none absolute inset-x-0 top-14 z-20 flex justify-center px-3" role="status">
+            <div className="pointer-events-auto max-w-md rounded-lg border border-black/10 bg-white px-3 py-2 text-center text-xs leading-5 text-neutral-600 shadow-sm dark:border-white/15 dark:bg-neutral-900 dark:text-neutral-300">
+              {componentPreview.status === "failed" ? (
+                <>
+                  <p>
+                    Pablo could not make a preview of {fileName}, so the whole app is showing. Anything you say
+                    still changes {fileName}.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={componentPreview.retry}
+                    className="mt-1.5 h-7 rounded-md bg-black/5 px-2.5 font-medium text-neutral-900 hover:bg-black/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:bg-white/10 dark:text-neutral-100 dark:hover:bg-white/15 dark:focus-visible:outline-white"
+                  >
+                    Try again
+                  </button>
+                  {componentPreview.detail && (
+                    <details className="mt-1.5 text-left">
+                      <summary className="cursor-pointer text-center">What went wrong</summary>
+                      <p className="mt-1 max-h-32 overflow-y-auto break-words">{componentPreview.detail}</p>
+                    </details>
+                  )}
+                </>
+              ) : (
+                <p>
+                  {fileName} is not on screen in your app right now, and Pablo cannot make a preview page in this
+                  kind of project yet, so the whole app is showing. Use the app until it appears and it will be
+                  pulled out on its own. Anything you say still changes {fileName}.
+                </p>
+              )}
+            </div>
+          </div>
         )}
 
         {/* Which component to work on, and the next step in getting the work back into the project. */}

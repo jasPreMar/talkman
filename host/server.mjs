@@ -25,6 +25,7 @@ import {
   untrackedEnvFiles,
 } from "./git.mjs";
 import { pickName, slug } from "./names.mjs";
+import { PREVIEW_DIR, describePreview, untilServed, writePreview } from "./preview.mjs";
 import { createProxy } from "./proxy.mjs";
 import { findApp, freePort, logTail, startDevServer, staticServer, stopTree } from "./runner.mjs";
 
@@ -167,7 +168,8 @@ async function createSession(workspace) {
 
 const SOURCE = /\.(tsx|jsx|vue|svelte|astro|html)$/;
 const NOT_SOURCE = /\.(test|spec|stories|d)\.[a-z]+$/;
-const SKIP_DIRS = new Set(["node_modules", "dist", "build", "out", "coverage", "public"]);
+// Pablo's own previews of single components are not the project's files.
+const SKIP_DIRS = new Set(["node_modules", "dist", "build", "out", "coverage", "public", PREVIEW_DIR]);
 
 /** The files in a session that hold interface: components and pages, whatever the framework. */
 function listFiles(session) {
@@ -195,6 +197,13 @@ function insideSession(session, file) {
     throw new Problem("That file is not in this session.");
   }
   return full;
+}
+
+/** The folder of the app a session runs, or null when it has none with a dev server. */
+function appDirOf(session) {
+  const workspace = workspaceOf(session);
+  const app = findApp(session.worktree, workspace?.repo ? workspace.subdir : "");
+  return app?.kind === "dev" ? app.dir : null;
 }
 
 // -- previews: the project's own dev server, behind the proxy ---------------------------------
@@ -362,6 +371,37 @@ const routes = [
       if (typeof body.content !== "string") throw new Problem("Nothing to write.");
       fs.writeFileSync(full, body.content);
       return { ok: true };
+    },
+  ],
+  // A page of its own for one component, for when the running app is not drawing it.
+  [
+    "GET",
+    /^\/sessions\/(\w+)\/preview$/,
+    ([, id], _body, url) => {
+      const session = find(state.sessions, id, "session");
+      const file = url.searchParams.get("path");
+      insideSession(session, file);
+      const names = (url.searchParams.get("names") ?? "").split(",").filter(Boolean);
+      return describePreview({ root: session.worktree, appDir: appDirOf(session), file, names, files: listFiles(session) });
+    },
+  ],
+  [
+    "PUT",
+    /^\/sessions\/(\w+)\/preview$/,
+    async ([, id], body) => {
+      const session = find(state.sessions, id, "session");
+      insideSession(session, body.path);
+      if (typeof body.code !== "string" || !body.code.trim()) throw new Problem("Nothing to write.");
+      let written;
+      try {
+        written = await writePreview({ root: session.worktree, appDir: appDirOf(session), file: body.path, code: body.code });
+      } catch (error) {
+        throw new Problem(error.message);
+      }
+      // Answer only once the project serves the page, so the web app never shows it too soon.
+      const running = previews.get(id);
+      if (running?.url) await untilServed(new URL(written.url, running.url).href);
+      return written;
     },
   ],
   [
