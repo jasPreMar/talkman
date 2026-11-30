@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { PanelLeft } from "lucide-react";
 import { Captions } from "@/components/Captions";
 import { Dock } from "@/components/Dock";
@@ -9,6 +9,7 @@ import { GitButton } from "@/components/GitButton";
 import { Scrubber } from "@/components/Scrubber";
 import { SidePanel } from "@/components/SidePanel";
 import { ViewControls } from "@/components/ViewControls";
+import { componentNames } from "@/lib/components";
 import { flyWords } from "@/lib/flyWords";
 import { useHost, useWhere, type Host } from "@/lib/host";
 import { usePablo, type Connection, type DesignTarget } from "@/lib/usePablo";
@@ -154,9 +155,13 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
   // How the design is looked at. Until the designer chooses, a page fills the
   // window and anything smaller is shown at its own size, centred.
   const [chosenView, setChosenView] = useState<View | null>(null);
-  const auto: View = session || pablo.content.page ? { kind: "fill" } : { kind: "fit" };
-  // A project's running page fills the canvas or a viewport: it has no size of its own to centre.
-  const view: View = !chosenView || (session && chosenView.kind === "fit") ? auto : chosenView;
+  // Until one is chosen: a picked component is shown on its own, a project with
+  // nothing picked fills the canvas, and a scratch design depends on whether it is a page.
+  const auto: View = currentId
+    ? { kind: file ? "fit" : "fill" }
+    : { kind: pablo.content.page ? "fill" : "fit" };
+  // A whole project page has no size of its own to centre: only a picked component does.
+  const view: View = !chosenView || (currentId && !file && chosenView.kind === "fit") ? auto : chosenView;
   const dark = useSyncExternalStore(watchTheme, isDark, () => false);
   const { setStage } = pablo;
   useEffect(() => {
@@ -175,8 +180,40 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const readout =
-    view.kind === "size" ? view : view.kind === "fit" && pablo.content.width > 0 ? pablo.content : stageSize;
+  // A picked component on its own: 100% asks the project's page to hide everything
+  // else and centre it. Fill, or a device size, shows it where the app uses it.
+  const code = pablo.timeline.states[pablo.timeline.view]?.code ?? "";
+  const names = useMemo(() => (file ? componentNames(code, file) : []), [code, file]).join(",");
+  const alone = file !== null && view.kind === "fit";
+  const [solo, setSolo] = useState<{ found: boolean; width: number; height: number } | null>(null);
+  const previewReady = session?.preview.status === "ready";
+  useEffect(() => {
+    if (!file || !previewReady) return;
+    const page = () => running.current?.contentWindow;
+    const send = () =>
+      page()?.postMessage(
+        alone
+          ? { type: "solo", names: names ? names.split(",") : [], file, surface: dark ? "#0a0a0a" : "#ffffff" }
+          : { type: "unsolo" },
+        "*",
+      );
+    send();
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== page()) return;
+      // The page announces itself when it loads, and again after a full reload.
+      if (event.data?.type === "ready") send();
+      else if (event.data?.type === "soloed") {
+        setSolo({ found: !!event.data.found, width: event.data.width ?? 0, height: event.data.height ?? 0 });
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [file, previewReady, alone, names, dark]);
+  /** The picked component is not on the page that is showing, so it cannot be shown on its own. */
+  const notOnPage = alone && solo !== null && !solo.found;
+
+  const natural = file ? (solo?.found ? solo : null) : pablo.content.width > 0 ? pablo.content : null;
+  const readout = view.kind === "size" ? view : view.kind === "fit" && natural ? natural : stageSize;
   const sized = view.kind === "size";
 
   // Speaking is the default way in. Text mode swaps the talk button for a composer.
@@ -427,8 +464,17 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
 
         {(session ? preview?.status === "ready" : count > 1) && (
           <div className={`absolute top-3 z-20 ${chatOpen ? "left-[364px]" : "left-14"}`}>
-            <ViewControls view={view} readout={readout} canFit={!session} onChange={setChosenView} />
+            <ViewControls view={view} readout={readout} canFit={!currentId || file !== null} onChange={setChosenView} />
           </div>
+        )}
+
+        {notOnPage && file && (
+          <p className="pointer-events-none absolute inset-x-0 top-14 z-20 flex justify-center px-3" role="status">
+            <span className="max-w-md rounded-lg border border-black/10 bg-white px-3 py-2 text-center text-xs leading-5 text-neutral-600 shadow-sm dark:border-white/15 dark:bg-neutral-900 dark:text-neutral-300">
+              {file.slice(file.lastIndexOf("/") + 1)} is not on this page, so the whole page is showing. Go to where
+              the app uses it and it will be pulled out on its own.
+            </span>
+          </p>
         )}
 
         {/* Which component to work on, and the next step in getting the work back into the project. */}

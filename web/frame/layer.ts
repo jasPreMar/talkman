@@ -7,6 +7,7 @@
 // about the framework the page was built with: it only looks at the DOM.
 import { forwardKeys } from "./keys";
 import { setupPointer } from "./pointer";
+import { setupSolo } from "./solo";
 
 const post = (message: Record<string, unknown>) => window.parent.postMessage(message, "*");
 
@@ -38,21 +39,30 @@ const currentError = () => overlayError() ?? (errors.length ? squeeze(errors.joi
 
 function start() {
   const pointer = setupPointer({ root: document.body, post, sourceLine: () => "", tagged: false });
+  const solo = setupSolo(post);
   forwardKeys(post);
 
   // The page changes under the pointer whenever the project hot-reloads an edit.
   let pending = 0;
   new MutationObserver(() => {
     clearTimeout(pending);
-    pending = window.setTimeout(() => pointer.refresh(), 120);
+    pending = window.setTimeout(() => {
+      pointer.refresh();
+      solo.refresh();
+    }, 120);
   }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"] });
 
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent) return;
-    const message = event.data as { type?: string; n?: number; picking?: boolean } | undefined;
+    const message = event.data as
+      | { type?: string; n?: number; picking?: boolean; names?: string[]; file?: string; surface?: string }
+      | undefined;
     if (message?.type === "ping") post({ type: "ready" });
     else if (message?.type === "pointing") pointer.configure(message);
     else if (message?.type === "unpin") pointer.unpin();
+    // One component on its own, or the whole page again.
+    else if (message?.type === "solo") solo.show(message.names ?? [], message.file ?? "", message.surface ?? "#fff");
+    else if (message?.type === "unsolo") solo.clear();
     // Before an edit, forget earlier errors. After it, say whether there is one now.
     else if (message?.type === "mark") errors = [];
     else if (message?.type === "check") post({ type: "checked", n: message.n, error: currentError() });
