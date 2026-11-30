@@ -53,6 +53,11 @@ export default function App() {
           <button className="rounded-lg border border-neutral-200 px-4 py-2 text-sm">Cancel</button>
           <button className="rounded-lg bg-neutral-900 px-4 py-2 text-sm text-white">Save</button>
         </div>
+        <label className="mt-6 block text-sm font-medium text-neutral-700">Team</label>
+        <select className="mt-1 rounded-lg border border-neutral-200 px-3 py-2 text-sm">
+          <option>Design</option>
+          <option>Engineering</option>
+        </select>
         <div className="mt-8 max-w-md rounded-xl border border-neutral-200 bg-white p-6">
           <h2 className="text-[15px] font-semibold">Heading</h2>
           <p className="mt-1 text-sm text-neutral-500">One line of supporting text goes here.</p>
@@ -91,6 +96,7 @@ ORDERS_ICON = target(
 CUSTOMERS = target(5, "<button key", "button", "Customers", (NAV,), nth=4, of=4)
 CARD = (line_of("max-w-md rounded-xl"), "div", "Heading One line of supporting text goes")
 START = target(6, "bg-green-600", "button", "Start", (CARD, MAIN))
+DROPDOWN = target(7, "<select", "select", "Design", (MAIN,))
 
 Check = Callable[[set[int], str], str | None]
 """Given the numbers of the original lines that changed and the new file, the reason it failed, or None."""
@@ -191,6 +197,7 @@ CASES = [
     Case("asked as a question", "Can you make this bigger?", Pointed((here(SAVE),)), only(">Save<")),
     Case("remove", "Remove this.", Pointed((here(PARAGRAPH),)), only("<p ")),
     Case("selected, typed", "make it rounder", Pointed((), SAVE), only(">Save<")),
+    Case("dropdown, not its label", "Change this to a different word.", Pointed((here(DROPDOWN),)), only("<option>Design")),
     Case("remove from a card", "remove this", Pointed((), START), span("bg-green-600", 3)),
     Case(
         "loop icon",

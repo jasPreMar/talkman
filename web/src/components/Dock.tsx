@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ArrowUp, History, Mic, MicOff, MousePointerClick, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowUp, AudioLines, History, MousePointerClick, Type, Volume2, VolumeX, X } from "lucide-react";
 import type { PointTarget } from "@/lib/protocol";
-import { useMicLevel } from "@/lib/useMicLevel";
+import { Waveform } from "./Waveform";
 
 type Props = {
   /** The history scrubber, shown in a popover from the history button. Null when there is no history yet. */
@@ -19,12 +19,23 @@ type Props = {
   /** The element the designer selected: what "this" means until it is cleared. */
   selection: PointTarget | null;
   inputRef: RefObject<HTMLInputElement | null>;
+  /** The agent is not there yet, so nothing can be heard. */
+  connecting: boolean;
+  /** Text mode shows a composer. Speak mode, the default, shows the talk button. */
+  textMode: boolean;
+  onTextMode: (on: boolean) => void;
   onSend: (text: string) => void;
-  onMic: (on: boolean) => void;
+  /** `remember` is false for a momentary hold, which is not kept for the next visit. */
+  onMic: (on: boolean, remember?: boolean) => void;
   onVoice: (on: boolean) => void;
   onPick: (on: boolean) => void;
   onClearSelection: () => void;
 };
+
+/** Held this long, the talk button is "hold to talk"; released sooner, it is a click. */
+const HOLD_MS = 180;
+/** After release the microphone stays open this long, so the last word is not clipped. */
+const RELEASE_TAIL_MS = 250;
 
 const iconButton =
   "grid size-9 shrink-0 place-items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white disabled:opacity-40";
@@ -53,8 +64,6 @@ export function Dock({ inputRef, history, ...props }: Props) {
       window.removeEventListener("blur", onBlur);
     };
   }, [historyOpen]);
-  const micButton = useRef<HTMLButtonElement>(null);
-  useMicLevel(props.mic ? props.micTrack : null, micButton);
 
   const submit = () => {
     if (!text.trim()) return;
@@ -62,18 +71,42 @@ export function Dock({ inputRef, history, ...props }: Props) {
     setText("");
   };
 
+  // The talk button works like the Space key: hold it to talk, click it to
+  // keep listening or to stop.
+  const press = useRef<{ timer: ReturnType<typeof setTimeout> | null; holding: boolean }>({ timer: null, holding: false });
+  const talkDown = () => {
+    const state = press.current;
+    state.timer = setTimeout(() => {
+      state.timer = null;
+      if (props.mic) return;
+      state.holding = true;
+      props.onMic(true, false);
+    }, HOLD_MS);
+  };
+  const talkUp = () => {
+    const state = press.current;
+    if (state.holding) {
+      state.holding = false;
+      setTimeout(() => props.onMic(false, false), RELEASE_TAIL_MS);
+    } else if (state.timer) {
+      clearTimeout(state.timer);
+      state.timer = null;
+      props.onMic(!props.mic);
+    }
+  };
+
   // The selection reads as the kind of element and what it shows: button "Send".
   const selected = props.selection;
   const selectionLabel = selected ? `${selected.tag}${selected.text ? ` “${selected.text}”` : ""}` : "";
 
   return (
-    <div ref={dock} className="relative mx-auto w-full max-w-[640px]">
+    <div ref={dock} className="relative min-w-0">
       {historyOpen && history && (
         <div
           id="history-popover"
           role="group"
           aria-label="History"
-          className="absolute inset-x-0 bottom-full z-30 mb-3 rounded-2xl border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 shadow-lg"
+          className="absolute bottom-full left-1/2 z-30 mb-3 w-[min(34rem,calc(100vw-1.5rem))] -translate-x-1/2 rounded-2xl border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 shadow-lg"
         >
           {history}
         </div>
@@ -85,27 +118,6 @@ export function Dock({ inputRef, history, ...props }: Props) {
           submit();
         }}
       >
-        <button
-          ref={micButton}
-          type="button"
-          disabled={props.disabled}
-          onClick={() => props.onMic(!props.mic)}
-          aria-pressed={props.mic}
-          aria-label={props.mic ? "Turn the microphone off" : "Turn the microphone on"}
-          title={
-            props.mic
-              ? "Listening. Tap Space twice, or press M, to stop"
-              : "Hold Space to talk. Tap Space twice, or press M, to keep listening"
-          }
-          // The ring grows with the designer's voice, so they can see they are heard.
-          style={props.mic ? { boxShadow: "0 0 0 calc(var(--level, 0) * 9px) rgb(128 128 128 / 0.32)" } : undefined}
-          className={`${iconButton} ${
-            props.mic ? "bg-neutral-900 dark:bg-white text-white dark:text-neutral-900" : "text-neutral-700 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/10"
-          }`}
-        >
-          {props.mic ? <Mic size={18} /> : <MicOff size={18} />}
-        </button>
-
         <button
           type="button"
           onClick={() => props.onPick(!props.picking)}
@@ -123,10 +135,26 @@ export function Dock({ inputRef, history, ...props }: Props) {
           <MousePointerClick size={18} />
         </button>
 
-        <div
-          className={`flex h-9 min-w-0 flex-1 items-center rounded-full bg-black/5 dark:bg-white/10 pr-1 focus-within:ring-2 focus-within:ring-neutral-900 dark:focus-within:ring-white ${
-            props.selection ? "pl-1.5" : "pl-3.5"
+        <button
+          type="button"
+          onClick={() => props.onTextMode(!props.textMode)}
+          aria-pressed={props.textMode}
+          aria-label="Type instead of speaking"
+          title={props.textMode ? "Back to speaking (Esc)" : "Type instead (T)"}
+          className={`${iconButton} ${
+            props.textMode
+              ? "bg-black/10 dark:bg-white/15 text-neutral-900 dark:text-neutral-100"
+              : "text-neutral-700 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/10"
           }`}
+        >
+          <Type size={18} />
+        </button>
+
+        <div
+          data-fly-target
+          className={`relative flex h-9 min-w-0 shrink items-center rounded-full bg-black/5 dark:bg-white/10 transition-[width] duration-200 ease-out motion-reduce:transition-none focus-within:ring-2 focus-within:ring-neutral-900 dark:focus-within:ring-white ${
+            props.selection ? "pl-1.5" : props.textMode ? "pl-3.5" : ""
+          } ${props.textMode ? "w-[22rem] pr-1" : props.selection ? "w-64" : "w-36"}`}
         >
           {props.selection && (
             <span className="mr-2 flex h-6 max-w-[50%] shrink-0 items-center rounded-full bg-[#2f6bff]/12 pl-2 text-xs font-medium text-[#1d4ed8] dark:text-[#9db8ff]">
@@ -145,24 +173,55 @@ export function Dock({ inputRef, history, ...props }: Props) {
               </button>
             </span>
           )}
-          <input
-            ref={inputRef}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            disabled={props.disabled}
-            placeholder={
-              props.selection ? "Say or type a change" : props.mic ? "Listening. Or type a change" : "Type a change"
-            }
-            aria-label="Type a change"
-            className="h-full min-w-0 flex-1 bg-transparent text-sm text-neutral-900 dark:text-neutral-100 outline-none placeholder:text-neutral-500 dark:placeholder:text-neutral-400"
-          />
-          {text.trim() && (
+          {props.textMode ? (
+            <>
+              <input
+                ref={inputRef}
+                autoFocus
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+                disabled={props.disabled}
+                placeholder={props.selection ? "Type a change to it" : "Type a change"}
+                aria-label="Type a change"
+                className="h-full min-w-0 flex-1 bg-transparent text-sm text-neutral-900 dark:text-neutral-100 outline-none placeholder:text-neutral-500 dark:placeholder:text-neutral-400"
+              />
+              {text.trim() && (
+                <button
+                  type="submit"
+                  aria-label="Send"
+                  className="grid size-7 shrink-0 place-items-center rounded-full bg-neutral-900 dark:bg-white text-white dark:text-neutral-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
+                >
+                  <ArrowUp size={15} />
+                </button>
+              )}
+            </>
+          ) : (
+            // The main action in speak mode. It names its own shortcut, and while
+            // Pablo is listening it shows the voice instead.
             <button
-              type="submit"
-              aria-label="Send"
-              className="grid size-7 shrink-0 place-items-center rounded-full bg-neutral-900 dark:bg-white text-white dark:text-neutral-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
+              type="button"
+              disabled={props.disabled || props.connecting}
+              onPointerDown={talkDown}
+              onPointerUp={talkUp}
+              onPointerLeave={() => press.current.holding && talkUp()}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") props.onMic(!props.mic);
+              }}
+              aria-pressed={props.mic}
+              aria-label={props.mic ? "Stop listening" : "Hold to talk, or click to keep listening"}
+              title={props.mic ? "Listening. Click, or tap Space twice, to stop" : "Hold Space to talk. Tap it twice to keep listening"}
+              className="relative flex h-full min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full text-sm text-neutral-500 dark:text-neutral-400 outline-none hover:text-neutral-700 dark:hover:text-neutral-200 disabled:opacity-40"
             >
-              <ArrowUp size={15} />
+              {props.connecting ? (
+                "Connecting…"
+              ) : props.mic ? (
+                <Waveform track={props.micTrack} />
+              ) : (
+                <>
+                  Spacebar
+                  <AudioLines size={16} />
+                </>
+              )}
             </button>
           )}
         </div>

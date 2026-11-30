@@ -14,7 +14,7 @@ type ApplyMessage = { type: "apply"; id: string; code: string; validate: boolean
 type ParentMessage =
   | ApplyMessage
   | { type: "ping" }
-  | { type: "pointing"; speaking?: boolean; picking?: boolean }
+  | { type: "pointing"; picking?: boolean }
   | { type: "unpin" };
 
 class Boundary extends React.Component<
@@ -194,5 +194,23 @@ window.addEventListener("keydown", (event) => {
   event.preventDefault();
   post({ type: "key", key, shift: event.shiftKey });
 });
+
+// Pablo's own shortcuts work wherever the keyboard focus is. A click on the
+// design puts the focus in this frame, so the keys are passed up to the page.
+// They stay with the design when it is using them: in a field, on a control,
+// or when the design's own code handled the key.
+const SHORTCUTS = new Set([" ", "t", "s", "m", "/", "Escape"]);
+const USING_KEYS = 'input, textarea, select, button, a[href], summary, [contenteditable=""], [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
+for (const phase of ["keydown", "keyup"] as const) {
+  window.addEventListener(phase, (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
+    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    if (!SHORTCUTS.has(key)) return;
+    if ((event.target as Element | null)?.closest?.(USING_KEYS)) return;
+    // Space would otherwise scroll the design.
+    if (key === " ") event.preventDefault();
+    post({ type: "shortcut", phase, key, repeat: event.repeat });
+  });
+}
 
 post({ type: "ready" });

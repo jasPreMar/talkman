@@ -6,6 +6,7 @@
 // outline lives outside the design's root and never takes pointer events, so
 // the design itself is not changed by being pointed at.
 import { SOURCE_LINE } from "./compile";
+import { createMeasurer, show as showSize } from "./measure";
 
 export type PointTarget = {
   /** Stable for as long as the same DOM element is on screen. */
@@ -18,6 +19,8 @@ export type PointTarget = {
   src: string;
   /** Enclosing elements, nearest first. The nearest also says what it shows. */
   path: { line: number; tag: string; text?: string }[];
+  /** The words right under the pointer, when the element holds more than those. */
+  under?: string;
   /** Its position among the elements rendered from the same line, when a loop repeats it. */
   nth?: number;
   of?: number;
@@ -52,6 +55,8 @@ function textOf(element: Element): string {
   if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
     return squeeze(element.placeholder || element.value, MAX_TEXT);
   }
+  // A closed dropdown shows one option, not all of them.
+  if (element instanceof HTMLSelectElement) return squeeze(element.selectedOptions[0]?.text ?? "", MAX_TEXT);
   if (element instanceof HTMLImageElement) return squeeze(element.alt, MAX_TEXT);
   if (element instanceof SVGElement) {
     // Icons name themselves in their class: "lucide lucide-arrow-up".
@@ -65,8 +70,6 @@ export function setupPointer({ root, post, sourceLine }: Options) {
   const selector = `[${SOURCE_LINE}]`;
   let hover: Element | null = null;
   let pin: Element | null = null;
-  /** The parent says the designer is speaking, so the pointer means something. */
-  let speaking = false;
   /** The next click selects instead of reaching the design. */
   let picking = false;
   /** Holding Option does the same for as long as it is held. */
@@ -138,8 +141,28 @@ export function setupPointer({ root, post, sourceLine }: Options) {
     } else setPin(null);
   };
 
+  // An element can hold a lot of text. The words the pointer is actually on say
+  // far more exactly what "this" is.
+  const wordsUnder = (): string => {
+    if (!at || !hover) return "";
+    if (hover instanceof HTMLSelectElement) return textOf(hover);
+    const range = document.caretRangeFromPoint?.(at.x, at.y);
+    const node = range?.startContainer;
+    if (!node || node.nodeType !== Node.TEXT_NODE || !hover.contains(node)) return "";
+    // The caret snaps to the nearest text even from empty space, so check the pointer is really on it.
+    const box = document.createRange();
+    box.selectNodeContents(node);
+    const onText = [...box.getClientRects()].some(
+      (r) => at!.x >= r.left - 2 && at!.x <= r.right + 2 && at!.y >= r.top - 2 && at!.y <= r.bottom + 2,
+    );
+    return onText ? squeeze(node.textContent ?? "", MAX_TEXT) : "";
+  };
+  let under = "";
+
   const report = () => {
-    const message = { type: "point", hover: describe(hover), pin: describe(pin) };
+    const pointed = describe(hover);
+    if (pointed && under && under !== pointed.text) pointed.under = under;
+    const message = { type: "point", hover: pointed, pin: describe(pin) };
     const key = JSON.stringify(message);
     if (key === posted) return;
     posted = key;
@@ -164,7 +187,7 @@ export function setupPointer({ root, post, sourceLine }: Options) {
       `position:absolute;box-sizing:border-box;display:none;border-radius:3px;` +
       (selected
         ? `border:2px solid ${ACCENT};`
-        : `border:1px solid ${ACCENT};background:color-mix(in srgb, ${ACCENT} 7%, transparent);`);
+        : `border:1px solid ${ACCENT};`);
     const tab = document.createElement("div");
     tab.style.cssText =
       `position:absolute;left:-1px;padding:1px 5px;border-radius:3px;white-space:nowrap;` +
@@ -174,10 +197,11 @@ export function setupPointer({ root, post, sourceLine }: Options) {
     layer.appendChild(box);
     return { box, tab };
   };
+  const measurer = createMeasurer(layer);
   const hoverBox = makeBox(false);
   const pinBox = makeBox(true);
 
-  const place = ({ box, tab }: { box: HTMLElement; tab: HTMLElement }, element: Element | null) => {
+  const place = ({ box, tab }: { box: HTMLElement; tab: HTMLElement }, element: Element | null, sized = false) => {
     if (!element || !element.isConnected) {
       box.style.display = "none";
       return;
@@ -188,7 +212,9 @@ export function setupPointer({ root, post, sourceLine }: Options) {
     box.style.top = `${rect.top}px`;
     box.style.width = `${rect.width}px`;
     box.style.height = `${rect.height}px`;
-    tab.textContent = element.tagName.toLowerCase();
+    const name = element.tagName.toLowerCase();
+    // While measuring, the name carries the element's size.
+    tab.textContent = sized ? `${name}  ${showSize(rect.width)} × ${showSize(rect.height)}` : name;
     // The name sits above the element, or inside it when there is no room above.
     tab.style.top = rect.top >= 18 ? "-17px" : "1px";
   };
@@ -200,18 +226,42 @@ export function setupPointer({ root, post, sourceLine }: Options) {
       keepPin();
       report();
     }
-    const showHover = hover && hover !== pin && (speaking || picking || alt);
-    place(pinBox, pin);
-    place(hoverBox, showHover ? hover : null);
+    // Only selecting outlines what is under the pointer. Speaking does not: the
+    // words flying from the pointer say what is being pointed at.
+    const selecting = picking || alt;
+    const showHover = hover && hover !== pin && selecting;
+    // Selecting also measures: the element under the pointer, or the selected
+    // one when the pointer is on it, with its distance from the selection.
+    const measured = selecting ? (hover ?? pin) : null;
+    if (measured?.isConnected) measurer.show(measured, pin);
+    else measurer.hide();
+    place(pinBox, pin, selecting && measured === pin);
+    place(hoverBox, showHover ? hover : null, true);
     document.documentElement.toggleAttribute("data-pablo-selecting", picking || alt);
     // Follow the element while it is outlined: the design can move under it.
-    if (pin || showHover) drawing = requestAnimationFrame(draw);
+    if (pin || showHover || measured) drawing = requestAnimationFrame(draw);
   };
   const redraw = () => {
     if (!drawing) drawing = requestAnimationFrame(draw);
   };
 
   // -- the pointer --------------------------------------------------------------------
+
+  // The page draws the designer's words leaving the pointer, so it needs to know
+  // where the pointer is. A few times a second is plenty.
+  let cursorTold = 0;
+  const tellCursor = () => {
+    const now = performance.now();
+    if (!at || now - cursorTold < 60) return;
+    cursorTold = now;
+    post({ type: "cursor", at });
+    // The pointer may have moved onto other words inside the same element.
+    const words = wordsUnder();
+    if (words !== under) {
+      under = words;
+      report();
+    }
+  };
 
   const setHover = (element: Element | null) => {
     if (element === hover) return;
@@ -224,6 +274,7 @@ export function setupPointer({ root, post, sourceLine }: Options) {
     "pointermove",
     (event) => {
       at = { x: event.clientX, y: event.clientY };
+      tellCursor();
       if (alt !== event.altKey) {
         alt = event.altKey;
         redraw();
@@ -234,6 +285,7 @@ export function setupPointer({ root, post, sourceLine }: Options) {
   );
   document.documentElement.addEventListener("pointerleave", () => {
     at = null;
+    post({ type: "cursor", at: null });
     setHover(null);
   });
   // The design scrolled or changed under a pointer that did not move.
@@ -323,8 +375,7 @@ export function setupPointer({ root, post, sourceLine }: Options) {
         }),
       );
     },
-    configure(next: { speaking?: boolean; picking?: boolean }) {
-      if (next.speaking !== undefined) speaking = next.speaking;
+    configure(next: { picking?: boolean }) {
       if (next.picking !== undefined) picking = next.picking;
       redraw();
     },

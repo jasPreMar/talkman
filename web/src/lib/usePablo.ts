@@ -35,8 +35,6 @@ const MIC_KEY = "pablo.mic";
 const VIEW_DEBOUNCE_MS = 200;
 /** The pointer has to rest this long before the agent hears about it, so sweeps are not sent. */
 const POINT_REST_MS = 70;
-/** After the last words, the pointer keeps meaning something for this long. */
-const SPEAKING_MS = 1500;
 
 const stateFields = (s: StateFields): StateFields => ({
   id: s.id,
@@ -87,7 +85,11 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
   const point = useRef<{ hover: PointTarget | null; pin: PointTarget | null }>({ hover: null, pin: null });
   const pointSeq = useRef(0);
   const pointTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const speakingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // For drawing spoken words leaving the pointer: where it is, how many words of
+  // each stretch of speech have been seen, and who wants to hear about new ones.
+  const cursor = useRef<{ x: number; y: number } | null>(null);
+  const heardWords = useRef(new Map<number, number>());
+  const onPointedWords = useRef<(words: string[], at: { x: number; y: number }) => void>(() => {});
 
   const update = useCallback((next: Timeline) => {
     tl.current = next;
@@ -146,15 +148,27 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     [show, sendView, stopReplay],
   );
 
-  // Turn the microphone on or off and keep the track for the level meter.
-  const applyMic = useCallback(async (on: boolean) => {
-    const local = room.current?.localParticipant;
-    if (!local) return false;
-    await local.setMicrophoneEnabled(on);
-    const track = on ? local.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack : null;
-    setMicTrack(track ?? null);
-    setMicState(on);
-    return true;
+  // Turn the microphone on or off and keep the track for the waveform.
+  //
+  // Requests are run one at a time and each acts on the latest wish. Holding a
+  // key to talk asks for "on" and then "off" within a moment, and the first time
+  // "on" has to open the microphone, which takes a while. Overlapping calls
+  // left the track half published: shown locally, but never reaching the agent.
+  const micWish = useRef(false);
+  const micQueue = useRef<Promise<void>>(Promise.resolve());
+  const applyMic = useCallback((on: boolean) => {
+    micWish.current = on;
+    const step = micQueue.current.then(async () => {
+      const want = micWish.current;
+      const local = room.current?.localParticipant;
+      if (!local) return;
+      if (local.isMicrophoneEnabled !== want) await local.setMicrophoneEnabled(want);
+      const track = want ? local.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack : null;
+      setMicTrack(track ?? null);
+      setMicState(want);
+    });
+    micQueue.current = step.catch(() => {});
+    return step;
   }, []);
 
   const replay = useCallback(() => {
@@ -234,10 +248,15 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
           stateQueue.current = stateQueue.current.then(() => replay());
           break;
         case "heard": {
-          // While the designer is speaking, the design shows what the pointer is on.
-          bridge.current?.setPointing({ speaking: true });
-          if (speakingTimer.current) clearTimeout(speakingTimer.current);
-          speakingTimer.current = setTimeout(() => bridge.current?.setPointing({ speaking: false }), SPEAKING_MS);
+          // Words said while pointing at something in the design go with what is
+          // pointed at. Hand the new ones over, with where the pointer was.
+          const words = message.text.split(/\s+/).filter(Boolean);
+          const seen = heardWords.current.get(message.seg) ?? 0;
+          if (words.length > seen && point.current.hover && cursor.current) {
+            onPointedWords.current(words.slice(seen), cursor.current);
+          }
+          if (message.final) heardWords.current.delete(message.seg);
+          else heardWords.current.set(message.seg, Math.max(seen, words.length));
           const key = `v${message.seg}`;
           setCaptions((list) => {
             const caption = { key, text: message.text, final: message.final, at: Date.now() };
@@ -280,8 +299,10 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     let cancelled = false;
     let helloTimer: ReturnType<typeof setInterval> | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    // A page always starts not listening. Opening the microphone on load, before
+    // the designer has done anything, left it looking on while nothing was heard.
     try {
-      if (window.localStorage.getItem(MIC_KEY) === "1") wanted.current.mic = true;
+      window.localStorage.removeItem(MIC_KEY);
     } catch {
       /* storage unavailable */
     }
@@ -304,6 +325,9 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     frame.onRuntimeError = (_id, error) => console.warn("[pablo] design error:", error);
     frame.onHistoryKey = (direction) => scrubRef.current(tl.current.view + direction);
     frame.onPicked = () => setPickingState(false);
+    frame.onCursor = (at) => {
+      cursor.current = at;
+    };
     frame.onPoint = (hover, pin) => {
       const pinChanged = JSON.stringify(pin) !== JSON.stringify(point.current.pin);
       point.current = { hover, pin };
@@ -441,19 +465,12 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
 
   const setMic = useCallback(
     async (on: boolean, remember = true) => {
-      wanted.current.mic = on;
-      // Remembered, so the next visit starts listening without a click.
-      // Holding a key to talk is momentary and is not remembered.
-      try {
-        if (remember) window.localStorage.setItem(MIC_KEY, on ? "1" : "0");
-      } catch {
-        /* storage unavailable */
-      }
-      if (!readyRef.current) {
-        // Not connected yet: show the choice now, it takes effect on connecting.
-        setMicState(on);
-        return;
-      }
+      // Continuous listening comes back after a dropped connection. A momentary
+      // hold does not: by then the key has been let go.
+      if (remember) wanted.current.mic = on;
+      // Before the agent is there, nobody is listening. Do not pretend to: the
+      // talk button says it is still connecting.
+      if (!readyRef.current) return;
       try {
         await applyMic(on);
       } catch {
@@ -475,6 +492,11 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     },
     [send],
   );
+
+  /** Called with each new word said while the pointer is on something in the design. */
+  const setPointedWordsHandler = useCallback((handler: (words: string[], at: { x: number; y: number }) => void) => {
+    onPointedWords.current = handler;
+  }, []);
 
   const setPicking = useCallback((on: boolean) => {
     setPickingState(on);
@@ -509,6 +531,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     landed,
     selection,
     picking,
+    setPointedWordsHandler,
     setPicking,
     clearSelection,
     scrub,

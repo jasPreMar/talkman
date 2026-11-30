@@ -36,6 +36,8 @@ export type PointTarget = {
   text: string;
   src: string;
   path: { line: number; tag: string; text?: string }[];
+  /** The words right under the pointer, when the element holds more than those. */
+  under?: string;
   nth?: number;
   of?: number;
 };

@@ -10,7 +10,9 @@ type FrameMessage =
   | { type: "runtime-error"; id: string | null; error: string }
   | { type: "key"; key: string; shift: boolean }
   | { type: "point"; hover: PointTarget | null; pin: PointTarget | null }
-  | { type: "picked" };
+  | { type: "picked" }
+  | { type: "cursor"; at: { x: number; y: number } | null }
+  | { type: "shortcut"; phase: "keydown" | "keyup"; key: string; repeat: boolean };
 
 export class FrameBridge {
   private ready = false;
@@ -26,7 +28,9 @@ export class FrameBridge {
   onPoint: (hover: PointTarget | null, pin: PointTarget | null) => void = () => {};
   /** Selecting ended, by a click on the design or by Escape. */
   onPicked: () => void = () => {};
-  private pointing = { speaking: false, picking: false };
+  /** Where the pointer is over the design, in the frame's own coordinates. Null when it is not over it. */
+  onCursor: (at: { x: number; y: number } | null) => void = () => {};
+  private pointing = { picking: false };
 
   constructor(private getWindow: () => Window | null | undefined) {
     window.addEventListener("message", this.onMessage);
@@ -57,8 +61,16 @@ export class FrameBridge {
       // A frame that reloaded has forgotten how pointing is set.
       this.getWindow()?.postMessage({ type: "pointing", ...this.pointing }, "*");
       this.onReady();
+    } else if (message.type === "cursor") {
+      this.onCursor(message.at);
     } else if (message.type === "point") {
       this.onPoint(message.hover, message.pin);
+    } else if (message.type === "shortcut") {
+      // One of Pablo's keys, pressed while the focus was inside the design. Replay
+      // it here so the page's own handlers deal with it as if it were pressed here.
+      window.dispatchEvent(
+        new KeyboardEvent(message.phase, { key: message.key, repeat: message.repeat, bubbles: true, cancelable: true }),
+      );
     } else if (message.type === "picked") {
       this.pointing.picking = false;
       this.onPicked();
@@ -78,10 +90,9 @@ export class FrameBridge {
   }
 
   /**
-   * How pointing behaves. While `speaking`, the element under the pointer is
-   * outlined. While `picking`, the next click on the design selects an element.
+   * While `picking`, the next click on the design selects an element.
    */
-  setPointing(next: { speaking?: boolean; picking?: boolean }) {
+  setPointing(next: { picking?: boolean }) {
     Object.assign(this.pointing, next);
     this.getWindow()?.postMessage({ type: "pointing", ...this.pointing }, "*");
   }

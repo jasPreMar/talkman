@@ -37,6 +37,8 @@ class Target:
     """Enclosing elements, nearest first: line, tag, and what it shows."""
     nth: int = 0
     of: int = 0
+    under: str = ""
+    """The words right under the pointer, when the element holds more than those."""
 
 
 @dataclass(frozen=True)
@@ -88,6 +90,7 @@ def parse_target(raw: object) -> Target | None:
             path=path,
             nth=int(raw.get("nth") or 0),
             of=int(raw.get("of") or 0),
+            under=_clean(raw.get("under"), 80),
         )
     except (KeyError, TypeError, ValueError):
         return None
@@ -179,6 +182,9 @@ def describe(target: Target, code: str) -> str:
     if line is None:
         return f"a <{target.tag}>{showing} that is not in this version of the file"
     text = f"line {line} `{' '.join(code.split(chr(10))[line - 1].split())[:200]}`: the <{target.tag}>{showing}"
+    if target.under and target.under != target.text:
+        # The element holds more than this. These words are what the pointer is on.
+        text += f', with the pointer right on the words "{target.under}"'
     if line == target.line and target.path:
         # What the parent shows only helps tell apart things with no words of their
         # own, or copies of one line. Otherwise it draws attention to the parent.

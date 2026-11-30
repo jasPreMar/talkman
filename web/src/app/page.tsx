@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { PanelLeft, Plus } from "lucide-react";
+import { PanelLeft } from "lucide-react";
 import { Captions } from "@/components/Captions";
 import { ChatPanel } from "@/components/ChatPanel";
 import { Dock } from "@/components/Dock";
 import { Scrubber } from "@/components/Scrubber";
+import { flyWords } from "@/lib/flyWords";
 import { usePablo, type Connection } from "@/lib/usePablo";
 
 const CONNECTION_TEXT: Record<Connection, string> = {
@@ -56,6 +57,25 @@ export default function Page() {
   const space = useRef({ down: false, holding: false, tappedAt: 0, timer: null as ReturnType<typeof setTimeout> | null });
   const pablo = usePablo(() => frame.current?.contentWindow);
   const [chatOpen, setChatOpen] = useState(false);
+  // Words said while pointing fly from the pointer into the toolbar.
+  const flyLayer = useRef<HTMLDivElement>(null);
+  const { setPointedWordsHandler } = pablo;
+  useEffect(() => {
+    setPointedWordsHandler((words, at) => {
+      const layer = flyLayer.current;
+      const canvas = frame.current?.getBoundingClientRect();
+      const target = document.querySelector("[data-fly-target]")?.getBoundingClientRect();
+      if (!layer || !canvas || !target) return;
+      flyWords(
+        layer,
+        words,
+        { x: canvas.left + at.x, y: canvas.top + at.y },
+        { x: target.left + target.width / 2, y: target.top + target.height / 2 },
+      );
+    });
+  }, [setPointedWordsHandler]);
+  // Speaking is the default way in. Text mode swaps the talk button for a composer.
+  const [textMode, setTextMode] = useState(false);
   const [hiddenSay, setHiddenSay] = useState(0);
   // Null while rendering on the server, where there is no location to read.
   const canvas = useSyncExternalStore(noSubscription, canvasFrame, () => null);
@@ -91,11 +111,14 @@ export default function Page() {
       if (event.altKey) return;
 
       if (field) {
-        if (event.key === "Escape") target?.blur();
+        // Escape leaves the composer and goes back to speaking.
+        if (event.key === "Escape") setTextMode(false);
         return;
       }
       if (event.key === "/") {
         event.preventDefault();
+        // The text box only exists in text mode, and takes the focus as it appears.
+        setTextMode(true);
         input.current?.focus();
       } else if (event.key === "ArrowLeft") scrub(timeline.view - 1);
       else if (event.key === "ArrowRight") scrub(timeline.view + 1);
@@ -103,9 +126,16 @@ export default function Page() {
       else if (event.key === "End") scrub(count - 1);
       else if (key === "m") void setMic(!mic);
       else if (key === "s") setPicking(!picking);
+      else if (key === "t") {
+        // T opens the composer. It only turns text mode on: once the box has the
+        // focus, T is just a letter.
+        event.preventDefault();
+        setTextMode(true);
+      }
       else if (event.key === "Escape") {
         // Escape backs out of selecting first, then lets go of the selection.
         if (picking) setPicking(false);
+        else if (textMode) setTextMode(false);
         else if (selection) clearSelection();
       } else if (event.key === " ") {
         // Space is the talk key: hold it to talk, tap it twice to keep listening.
@@ -150,7 +180,7 @@ export default function Page() {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [scrub, timeline.view, count, mic, setMic, picking, setPicking, selection, clearSelection]);
+  }, [scrub, timeline.view, count, mic, setMic, picking, setPicking, selection, clearSelection, textMode]);
 
   // Work is only worth showing once it has gone on for a moment.
   const working = pablo.activity.status !== "idle";
@@ -217,7 +247,7 @@ export default function Page() {
             system theme. Once there is a design, its own colours show instead. */}
         {count <= 1 && (
           <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-white px-6 text-center text-neutral-400 dark:bg-neutral-950 dark:text-neutral-500">
-            {showHint && <p>Hold Space and say what you want to design, or type it below.</p>}
+            {showHint && <p>Hold space and speak your design into existence, or type it.</p>}
           </div>
         )}
 
@@ -242,6 +272,9 @@ export default function Page() {
           onClose={() => setChatOpen(false)}
           onJump={scrub}
         />
+
+        {/* Difference blending keeps the flying words readable on any design, light or dark. */}
+        <div ref={flyLayer} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 overflow-hidden mix-blend-difference" />
 
         {/* Pablo's own interface floats over the bottom of the design: what was said, then the toolbar. */}
         <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex flex-col items-center gap-2 px-3">
@@ -278,8 +311,8 @@ export default function Page() {
             </span>
           )}
 
-          <div className="pointer-events-auto flex w-full max-w-[640px] items-center gap-1.5 rounded-full border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 p-1.5 shadow-lg">
-            <div className="min-w-0 flex-1">
+          <div className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 p-1.5 shadow-lg">
+            <div className="min-w-0">
               <Dock
                 mic={pablo.mic}
                 micTrack={pablo.micTrack}
@@ -288,6 +321,9 @@ export default function Page() {
                 picking={picking}
                 selection={selection}
                 inputRef={input}
+                connecting={pablo.connection !== "ready" && pablo.connection !== "error"}
+                textMode={textMode}
+                onTextMode={setTextMode}
                 onSend={pablo.sendText}
                 onMic={pablo.setMic}
                 onVoice={pablo.setVoice}
@@ -303,26 +339,12 @@ export default function Page() {
                       onScrub={scrub}
                       onReplay={pablo.replay}
                       onStopReplay={pablo.stopReplay}
+                      onNew={() => void pablo.newSession()}
                     />
                   ) : null
                 }
               />
             </div>
-            {count > 1 && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (window.confirm("Start a new design? This session's history will be cleared.")) {
-                    void pablo.newSession();
-                  }
-                }}
-                aria-label="New design"
-                title="New design"
-                className="grid size-9 shrink-0 place-items-center rounded-full text-neutral-500 dark:text-neutral-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-neutral-900 dark:hover:text-neutral-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
-              >
-                <Plus size={18} />
-              </button>
-            )}
           </div>
         </div>
       </div>

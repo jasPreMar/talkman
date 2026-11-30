@@ -437,7 +437,11 @@ class Director:
     async def _problem(self, err: BaseException) -> None:
         """Tell the designer when the model service fails, instead of going quiet."""
         detail = str(err.__cause__ or err)
-        if "quota" in detail.lower():
+        lowered = detail.lower()
+        if "rate limit" in lowered or "tpm" in lowered:
+            # A cap on tokens per minute, not on credits. It lifts by itself.
+            text = "The model service is rate limited: too many tokens in the last minute. It clears within a minute."
+        elif "credit" in lowered:
             text = "The model service refused the request: the LiveKit Inference credit quota is used up."
         else:
             text = f"The model service failed: {detail[:160]}"

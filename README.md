@@ -32,32 +32,33 @@ lk app env -w -d .env.local
 
 ## Using it
 
-- Click the microphone and think out loud, or type in the box. Both do the same thing.
+Pablo's own interface is a small floating toolbar over the design. It follows your system's light or dark setting; the design keeps its own colours.
+
+- **Speak.** Hold Space and think out loud, or tap Space twice to keep listening. The button in the middle of the toolbar reads "Spacebar" and does the same when held or clicked. It says "Connecting…" for the few seconds after a page load before the agent has joined, and shows your voice as a waveform while it listens.
+- **Type.** Press T, or the T button, to swap the talk button for a text box. Escape goes back to speaking. Typing and speaking do the same thing.
 - List options ("should it say send, submit, create?") and each one appears in turn. Choosing one that was already shown ("send, I guess") goes back to it instantly.
-- The history button opens the scrubber in a popover; it is out of the way until you want it. Drag it to move through history. A dot on the button means you are looking at an earlier state. The play button replays the whole session in a few seconds. Saying "how it started", "where it got" or "play it back" does the same by voice.
+- **Point while you talk.** With the pointer on something in the design, "this", "that" and "here" mean that thing: "make this bigger", "can you change this icon?", "remove this". The words you say fly from the pointer into the toolbar, which is how you can tell they went with what you pointed at. Pablo is told the exact words under the pointer, so pointing at one line of text inside a larger block means that line.
+- **Select.** To point for a typed change, or to keep pointing at one thing, select it: press S (or the select button) and click the element, or hold Option and click it. It stays selected, shown beside the talk button, until you press Escape or click it again. Typed changes use the selection only.
+- **Measure.** Selecting also measures. While you hold Option or are in select mode, the element under the pointer shows its size, its padding in green, its margin in orange and the gaps between its children in purple, each labelled in pixels. With an element selected, red lines give the distance from it to whatever you hover.
+- What you say appears as a speech bubble just above the toolbar, with the name of the change it became tagged beneath it (or "Building" while longer work is under way).
+- **History.** The history button opens the scrubber in a popover. Drag it to move through history, or press play to replay the whole session in a few seconds. A dot on the button means you are looking at an earlier state. Saying "how it started", "where it got" or "play it back" does the same by voice. "Start new", in the same popover, clears the session after asking once more.
 - Speaking while you are looking at an earlier state continues from that state. Nothing is deleted.
-- Point while you talk. With the pointer on something in the design, "this", "that" and "here" mean that thing: "make this bigger", "can you change this icon?", "remove this". While you speak, the element under the pointer is outlined, so you can see what "this" is. The outline is only there while you are speaking, and the design stays fully usable.
-- To point for a typed change, or to keep pointing at one thing, select it: click the select button and then the element, or hold Option and click the element. It stays selected, shown in the text box, until you press Escape or click it again. Typed changes use the selection only, since a pointer cannot rest on the design while you type in the bar.
-- What you say appears as a speech bubble just above the bar, with the name of the change it became tagged beneath it (or "Building" while longer work is under way). It fades a few seconds after you stop. The bar itself holds only the controls.
-- The microphone button's ring moves with your voice, so you can see you are being heard. Pablo remembers whether the microphone was on and restores it next time.
-- Pablo's own interface is a floating toolbar over the design, and it follows your system's light or dark setting. The design keeps its own colours.
 - The speaker button turns spoken replies on. They are off by default.
 - The sidebar button in the top left corner of the canvas opens the session log: what you said and every change it caused.
+- The design can be anything: a button, a component, a landing page, a dashboard, a small app.
 
 | Key | Does |
 | --- | --- |
-| Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z | Undo and redo: one step back or forward in history. Works even when the keyboard focus is inside the design. |
-| Left, Right, Home, End | Step through history, or jump to the start or the latest state. |
 | Hold Space | Talk. The microphone listens only while the key is held. |
-| Space twice | Continuous listening on or off. |
-| M | Continuous listening on or off. |
+| Space twice, or M | Continuous listening on or off. |
+| T | Type instead of speaking. Escape goes back. |
 | S | Select an element: the next click on the design selects instead of clicking. |
-| Option+click | Select the element under the pointer, without pressing S first. |
-| Escape | Stop selecting, or clear the selection. |
-| / | Type a change. Escape leaves the box. |
+| Option (held) | Select and measure whatever is under the pointer; click to select it. |
+| Escape | Stop selecting, leave text mode, or clear the selection. |
+| Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z | Undo and redo: one step back or forward in history. |
+| Left, Right, Home, End | Step through history, or jump to the start or the latest state. |
 
-The single-key shortcuts work when the keyboard focus is in Pablo's bar or on the page, not inside the design, where keys belong to the design.
-- The design can be anything: a button, a component, a landing page, a dashboard, a small app.
+These keys work wherever the keyboard focus is, including after a click on the design. They stay with the design only when it is using them: in one of its text fields, on one of its buttons or links, or when its own code handles the key.
 
 ## How it works
 
@@ -130,7 +131,7 @@ Acting this early means acting on words speech-to-text may still change. When it
 
 ## Cost and credits
 
-Every model call is billed to the LiveKit Cloud project as LiveKit Inference usage. The free Build plan includes $2.50 of Inference credits, which is roughly an hour of designing. When the credits run out, every model call is refused and Pablo says so on screen. The benchmark tools below call many models and can use the credits up quickly, especially `bench lab` with the larger models.
+Every model call is billed to the LiveKit Cloud project as LiveKit Inference usage. The free Build plan includes $2.50 of Inference credits, which is roughly an hour of designing. When the credits run out, every model call is refused and Pablo says so on screen. A separate cap limits tokens per minute (200,000 on this project); hitting it shows a rate-limit message and clears within a minute. The benchmark tools below call many models and can use the credits up quickly, especially `bench lab` with the larger models.
 
 ## Tests and measurements
 

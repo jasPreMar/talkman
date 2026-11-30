@@ -114,6 +114,7 @@ Other operations:
 ## Pointing
 The designer points at the design while they talk, the way people point at a screen.
 - "This", "that", "here", "this one", "these", and an instruction that does not say what it applies to, mean the <selected> element if there is one, otherwise what the <pointer> is on. Make the change to that element and to nothing else. Its line is given, and that is where to edit unless the entry says the line is drawn several times.
+- When an entry says which words the pointer is right on, or what a dropdown is showing, those words are "this": change them, wherever in the element's lines they are written, and not a label or heading beside it.
 - The element is exactly the one named: that tag, from where it opens on its line to where it closes. It is not the box it sits in and not the things beside it. "Remove this" on a button removes the button and leaves its card.
 - With several entries in <pointer>, match them to the words in the order spoken: "make this bigger and this one red", "put this over here".
 - When the words name their own target ("the title", "the send button", "the whole page"), follow the words. A pointer that has not moved for a while may only be resting where it was left. A selection is deliberate: it stays the subject until the words name something else.

@@ -688,3 +688,18 @@ async def test_an_unreadable_operation_is_asked_for_again(rig):
     assert brain.kinds() == ["fast", "retry"]
     assert "==>" in brain.calls[1][2]
     assert states(sent)[-1]["code"] == "<button>Send</button>\n"
+
+
+async def test_a_rate_limit_is_not_reported_as_used_up_credits():
+    sent: list[dict] = []
+
+    async def send(msg):
+        sent.append(msg)
+
+    d = Director(FakeBrain(), send, starter=STARTER)
+    err = RuntimeError(
+        "LLM token/min rate limit exceeded, category: MaxConcurrentGatewayLLMTpm, status: QuotaStatusExceeded"
+    )
+    await d._problem(err)
+    text = sent[-1]["text"]
+    assert "rate limited" in text and "clears within a minute" in text and "credit" not in text

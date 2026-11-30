@@ -184,6 +184,13 @@ def test_describe_names_the_line_the_element_and_where_it_sits():
     assert 'inside <form> showing "Send" (line 3)' in describe(icon, CODE)
 
 
+def test_describe_says_which_words_the_pointer_is_on():
+    select = Target(id=3, line=4, tag="div", text="Team Design Engineering", under="Design")
+    assert 'with the pointer right on the words "Design"' in describe(select, CODE)
+    same = Target(id=3, line=4, tag="span", text="Design", under="Design")
+    assert "pointer right on" not in describe(same, CODE)
+
+
 def test_describe_says_when_a_loop_draws_several():
     card = Target(id=2, line=9, tag="li", text="Pro", src="<li>{plan.name}</li>", nth=2, of=3)
     code = "\n" * 8 + "<li>{plan.name}</li>\n"

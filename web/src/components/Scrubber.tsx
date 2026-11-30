@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronLast, Pause, Play } from "lucide-react";
 import type { Timeline } from "@/lib/timeline";
 
@@ -12,14 +12,23 @@ type Props = {
   onScrub: (index: number) => void;
   onReplay: () => void;
   onStopReplay: () => void;
+  /** Clear the session and start a new design. */
+  onNew: () => void;
 };
 
 const MAX_TICKS = 160;
 
 /** History as a video scrubber: drag it, step it with the arrow keys, or play it. */
-export function Scrubber({ timeline, replaying, busy, onScrub, onReplay, onStopReplay }: Props) {
+export function Scrubber({ timeline, replaying, busy, onScrub, onReplay, onStopReplay, onNew }: Props) {
   const track = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  useEffect(() => {
+    if (!confirming) return;
+    // Left alone, the question goes away again.
+    const timer = setTimeout(() => setConfirming(false), 5000);
+    return () => clearTimeout(timer);
+  }, [confirming]);
   const count = timeline.states.length;
   const last = Math.max(count - 1, 1);
   const state = timeline.states[timeline.view];
@@ -102,10 +111,7 @@ export function Scrubber({ timeline, replaying, busy, onScrub, onReplay, onStopR
         </div>
       </div>
 
-      <div className="flex w-20 shrink-0 items-center justify-end gap-1 text-xs tabular-nums text-neutral-500 dark:text-neutral-400">
-        <span>
-          {timeline.view + 1} / {count}
-        </span>
+      <div className="flex shrink-0 items-center justify-end gap-1">
         {!timeline.following && !replaying && (
           <button
             type="button"
@@ -115,6 +121,25 @@ export function Scrubber({ timeline, replaying, busy, onScrub, onReplay, onStopR
             className="grid size-6 place-items-center rounded-full text-neutral-900 dark:text-neutral-100 hover:bg-black/5 dark:hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
           >
             <ChevronLast size={15} />
+          </button>
+        )}
+        {/* Starting over lives here, out of the way. It asks once more before clearing. */}
+        {confirming ? (
+          <button
+            type="button"
+            onClick={onNew}
+            title="This clears the design and its history"
+            className="h-7 rounded-full bg-red-600 px-3 text-xs font-medium text-white hover:bg-red-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
+          >
+            Clear everything
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfirming(true)}
+            className="h-7 rounded-full bg-black/5 dark:bg-white/10 px-3 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-black/10 dark:hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
+          >
+            Start new
           </button>
         )}
       </div>
