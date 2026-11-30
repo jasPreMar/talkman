@@ -11,6 +11,8 @@ import { SidePanel } from "@/components/SidePanel";
 import { ViewControls } from "@/components/ViewControls";
 import { componentNames } from "@/lib/components";
 import { usePreview } from "@/lib/usePreview";
+import { ComponentStart } from "@/components/ComponentStart";
+import { NewComponentDialog } from "@/components/NewComponentDialog";
 import { flyWords } from "@/lib/flyWords";
 import { useHost, useWhere, type Host } from "@/lib/host";
 import { usePablo, type Connection, type DesignTarget } from "@/lib/usePablo";
@@ -218,7 +220,8 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
     file,
     names,
     code,
-    alone,
+    // A file with no component in it yet has nothing to preview.
+    alone: alone && names !== "",
     found: solo ? solo.found : null,
     agentReady: pablo.connection === "ready",
     write: pablo.writePreview,
@@ -231,6 +234,10 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
   /** Until the component is there to show on its own, the stage is a plain surface, not the whole app. */
   const awaitingPreview = missing && !noPreview;
   const fileName = file ? file.slice(file.lastIndexOf("/") + 1) : "";
+  // The dialog that names a new component, opened from the start screen or the component menu.
+  const [creating, setCreating] = useState(false);
+  /** A component that was just created: its file is there and has nothing in it yet. */
+  const blank = file !== null && pablo.timeline.states.length > 0 && code.trim() === "";
 
   const natural = file ? (solo?.found ? solo : null) : pablo.content.width > 0 ? pablo.content : null;
   const readout = view.kind === "size" ? view : view.kind === "fit" && natural ? natural : stageSize;
@@ -451,6 +458,13 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
           </div>
         )}
 
+        {/* A new component is a blank file: the same invitation as a design made from nothing. */}
+        {session && blank && (
+          <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-white px-6 text-center text-neutral-400 dark:bg-neutral-950 dark:text-neutral-500">
+            {pablo.captions.length === 0 && <p>Hold space and speak your design into existence, or type it.</p>}
+          </div>
+        )}
+
         {/* A session that is not showing yet says where it has got to, or what went wrong. */}
         {session && preview && preview.status !== "ready" && (
           <div className="absolute inset-0 z-10 grid place-items-center bg-white px-6 dark:bg-neutral-950">
@@ -494,7 +508,7 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
           </button>
         )}
 
-        {(session ? preview?.status === "ready" : count > 1) && (
+        {(session ? preview?.status === "ready" && file !== null : count > 1) && (
           <div className={`absolute top-3 z-20 ${chatOpen ? "left-[364px]" : "left-14"}`}>
             <ViewControls view={view} readout={readout} canFit={!currentId || file !== null} onChange={setChosenView} />
           </div>
@@ -535,9 +549,32 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
         )}
 
         {/* Which component to work on, and the next step in getting the work back into the project. */}
+        {/* A session begins with its components in the middle of the stage. Nothing else is
+            there to work on until one is picked, so the toolbar and the menu wait until then. */}
+        {session && !file && (
+          <div className="absolute inset-0 z-10 overflow-y-auto bg-white dark:bg-neutral-950">
+            <div className="grid min-h-full place-items-center px-6 py-20">
+              <ComponentStart host={host} sessionId={session.id} onPick={setFile} onCreate={() => setCreating(true)} />
+            </div>
+          </div>
+        )}
+        {session && creating && (
+          <NewComponentDialog
+            host={host}
+            sessionId={session.id}
+            onClose={() => setCreating(false)}
+            onCreated={(created) => {
+              setCreating(false);
+              setFile(created);
+            }}
+          />
+        )}
+
         {session && (
           <div className="absolute right-3 top-3 z-20 flex items-start gap-2">
-            <FilePicker host={host} sessionId={session.id} file={file} onPick={setFile} />
+            {file && (
+              <FilePicker host={host} sessionId={session.id} file={file} onPick={setFile} onCreate={() => setCreating(true)} />
+            )}
             <GitButton session={session} host={host} />
           </div>
         )}
@@ -559,16 +596,7 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
         <div ref={flyLayer} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 overflow-hidden mix-blend-difference" />
 
         {/* Pablo's own interface floats over the bottom of the design: what was said, then the toolbar. */}
-        {/* With no component picked there is nothing for words to change, so the toolbar
-            steps aside and says how to begin. */}
-        {!designing && (
-          <p className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3">
-            <span className="rounded-full border border-black/10 bg-white px-4 py-2 text-xs text-neutral-600 shadow-lg dark:border-white/15 dark:bg-neutral-900 dark:text-neutral-300">
-              Choose a component, top right, to change it by voice.
-            </span>
-          </p>
-        )}
-
+        {/* With no component picked there is nothing for words to change, so the toolbar is not shown. */}
         <div
           className={`pointer-events-none absolute inset-x-0 bottom-3 z-20 flex-col items-center gap-2 px-3 ${
             designing ? "flex" : "hidden"

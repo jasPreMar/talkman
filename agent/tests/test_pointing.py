@@ -253,3 +253,19 @@ def test_context_names_the_project_file():
     ctx = BrainContext(code=CODE, head_id="s1", states=[], handled="", new="x", project="web/src/Dock.tsx")
     assert '<file path="web/src/Dock.tsx">' in render_context(ctx, numbered=True)
     assert "<file>\n" in render_context(BrainContext(CODE, "s1", [], "", "x"))
+
+
+def test_a_new_empty_project_file_is_written_whole_and_named_after_itself():
+    """A component the designer just created has nothing in it: there is nothing to edit yet."""
+    from pablo.prompts import FAST_NEW, FAST_PROJECT, FAST_SYSTEM, REPAIR_NEW, SLOW_NEW, systems
+
+    for prompt in (FAST_NEW, SLOW_NEW, REPAIR_NEW):
+        assert "<rewrite" in prompt
+        assert "designer's own project" in prompt
+        assert "named after the file" in prompt
+    empty = BrainContext(code="\n", head_id="s1", states=[], handled="", new="a price card", project="src/components/PriceCard.tsx")
+    written = BrainContext(code="export function A() {}\n", head_id="s1", states=[], handled="", new="x", project="src/A.tsx")
+    scratch = BrainContext(code="", head_id="s1", states=[], handled="", new="x")
+    assert systems(empty).fast is FAST_NEW
+    assert systems(written).fast is FAST_PROJECT
+    assert systems(scratch).fast is FAST_SYSTEM

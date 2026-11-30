@@ -21,15 +21,7 @@ from livekit.agents import APIConnectOptions, APIError, APIStatusError, inferenc
 from .budget import Budget
 from .director import BrainContext
 from .ops import Op, OpParser
-from .prompts import (
-    FAST_PROJECT,
-    FAST_SYSTEM,
-    REPAIR_PROJECT,
-    REPAIR_SYSTEM,
-    SLOW_PROJECT,
-    SLOW_SYSTEM,
-    render_context,
-)
+from .prompts import render_context, systems
 
 log = logging.getLogger("pablo.brains")
 
@@ -204,18 +196,18 @@ class InferenceBrain:
         return text
 
     def fast(self, ctx: BrainContext) -> AsyncIterator[Op]:
-        system = FAST_PROJECT if ctx.project else FAST_SYSTEM
+        system = systems(ctx).fast
         return stream_ops(self._fast, system, render_context(ctx, numbered=True), "fast", self.budget)
 
     def slow(self, ctx: BrainContext, brief: str) -> AsyncIterator[Op]:
-        system = SLOW_PROJECT if ctx.project else SLOW_SYSTEM
+        system = systems(ctx).slow
         return stream_ops(self._slow, system, render_context(ctx, brief=brief), "slow", self.budget)
 
     def retry(self, ctx: BrainContext, error: str) -> AsyncIterator[Op]:
         """Re-issue an edit that did not match the file. Stays on the fast model."""
-        system = FAST_PROJECT if ctx.project else FAST_SYSTEM
+        system = systems(ctx).fast
         return stream_ops(self._fast, system, render_context(ctx, error=error, numbered=True), "retry", self.budget)
 
     def repair(self, ctx: BrainContext, error: str) -> AsyncIterator[Op]:
-        system = REPAIR_PROJECT if ctx.project else REPAIR_SYSTEM
+        system = systems(ctx).repair
         return stream_ops(self._slow, system, render_context(ctx, error=error), "repair", self.budget)

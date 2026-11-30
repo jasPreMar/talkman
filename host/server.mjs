@@ -24,6 +24,7 @@ import {
   status,
   untrackedEnvFiles,
 } from "./git.mjs";
+import { componentFileFor } from "./components.mjs";
 import { pickName, slug } from "./names.mjs";
 import { PREVIEW_DIR, describePreview, untilServed, writePreview } from "./preview.mjs";
 import { createProxy } from "./proxy.mjs";
@@ -371,6 +372,26 @@ const routes = [
       if (typeof body.content !== "string") throw new Problem("Nothing to write.");
       fs.writeFileSync(full, body.content);
       return { ok: true };
+    },
+  ],
+  // A new component: a blank file, named by the designer, where the project keeps its components.
+  [
+    "POST",
+    /^\/sessions\/(\w+)\/components$/,
+    ([, id], body) => {
+      const session = find(state.sessions, id, "session");
+      const app = appDirOf(session);
+      let file;
+      try {
+        file = componentFileFor(listFiles(session), body.name, app ? path.relative(session.worktree, app) : "");
+      } catch (error) {
+        throw new Problem(error.message);
+      }
+      const full = insideSession(session, file);
+      if (fs.existsSync(full)) throw new Problem("There is already a file with that name there.");
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, "");
+      return { path: file };
     },
   ],
   // A page of its own for one component, for when the running app is not drawing it.

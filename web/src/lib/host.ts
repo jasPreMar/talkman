@@ -145,6 +145,11 @@ export function useHost() {
       [call],
     ),
     merge: useCallback((id: string) => act<Session>("POST", `/sessions/${id}/merge`), [act]),
+    /** Make a new, blank component with this name. Resolves with its file's path in the session. */
+    createComponent: useCallback(
+      async (id: string, name: string) => (await call<{ path: string }>("POST", `/sessions/${id}/components`, { name })).path,
+      [call],
+    ),
     previewInfo: useCallback(
       (id: string, path: string, names: string[]) =>
         call<PreviewInfo>(

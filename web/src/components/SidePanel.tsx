@@ -605,10 +605,9 @@ export function SidePanel({ open, onClose, host, current, onSelect, file, onLeav
                   ? ` is its own branch of ${workspace?.name ?? "the project"}, in its own copy of the code. Nothing here touches your checkout until you merge.`
                   : ` works in ${workspace?.name ?? "the folder"} directly, because the folder is not a git repository.`}
               </p>
-              <p>The project&apos;s own dev server is running it in the canvas.</p>
               <p>
-                To change something, choose a component at the top right. Pablo then works on that file: what you say
-                or type changes it, and the page updates as the project rebuilds.
+                To change something, select a component or create a new one. Pablo then works on that file: what you
+                say or type changes it, and it updates as the project rebuilds.
               </p>
             </div>
           ) : (

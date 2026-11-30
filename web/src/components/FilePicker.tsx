@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Component, X } from "lucide-react";
+import { ChevronDown, Component, Plus, X } from "lucide-react";
 import type { Host } from "@/lib/host";
 
 type Props = {
@@ -10,6 +10,8 @@ type Props = {
   /** The file being worked on, as a path inside the session. Null when none is picked. */
   file: string | null;
   onPick: (file: string | null) => void;
+  /** Start a new component: the dialog that names it opens elsewhere. */
+  onCreate: () => void;
 };
 
 const surface = "rounded-lg border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 shadow-sm";
@@ -24,7 +26,7 @@ const folderOf = (file: string) => file.slice(0, Math.max(0, file.lastIndexOf("/
  * one is "diving in": the toolbar, history and the record are then about that
  * file, and what is said changes it.
  */
-export function FilePicker({ host, sessionId, file, onPick }: Props) {
+export function FilePicker({ host, sessionId, file, onPick, onCreate }: Props) {
   const [open, setOpen] = useState(false);
   const [files, setFiles] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -132,6 +134,21 @@ export function FilePicker({ host, sessionId, file, onPick }: Props) {
               </li>
             ))}
           </ul>
+          {/* Always in reach, however long the list above is. */}
+          <div className="mt-2 border-t border-black/10 pt-2 dark:border-white/15">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setQuery("");
+                onCreate();
+              }}
+              className={`flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-black/5 px-3 text-sm font-medium text-neutral-900 hover:bg-black/10 dark:bg-white/10 dark:text-neutral-100 dark:hover:bg-white/15 ${focusRing}`}
+            >
+              <Plus size={15} aria-hidden="true" />
+              Create new component
+            </button>
+          </div>
         </div>
       )}
     </div>

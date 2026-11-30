@@ -6,6 +6,8 @@ single button, a component, a landing page, a dashboard or a small app.
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 from .director import BrainContext
 from .patching import number_lines
 from .pointing import render as render_pointed
@@ -214,6 +216,49 @@ def _for_project(system: str) -> str:
 FAST_PROJECT = _for_project(FAST_SYSTEM)
 SLOW_PROJECT = _for_project(SLOW_SYSTEM)
 REPAIR_PROJECT = _for_project(REPAIR_SYSTEM)
+
+# A component the designer has just created in their project: a file with nothing in it yet.
+_NEW_RULES = (
+    _PROJECT_RULES
+    + """
+- <file> is new and has nothing in it yet, so there is nothing to keep: write the whole component. It is named after the file and exported by that name (`PriceCard.tsx` exports `PriceCard`), in the language the file's ending says. It is just the component, at its own size, not a page around it.
+- You cannot see the rest of the project, so use only the framework itself and what the designer names. Style it the way the designer says the project is styled; when they have not said, use utility classes if the words suggest them and plain inline styles otherwise."""
+)
+_REWRITE_NEW = '- `<rewrite label="Short label">`, then the complete file, then `</rewrite>` writes the whole file. <file> is empty, so the first thing built in it is a rewrite.'
+_FOR_NEW = [
+    (_FILE_RULES, _NEW_RULES),
+    *[pair for pair in _FOR_PROJECT if pair[0] not in (_FILE_RULES, _REWRITE_FAST, _REWRITE_SLOW, _REWRITE_REPAIR)],
+    (_REWRITE_FAST, _REWRITE_NEW + " For anything large, <escalate> instead.\n"),
+    (_REWRITE_SLOW, _REWRITE_NEW + " Keep it to the component's structure so it appears quickly, then add the rest as <edit> steps."),
+    (_REWRITE_REPAIR, '- Reply with one <edit>, or one `<rewrite label="...">complete file</rewrite>` if the file is beyond patching.'),
+]
+
+
+def _for_new(system: str) -> str:
+    for old, new in _FOR_NEW:
+        system = system.replace(old, new)
+    return system
+
+
+FAST_NEW = _for_new(FAST_SYSTEM)
+SLOW_NEW = _for_new(SLOW_SYSTEM)
+REPAIR_NEW = _for_new(REPAIR_SYSTEM)
+
+
+class Systems(NamedTuple):
+    fast: str
+    slow: str
+    repair: str
+
+
+def systems(ctx) -> Systems:
+    """The instructions for what is being worked on: a design made from nothing,
+    a file of the designer's project, or a file in it that is still empty."""
+    if not ctx.project:
+        return Systems(FAST_SYSTEM, SLOW_SYSTEM, REPAIR_SYSTEM)
+    if not ctx.code.strip():
+        return Systems(FAST_NEW, SLOW_NEW, REPAIR_NEW)
+    return Systems(FAST_PROJECT, SLOW_PROJECT, REPAIR_PROJECT)
 
 
 def render_context(
