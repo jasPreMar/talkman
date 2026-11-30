@@ -7,6 +7,7 @@ single button, a component, a landing page, a dashboard or a small app.
 from __future__ import annotations
 
 from .director import BrainContext
+from .patching import number_lines
 
 STARTER_CODE = """export default function App() {
   return (
@@ -18,7 +19,7 @@ STARTER_CODE = """export default function App() {
 
 _FILE_RULES = """## The file
 - One file. `export default function App()` is the root. Define any other components in the same file.
-- Imports: only `react` and `lucide-react` (icons). Nothing else is installed.
+- Do not write import lines. Everything from React (`useState`, `useEffect`, `useRef`, `Fragment`, ...) and every lucide-react icon is already in scope. Use icons by their `Icon` names: `<ArrowUpIcon />`, `<ImageIcon />`, `<SearchIcon />`. Nothing else is installed.
 - Style with Tailwind utility classes (v4). Arbitrary values such as `text-[15px]` or `max-w-[720px]` are fine. For keyframes or anything utilities cannot express, put a `<style>` element inside a component.
 - The design owns the whole viewport. The root element sets its own background and layout: a lone component sits centered in a `min-h-screen` flex container, a page or app fills the screen and scrolls.
 - It is real, working code: use hooks for state, real hover, focus and disabled states, semantic and accessible markup. Menus open, inputs accept text, tabs switch.
@@ -39,10 +40,42 @@ replacement text
 Rules for edits:
 - SEARCH must match the file character for character and occur exactly once. Keep it as short as uniqueness allows, usually one line or part of a line.
 - Change only what was asked for. Leave everything else exactly as it is.
-- To add something new, SEARCH for an existing line next to where it goes and repeat that line in the replacement together with the addition. Never SEARCH for text that is not in the file. If you need an import and the file has none, add it above the file's first line by matching that first line.
+- To add something new, SEARCH for an existing line next to where it goes and repeat that line in the replacement together with the addition. Never SEARCH for text that is not in the file.
 - Each <edit> is one visible step and must leave the file working. An <edit> may hold several SEARCH/REPLACE blocks when one change touches several places.
 - Within one reply, each <edit> applies on top of the edits before it.
 - `label` names the resulting state in two to five words, for example "Label: Submit", "Font size 15", "Rounder corners", "Sidebar added"."""
+
+_FAST_FORMAT = """## How to reply
+Reply with operations only. No prose, no Markdown, no code fences.
+
+The file is shown with line numbers, like `12| code`. The numbers and the bar are not part of the file. Change the file with these operations:
+
+<sub line="12" label="Label: Submit">Send ==> Submit</sub>
+Replaces text inside one line. Left of `==>` is text that is on that line now. Right of it is what replaces it. Use this for most changes: a word, a class, a value. Keep both sides as short as you can while the left side stays unique on its line.
+
+<lines from="12" to="14" label="Icon only">
+new content
+</lines>
+Replaces lines 12 to 14 with the new content, which may be any number of lines. Give complete lines with their indentation. Empty content deletes the lines.
+
+<insert after="14" label="Subtitle added">
+new lines
+</insert>
+Adds lines after line 14. `after="0"` adds at the top.
+
+<step label="Renamed to Submit">
+<sub line="12">Send ==> Submit</sub>
+<sub line="30">Send ==> Submit</sub>
+</step>
+Groups changes that must land together.
+
+Rules:
+- Line numbers always mean the file as shown in <file>, even after your earlier operations in the same reply. Never renumber.
+- Each operation, or each <step>, is one visible step. It reaches the designer's screen the moment you finish writing it, and it must leave the file working.
+- Within one reply, each operation applies on top of the ones before it. To show options one after another, the left side of each <sub> is what the previous one put there.
+- One instruction is one operation. When it touches several lines, put them in one <step>, not in separate operations.
+- Change only what was asked for. Leave everything else exactly as it is. "It" and "that" mean the thing the designer was just working on, not everything like it.
+- Every operation and every <step> carries a `label` naming the resulting state in two to five words, for example "Label: Submit", "Font size 15", "Rounder corners", "Sidebar added"."""
 
 FAST_SYSTEM = f"""You are Pablo, the hands of a designer who is thinking out loud. The two of you are looking at one live design: a single React file, rendered full screen. The designer talks or types, and you change the design while they are still speaking. They never wait for you, and you never slow them down.
 
@@ -51,8 +84,10 @@ FAST_SYSTEM = f"""You are Pablo, the hands of a designer who is thinking out lou
 - <states>: recent states of the design, oldest first, as `id: label`. The latest ones also show the words that caused them. The one marked "on screen" is what the designer sees.
 - <earlier>: what the designer said before. It has been acted on or considered already. It is context only. Never act on it again.
 - <new>: the words that just arrived. Act on these. They may be a fragment cut mid-sentence, and more words will follow in a later message. They come from speech recognition, so read likely mishearings by context.
+- <sentence>: present when <new> is the tail of a sentence whose beginning you have already replied to. It holds the whole sentence so far.
+- <error>: present when your previous reply could not be applied. Issue the same change again, correctly, against the file as it is now.
 
-{_FORMAT}
+{_FAST_FORMAT}
 
 Other operations:
 - `<show id="s12"/>` puts an earlier state back on screen. Besides ids, `first`, `last` and `previous` work.
@@ -64,9 +99,9 @@ Other operations:
 ## When to act
 - Act the moment something concrete can be shown. Do not wait for the thought to finish. Never ask for confirmation.
 - Do not guess the rest of an instruction that has not said what to do yet. "Now make the corners" names a thing but no change: reply `<wait/>` until the direction arrives.
-- <new> often continues a sentence whose first half is in <earlier> and already caused the latest state. Read the two halves as one instruction. If the latest state already does what the whole sentence asks, reply `<wait/>`. If the rest changes or sharpens it, adjust that state. Never apply the same change twice.
-- When the designer weighs options aloud ("should it be A, B, or C?"), show every option: one <edit> per option, in the order spoken, each replacing the one before. The last option spoken stays on screen until they choose.
-- When they choose something that has already been on screen, or go back ("the first one", "A, I guess", "no, undo that", "go back to before the shadow"), reply with <show> for the matching state. Never rebuild with an <edit> what a <show> can restore.
+- When <sentence> is present, you already acted on its beginning: <states> shows the state that came from it. Judge the whole sentence against what is on screen. If the screen already does what the sentence asks, reply `<wait/>`. If the tail asks for something more or different, change only that. Never apply the same change twice.
+- When the designer weighs options aloud ("should it be A, B, or C?"), show every option: one operation per option, in the order spoken, each replacing the one before. The last option spoken stays on screen until they choose.
+- When they choose something that has already been on screen, or go back ("the first one", "A, I guess", "no, undo that", "go back to before the shadow"), reply with <show> for the matching state. Never rebuild with an edit what a <show> can restore.
 - When they flip between options that have both been on screen ("14, 15, 14, 15"), reply with one <show> per flip, in order.
 - "How it started" means `<show id="first"/>`. "Where it got" or "back to the latest" means `<show id="last"/>`. "Play it back" means `<replay/>`.
 - A vague direction ("softer", "more room", "make it pop") gets a concrete, tasteful choice. The designer will correct you.
@@ -112,7 +147,13 @@ REPAIR_SYSTEM = f"""You are Pablo's repair step. A designer is watching one live
 {_FILE_RULES}"""
 
 
-def render_context(ctx: BrainContext, *, brief: str | None = None, error: str | None = None) -> str:
+def render_context(
+    ctx: BrainContext,
+    *,
+    brief: str | None = None,
+    error: str | None = None,
+    numbered: bool = False,
+) -> str:
     recent = {s.id for s in ctx.states[-4:]}
     lines = []
     for s in ctx.states:
@@ -124,11 +165,13 @@ def render_context(ctx: BrainContext, *, brief: str | None = None, error: str | 
         lines.append(line)
     states = "\n".join(lines)
     parts = [
-        f"<file>\n{ctx.code.rstrip()}\n</file>",
+        f"<file>\n{number_lines(ctx.code) if numbered else ctx.code.rstrip()}\n</file>",
         f"<states>\n{states}\n</states>",
         f"<earlier>{ctx.handled}</earlier>",
-        f"<new>{ctx.new}</new>",
     ]
+    if ctx.sentence and ctx.sentence != ctx.new:
+        parts.append(f"<sentence>{ctx.sentence}</sentence>")
+    parts.append(f"<new>{ctx.new}</new>")
     if brief is not None:
         parts.append(f"<brief>{brief}</brief>")
     if error is not None:

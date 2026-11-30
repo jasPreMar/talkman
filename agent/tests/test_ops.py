@@ -1,4 +1,4 @@
-from pablo.ops import Edit, Escalate, OpParser, Replay, Rewrite, Say, Show
+from pablo.ops import Edit, Escalate, Insert, Lines, OpParser, Patch, Replay, Rewrite, Say, Show, Sub
 
 RESPONSE = """Sure.
 <edit label="Label: Send">
@@ -81,3 +81,51 @@ def test_edit_without_blocks_is_dropped():
 def test_multiline_indented_block_preserved():
     text = '<edit label="i">\n<<<<<<< SEARCH\n    a\n      b\n=======\n    c\n>>>>>>> REPLACE\n</edit>'
     assert _all(OpParser(), text) == [Edit("i", [("    a\n      b", "    c")])]
+
+
+# -- line-addressed operations ------------------------------------------------------
+
+
+def test_sub_is_a_one_change_patch():
+    text = '<sub line="12" label="Label: Submit">Send ==> Submit</sub>'
+    assert _all(OpParser(), text, size=3) == [Patch("Label: Submit", [Sub(12, "Send", "Submit")])]
+
+
+def test_sub_keeps_code_characters_and_allows_empty_replacement():
+    text = '<sub line="4" label="No shadow"> shadow-sm ==> </sub><sub line="5" label="Arrow">() => x ==> () => y</sub>'
+    assert _all(OpParser(), text) == [
+        Patch("No shadow", [Sub(4, " shadow-sm", "")]),
+        Patch("Arrow", [Sub(5, "() => x", "() => y")]),
+    ]
+
+
+def test_lines_and_insert_keep_indentation():
+    text = (
+        '<lines from="3" to="4" label="Icon only">\n      <ArrowUpIcon size={16} />\n</lines>\n'
+        '<insert after="9" label="Hint">\n    <p>hi</p>\n    <p>there</p>\n</insert>\n'
+        '<lines from="7" label="Gone"></lines>'
+    )
+    assert _all(OpParser(), text, size=7) == [
+        Patch("Icon only", [Lines(3, 4, "      <ArrowUpIcon size={16} />")]),
+        Patch("Hint", [Insert(9, "    <p>hi</p>\n    <p>there</p>")]),
+        Patch("Gone", [Lines(7, 7, "")]),
+    ]
+
+
+def test_step_groups_changes_into_one_patch():
+    text = '<step label="Rename">\n<sub line="2">Send ==> Go</sub>\n<sub line="9">Send ==> Go</sub>\n</step>'
+    assert _all(OpParser(), text, size=4) == [Patch("Rename", [Sub(2, "Send", "Go"), Sub(9, "Send", "Go")])]
+
+
+def test_malformed_line_operations_are_dropped():
+    text = '<sub line="x" label="a">a ==> b</sub><sub line="3" label="b">no arrow</sub><replay/>'
+    assert _all(OpParser(), text) == [Replay()]
+
+
+def test_cut_off_step_is_dropped():
+    text = '<step label="Rename">\n<sub line="2">Send ==> Go</sub>\n<sub line="9">Se'
+    assert _all(OpParser(), text, size=5) == []
+
+
+def test_missing_label_is_left_empty_for_the_director_to_fill():
+    assert _all(OpParser(), '<sub line="2">a ==> b</sub>') == [Patch("", [Sub(2, "a", "b")])]

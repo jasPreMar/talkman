@@ -56,7 +56,8 @@ async def entrypoint(ctx: JobContext) -> None:
                 log.exception("failed to send %s", msg.get("t"))
 
     async def send(msg: dict) -> None:
-        outbox.put_nowait(msg)
+        # Stamped when queued, so latency tools can separate thinking from transit.
+        outbox.put_nowait({**msg, "at": time.time()})
 
     session = AgentSession(
         stt=inference.STT(
@@ -78,6 +79,7 @@ async def entrypoint(ctx: JobContext) -> None:
 
     brain = InferenceBrain()
     director = Director(brain, send, speak, starter=STARTER_CODE)
+    director.fanout = int(os.getenv("PABLO_FANOUT", str(director.fanout)))
     log.info("brains: fast=%s slow=%s", brain.fast_model, brain.slow_model)
     warm_task = asyncio.create_task(brain.warm(), name="pablo-warm")
 
@@ -88,7 +90,9 @@ async def entrypoint(ctx: JobContext) -> None:
         text = ev.transcript.strip()
         if not text:
             return
-        outbox.put_nowait({"t": "heard", "seg": seg["n"], "text": text, "final": ev.is_final})
+        outbox.put_nowait(
+            {"t": "heard", "seg": seg["n"], "text": text, "final": ev.is_final, "at": time.time()}
+        )
         if ev.is_final:
             seg["n"] += 1
             director.on_final(text)
@@ -136,5 +140,9 @@ async def entrypoint(ctx: JobContext) -> None:
     await session.start(
         agent=Agent(instructions="You transcribe a designer who is thinking out loud."),
         room=room,
-        room_options=room_io.RoomOptions(text_input=False),
+        room_options=room_io.RoomOptions(
+            text_input=False,
+            # Smaller frames reach speech-to-text sooner than the 50 ms default.
+            audio_input=room_io.AudioInputOptions(frame_size_ms=20),
+        ),
     )

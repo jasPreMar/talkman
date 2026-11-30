@@ -63,3 +63,72 @@ def test_deletion_with_empty_replace():
 def test_edits_apply_in_sequence():
     out = apply_edits(CODE, [(">Send<", ">Submit<"), (">Submit<", ">Create<")])
     assert ">Create<" in out
+
+
+# -- line-addressed edits ---------------------------------------------------------
+
+from pablo.patching import Numbered, number_lines  # noqa: E402
+
+FILE = "a\n  <b class=\"x y\">Send</b>\nc\nd\n"
+
+
+def test_number_lines_format():
+    assert number_lines("a\nb\n") == "1| a\n2| b"
+
+
+def test_sub_replaces_text_inside_one_line():
+    doc = Numbered(FILE)
+    doc.sub(2, "Send", "Submit")
+    assert doc.text == FILE.replace("Send", "Submit")
+
+
+def test_subs_on_the_same_line_chain_for_options():
+    doc = Numbered(FILE)
+    doc.sub(2, "Send", "Submit")
+    doc.sub(2, "Submit", "Create")
+    assert ">Create<" in doc.text
+
+
+def test_sub_missing_text_names_the_line():
+    with pytest.raises(PatchError, match=r'line 2 does not contain .*The line is'):
+        Numbered(FILE).sub(2, "Nope", "x")
+
+
+def test_sub_ambiguous_text_raises():
+    with pytest.raises(PatchError, match="2 times"):
+        Numbered("x x\n").sub(1, "x", "y")
+
+
+def test_unknown_line_raises():
+    with pytest.raises(PatchError, match="line 99"):
+        Numbered(FILE).sub(99, "a", "b")
+
+
+def test_numbers_keep_meaning_the_file_as_shown():
+    doc = Numbered(FILE)
+    doc.insert_after(1, "new1\nnew2")
+    doc.sub(3, "c", "C")  # still the original line 3
+    doc.replace_lines(2, 2, "  <i>one</i>\n  <i>two</i>")
+    doc.sub(4, "d", "D")
+    assert doc.text == "a\nnew1\nnew2\n  <i>one</i>\n  <i>two</i>\nC\nD\n"
+
+
+def test_replace_with_same_number_of_lines_keeps_them_addressable():
+    doc = Numbered(FILE)
+    doc.replace_lines(2, 3, "  <b>Go</b>\nsea")
+    doc.sub(3, "sea", "see")
+    assert doc.text == "a\n  <b>Go</b>\nsee\nd\n"
+
+
+def test_replace_with_empty_text_deletes_lines():
+    doc = Numbered(FILE)
+    doc.replace_lines(2, 3, "")
+    assert doc.text == "a\nd\n"
+    with pytest.raises(PatchError):
+        doc.sub(2, "Send", "x")  # that line is gone
+
+
+def test_insert_at_top():
+    doc = Numbered(FILE)
+    doc.insert_after(0, "first")
+    assert doc.text.startswith("first\na\n")

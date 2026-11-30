@@ -58,7 +58,9 @@ browser                                   agent (Python, LiveKit Agents)
   timeline: every state, saved in the browser
 ```
 
-- `agent/pablo/director.py` is the edit loop. It reads the transcript as it streams and does not wait for the end of a turn.
+- `agent/pablo/director.py` is the edit loop. It reads the transcript as it streams and does not wait for the end of a turn. Calls to the fast brain race: each question is asked twice, a newer question never waits for an older one, and the first answer wins.
+- The fast brain edits by line number (`<sub line="12">Send ==> Submit</sub>`), which keeps its replies to a few tokens. The slow brain uses search-and-replace blocks and whole-file rewrites.
+- Designs need no import lines: React and every lucide-react icon are already in scope in the canvas.
 - `agent/pablo/brains.py` calls the models through LiveKit Inference. `agent/pablo/prompts.py` holds the prompts.
 - `web/frame/` runs inside the canvas frame. It compiles the design with Sucrase, checks each new state off-screen, and swaps it in with react-refresh so the DOM and component state survive.
 - `web/src/lib/usePablo.ts` connects the room, the frame and the timeline.
@@ -73,8 +75,27 @@ Set these in `agent/.env.local` to change models:
 | --- | --- | --- |
 | `PABLO_FAST_MODEL` | `deepseek-ai/deepseek-v4.1-flash` | Small edits. Chosen for the lowest and steadiest time to first edit. |
 | `PABLO_SLOW_MODEL` | `google/gemma-4-31b-it` | Structural changes and repairs. Chosen because it reliably finishes multi-step builds. `google/gemini-4-hydrogen` builds richer results and takes two to three times as long. |
+| `PABLO_FANOUT` | `2` | Identical fast calls raced per set of words. A single call is slow about one time in eight; the best of two almost never is. Set to `1` to halve the fast brain's cost. |
 | `PABLO_STT_MODEL` | `deepgram/nova-3` | Speech-to-text. |
 | `PABLO_TTS_MODEL` | `cartesia/sonic-3` | Spoken replies. |
+
+## Latency
+
+Measured with `tools/voice_probe.py --standard` on 2026-11-29, from the end of a spoken phrase to the change on screen:
+
+| | First build | After the latency work |
+| --- | --- | --- |
+| Typical (median) | 1.06s | 0.71s |
+| 90th percentile | 1.79s | 0.97s |
+| Worst of 30 phrases | 3.6s | 2.0s |
+
+About 0.5s of the typical delay is audio transit and speech-to-text, and about 0.3s is the fast brain. Going back to a state already shown usually lands before the phrase has finished.
+
+Acting this early means acting on words speech-to-text may still change. When it corrects words that already caused a change, Pablo undoes that change and puts the corrected words to the fast brain again.
+
+## Cost and credits
+
+Every model call is billed to the LiveKit Cloud project as LiveKit Inference usage. The free Build plan includes $2.50 of Inference credits, which is roughly an hour of designing. When the credits run out, every model call is refused and Pablo says so on screen. The benchmark tools below call many models and can use the credits up quickly, especially `bench lab` with the larger models.
 
 ## Tests and measurements
 
@@ -90,7 +111,7 @@ Measurement tools, all run from `agent/`:
 
 - `uv run python -m pablo.bench fast` checks the fast brain's behavior and speed across models. `latency` shows the spread over repeated runs. `lab` writes each slow model's result to `web/public/lab/` for comparing by eye.
 - `uv run python tools/stt_probe.py` measures how quickly each speech-to-text model surfaces a spoken word.
-- `uv run python tools/voice_probe.py --seed "a text box with a send button" "make it blue |0.5| now make it red"` speaks synthesized audio into a real room and prints when each word was heard and when each change arrived.
+- `uv run python tools/voice_probe.py --standard --runs 3` speaks a fixed script of synthesized audio into a real room and reports, per phrase, the time from the end of the phrase to the change on screen. This is the latency benchmark. Add `--verbose` for the full timeline, or pass your own script: `--seed "a text box with a send button" "!make it blue |0.5| !now make it red"`.
 
 ## Not built yet
 

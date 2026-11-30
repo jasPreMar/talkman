@@ -13,7 +13,7 @@ import {
   type StateFields,
 } from "./protocol";
 import { clearSession, loadSession, saveSession } from "./storage";
-import { EMPTY, append, replayDuration, replayFrames, scrubTo, type DesignState, type Timeline } from "./timeline";
+import { EMPTY, amend, append, replayDuration, replayFrames, scrubTo, type DesignState, type Timeline } from "./timeline";
 
 export type Connection = "connecting" | "waiting" | "ready" | "offline" | "error";
 
@@ -53,6 +53,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
   const [mic, setMicState] = useState(false);
   const [voice, setVoiceState] = useState(false);
   const [replaying, setReplaying] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   // Bumping this reconnects: a fresh room and agent, rebuilt from the saved session.
   const [attempt, setAttempt] = useState(0);
 
@@ -151,11 +152,15 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
         return;
       }
       lastShown.current = { at: performance.now(), cause: message.cause };
-      const next = append(tl.current, { ...stateFields(message), at: Date.now() });
+      setProblem(null);
+      const state = { ...stateFields(message), at: Date.now() };
+      const next = message.replaces ? amend(tl.current, state, message.replaces) : append(tl.current, state);
       update(next);
       void saveSession({ states: next.states, view: next.view });
       send({ t: "result", id: message.id, ok: true });
       if (message.kind !== "start") {
+        const replaced = message.replaces;
+        if (replaced) setLog((entries) => entries.filter((e) => !(e.kind === "op" && e.stateId === replaced)));
         addLog({ kind: "op", label: message.label, stateId: message.id, stateKind: message.kind });
       }
     },
@@ -199,6 +204,10 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
           break;
         case "activity":
           setActivity({ status: message.status, detail: message.detail });
+          break;
+        case "problem":
+          setProblem(message.text);
+          addLog({ kind: "note", text: message.text });
           break;
         case "drop":
           addLog({ kind: "note", text: `Could not apply${message.label ? ` "${message.label}"` : " a change"}.` });
@@ -402,6 +411,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     mic,
     voice,
     replaying,
+    problem,
     scrub,
     replay,
     stopReplay,

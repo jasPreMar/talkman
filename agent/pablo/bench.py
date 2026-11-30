@@ -19,8 +19,8 @@ from dotenv import load_dotenv
 
 from .director import BrainContext
 from .doc import State
-from .ops import Edit, Escalate, Rewrite, Say, Show
-from .patching import PatchError, apply_edits
+from .ops import Edit, Escalate, Patch, Rewrite, Say, Show
+from .patching import Numbered, PatchError, apply_edits
 from .prompts import FAST_SYSTEM, SLOW_SYSTEM, render_context
 
 SAMPLE = """import { useState } from "react";
@@ -107,9 +107,21 @@ def ctx(new: str) -> BrainContext:
 
 
 def describe(ops: list, code: str) -> str:
+    from .director import _apply_changes
+
     out = []
+    numbered = Numbered(code)
     for op in ops:
-        if isinstance(op, Edit):
+        if isinstance(op, Patch):
+            try:
+                trial = numbered.clone()
+                _apply_changes(trial, op)
+                numbered = trial
+                code = numbered.text
+                out.append(f"patch[{op.label}]")
+            except PatchError as err:
+                out.append(f"PATCH-FAILED[{op.label}: {err}]")
+        elif isinstance(op, Edit):
             try:
                 code = apply_edits(code, op.edits)
                 out.append(f"edit[{op.label}]")
@@ -159,6 +171,21 @@ def continuation_ctx() -> BrainContext:
         states=states,
         handled="okay so let's get started. now make the corners of the box",
         new="way rounder.",
+        sentence="now make the corners of the box way rounder.",
+    )
+
+
+def repeated_ctx() -> BrainContext:
+    """The model acted on a guess before the last word arrived; the word then arrives."""
+    shadowed = SAMPLE.replace("shadow-sm ring-1", "shadow-lg ring-1")
+    states = STATES + [State("s6", "s5", "", "Soft shadow", "and give the box a soft", "edit")]
+    return BrainContext(
+        code=shadowed,
+        head_id="s6",
+        states=states,
+        handled="okay so let's get started. and give the box a soft",
+        new="shadow.",
+        sentence="And give the box a soft shadow.",
     )
 
 
@@ -166,10 +193,13 @@ async def bench_fast(models: list[str]) -> None:
     for model in models:
         print(f"\n=== {model}")
         firsts, totals = [], []
-        first, total, summary, _ = await run_once(model, FAST_SYSTEM, render_context(continuation_ctx()))
+        first, total, summary, _ = await run_once(model, FAST_SYSTEM, render_context(continuation_ctx(), numbered=True))
         print(f"  {'continued':10} total {total or 0:.2f}s  want nothing or one adjust  got {summary}")
+        for _ in range(3):
+            first, total, summary, _ = await run_once(model, FAST_SYSTEM, render_context(repeated_ctx(), numbered=True))
+            print(f"  {'repeated':10} total {total or 0:.2f}s  want nothing  got {summary}")
         for name, words, expect in FAST_CASES:
-            first, total, summary, _ = await run_once(model, FAST_SYSTEM, render_context(ctx(words)))
+            first, total, summary, _ = await run_once(model, FAST_SYSTEM, render_context(ctx(words), numbered=True))
             if total is None:
                 print(f"  {name:10} {summary}")
                 break
@@ -226,7 +256,7 @@ async def bench_latency(models: list[str], runs: int = 8) -> None:
         bad = 0
         for i in range(runs):
             _, words, _ = cases[i % len(cases)]
-            first, total, summary, _ = await run_once(model, FAST_SYSTEM, render_context(ctx(words)))
+            first, total, summary, _ = await run_once(model, FAST_SYSTEM, render_context(ctx(words), numbered=True))
             if total is None or first is None or "FAILED" in summary:
                 bad += 1
                 continue

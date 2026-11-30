@@ -18,13 +18,14 @@ export type StateFields = {
 export type ActivityStatus = "idle" | "thinking" | "building" | "fixing";
 
 export type AgentMessage =
-  | ({ t: "state" } & StateFields)
+  | ({ t: "state"; replaces?: string } & StateFields)
   | { t: "ready" }
   | { t: "replay" }
   | { t: "heard"; seg: number; text: string; final: boolean }
   | { t: "say"; text: string }
   | { t: "activity"; status: ActivityStatus; detail: string }
-  | { t: "drop"; id: string | null; label?: string; reason: string };
+  | { t: "drop"; id: string | null; label?: string; reason: string }
+  | { t: "problem"; text: string };
 
 export type ClientMessage =
   | { t: "hello"; states: StateFields[]; view: string | null }

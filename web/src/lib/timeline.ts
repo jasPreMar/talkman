@@ -21,6 +21,17 @@ export function append(t: Timeline, state: DesignState): Timeline {
   return { states: [...t.states, state], view: t.states.length, following: true };
 }
 
+/**
+ * More of the same step: the new state takes the place of the last one when
+ * that is the state it replaces, so one instruction stays one entry.
+ */
+export function amend(t: Timeline, state: DesignState, replaces: string): Timeline {
+  const last = t.states.at(-1);
+  if (!last || last.id !== replaces) return append(t, state);
+  const states = [...t.states.slice(0, -1), state];
+  return { states, view: states.length - 1, following: true };
+}
+
 export function scrubTo(t: Timeline, index: number): Timeline {
   if (t.states.length === 0) return t;
   const view = clamp(Math.round(index), 0, t.states.length - 1);

@@ -116,7 +116,15 @@ export default function Page() {
           onJump={scrub}
         />
 
-        {sayText && (
+        {pablo.problem && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-4">
+            <p className="max-w-lg rounded-2xl bg-red-600 px-4 py-2 text-sm text-white shadow-lg" role="alert">
+              {pablo.problem}
+            </p>
+          </div>
+        )}
+
+        {sayText && !pablo.problem && (
           <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-4">
             <p className="max-w-md rounded-2xl bg-neutral-900 px-4 py-2 text-sm text-white shadow-lg" role="status">
               {sayText}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY, append, follow, replayFrames, scrubTo, viewed, type DesignState, type Timeline } from "./timeline";
+import { EMPTY, amend, append, follow, replayFrames, scrubTo, viewed, type DesignState, type Timeline } from "./timeline";
 
 const state = (n: number): DesignState => ({
   id: `s${n}`,
@@ -64,5 +64,24 @@ describe("replayFrames", () => {
   it("handles one state and none", () => {
     expect(replayFrames(build(1))).toEqual([{ index: 0, atMs: 0 }]);
     expect(replayFrames(EMPTY)).toEqual([]);
+  });
+});
+
+describe("amend", () => {
+  it("replaces the last state when that is the one being replaced", () => {
+    const t = amend(build(3), state(4), "s3");
+    expect(t.states.map((s) => s.id)).toEqual(["s1", "s2", "s4"]);
+    expect(t.view).toBe(2);
+    expect(t.following).toBe(true);
+  });
+
+  it("appends when the state to replace is not the last one", () => {
+    const t = amend(build(3), state(4), "s2");
+    expect(t.states.map((s) => s.id)).toEqual(["s1", "s2", "s3", "s4"]);
+  });
+
+  it("shows the amended state even after scrubbing back", () => {
+    const t = amend(scrubTo(build(3), 0), state(4), "s3");
+    expect(t.view).toBe(2);
   });
 });

@@ -91,10 +91,14 @@ class InferenceBrain:
         await asyncio.gather(ping(self._fast), ping(self._slow))
 
     def fast(self, ctx: BrainContext) -> AsyncIterator[Op]:
-        return stream_ops(self._fast, FAST_SYSTEM, render_context(ctx), "fast")
+        return stream_ops(self._fast, FAST_SYSTEM, render_context(ctx, numbered=True), "fast")
 
     def slow(self, ctx: BrainContext, brief: str) -> AsyncIterator[Op]:
         return stream_ops(self._slow, SLOW_SYSTEM, render_context(ctx, brief=brief), "slow")
+
+    def retry(self, ctx: BrainContext, error: str) -> AsyncIterator[Op]:
+        """Re-issue an edit that did not match the file. Stays on the fast model."""
+        return stream_ops(self._fast, FAST_SYSTEM, render_context(ctx, error=error, numbered=True), "retry")
 
     def repair(self, ctx: BrainContext, error: str) -> AsyncIterator[Op]:
         return stream_ops(self._slow, REPAIR_SYSTEM, render_context(ctx, error=error), "repair")

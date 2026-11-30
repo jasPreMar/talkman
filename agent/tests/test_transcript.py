@@ -10,22 +10,40 @@ def test_only_words_after_handled_are_new():
     assert t.new_word_count() == 1
 
 
-def test_revised_interim_with_same_word_count_has_no_new_words():
+def test_interim_that_only_changes_punctuation_has_no_new_words():
+    t = Transcript()
+    t.on_interim("should it say send")
+    t.mark_handled()
+    t.on_interim("Should it say send?")
+    assert not t.has_new()
+
+
+def test_corrected_word_makes_the_segment_new_again():
     t = Transcript()
     t.on_interim("should it say sand")
     t.mark_handled()
     t.on_interim("should it say send")
-    assert not t.has_new()
+    assert t.new_text() == "should it say send"
+    assert t.take_revision() == "should it say sand"
 
 
 def test_final_replacing_handled_interim_does_not_resurface_words():
     t = Transcript()
     t.on_interim("should it say send submit")
     t.mark_handled()
-    t.on_final("Should it say send, submit, or?")  # one more word than the interim
+    t.on_final("Should it say send, submit?")
     assert not t.has_new()
     t.on_interim("create")
     assert t.new_text() == "create"
+
+
+def test_final_longer_than_the_handled_interim_surfaces_only_the_extra_words():
+    t = Transcript()
+    t.on_interim("make it blue")
+    t.mark_handled()
+    t.on_final("Make it blue and round.")
+    assert t.new_text() == "and round."
+    assert t.sentence_text() == "Make it blue and round."
 
 
 def test_final_after_partly_handled_interim_keeps_the_rest_new():
@@ -69,3 +87,73 @@ def test_long_unhandled_musing_is_capped():
     t = Transcript()
     t.on_final(" ".join(["hmm"] * (MAX_NEW_WORDS + 40)))
     assert t.new_word_count() == MAX_NEW_WORDS
+
+
+def test_sentence_includes_the_handled_start_of_the_same_segment():
+    t = Transcript()
+    t.on_final("Make the button blue.")
+    t.mark_handled()
+    t.on_interim("and give the card a soft")
+    assert t.sentence_text() == ""  # the new words start their own segment
+    t.mark_handled()
+    t.on_interim("and give the card a soft shadow")
+    assert t.new_text() == "shadow"
+    assert t.sentence_text() == "and give the card a soft shadow"
+    t.on_final("And give the card a soft shadow.")
+    assert t.new_text() == "shadow."
+    assert t.sentence_text() == "And give the card a soft shadow."
+
+
+def test_sentence_is_empty_without_new_words():
+    t = Transcript()
+    t.on_final("okay")
+    t.mark_handled()
+    assert t.sentence_text() == ""
+
+
+# -- speech-to-text changing words that were already acted on ------------------------
+
+
+def test_final_that_corrects_acted_words_reports_the_mishearing():
+    t = Transcript()
+    t.on_interim("And send")
+    t.mark_handled()
+    assert t.take_revision() is None
+    t.on_final("And center everything.")
+    assert t.take_revision() == "And send"
+    assert t.take_revision() is None  # reported once
+    assert t.new_text() == "And center everything."  # the whole sentence is new again
+    assert t.sentence_text() == ""
+
+
+def test_later_interim_that_corrects_acted_words_reports_it_too():
+    t = Transcript()
+    t.on_final("Okay.")
+    t.mark_handled()
+    t.on_interim("And send")
+    t.mark_handled()
+    t.on_interim("And center every")
+    assert t.take_revision() == "And send"
+    assert t.new_text() == "And center every"
+    assert t.handled_text() == "Okay."
+
+
+def test_punctuation_case_and_more_words_are_not_a_revision():
+    t = Transcript()
+    t.on_interim("make it blue")
+    t.mark_handled()
+    t.on_interim("Make it blue, and round")
+    assert t.take_revision() is None
+    assert t.new_text() == "and round"
+    t.on_final("Make it blue and round.")
+    assert t.take_revision() is None
+    assert t.new_text() == "and round."
+
+
+def test_words_acted_on_only_as_finals_are_never_a_revision():
+    t = Transcript()
+    t.on_final("Make it blue.")
+    t.mark_handled()
+    t.on_interim("now green")
+    t.on_final("Now green.")
+    assert t.take_revision() is None

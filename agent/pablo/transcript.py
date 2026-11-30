@@ -8,8 +8,16 @@ everything after it is new.
 
 from __future__ import annotations
 
+import re
+
 MAX_WORDS = 600
 MAX_NEW_WORDS = 90
+
+
+def _plain(words: list[str]) -> list[str]:
+    """Words without case or punctuation, for telling a revision from a refinement."""
+    out = [re.sub(r"[^a-z0-9']", "", w.lower()) for w in words]
+    return [w for w in out if w]
 
 
 class Transcript:
@@ -17,22 +25,49 @@ class Transcript:
         self._final: list[str] = []
         self._interim: list[str] = []
         self._handled = 0
+        # Word index where each finalized segment (roughly a sentence) starts.
+        self._starts: list[int] = []
+        # Interim words that were acted on before speech-to-text had settled them.
+        self._acted: list[str] = []
+        self._revision: str | None = None
 
     # -- input ------------------------------------------------------------
 
+    def _revised(self, words: list[str]) -> bool:
+        """Did speech-to-text change words that were already acted on?"""
+        if not self._acted:
+            return False
+        return _plain(words)[: len(_plain(self._acted))] != _plain(self._acted)
+
+    def take_revision(self) -> str | None:
+        """The misheard words, if words already acted on have since been corrected."""
+        revision, self._revision = self._revision, None
+        return revision
+
     def on_interim(self, text: str) -> None:
-        self._interim = text.split()
+        words = text.split()
+        if self._revised(words):
+            # What was acted on was never said: the whole segment is new again.
+            self._revision = " ".join(self._acted)
+            self._acted = []
+            self._handled = min(self._handled, len(self._final))
+        self._interim = words
         self._cap()
 
     def on_final(self, text: str) -> None:
         words = text.split()
         before = len(self._final)
         handled_in_interim = max(0, self._handled - before)
-        if self._interim and handled_in_interim >= len(self._interim):
-            # The whole interim had been handled: the final is the same speech.
-            handled_in_final = len(words)
+        if self._revised(words):
+            self._revision = " ".join(self._acted)
+            handled_in_final = 0
         else:
+            # Words past the ones acted on are new, even when the interim had been
+            # handled in full: "make it blue" may end "... and round".
             handled_in_final = min(handled_in_interim, len(words))
+        if words:
+            self._starts.append(before)
+        self._acted = []
         self._final += words
         self._interim = []
         self._handled = min(before, self._handled) + handled_in_final
@@ -40,8 +75,11 @@ class Transcript:
 
     def add_typed(self, text: str) -> None:
         # Typed text ends whatever was being said.
+        if self._interim:
+            self._starts.append(len(self._final))
         self._final += self._interim
         self._interim = []
+        self._starts.append(len(self._final))
         self._final += text.split()
         self._cap()
 
@@ -65,6 +103,22 @@ class Transcript:
     def new_text(self) -> str:
         return " ".join(self._words()[self._handled :])
 
+    def sentence_text(self) -> str:
+        """The segment the first new word belongs to, including any handled part.
+
+        Empty when the new words start a segment of their own, since then there
+        is nothing to add to `new_text()`.
+        """
+        if not self.has_new():
+            return ""
+        if self._handled >= len(self._final):
+            start = len(self._final)  # inside the interim segment
+        else:
+            start = max((s for s in self._starts if s <= self._handled), default=0)
+        if start == self._handled:
+            return ""
+        return " ".join(self._words()[start:])
+
     def handled_text(self, max_chars: int = 600) -> str:
         text = " ".join(self._words()[: self._handled])
         if len(text) <= max_chars:
@@ -84,6 +138,7 @@ class Transcript:
         end = max(end, self._handled)
         consumed = " ".join(self._words()[self._handled : end])
         self._handled = end
+        self._acted = self._interim[: max(0, end - len(self._final))]
         return consumed
 
     def _cap(self) -> None:
@@ -95,3 +150,4 @@ class Transcript:
         if drop > 0:
             self._final = self._final[drop:]
             self._handled = max(0, self._handled - drop)
+            self._starts = [s - drop for s in self._starts if s - drop >= 0]

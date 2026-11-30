@@ -1,10 +1,15 @@
 """The edit loop.
 
-Words arrive continuously. The director decides when a clause has settled,
-asks the fast brain for operations, applies them to the document one at a
-time, and sends each resulting state to the browser. Only one writer runs at
-a time: while the slow brain is building, new words wait and are processed
-afterwards.
+Words arrive continuously. Each time the designer's words change, the
+director asks the fast brain what to do with them. Calls race: every question
+is asked twice at once because a single call is slow about one time in eight,
+and a newer question never waits for an older one that has not answered. The
+first call to produce an operation becomes the writer and the others are
+cancelled.
+
+Only one writer runs at a time. While it applies operations (or the slow
+brain builds, or a repair runs) no new call starts; the words that arrive in
+the meantime are picked up as soon as it finishes.
 """
 
 from __future__ import annotations
@@ -12,20 +17,24 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 from .doc import Doc, State
-from .ops import Edit, Escalate, Op, Replay, Rewrite, Say, Show
-from .patching import PatchError, apply_edits
+from .ops import Edit, Escalate, Insert, Lines, Op, Patch, Replay, Rewrite, Say, Show, Sub
+from .patching import Numbered, PatchError, apply_edits
 from .transcript import Transcript
 
 log = logging.getLogger("pablo.director")
 
-MIN_NEW_WORDS = 2
+MIN_NEW_WORDS = 1
 INTERIM_SETTLE_S = 0.25
 MAX_REPAIRS = 2
+FANOUT = 2
+"""Identical fast calls raced for each set of words. The first answer wins."""
+MAX_TEXTS = 2
+"""Different sets of words that may be in flight at once."""
 
 
 @dataclass
@@ -35,16 +44,51 @@ class BrainContext:
     states: list[State]
     handled: str
     new: str
+    sentence: str = ""
+    """The sentence `new` belongs to, including any part already acted on."""
 
 
 class Brain(Protocol):
     def fast(self, ctx: BrainContext) -> AsyncIterator[Op]: ...
     def slow(self, ctx: BrainContext, brief: str) -> AsyncIterator[Op]: ...
+    def retry(self, ctx: BrainContext, error: str) -> AsyncIterator[Op]: ...
     def repair(self, ctx: BrainContext, error: str) -> AsyncIterator[Op]: ...
+
+
+def _label_from(cause: str) -> str:
+    """A label for an operation that came without one: the words behind it."""
+    words = cause.strip().rstrip(".,?!").split()
+    text = " ".join(words[-6:]) if words else "Edit"
+    return text[:1].upper() + text[1:]
+
+
+def _apply_changes(doc: Numbered, patch: Patch) -> None:
+    for change in patch.changes:
+        if isinstance(change, Sub):
+            doc.sub(change.line, change.find, change.replace)
+        elif isinstance(change, Lines):
+            doc.replace_lines(change.start, change.end, change.text)
+        elif isinstance(change, Insert):
+            doc.insert_after(change.after, change.text)
 
 
 Send = Callable[[dict], Awaitable[None]]
 Speak = Callable[[str], Awaitable[None]]
+
+
+@dataclass(eq=False)
+class _Call:
+    """One fast-brain call that has not produced an operation yet."""
+
+    new: str
+    sentence: str
+    upto: int
+    only_final: bool
+    interim: bool = False
+    """Some of its words were still unsettled when it was asked."""
+    segment: int = 0
+    first_state: int = 0
+    task: asyncio.Task | None = None
 
 
 class Director:
@@ -67,17 +111,28 @@ class Director:
         self.clock = clock
         self.min_new_words = MIN_NEW_WORDS
         self.settle_s = INTERIM_SETTLE_S
+        self.fanout = FANOUT
+        self.max_texts = MAX_TEXTS
         self.ready = False
 
         self._wake = asyncio.Event()
-        self._busy = False
+        self._dispatching = False
+        self._writing = False
+        self._calls: list[_Call] = []
         self._final_pending = False
         self._interim_changed_at = 0.0
         self._attempted: str | None = None
         self._attempted_upto = 0
         self._failures: list[tuple[str, str]] = []
         self._attempts: dict[str, int] = {}
+        self._activity_sent: tuple[str, str] = ("idle", "")
+        self._problem_sent: tuple[str, float] = ("", 0.0)
+        # States made from words speech-to-text had not settled yet, by segment.
+        self._segment = 0
+        self._unsettled: list[tuple[str, int]] = []
+        self._revert_segment: int | None = None
         self._task: asyncio.Task | None = None
+        self._tasks: set[asyncio.Task] = set()
         self._timer: asyncio.TimerHandle | None = None
 
     # -- lifecycle --------------------------------------------------------
@@ -88,32 +143,49 @@ class Director:
     async def aclose(self) -> None:
         if self._timer:
             self._timer.cancel()
-        if self._task:
-            self._task.cancel()
-            try:
-                await self._task
-            except (asyncio.CancelledError, Exception):
-                pass
+        for call in list(self._calls):
+            self._cancel(call)
+        pending = [t for t in [self._task, *self._tasks] if t]
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
 
     async def wait_idle(self) -> None:
         """Wait until nothing is queued or running. Timers are not awaited."""
         await asyncio.sleep(0)
-        while self._busy or self._wake.is_set():
+        while self._writing or self._calls or self._dispatching or self._wake.is_set():
             await asyncio.sleep(0.001)
+
+    def _spawn(self, coro: Coroutine[Any, Any, None]) -> asyncio.Task:
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
 
     # -- inputs -----------------------------------------------------------
 
     def on_interim(self, text: str) -> None:
         before = self.transcript.new_text()
         self.transcript.on_interim(text)
+        self._note_revision()
         if self.transcript.new_text() != before:
             self._interim_changed_at = self.clock()
             self._wake.set()
 
     def on_final(self, text: str) -> None:
         self.transcript.on_final(text)
+        self._note_revision()
+        self._segment += 1
         self._final_pending = True
         self._wake.set()
+
+    def _note_revision(self) -> None:
+        """Speech-to-text corrected words that were already acted on."""
+        misheard = self.transcript.take_revision()
+        if misheard is not None:
+            log.info("misheard %r, looking again", misheard)
+            self._revert_segment = self._segment
+            self._wake.set()
 
     def on_typed(self, text: str) -> None:
         self.transcript.add_typed(text)
@@ -129,7 +201,14 @@ class Director:
         self._wake.set()
 
     def on_view(self, id: str) -> None:
+        before = self.doc.base.id if not self.doc.empty else None
         self.doc.set_view(id)
+        if not self.doc.empty and self.doc.base.id != before:
+            # Calls in flight were asked about a different state.
+            for call in list(self._calls):
+                self._cancel(call)
+            self._forget_attempt()
+            self._wake.set()
 
     async def on_hello(self, states: list[dict], view: str | None) -> None:
         if self.ready:
@@ -144,44 +223,78 @@ class Director:
             await self.send(start.to_msg())
         self._wake.set()
 
-    # -- loop -------------------------------------------------------------
+    # -- dispatch ---------------------------------------------------------
 
     async def _run(self) -> None:
         while True:
             await self._wake.wait()
             self._wake.clear()
-            if not self.ready:
-                continue
-            self._busy = True
+            if not self.ready or self._writing:
+                continue  # whoever is writing wakes us when it finishes
+            self._dispatching = True
             try:
-                while self._failures:
+                if self._revert_segment is not None:
+                    await self._revert_misheard()
+                if self._failures:
                     id, error = self._failures.pop(0)
-                    await self._on_failure(id, error)
-                await self._maybe_tick()
+                    self._writing = True
+                    self._spawn(self._repair_render(id, error))
+                else:
+                    await self._consider_call()
             except asyncio.CancelledError:
                 raise
             except Exception:
                 log.exception("edit loop step failed")
-                await self._activity("idle")
             finally:
-                self._busy = False
+                self._dispatching = False
+
+    async def _revert_misheard(self) -> None:
+        """Undo what was done on words that turned out to be a mishearing.
+
+        The words behind those states were never said, so the states go. This is
+        bookkeeping, not a judgment about what the designer meant: the corrected
+        words are then put to the fast brain as new.
+        """
+        segment, self._revert_segment = self._revert_segment, None
+        for call in list(self._calls):
+            self._cancel(call)  # they were asked about the wrong words
+        self._forget_attempt()
+        ids = [id for id, seg in self._unsettled if seg == segment and id in self.doc.states]
+        self._unsettled = [(id, seg) for id, seg in self._unsettled if seg != segment]
+        if not ids or self.doc.order[-len(ids) :] != ids:
+            return  # nothing was done on them, or the design has moved on since
+        before = self.doc.states[ids[0]].parent
+        if before and before in self.doc.states:
+            log.info("reverting %s, made from misheard words", ", ".join(ids))
+            await self.send(self.doc.jump(before, "").to_msg())
+
+    def _forget_attempt(self) -> None:
+        """Whatever words are new now have not been asked about."""
+        t = self.transcript
+        self._attempted = None
+        self._attempted_upto = t.word_count() - t.new_word_count()
 
     def _wake_later(self, delay: float) -> None:
         if self._timer:
             self._timer.cancel()
         self._timer = asyncio.get_running_loop().call_later(max(delay, 0.01), self._wake.set)
 
-    async def _maybe_tick(self) -> None:
+    async def _consider_call(self) -> None:
         t = self.transcript
         if not t.has_new():
             self._final_pending = False
             return
         new = t.new_text()
         if new == self._attempted:
-            # Already considered exactly these words and nothing came of it.
-            if self._final_pending and not t.has_interim():
+            # These exact words are being considered, or were and nothing came of it.
+            finished = self._final_pending and not t.has_interim()
+            same = [c for c in self._calls if c.new == new]
+            if same:
+                for call in same:
+                    call.only_final = call.only_final or finished
+            elif finished:
                 t.mark_handled()
-                self._attempted = None
+                self._forget_attempt()
             self._final_pending = False
             return
         if not self._final_pending:
@@ -190,29 +303,100 @@ class Director:
             if fresh < self.min_new_words and wait > 0:
                 self._wake_later(wait)
                 return
-        await self._tick()
-        if t.has_new() and t.new_text() != self._attempted:
-            self._wake.set()
 
-    async def _tick(self) -> None:
-        t = self.transcript
-        upto = t.word_count()
-        new = t.new_text()
         only_final = self._final_pending and not t.has_interim()
         self._final_pending = False
         self._attempted = new
-        self._attempted_upto = upto
-
+        self._attempted_upto = t.word_count()
+        # Make room: the oldest words in flight are the least useful.
+        texts = list(dict.fromkeys(c.new for c in self._calls))
+        while len(texts) >= self.max_texts:
+            oldest = texts.pop(0)
+            for call in [c for c in self._calls if c.new == oldest]:
+                self._cancel(call)
+        sentence = t.sentence_text()
+        for _ in range(max(1, self.fanout)):
+            call = _Call(
+                new=new,
+                sentence=sentence,
+                upto=t.word_count(),
+                only_final=only_final,
+                interim=t.has_interim(),
+                segment=self._segment,
+            )
+            self._calls.append(call)
+            call.task = self._spawn(self._fast_call(call))
         await self._activity("thinking")
-        try:
-            produced = await self._consume(self.brain.fast(self._ctx(new)), new, escalate=True)
-        finally:
-            await self._activity("idle")
-        if produced or only_final:
-            t.mark_handled(upto)
-            self._attempted = None
 
-    def _ctx(self, new: str) -> BrainContext:
+    def _cancel(self, call: _Call) -> None:
+        self._drop(call)
+        if call.task:
+            call.task.cancel()
+
+    def _drop(self, call: _Call) -> None:
+        if call in self._calls:
+            self._calls.remove(call)
+
+    async def _fast_call(self, call: _Call) -> None:
+        claimed = False
+        lost = False
+
+        def claim() -> bool:
+            """Called before this call's first operation is applied."""
+            nonlocal claimed, lost
+            if claimed:
+                return True
+            if self._writing or call not in self._calls:
+                lost = True  # another writer got there first
+                return False
+            self._writing = True
+            claimed = True
+            call.first_state = len(self.doc.order)
+            self._drop(call)
+            for other in list(self._calls):
+                self._cancel(other)
+            return True
+
+        try:
+            ctx = self._ctx(call.new, call.sentence)
+            await self._consume(self.brain.fast(ctx), call.new, escalate=True, claim=claim, shown=ctx.code)
+        except asyncio.CancelledError:
+            if claimed:
+                self._writing = False
+            raise
+        except Exception as err:
+            log.exception("fast call failed")
+            await self._problem(err)
+
+        t = self.transcript
+        if claimed:
+            t.mark_handled(call.upto)
+            self._forget_attempt()
+            self._writing = False
+            if call.interim and call.segment == self._segment:
+                self._unsettled += [(id, call.segment) for id in self.doc.order[call.first_state :]]
+        elif lost:
+            # It had something to do but another writer was active: look again afterwards.
+            self._drop(call)
+            self._forget_attempt()
+        elif call in self._calls:
+            # It answered that there is nothing to do. Its twin may still disagree:
+            # a missed instruction costs the designer more than a second opinion.
+            self._drop(call)
+            if call.sentence:
+                # The start of this sentence was already acted on, so the danger
+                # here is doing it twice: the first answer stands.
+                for other in [c for c in self._calls if c.new == call.new]:
+                    self._cancel(other)
+            twins = any(other.new == call.new for other in self._calls)
+            if not twins and call.only_final and t.new_text() == call.new:
+                t.mark_handled(call.upto)
+                self._forget_attempt()
+        if not self._calls and not self._writing:
+            await self._activity("idle")
+        self._wake.set()
+
+    def _ctx(self, new: str, sentence: str = "") -> BrainContext:
         base = self.doc.base
         return BrainContext(
             code=base.code,
@@ -220,9 +404,26 @@ class Director:
             states=self.doc.recent(40),
             handled=self.transcript.handled_text(),
             new=new,
+            sentence=sentence,
         )
 
+    async def _problem(self, err: BaseException) -> None:
+        """Tell the designer when the model service fails, instead of going quiet."""
+        detail = str(err.__cause__ or err)
+        if "quota" in detail.lower():
+            text = "The model service refused the request: the LiveKit Inference credit quota is used up."
+        else:
+            text = f"The model service failed: {detail[:160]}"
+        now = self.clock()
+        if text == self._problem_sent[0] and now - self._problem_sent[1] < 30:
+            return
+        self._problem_sent = (text, now)
+        await self.send({"t": "problem", "text": text})
+
     async def _activity(self, status: str, detail: str = "") -> None:
+        if (status, detail) == self._activity_sent:
+            return
+        self._activity_sent = (status, detail)
         await self.send({"t": "activity", "status": status, "detail": detail})
 
     # -- applying operations ------------------------------------------------
@@ -234,18 +435,39 @@ class Director:
         *,
         escalate: bool,
         retry_patch: bool = True,
+        claim: Callable[[], bool] | None = None,
+        shown: str | None = None,
     ) -> bool:
-        """Apply operations as they stream in. Returns whether anything happened."""
+        """Apply operations as they stream in. Returns whether anything happened.
+
+        `shown` is the file the model was shown, which is what its line numbers refer to.
+        """
         produced = False
+        numbered: Numbered | None = None
+        last: tuple[str, str] | None = None  # label and id of the previous state in this reply
         try:
             async for op in stream:
-                if isinstance(op, (Edit, Rewrite)):
+                if claim and not claim():
+                    break
+                if isinstance(op, (Edit, Patch, Rewrite)):
                     jump = self.doc.materialize(cause)
                     if jump:
                         await self.send(jump.to_msg())
                     base = self.doc.head.code
                     try:
-                        code = apply_edits(base, op.edits) if isinstance(op, Edit) else op.code
+                        if isinstance(op, Patch):
+                            if numbered is None and shown == base:
+                                numbered = Numbered(base)
+                            if numbered is None or numbered.text != base:
+                                raise PatchError("the file changed since it was shown, so the line numbers are stale")
+                            trial = numbered.clone()
+                            _apply_changes(trial, op)
+                            code = trial.text
+                            numbered = trial
+                        elif isinstance(op, Edit):
+                            code = apply_edits(base, op.edits)
+                        else:
+                            code = op.code
                     except PatchError as err:
                         log.info("patch failed for %r: %s", op.label, err)
                         if retry_patch:
@@ -255,9 +477,19 @@ class Director:
                         break
                     if code == base:
                         continue
-                    state = self.doc.add(code, op.label, cause, "edit")
-                    log.info("state %s: %s", state.id, state.label)
-                    await self.send(state.to_msg())
+                    label = op.label or _label_from(cause)
+                    replaces = None
+                    if last and last[0] == label and self.doc.last_id == last[1]:
+                        # Same step, more of it: one instruction is one state.
+                        self.doc.discard(last[1])
+                        replaces = last[1]
+                    state = self.doc.add(code, label, cause, "edit")
+                    last = (label, state.id)
+                    log.info("state %s: %s%s", state.id, state.label, " (amends)" if replaces else "")
+                    message = state.to_msg()
+                    if replaces:
+                        message["replaces"] = replaces
+                    await self.send(message)
                     produced = True
                 elif isinstance(op, Show):
                     try:
@@ -291,14 +523,27 @@ class Director:
         return produced
 
     async def _retry_patch(self, label: str, error: str, cause: str) -> bool:
-        await self._activity("fixing", label)
+        """An edit did not match the file. Ask the fast brain to issue it again."""
         message = (
             f'Your edit "{label}" could not be applied: {error}. '
             "Re-issue it against the current file."
         )
+        ctx = self._ctx(cause)
         return await self._consume(
-            self.brain.repair(self._ctx(cause), message), cause, escalate=False, retry_patch=False
+            self.brain.retry(ctx, message), cause, escalate=False, retry_patch=False, shown=ctx.code
         )
+
+    async def _repair_render(self, id: str, error: str) -> None:
+        try:
+            await self._on_failure(id, error)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("repair failed")
+        finally:
+            self._writing = False
+        await self._activity("thinking" if self._calls else "idle")
+        self._wake.set()
 
     async def _on_failure(self, id: str, error: str) -> None:
         """The browser could not render state `id`."""
@@ -340,6 +585,5 @@ class Director:
             aclose = getattr(stream, "aclose", None)
             if aclose:
                 await aclose()
-            await self._activity("idle")
         if repaired is None:
             await self.send({"t": "drop", "id": id, "label": state.label, "reason": error})

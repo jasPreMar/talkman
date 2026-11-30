@@ -3,26 +3,40 @@ import asyncio
 import pytest
 
 from pablo.director import MAX_REPAIRS, Director
-from pablo.ops import Edit, Escalate, Replay, Say, Show
+from pablo.ops import Edit, Escalate, Insert, Lines, Patch, Replay, Say, Show, Sub
 
 STARTER = "<button>Go</button>\n"
 
 
 class FakeBrain:
+    """Plays scripted operations. A gate holds a fast call silent until it is set."""
+
     def __init__(self):
         self.fast_script: list[list] = []
         self.slow_script: list[list] = []
+        self.retry_script: list[list] = []
         self.repair_script: list[list] = []
+        self.fast_gates: list[asyncio.Event | None] = []
         self.calls: list[tuple] = []
+        self.cancelled: list[str] = []
         self.slow_gate: asyncio.Event | None = None
 
     async def _play(self, script):
         for op in script.pop(0) if script else []:
             yield op
 
-    def fast(self, ctx):
+    async def fast(self, ctx):
         self.calls.append(("fast", ctx))
-        return self._play(self.fast_script)
+        gate = self.fast_gates.pop(0) if self.fast_gates else None
+        script = self.fast_script.pop(0) if self.fast_script else []
+        try:
+            if gate:
+                await gate.wait()
+            for op in script:
+                yield op
+        except (asyncio.CancelledError, GeneratorExit):
+            self.cancelled.append(ctx.new)
+            raise
 
     async def slow(self, ctx, brief):
         self.calls.append(("slow", ctx, brief))
@@ -30,6 +44,10 @@ class FakeBrain:
             await self.slow_gate.wait()
         async for op in self._play(self.slow_script):
             yield op
+
+    def retry(self, ctx, error):
+        self.calls.append(("retry", ctx, error))
+        return self._play(self.retry_script)
 
     def repair(self, ctx, error):
         self.calls.append(("repair", ctx, error))
@@ -53,6 +71,7 @@ async def rig():
 
     d = Director(brain, send, speak, starter=STARTER)
     d.settle_s = 0.05
+    d.fanout = 1  # tests that want racing copies turn it on
     d.start()
     await d.on_hello([], None)
     await d.wait_idle()
@@ -118,10 +137,10 @@ async def test_replay_and_say(rig):
 async def test_failed_patch_sends_nothing_and_asks_for_a_reissue(rig):
     d, brain, sent, _ = rig
     brain.fast_script = [[swap("Nope", "Send"), swap("Send", "Later")]]
-    brain.repair_script = [[swap("Go", "Send")]]
+    brain.retry_script = [[swap("Go", "Send")]]
     d.on_final("make it say send")
     await d.wait_idle()
-    assert brain.kinds() == ["fast", "repair"]
+    assert brain.kinds() == ["fast", "retry"]  # the retry stays on the fast brain
     assert "could not be applied" in brain.calls[1][2]
     got = states(sent)[1:]
     assert [s["code"] for s in got] == ["<button>Send</button>\n"]
@@ -130,7 +149,7 @@ async def test_failed_patch_sends_nothing_and_asks_for_a_reissue(rig):
 async def test_failed_patch_twice_is_dropped(rig):
     d, brain, sent, _ = rig
     brain.fast_script = [[swap("Nope", "Send")]]
-    brain.repair_script = [[swap("Still nope", "Send")]]
+    brain.retry_script = [[swap("Still nope", "Send")]]
     d.on_final("make it say send")
     await d.wait_idle()
     assert len(states(sent)) == 1
@@ -199,6 +218,7 @@ async def test_render_failure_of_superseded_state_is_only_discarded(rig):
 
 async def test_interim_waits_for_two_words_or_settle(rig):
     d, brain, sent, _ = rig
+    d.min_new_words = 2
     brain.fast_script = [[], [swap("Go", "Send")]]
     d.on_interim("send")
     await asyncio.sleep(0.01)
@@ -278,3 +298,330 @@ async def test_hello_with_states_loads_them(rig):
     assert states(sent) == []
     assert d.doc.head.code == "b"
     await d.aclose()
+
+
+# -- racing ---------------------------------------------------------------------
+
+
+async def test_one_new_word_is_enough_to_act(rig):
+    d, brain, sent, _ = rig
+    brain.fast_script = [[swap("Go", "Submit")]]
+    d.on_interim("submit")
+    await d.wait_idle()
+    assert states(sent)[-1]["code"] == "<button>Submit</button>\n"
+
+
+async def test_newer_words_do_not_wait_for_a_silent_call(rig):
+    d, brain, sent, _ = rig
+    gate = asyncio.Event()
+    brain.fast_gates = [gate, None]
+    brain.fast_script = [[], [swap("Go", "Blue")]]
+    d.on_interim("make the")
+    await asyncio.sleep(0.01)
+    d.on_interim("make the button blue")
+    await asyncio.sleep(0.02)
+    assert states(sent)[-1]["code"] == "<button>Blue</button>\n"  # while the first call is still silent
+    assert brain.cancelled == ["make the"]
+    gate.set()
+    await d.wait_idle()
+    assert brain.kinds() == ["fast", "fast"]
+
+
+async def test_first_answer_wins_and_the_unseen_words_get_their_own_call(rig):
+    d, brain, sent, _ = rig
+    older, newer = asyncio.Event(), asyncio.Event()
+    brain.fast_gates = [older, newer]
+    brain.fast_script = [[swap("Go", "Blue")], [swap("Go", "Never")], [swap("Blue", "Blue and round")]]
+    d.on_interim("make it blue")
+    await asyncio.sleep(0.01)
+    d.on_interim("make it blue and round")
+    await asyncio.sleep(0.01)
+    older.set()
+    await d.wait_idle()
+    assert brain.cancelled == ["make it blue and round"]
+    assert brain.calls[2][1].new == "and round"
+    assert brain.calls[2][1].handled == "make it blue"
+    assert brain.calls[2][1].sentence == "make it blue and round"
+    assert states(sent)[-1]["code"] == "<button>Blue and round</button>\n"
+    assert len(states(sent)) == 3
+
+
+async def test_two_copies_race_and_only_the_first_answer_is_applied(rig):
+    d, brain, sent, _ = rig
+    d.fanout = 2
+    gate = asyncio.Event()
+    brain.fast_gates = [gate, None]
+    brain.fast_script = [[swap("Go", "Slow")], [swap("Go", "Fast")]]
+    d.on_final("make it fast")
+    await asyncio.sleep(0.03)
+    assert states(sent)[-1]["code"] == "<button>Fast</button>\n"
+    assert brain.kinds() == ["fast", "fast"]
+    assert brain.calls[0][1].new == brain.calls[1][1].new
+    assert brain.cancelled == ["make it fast"]  # the silent copy
+    gate.set()
+    await d.wait_idle()
+    assert len(states(sent)) == 2  # the slow copy's edit never applied
+
+
+async def test_a_twin_still_gets_to_answer_after_the_other_found_nothing(rig):
+    d, brain, sent, _ = rig
+    d.fanout = 2
+    first, second = asyncio.Event(), asyncio.Event()
+    brain.fast_gates = [first, second]
+    brain.fast_script = [[], [swap("Go", "Rounder")]]
+    d.on_final("make it rounder")
+    await asyncio.sleep(0.01)
+    first.set()
+    await asyncio.sleep(0.01)
+    assert len(states(sent)) == 1 and d.transcript.has_new()  # not settled yet
+    second.set()
+    await d.wait_idle()
+    assert states(sent)[-1]["code"] == "<button>Rounder</button>\n"
+    assert brain.cancelled == []
+
+
+async def test_words_are_settled_once_both_copies_find_nothing(rig):
+    d, brain, sent, _ = rig
+    d.fanout = 2
+    brain.fast_script = [[], []]
+    d.on_final("hmm let me think")
+    await d.wait_idle()
+    assert brain.kinds() == ["fast", "fast"]
+    assert len(states(sent)) == 1
+    assert not d.transcript.has_new()
+
+
+async def test_at_most_two_sets_of_words_in_flight(rig):
+    d, brain, sent, _ = rig
+    gates = [asyncio.Event() for _ in range(3)]
+    brain.fast_gates = list(gates)
+    for text in ("a", "a b", "a b c"):
+        d.on_interim(text)
+        await asyncio.sleep(0.01)
+    assert brain.cancelled == ["a"]  # the oldest made room for the newest
+    for gate in gates:
+        gate.set()
+    await d.wait_idle()
+
+
+async def test_view_change_restarts_calls_against_the_viewed_state(rig):
+    d, brain, sent, _ = rig
+    brain.fast_script = [[swap("Go", "A")]]
+    d.on_final("make it a")
+    await d.wait_idle()
+    gate = asyncio.Event()
+    brain.fast_gates = [gate]
+    brain.fast_script = [[swap("A", "Stale")], [swap("Go", "Red")]]
+    d.on_interim("make it red")
+    await asyncio.sleep(0.01)
+    d.on_view("s1")
+    await d.wait_idle()
+    assert brain.cancelled == ["make it red"]
+    assert brain.calls[-1][1].code == STARTER
+    assert states(sent)[-1]["code"] == "<button>Red</button>\n"
+
+
+# -- line-addressed patches ------------------------------------------------------
+
+PAGE = "<main>\n  <h1>Title</h1>\n  <button>Go</button>\n</main>\n"
+
+
+@pytest.fixture
+async def page_rig():
+    brain = FakeBrain()
+    sent: list[dict] = []
+
+    async def send(msg):
+        sent.append(msg)
+
+    d = Director(brain, send, starter=PAGE)
+    d.fanout = 1
+    d.start()
+    await d.on_hello([], None)
+    await d.wait_idle()
+    yield d, brain, sent
+    await d.aclose()
+
+
+async def test_line_numbers_refer_to_the_file_as_shown_for_the_whole_reply(page_rig):
+    d, brain, sent = page_rig
+    brain.fast_script = [
+        [
+            Patch("Subtitle", [Insert(2, "  <p>Sub</p>")]),
+            Patch("Label: Send", [Sub(3, "Go", "Send")]),
+            Patch("Label: Submit", [Sub(3, "Send", "Submit")]),
+            Patch("Bigger title", [Lines(2, 2, '  <h1 class="big">Title</h1>')]),
+        ]
+    ]
+    d.on_final("add a subtitle, then send or submit, and a bigger title")
+    await d.wait_idle()
+    got = states(sent)[1:]
+    assert [s["label"] for s in got] == ["Subtitle", "Label: Send", "Label: Submit", "Bigger title"]
+    assert got[-1]["code"] == '<main>\n  <h1 class="big">Title</h1>\n  <p>Sub</p>\n  <button>Submit</button>\n</main>\n'
+
+
+async def test_a_failed_line_patch_is_reissued_and_never_half_applied(page_rig):
+    d, brain, sent = page_rig
+    brain.fast_script = [[Patch("Both", [Sub(3, "Go", "Send"), Sub(2, "Nope", "x")])]]
+    brain.retry_script = [[Patch("Both", [Sub(3, "Go", "Send")])]]
+    d.on_final("rename it")
+    await d.wait_idle()
+    assert brain.kinds() == ["fast", "retry"]
+    assert "line 2 does not contain" in brain.calls[1][2]
+    assert [s["code"] for s in states(sent)[1:]] == [PAGE.replace("Go", "Send")]
+
+
+async def test_line_patch_against_a_file_that_changed_is_reissued(page_rig):
+    d, brain, sent = page_rig
+    brain.fast_script = [[Patch("One", [Sub(3, "Go", "One")])]]
+    d.on_final("call it one")
+    await d.wait_idle()
+    # This reply goes back first, so its line numbers no longer describe the file on screen.
+    brain.fast_script = [[Show("s1"), Patch("Two", [Sub(3, "One", "Two")])]]
+    brain.retry_script = [[Patch("Two", [Sub(3, "Go", "Two")])]]
+    d.on_final("go back and call it two")
+    await d.wait_idle()
+    assert brain.kinds() == ["fast", "fast", "retry"]
+    assert "stale" in brain.calls[-1][2]
+    assert states(sent)[-1]["code"] == PAGE.replace("Go", "Two")
+
+
+# -- failures of the model service ---------------------------------------------------
+
+
+class FailingBrain(FakeBrain):
+    async def fast(self, ctx):
+        self.calls.append(("fast", ctx))
+        raise RuntimeError("Error code: 429, LLM token credit quota exceeded")
+        yield  # pragma: no cover
+
+
+async def test_model_failure_is_reported_once_and_the_loop_keeps_running():
+    brain = FailingBrain()
+    sent: list[dict] = []
+
+    async def send(msg):
+        sent.append(msg)
+
+    d = Director(brain, send, starter=STARTER)
+    d.fanout = 2
+    d.start()
+    await d.on_hello([], None)
+    d.on_final("make it blue")
+    await d.wait_idle()
+    d.on_final("make it red")
+    await d.wait_idle()
+    problems = [m for m in sent if m["t"] == "problem"]
+    assert len(problems) == 1 and "quota is used up" in problems[0]["text"]
+    assert brain.kinds() == ["fast"] * 4
+    assert sent[-1] == {"t": "activity", "status": "idle", "detail": ""}
+    await d.aclose()
+
+
+# -- one instruction, one state ----------------------------------------------------------
+
+
+async def test_consecutive_patches_with_the_same_label_amend_one_state(page_rig):
+    d, brain, sent = page_rig
+    brain.fast_script = [
+        [
+            Patch("Green", [Sub(2, "Title", "Green title")]),
+            Patch("Green", [Sub(3, "Go", "Green go")]),
+            Patch("Bigger", [Sub(2, "<h1>", '<h1 class="big">')]),
+        ]
+    ]
+    d.on_final("make it green and bigger")
+    await d.wait_idle()
+    got = states(sent)[1:]
+    assert [(s["label"], s.get("replaces")) for s in got] == [("Green", None), ("Green", "s2"), ("Bigger", None)]
+    assert d.doc.order == ["s1", "s3", "s4"]
+    assert d.doc.states["s3"].parent == "s1"
+    assert "Green title" in got[1]["code"] and "Green go" in got[1]["code"]
+
+
+async def test_a_patch_without_a_label_is_named_after_the_words(page_rig):
+    d, brain, sent = page_rig
+    brain.fast_script = [[Patch("", [Sub(3, "Go", "Send")])]]
+    d.on_final("And center everything.")
+    await d.wait_idle()
+    assert states(sent)[-1]["label"] == "And center everything"
+
+
+# -- mishearings ---------------------------------------------------------------------------
+
+
+async def test_state_made_from_misheard_words_is_reverted_and_the_real_words_asked(rig):
+    d, brain, sent, _ = rig
+    brain.fast_script = [[swap("Go", "Send")], [swap("Go", "Centered")]]
+    d.on_interim("And send")
+    await d.wait_idle()
+    assert states(sent)[-1]["code"] == "<button>Send</button>\n"
+    d.on_final("And center everything.")
+    await d.wait_idle()
+    got = states(sent)
+    assert [s["kind"] for s in got] == ["start", "edit", "jump", "edit"]
+    assert got[2]["code"] == STARTER
+    assert brain.calls[-1][1].new == "And center everything."
+    assert brain.calls[-1][1].code == STARTER
+    assert got[3]["code"] == "<button>Centered</button>\n"
+    assert d.doc.order == ["s1", "s2", "s3", "s4"]  # nothing is deleted from the recording
+
+
+async def test_words_confirmed_by_the_final_are_not_reverted(rig):
+    d, brain, sent, _ = rig
+    brain.fast_script = [[swap("Go", "Blue")]]
+    d.on_interim("make it blue")
+    await d.wait_idle()
+    d.on_final("Make it blue.")
+    await d.wait_idle()
+    assert [s["kind"] for s in states(sent)] == ["start", "edit"]
+    assert brain.kinds() == ["fast"]
+
+
+async def test_mishearing_with_nothing_done_just_asks_again(rig):
+    d, brain, sent, _ = rig
+    brain.fast_script = [[], [swap("Go", "Centered")]]
+    d.on_interim("And send")
+    await d.wait_idle()
+    d.on_interim("And center everything")
+    await d.wait_idle()
+    assert [s["kind"] for s in states(sent)] == ["start", "edit"]
+    assert brain.calls[-1][1].new == "And center everything"
+
+
+async def test_an_old_mishearing_does_not_revert_later_work(rig):
+    d, brain, sent, _ = rig
+    brain.fast_script = [[swap("Go", "Blue")], [swap("Blue", "Blue!")], [swap("Blue!", "Red")]]
+    d.on_interim("make it blue")
+    await d.wait_idle()
+    d.on_final("Make it blue.")  # confirmed
+    d.on_final("And louder.")
+    await d.wait_idle()
+    d.on_interim("now read")
+    await d.wait_idle()
+    d.on_final("Now red.")  # "read" was a mishearing, but nothing was built on it yet... except Red
+    await d.wait_idle()
+    kinds = [s["kind"] for s in states(sent)]
+    assert kinds.count("jump") <= 1
+    assert "<button>Blue!</button>\n" in [s["code"] for s in states(sent)]  # confirmed work survives
+
+
+# -- finishing a sentence that was already acted on -----------------------------------------
+
+
+async def test_tail_of_an_acted_sentence_takes_the_first_answer(rig):
+    d, brain, sent, _ = rig
+    d.fanout = 2
+    brain.fast_script = [[swap("Go", "Shadow")], [swap("Go", "Never")]]
+    d.on_interim("give it a soft")
+    await d.wait_idle()
+    first, second = asyncio.Event(), asyncio.Event()
+    brain.fast_gates = [first, second]
+    brain.fast_script = [[], [swap("Shadow", "Shadow twice")]]
+    d.on_final("Give it a soft shadow.")
+    await asyncio.sleep(0.01)
+    first.set()
+    await d.wait_idle()
+    assert brain.calls[-1][1].sentence == "Give it a soft shadow."
+    assert states(sent)[-1]["code"] == "<button>Shadow</button>\n"  # not applied twice
+    assert brain.cancelled[-1] == "shadow."

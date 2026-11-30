@@ -6,6 +6,7 @@ import { transform } from "sucrase";
 
 export type Compiled = {
   run: (
+    scope: Record<string, unknown>,
     require: (name: string) => unknown,
     module: { exports: Record<string, unknown> },
     exports: Record<string, unknown>,
@@ -36,11 +37,53 @@ const lucide = new Proxy(Lucide as Record<string, unknown>, {
   },
 });
 
+// Some icons share a name with a browser global (Image, Map, History, Lock...).
+// Written as `<Image />` without an import, the name resolves to the global.
+// Swap those back to the icon the design meant.
+const shadowedIcons = new Map<unknown, unknown>();
+for (const [name, icon] of Object.entries(Lucide)) {
+  if (/^[A-Z]/.test(name) && name in globalThis) {
+    shadowedIcons.set((globalThis as Record<string, unknown>)[name], icon);
+  }
+}
+
+type JsxFactory = (type: unknown, ...rest: unknown[]) => unknown;
+const withIcons =
+  (factory: JsxFactory): JsxFactory =>
+  (type, ...rest) =>
+    factory(shadowedIcons.get(type) ?? type, ...rest);
+
+const jsxRuntime = {
+  ...JsxRuntime,
+  jsx: withIcons(JsxRuntime.jsx as JsxFactory),
+  jsxs: withIcons(JsxRuntime.jsxs as JsxFactory),
+};
+
 const modules: Record<string, unknown> = {
   react: React,
-  "react/jsx-runtime": JsxRuntime,
+  "react/jsx-runtime": jsxRuntime,
   "lucide-react": lucide,
 };
+
+// Designs do not need import lines: React and every icon are already in scope.
+// Names the file declares or imports itself still win, as do browser globals.
+const reactExports = React as unknown as Record<string, unknown>;
+const lucideExports = Lucide as Record<string, unknown>;
+
+function ambient(name: string): unknown {
+  if (name === "React") return React;
+  if (name in globalThis) return undefined;
+  if (name in reactExports && (/^use[A-Z]/.test(name) || /^[A-Za-z]+$/.test(name))) {
+    return reactExports[name];
+  }
+  if (/^[A-Z]/.test(name) && name in lucideExports) return lucideExports[name];
+  return undefined;
+}
+
+const ambientScope = new Proxy(Object.create(null) as Record<string, unknown>, {
+  has: (_target, key) => typeof key === "string" && ambient(key) !== undefined,
+  get: (_target, key) => (typeof key === "string" ? ambient(key) : undefined),
+});
 
 function requireModule(name: string): unknown {
   if (name in modules) return modules[name];
@@ -100,14 +143,16 @@ export function compile(source: string): Compiled {
   const tail = topLevelComponentNames(source)
     .map((name) => `try { __register(${name}, ${JSON.stringify(name)}); } catch (e) {}`)
     .join("\n");
-  const run = new Function("require", "module", "exports", "__register", `${code}\n${tail}`);
+  // The design's code is strict; the `with` around it only supplies the ambient names.
+  const body = `with (__scope) { (function () { ${code}\n${tail}\n}).call(undefined); }`;
+  const run = new Function("__scope", "require", "module", "exports", "__register", body);
   return { run: run as Compiled["run"], signature: hookSignature(source) };
 }
 
 export function evaluate(compiled: Compiled): Evaluated {
   const mod = { exports: {} as Record<string, unknown> };
   const registry: [string, unknown][] = [];
-  compiled.run(requireModule, mod, mod.exports, (type, name) => registry.push([name, type]));
+  compiled.run(ambientScope, requireModule, mod, mod.exports, (type, name) => registry.push([name, type]));
   const App = mod.exports.default;
   const isComponent = typeof App === "function" || (typeof App === "object" && App !== null);
   if (!isComponent) {

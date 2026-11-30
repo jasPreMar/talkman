@@ -79,3 +79,70 @@ def _apply_one(code: str, search: str, replace: str) -> str:
         else:
             fixed.append(ln[min(-delta, _indent(ln)) :])
     return "\n".join(code_lines[:start] + fixed + code_lines[start + n :])
+
+
+class Numbered:
+    """A file addressed by the line numbers the model was shown.
+
+    The fast brain names lines instead of quoting them, which keeps its output
+    short. Numbers keep meaning "the file as shown" for a whole reply, however
+    many lines earlier operations in that reply added or removed.
+    """
+
+    def __init__(self, code: str) -> None:
+        self._rows: list[tuple[int | None, str]] = [
+            (i + 1, line) for i, line in enumerate(code.split("\n"))
+        ]
+
+    @property
+    def text(self) -> str:
+        return "\n".join(text for _, text in self._rows)
+
+    def clone(self) -> "Numbered":
+        other = Numbered("")
+        other._rows = list(self._rows)
+        return other
+
+    def _index(self, line: int) -> int:
+        for i, (number, _) in enumerate(self._rows):
+            if number == line:
+                return i
+        raise PatchError(f"line {line} is not in the file as shown")
+
+    def sub(self, line: int, find: str, replace: str) -> None:
+        """Replace `find` with `replace` inside one line."""
+        if not find:
+            raise PatchError("empty text to replace")
+        i = self._index(line)
+        text = self._rows[i][1]
+        count = text.count(find)
+        if count == 0:
+            raise PatchError(f"line {line} does not contain {find!r}. The line is: {text.strip()!r}")
+        if count > 1:
+            raise PatchError(
+                f"{find!r} occurs {count} times in line {line}, include more of the line to make it unique"
+            )
+        self._rows[i] = (line, text.replace(find, replace, 1))
+
+    def replace_lines(self, start: int, end: int, text: str) -> None:
+        """Replace lines start..end (inclusive) with `text`. Empty text deletes them."""
+        i, j = self._index(start), self._index(end)
+        if j < i:
+            raise PatchError(f"lines {start} to {end} are not a range")
+        new = text.split("\n") if text else []
+        old_numbers = [number for number, _ in self._rows[i : j + 1]]
+        if len(new) == len(old_numbers):
+            rows = list(zip(old_numbers, new))  # same shape: the lines keep their numbers
+        else:
+            rows = [(start if k == 0 else None, line) for k, line in enumerate(new)]
+        self._rows[i : j + 1] = rows
+
+    def insert_after(self, line: int, text: str) -> None:
+        """Insert `text` after a line. Line 0 means the top of the file."""
+        at = 0 if line == 0 else self._index(line) + 1
+        self._rows[at:at] = [(None, new) for new in text.split("\n")]
+
+
+def number_lines(code: str) -> str:
+    """The file as the fast brain sees it: `12| code`."""
+    return "\n".join(f"{i + 1}| {line}" for i, line in enumerate(code.rstrip("\n").split("\n")))
