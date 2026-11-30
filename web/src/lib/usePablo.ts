@@ -440,11 +440,12 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
   );
 
   const setMic = useCallback(
-    async (on: boolean) => {
+    async (on: boolean, remember = true) => {
       wanted.current.mic = on;
       // Remembered, so the next visit starts listening without a click.
+      // Holding a key to talk is momentary and is not remembered.
       try {
-        window.localStorage.setItem(MIC_KEY, on ? "1" : "0");
+        if (remember) window.localStorage.setItem(MIC_KEY, on ? "1" : "0");
       } catch {
         /* storage unavailable */
       }

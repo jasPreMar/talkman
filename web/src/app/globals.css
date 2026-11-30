@@ -5,8 +5,14 @@
   --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
 }
 
+/* Pablo's own interface follows the system's light or dark setting. The design
+   in the canvas is separate and keeps whatever colours it was given. */
+:root {
+  color-scheme: light dark;
+}
+
 body {
-  background: #fff;
-  color: #171717;
+  background: light-dark(#fff, #171717);
+  color: light-dark(#171717, #f5f5f5);
   font-family: var(--font-sans);
 }

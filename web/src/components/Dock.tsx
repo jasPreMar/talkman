@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ArrowUp, History, MessageSquare, Mic, MicOff, MousePointerClick, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowUp, History, Mic, MicOff, MousePointerClick, Volume2, VolumeX, X } from "lucide-react";
 import type { PointTarget } from "@/lib/protocol";
 import { useMicLevel } from "@/lib/useMicLevel";
 
@@ -13,7 +13,6 @@ type Props = {
   mic: boolean;
   micTrack: MediaStreamTrack | null;
   voice: boolean;
-  chatOpen: boolean;
   disabled: boolean;
   /** The next click on the design selects an element. */
   picking: boolean;
@@ -23,13 +22,12 @@ type Props = {
   onSend: (text: string) => void;
   onMic: (on: boolean) => void;
   onVoice: (on: boolean) => void;
-  onChat: (open: boolean) => void;
   onPick: (on: boolean) => void;
   onClearSelection: () => void;
 };
 
 const iconButton =
-  "grid size-9 shrink-0 place-items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 disabled:opacity-40";
+  "grid size-9 shrink-0 place-items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white disabled:opacity-40";
 
 export function Dock({ inputRef, history, ...props }: Props) {
   const [text, setText] = useState("");
@@ -75,7 +73,7 @@ export function Dock({ inputRef, history, ...props }: Props) {
           id="history-popover"
           role="group"
           aria-label="History"
-          className="absolute inset-x-0 bottom-full z-30 mb-3 rounded-2xl border border-black/10 bg-white px-3 py-2 shadow-lg"
+          className="absolute inset-x-0 bottom-full z-30 mb-3 rounded-2xl border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 shadow-lg"
         >
           {history}
         </div>
@@ -94,11 +92,15 @@ export function Dock({ inputRef, history, ...props }: Props) {
           onClick={() => props.onMic(!props.mic)}
           aria-pressed={props.mic}
           aria-label={props.mic ? "Turn the microphone off" : "Turn the microphone on"}
-          title={props.mic ? "Listening. Turn the microphone off (M)" : "Turn the microphone on (M)"}
+          title={
+            props.mic
+              ? "Listening. Tap Space twice, or press M, to stop"
+              : "Hold Space to talk. Tap Space twice, or press M, to keep listening"
+          }
           // The ring grows with the designer's voice, so they can see they are heard.
-          style={props.mic ? { boxShadow: "0 0 0 calc(var(--level, 0) * 9px) rgb(23 23 23 / 0.16)" } : undefined}
+          style={props.mic ? { boxShadow: "0 0 0 calc(var(--level, 0) * 9px) rgb(128 128 128 / 0.32)" } : undefined}
           className={`${iconButton} ${
-            props.mic ? "bg-neutral-900 text-white" : "text-neutral-700 hover:bg-black/5"
+            props.mic ? "bg-neutral-900 dark:bg-white text-white dark:text-neutral-900" : "text-neutral-700 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/10"
           }`}
         >
           {props.mic ? <Mic size={18} /> : <MicOff size={18} />}
@@ -115,19 +117,19 @@ export function Dock({ inputRef, history, ...props }: Props) {
               : "Select an element to talk about (S). Holding ⌥ and clicking it works too"
           }
           className={`${iconButton} ${
-            props.picking ? "bg-[#2f6bff] text-white" : "text-neutral-700 hover:bg-black/5"
+            props.picking ? "bg-[#2f6bff] text-white" : "text-neutral-700 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/10"
           }`}
         >
           <MousePointerClick size={18} />
         </button>
 
         <div
-          className={`flex h-9 min-w-0 flex-1 items-center rounded-full bg-black/5 pr-1 focus-within:ring-2 focus-within:ring-neutral-900 ${
+          className={`flex h-9 min-w-0 flex-1 items-center rounded-full bg-black/5 dark:bg-white/10 pr-1 focus-within:ring-2 focus-within:ring-neutral-900 dark:focus-within:ring-white ${
             props.selection ? "pl-1.5" : "pl-3.5"
           }`}
         >
           {props.selection && (
-            <span className="mr-2 flex h-6 max-w-[50%] shrink-0 items-center rounded-full bg-[#2f6bff]/12 pl-2 text-xs font-medium text-[#1d4ed8]">
+            <span className="mr-2 flex h-6 max-w-[50%] shrink-0 items-center rounded-full bg-[#2f6bff]/12 pl-2 text-xs font-medium text-[#1d4ed8] dark:text-[#9db8ff]">
               <span className="truncate">
                 <span className="sr-only">Selected: </span>
                 {selectionLabel}
@@ -152,13 +154,13 @@ export function Dock({ inputRef, history, ...props }: Props) {
               props.selection ? "Say or type a change" : props.mic ? "Listening. Or type a change" : "Type a change"
             }
             aria-label="Type a change"
-            className="h-full min-w-0 flex-1 bg-transparent text-sm text-neutral-900 outline-none placeholder:text-neutral-500"
+            className="h-full min-w-0 flex-1 bg-transparent text-sm text-neutral-900 dark:text-neutral-100 outline-none placeholder:text-neutral-500 dark:placeholder:text-neutral-400"
           />
           {text.trim() && (
             <button
               type="submit"
               aria-label="Send"
-              className="grid size-7 shrink-0 place-items-center rounded-full bg-neutral-900 text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900"
+              className="grid size-7 shrink-0 place-items-center rounded-full bg-neutral-900 dark:bg-white text-white dark:text-neutral-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
             >
               <ArrowUp size={15} />
             </button>
@@ -172,7 +174,7 @@ export function Dock({ inputRef, history, ...props }: Props) {
           aria-pressed={props.voice}
           aria-label={props.voice ? "Turn spoken replies off" : "Turn spoken replies on"}
           title={props.voice ? "Spoken replies are on" : "Spoken replies are off"}
-          className={`${iconButton} ${props.voice ? "bg-black/10 text-neutral-900" : "text-neutral-500 hover:bg-black/5"}`}
+          className={`${iconButton} ${props.voice ? "bg-black/10 dark:bg-white/15 text-neutral-900 dark:text-neutral-100" : "text-neutral-500 dark:text-neutral-400 hover:bg-black/5 dark:hover:bg-white/10"}`}
         >
           {props.voice ? <Volume2 size={18} /> : <VolumeX size={18} />}
         </button>
@@ -186,22 +188,11 @@ export function Dock({ inputRef, history, ...props }: Props) {
           aria-label={props.rewound ? "History. You are looking at an earlier state" : "History"}
           title={props.rewound ? "History. You are looking at an earlier state" : "History: scrub back or replay"}
           className={`${iconButton} relative ${
-            historyOpen ? "bg-black/10 text-neutral-900" : "text-neutral-500 hover:bg-black/5"
+            historyOpen ? "bg-black/10 dark:bg-white/15 text-neutral-900 dark:text-neutral-100" : "text-neutral-500 dark:text-neutral-400 hover:bg-black/5 dark:hover:bg-white/10"
           }`}
         >
           <History size={18} />
-          {props.rewound && <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-amber-500 ring-2 ring-white" />}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => props.onChat(!props.chatOpen)}
-          aria-pressed={props.chatOpen}
-          aria-label={props.chatOpen ? "Hide the session log" : "Show the session log"}
-          title="Session log"
-          className={`${iconButton} ${props.chatOpen ? "bg-black/10 text-neutral-900" : "text-neutral-500 hover:bg-black/5"}`}
-        >
-          <MessageSquare size={18} />
+          {props.rewound && <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-amber-500 ring-2 ring-white dark:ring-neutral-900" />}
         </button>
       </form>
     </div>

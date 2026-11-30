@@ -40,15 +40,17 @@ lk app env -w -d .env.local
 - To point for a typed change, or to keep pointing at one thing, select it: click the select button and then the element, or hold Option and click the element. It stays selected, shown in the text box, until you press Escape or click it again. Typed changes use the selection only, since a pointer cannot rest on the design while you type in the bar.
 - What you say appears as a speech bubble just above the bar, with the name of the change it became tagged beneath it (or "Building" while longer work is under way). It fades a few seconds after you stop. The bar itself holds only the controls.
 - The microphone button's ring moves with your voice, so you can see you are being heard. Pablo remembers whether the microphone was on and restores it next time.
+- Pablo's own interface is a floating toolbar over the design, and it follows your system's light or dark setting. The design keeps its own colours.
 - The speaker button turns spoken replies on. They are off by default.
-- The chat button opens the session log: what you said and every change it caused.
+- The sidebar button in the top left corner of the canvas opens the session log: what you said and every change it caused.
 
 | Key | Does |
 | --- | --- |
 | Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z | Undo and redo: one step back or forward in history. Works even when the keyboard focus is inside the design. |
 | Left, Right, Home, End | Step through history, or jump to the start or the latest state. |
-| Space | Replay, or stop a replay. |
-| M | Microphone on or off. |
+| Hold Space | Talk. The microphone listens only while the key is held. |
+| Space twice | Continuous listening on or off. |
+| M | Continuous listening on or off. |
 | S | Select an element: the next click on the design selects instead of clicking. |
 | Option+click | Select the element under the pointer, without pressing S first. |
 | Escape | Stop selecting, or clear the selection. |

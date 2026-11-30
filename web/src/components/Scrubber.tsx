@@ -40,8 +40,8 @@ export function Scrubber({ timeline, replaying, busy, onScrub, onReplay, onStopR
         onClick={replaying ? onStopReplay : onReplay}
         disabled={count < 2}
         aria-label={replaying ? "Stop replay" : "Replay from the start"}
-        title={replaying ? "Stop replay (Space)" : "Replay from the start (Space)"}
-        className="grid size-7 shrink-0 place-items-center rounded-full text-neutral-600 hover:bg-black/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 disabled:opacity-30"
+        title={replaying ? "Stop replay" : "Replay from the start"}
+        className="grid size-7 shrink-0 place-items-center rounded-full text-neutral-600 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white disabled:opacity-30"
       >
         {replaying ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}
       </button>
@@ -74,11 +74,11 @@ export function Scrubber({ timeline, replaying, busy, onScrub, onReplay, onStopR
           event.preventDefault();
           event.stopPropagation();
         }}
-        className="relative h-7 flex-1 cursor-pointer touch-none select-none rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900"
+        className="relative h-7 flex-1 cursor-pointer touch-none select-none rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
       >
-        <div className="absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-black/10" />
+        <div className="absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-black/10 dark:bg-white/15" />
         <div
-          className="absolute left-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-neutral-900"
+          className="absolute left-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-neutral-900 dark:bg-white"
           style={{ width: `${percent}%` }}
         />
         {count <= MAX_TICKS &&
@@ -86,7 +86,7 @@ export function Scrubber({ timeline, replaying, busy, onScrub, onReplay, onStopR
             <div
               key={s.id}
               className={`absolute top-1/2 h-2 w-px -translate-y-1/2 ${
-                index <= timeline.view ? "bg-neutral-900" : "bg-black/25"
+                index <= timeline.view ? "bg-neutral-900 dark:bg-white" : "bg-black/25 dark:bg-white/30"
               } ${s.kind === "jump" ? "opacity-40" : ""}`}
               style={{ left: `${(index / last) * 100}%` }}
             />
@@ -96,13 +96,13 @@ export function Scrubber({ timeline, replaying, busy, onScrub, onReplay, onStopR
           style={{ left: `${percent}%` }}
         >
           {pulsing && (
-            <span className="absolute inset-0 animate-ping rounded-full bg-neutral-900/40 motion-reduce:hidden" />
+            <span className="absolute inset-0 animate-ping rounded-full bg-neutral-900/40 dark:bg-white/40 motion-reduce:hidden" />
           )}
-          <span className="relative block size-3 rounded-full bg-neutral-900 shadow ring-2 ring-white" />
+          <span className="relative block size-3 rounded-full bg-neutral-900 dark:bg-white shadow ring-2 ring-white dark:ring-neutral-900" />
         </div>
       </div>
 
-      <div className="flex w-20 shrink-0 items-center justify-end gap-1 text-xs tabular-nums text-neutral-500">
+      <div className="flex w-20 shrink-0 items-center justify-end gap-1 text-xs tabular-nums text-neutral-500 dark:text-neutral-400">
         <span>
           {timeline.view + 1} / {count}
         </span>
@@ -112,7 +112,7 @@ export function Scrubber({ timeline, replaying, busy, onScrub, onReplay, onStopR
             onClick={() => onScrub(count - 1)}
             aria-label="Go to the latest state"
             title="Latest (End)"
-            className="grid size-6 place-items-center rounded-full text-neutral-900 hover:bg-black/5 focus-visible:outline-2 focus-visible:outline-neutral-900"
+            className="grid size-6 place-items-center rounded-full text-neutral-900 dark:text-neutral-100 hover:bg-black/5 dark:hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
           >
             <ChevronLast size={15} />
           </button>

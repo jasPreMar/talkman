@@ -46,23 +46,23 @@ export function Captions({ captions, cause, result }: Props) {
       {current && (
         <p
           aria-live="off"
-          className="relative rounded-2xl border border-black/10 bg-white px-4 py-2 text-center font-serif text-[15px] italic leading-snug shadow-lg"
+          className="relative rounded-2xl border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 px-4 py-2 text-center font-serif text-[15px] italic leading-snug shadow-lg"
         >
           {lines.slice(0, -1).map((line) => (
-            <span key={line.key} className="text-neutral-400">
+            <span key={line.key} className="text-neutral-400 dark:text-neutral-500">
               {line.text}{" "}
             </span>
           ))}
-          <span className="text-neutral-900">{current}</span>
+          <span className="text-neutral-900 dark:text-neutral-100">{current}</span>
           {/* The tail points down at the bar, where the designer's voice comes from. */}
-          <span className="absolute -bottom-[5px] left-1/2 size-2.5 -translate-x-1/2 rotate-45 border-b border-r border-black/10 bg-white" />
+          <span className="absolute -bottom-[5px] left-1/2 size-2.5 -translate-x-1/2 rotate-45 border-b border-r border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900" />
         </p>
       )}
       {result && (
         <span
           role={result.working ? "status" : undefined}
           title={result.detail || undefined}
-          className="max-w-full truncate rounded-md bg-neutral-900 px-1.5 py-0.5 text-[11px] font-medium leading-4 text-white shadow"
+          className="max-w-full truncate rounded-md bg-neutral-900 dark:bg-white px-1.5 py-0.5 text-[11px] font-medium leading-4 text-white dark:text-neutral-900 shadow"
         >
           {result.text}
           {result.working && <span className="motion-safe:animate-pulse">…</span>}

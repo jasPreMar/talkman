@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Plus } from "lucide-react";
+import { PanelLeft, Plus } from "lucide-react";
 import { Captions } from "@/components/Captions";
 import { ChatPanel } from "@/components/ChatPanel";
 import { Dock } from "@/components/Dock";
@@ -17,6 +17,12 @@ const CONNECTION_TEXT: Record<Connection, string> = {
 };
 
 const SAY_VISIBLE_MS = 7000;
+/** Space held this long is "hold to talk"; released sooner, it is a tap. */
+const HOLD_MS = 180;
+/** Two taps of Space this close together switch continuous listening on or off. */
+const DOUBLE_TAP_MS = 350;
+/** After Space is released the microphone stays open this long, so the last word is not clipped. */
+const RELEASE_TAIL_MS = 250;
 /** Quick edits just appear. Only work that takes longer than this is shown as work. */
 const SLOW_WORK_MS = 700;
 /** How long the name of a change stays up after it lands. */
@@ -46,6 +52,8 @@ const noSubscription = () => () => {};
 export default function Page() {
   const frame = useRef<HTMLIFrameElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  // The talk key's state: whether Space is down, held long enough to talk, and when it was last tapped.
+  const space = useRef({ down: false, holding: false, tappedAt: 0, timer: null as ReturnType<typeof setTimeout> | null });
   const pablo = usePablo(() => frame.current?.contentWindow);
   const [chatOpen, setChatOpen] = useState(false);
   const [hiddenSay, setHiddenSay] = useState(0);
@@ -59,7 +67,7 @@ export default function Page() {
   const lastWordsAt = pablo.captions.at(-1)?.at ?? 0;
   const reviewing = pablo.replaying || (!timeline.following && lastWordsAt <= pablo.scrubbedAt);
 
-  const { replaying, replay, stopReplay, mic, setMic, picking, setPicking, selection, clearSelection } = pablo;
+  const { mic, setMic, picking, setPicking, selection, clearSelection } = pablo;
 
   // Keyboard: history is undo and redo, and the transport works like a video's.
   // Keys pressed inside the design go to the design, since it is a separate frame.
@@ -99,15 +107,50 @@ export default function Page() {
         // Escape backs out of selecting first, then lets go of the selection.
         if (picking) setPicking(false);
         else if (selection) clearSelection();
-      } else if (event.key === " " && target?.tagName !== "BUTTON") {
+      } else if (event.key === " ") {
+        // Space is the talk key: hold it to talk, tap it twice to keep listening.
+        // That holds even when a button has the focus, as one does after being
+        // clicked. Enter still presses a focused button.
         event.preventDefault();
-        if (replaying) stopReplay();
-        else replay();
+        const talk = space.current;
+        if (event.repeat || talk.down) return;
+        talk.down = true;
+        talk.timer = setTimeout(() => {
+          talk.timer = null;
+          // Already listening continuously: holding adds nothing.
+          if (mic) return;
+          talk.holding = true;
+          void setMic(true, false);
+        }, HOLD_MS);
       }
     };
+    const onKeyUp = (event: KeyboardEvent) => {
+      const talk = space.current;
+      if (event.key !== " " || !talk.down) return;
+      // A focused button presses itself when Space is released. Not while it is the talk key.
+      event.preventDefault();
+      talk.down = false;
+      if (talk.holding) {
+        talk.holding = false;
+        setTimeout(() => void setMic(false, false), RELEASE_TAIL_MS);
+        return;
+      }
+      if (!talk.timer) return;
+      clearTimeout(talk.timer);
+      talk.timer = null;
+      const now = performance.now();
+      if (now - talk.tappedAt < DOUBLE_TAP_MS) {
+        talk.tappedAt = 0;
+        void setMic(!mic);
+      } else talk.tappedAt = now;
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [scrub, timeline.view, count, replaying, replay, stopReplay, mic, setMic, picking, setPicking, selection, clearSelection]);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [scrub, timeline.view, count, mic, setMic, picking, setPicking, selection, clearSelection]);
 
   // Work is only worth showing once it has gone on for a moment.
   const working = pablo.activity.status !== "idle";
@@ -157,8 +200,8 @@ export default function Page() {
   const failed = pablo.connection === "offline" || pablo.connection === "error";
 
   return (
-    <main className="fixed inset-0 flex flex-col bg-white">
-      {/* The canvas belongs to the design. Pablo's own interface lives in the bar below it. */}
+    <main className="fixed inset-0 flex flex-col bg-white dark:bg-neutral-900">
+      {/* The design owns the whole window. Pablo's own interface floats over it. */}
       <div className="relative min-h-0 flex-1">
         {canvas && (
           <iframe
@@ -171,9 +214,23 @@ export default function Page() {
         )}
 
         {showHint && (
-          <p className="pointer-events-none absolute inset-0 z-10 grid place-items-center px-6 text-center text-neutral-400">
+          <p className="pointer-events-none absolute inset-0 z-10 grid place-items-center px-6 text-center text-neutral-400 dark:text-neutral-500">
             Turn on the microphone and say what you want to design, or type it below.
           </p>
+        )}
+
+        {/* Opens the session log. It gives way to the panel, which has its own close button. */}
+        {!chatOpen && (
+          <button
+            type="button"
+            onClick={() => setChatOpen(true)}
+            aria-label="Show the session log"
+            title="Session log"
+            // A plain secondary button: its own surface, so it reads on any design.
+            className="absolute left-3 top-3 z-20 grid size-9 place-items-center rounded-lg border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 shadow-sm hover:bg-neutral-50 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-neutral-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
+          >
+            <PanelLeft size={18} />
+          </button>
         )}
 
         <ChatPanel
@@ -184,78 +241,71 @@ export default function Page() {
           onJump={scrub}
         />
 
-        {/* Everything said, by either side, floats just above the bar and goes away again. */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex flex-col items-center gap-2 px-4">
+        {/* Pablo's own interface floats over the bottom of the design: what was said, then the toolbar. */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex flex-col items-center gap-2 px-3">
           {pablo.problem && (
             <p className="max-w-lg rounded-2xl bg-red-600 px-4 py-2 text-sm text-white shadow-lg" role="alert">
               {pablo.problem}
             </p>
           )}
           {sayText && !pablo.problem && (
-            <p className="max-w-md rounded-2xl bg-neutral-900 px-4 py-2 text-sm text-white shadow-lg" role="status">
+            <p className="max-w-md rounded-2xl bg-neutral-900 dark:bg-white px-4 py-2 text-sm text-white dark:text-neutral-900 shadow-lg" role="status">
               {sayText}
             </p>
           )}
           <Captions captions={pablo.captions} cause={reviewing ? (state?.cause ?? "") : null} result={result} />
-        </div>
-      </div>
 
-      <footer className="shrink-0 border-t border-black/10 bg-white px-3 py-2">
-        <div className="flex items-end gap-3">
-          <div className="flex h-9 w-44 shrink-0 items-center gap-2 text-sm max-sm:hidden">
-            <span className="font-semibold tracking-tight text-neutral-900">Pablo</span>
-            {status && (
-              <span className="flex min-w-0 items-center gap-1.5 text-xs text-neutral-500" role="status">
-                <span className={`size-1.5 shrink-0 rounded-full ${failed ? "bg-red-500" : "animate-pulse bg-amber-500"}`} />
-                <span className="truncate">
-                  {pablo.connection === "error" && pablo.errorText ? pablo.errorText : status}
-                </span>
-                {failed && (
-                  <button
-                    type="button"
-                    onClick={pablo.reconnect}
-                    className="shrink-0 font-medium text-neutral-900 underline underline-offset-2"
-                  >
-                    Retry
-                  </button>
-                )}
+          {status && (
+            <span
+              className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-1 text-xs text-neutral-600 dark:text-neutral-300 shadow-sm"
+              role="status"
+            >
+              <span className={`size-1.5 shrink-0 rounded-full ${failed ? "bg-red-500" : "animate-pulse bg-amber-500"}`} />
+              <span className="truncate">
+                {pablo.connection === "error" && pablo.errorText ? pablo.errorText : status}
               </span>
-            )}
-          </div>
+              {failed && (
+                <button
+                  type="button"
+                  onClick={pablo.reconnect}
+                  className="shrink-0 font-medium text-neutral-900 dark:text-neutral-100 underline underline-offset-2"
+                >
+                  Retry
+                </button>
+              )}
+            </span>
+          )}
 
-          <div className="min-w-0 flex-1">
-            <Dock
-              mic={pablo.mic}
-              micTrack={pablo.micTrack}
-              voice={pablo.voice}
-              chatOpen={chatOpen}
-              disabled={pablo.connection === "error"}
-              picking={picking}
-              selection={selection}
-              inputRef={input}
-              onSend={pablo.sendText}
-              onMic={pablo.setMic}
-              onVoice={pablo.setVoice}
-              onChat={setChatOpen}
-              onPick={setPicking}
-              onClearSelection={clearSelection}
-              rewound={count > 0 && !timeline.following && !pablo.replaying}
-              history={
-                count > 0 ? (
-                  <Scrubber
-                    timeline={timeline}
-                    replaying={pablo.replaying}
-                    busy={longWork || slow}
-                    onScrub={scrub}
-                    onReplay={pablo.replay}
-                    onStopReplay={pablo.stopReplay}
-                  />
-                ) : null
-              }
-            />
-          </div>
-
-          <div className="flex h-9 w-44 shrink-0 items-center justify-end max-sm:hidden">
+          <div className="pointer-events-auto flex w-full max-w-[640px] items-center gap-1.5 rounded-full border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 p-1.5 shadow-lg">
+            <div className="min-w-0 flex-1">
+              <Dock
+                mic={pablo.mic}
+                micTrack={pablo.micTrack}
+                voice={pablo.voice}
+                disabled={pablo.connection === "error"}
+                picking={picking}
+                selection={selection}
+                inputRef={input}
+                onSend={pablo.sendText}
+                onMic={pablo.setMic}
+                onVoice={pablo.setVoice}
+                onPick={setPicking}
+                onClearSelection={clearSelection}
+                rewound={count > 0 && !timeline.following && !pablo.replaying}
+                history={
+                  count > 0 ? (
+                    <Scrubber
+                      timeline={timeline}
+                      replaying={pablo.replaying}
+                      busy={longWork || slow}
+                      onScrub={scrub}
+                      onReplay={pablo.replay}
+                      onStopReplay={pablo.stopReplay}
+                    />
+                  ) : null
+                }
+              />
+            </div>
             {count > 1 && (
               <button
                 type="button"
@@ -264,15 +314,16 @@ export default function Page() {
                     void pablo.newSession();
                   }
                 }}
-                className="flex h-8 items-center gap-1 rounded-full border border-black/10 pl-2 pr-3 text-sm font-medium text-neutral-700 hover:text-neutral-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900"
+                aria-label="New design"
+                title="New design"
+                className="grid size-9 shrink-0 place-items-center rounded-full text-neutral-500 dark:text-neutral-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-neutral-900 dark:hover:text-neutral-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
               >
-                <Plus size={15} />
-                New
+                <Plus size={18} />
               </button>
             )}
           </div>
         </div>
-      </footer>
+      </div>
     </main>
   );
 }
