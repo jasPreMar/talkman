@@ -100,6 +100,18 @@ Set these in `agent/.env.local` to change models:
 | `PABLO_STT_MODEL` | `deepgram/nova-3` | Speech-to-text. |
 | `PABLO_TTS_MODEL` | `cartesia/sonic-3` | Spoken replies. |
 
+### Running the brains on your own machine
+
+Either brain can run locally instead of through LiveKit Inference, which costs no credits. Start any server that speaks the OpenAI chat API (LM Studio, llama.cpp's `llama-server`, Ollama, an MLX server) and name the model with a `local:` prefix:
+
+```
+PABLO_LOCAL_URL=http://localhost:1234/v1
+PABLO_FAST_MODEL=local:inkling-2-mini
+PABLO_SLOW_MODEL=local:inkling-2-mini
+```
+
+`PABLO_LOCAL_URL` defaults to `http://localhost:1234/v1`, which is LM Studio's. The two brains are set separately, so one can be local and the other not. Speech-to-text, spoken replies and the room itself still go through LiveKit. Measure a local fast brain with `tools/voice_probe.py --standard` before relying on it: the default answers in about 0.3s.
+
 ## Latency
 
 Measured with `tools/voice_probe.py --standard` on 2026-11-29, from the end of a spoken phrase to the change on screen:

@@ -25,32 +25,80 @@ DEFAULT_FAST_MODEL = "deepseek-ai/deepseek-v4.1-flash"
 DEFAULT_SLOW_MODEL = "google/gemma-4-31b-it"
 
 
-def make_llm(model: str, reasoning: str | None) -> inference.LLM:
+LOCAL_PREFIX = "local:"
+DEFAULT_LOCAL_URL = "http://localhost:1234/v1"
+
+
+class LocalLLM:
+    """A model served on this machine by anything that speaks the OpenAI chat API
+    (LM Studio, llama.cpp's llama-server, Ollama, an MLX server). It costs no
+    LiveKit Inference credits."""
+
+    def __init__(self, model: str, base_url: str | None = None) -> None:
+        from openai import AsyncOpenAI
+
+        self.model = model
+        self.base_url = base_url or os.getenv("PABLO_LOCAL_URL", DEFAULT_LOCAL_URL)
+        # Local servers ignore the key, but the client insists on one.
+        self._client = AsyncOpenAI(base_url=self.base_url, api_key=os.getenv("PABLO_LOCAL_KEY", "local"))
+
+    async def texts(self, system: str, user: str) -> AsyncIterator[str]:
+        stream = await self._client.chat.completions.create(
+            model=self.model,
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            stream=True,
+        )
+        try:
+            async for chunk in stream:
+                text = chunk.choices[0].delta.content if chunk.choices else None
+                if text:
+                    yield text
+        finally:
+            await stream.close()
+
+
+Model = inference.LLM | LocalLLM
+
+
+def make_llm(model: str, reasoning: str | None) -> Model:
+    """`local:<name>` is a model on this machine; anything else is a LiveKit Inference id."""
+    if model.startswith(LOCAL_PREFIX):
+        return LocalLLM(model[len(LOCAL_PREFIX) :])
     if reasoning:
         return inference.LLM(model=model, reasoning=reasoning)  # type: ignore[arg-type]
     return inference.LLM(model=model)
 
 
-async def stream_ops(model: inference.LLM, system: str, user: str, tag: str = "") -> AsyncIterator[Op]:
+async def texts(model: Model, system: str | None, user: str) -> AsyncIterator[str]:
+    """The model's reply as it streams, wherever the model runs."""
+    if isinstance(model, LocalLLM):
+        async for text in model.texts(system or "", user):
+            yield text
+        return
     ctx = llm.ChatContext()
-    ctx.add_message(role="system", content=system)
+    if system:
+        ctx.add_message(role="system", content=system)
     ctx.add_message(role="user", content=user)
+    async with model.chat(chat_ctx=ctx) as stream:
+        async for chunk in stream:
+            text = chunk.delta.content if chunk.delta else None
+            if text:
+                yield text
+
+
+async def stream_ops(model: Model, system: str, user: str, tag: str = "") -> AsyncIterator[Op]:
     parser = OpParser()
     started = time.monotonic()
     first: float | None = None
     count = 0
     said = ""
-    async with model.chat(chat_ctx=ctx) as stream:
-        async for chunk in stream:
-            text = chunk.delta.content if chunk.delta else None
-            if not text:
-                continue
-            said += text
-            for op in parser.feed(text):
-                if first is None:
-                    first = time.monotonic() - started
-                count += 1
-                yield op
+    async for text in texts(model, system, user):
+        said += text
+        for op in parser.feed(text):
+            if first is None:
+                first = time.monotonic() - started
+            count += 1
+            yield op
     log.info(
         "%s: %d ops, first after %s, done in %.2fs",
         tag,
@@ -83,13 +131,10 @@ class InferenceBrain:
     async def warm(self) -> None:
         """Open connections to both models so the first real edit is not a cold start."""
 
-        async def ping(model: inference.LLM) -> None:
-            ctx = llm.ChatContext()
-            ctx.add_message(role="user", content="Reply with the single word: ok")
+        async def ping(model: Model) -> None:
             try:
-                async with model.chat(chat_ctx=ctx) as stream:
-                    async for _ in stream:
-                        pass
+                async for _ in texts(model, None, "Reply with the single word: ok"):
+                    pass
             except Exception:  # noqa: BLE001 - warming is best effort
                 log.debug("warm-up call failed", exc_info=True)
 
