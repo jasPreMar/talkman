@@ -30,6 +30,9 @@ class Transcript:
         # Interim words that were acted on before speech-to-text had settled them.
         self._acted: list[str] = []
         self._revision: str | None = None
+        # When each word was first heard, alongside the word lists. None for typed words.
+        self._final_at: list[float | None] = []
+        self._interim_at: list[float | None] = []
 
     # -- input ------------------------------------------------------------
 
@@ -44,8 +47,10 @@ class Transcript:
         revision, self._revision = self._revision, None
         return revision
 
-    def on_interim(self, text: str) -> None:
+    def on_interim(self, text: str, at: float | None = None) -> None:
         words = text.split()
+        # A word keeps the time it was first heard, however its spelling is revised.
+        self._interim_at = (self._interim_at + [at] * len(words))[: len(words)]
         if self._revised(words):
             # What was acted on was never said: the whole segment is new again.
             self._revision = " ".join(self._acted)
@@ -54,8 +59,10 @@ class Transcript:
         self._interim = words
         self._cap()
 
-    def on_final(self, text: str) -> None:
+    def on_final(self, text: str, at: float | None = None) -> None:
         words = text.split()
+        self._final_at += (self._interim_at + [at] * len(words))[: len(words)]
+        self._interim_at = []
         before = len(self._final)
         handled_in_interim = max(0, self._handled - before)
         if self._revised(words):
@@ -79,8 +86,11 @@ class Transcript:
             self._starts.append(len(self._final))
         self._final += self._interim
         self._interim = []
+        self._final_at += self._interim_at
+        self._interim_at = []
         self._starts.append(len(self._final))
         self._final += text.split()
+        self._final_at += [None] * len(text.split())
         self._cap()
 
     # -- queries ----------------------------------------------------------
@@ -102,6 +112,11 @@ class Transcript:
 
     def new_text(self) -> str:
         return " ".join(self._words()[self._handled :])
+
+    def new_since(self) -> float | None:
+        """When the first new word was heard. None when it was typed, or nothing is new."""
+        times = (self._final_at + self._interim_at)[self._handled :]
+        return times[0] if times else None
 
     def sentence_text(self) -> str:
         """The segment the first new word belongs to, including any handled part.
@@ -149,5 +164,6 @@ class Transcript:
         drop = len(self._final) - MAX_WORDS
         if drop > 0:
             self._final = self._final[drop:]
+            self._final_at = self._final_at[drop:]
             self._handled = max(0, self._handled - drop)
             self._starts = [s - drop for s in self._starts if s - drop >= 0]

@@ -39,11 +39,13 @@ async def stream_ops(model: inference.LLM, system: str, user: str, tag: str = ""
     started = time.monotonic()
     first: float | None = None
     count = 0
+    said = ""
     async with model.chat(chat_ctx=ctx) as stream:
         async for chunk in stream:
             text = chunk.delta.content if chunk.delta else None
             if not text:
                 continue
+            said += text
             for op in parser.feed(text):
                 if first is None:
                     first = time.monotonic() - started
@@ -56,6 +58,9 @@ async def stream_ops(model: inference.LLM, system: str, user: str, tag: str = ""
         f"{first:.2f}s" if first is not None else "n/a",
         time.monotonic() - started,
     )
+    if count == 0 and said.strip() != "<wait/>":
+        # Something other than a plain "nothing to do": worth seeing when tuning prompts.
+        log.info("%s said, with no operation in it: %r", tag, said[:300])
 
 
 class InferenceBrain:

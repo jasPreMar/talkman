@@ -157,3 +157,30 @@ def test_words_acted_on_only_as_finals_are_never_a_revision():
     t.on_interim("now green")
     t.on_final("Now green.")
     assert t.take_revision() is None
+
+
+# -- when words were heard ----------------------------------------------------------------
+
+
+def test_new_since_is_when_the_first_new_word_was_heard():
+    t = Transcript()
+    assert t.new_since() is None
+    t.on_interim("make", 10.0)
+    t.on_interim("make this", 10.3)
+    t.on_interim("Make this blue", 10.6)  # respelled, but heard when it was first heard
+    assert t.new_since() == 10.0
+    t.mark_handled(2)
+    assert t.new_since() == 10.6
+    t.on_final("Make this blue.", 11.0)
+    assert t.new_since() == 10.6
+    t.mark_handled()
+    assert t.new_since() is None
+
+
+def test_new_since_is_none_for_typed_words():
+    t = Transcript()
+    t.add_typed("make this blue")
+    assert t.has_new() and t.new_since() is None
+    t.mark_handled()
+    t.on_interim("and round", 20.0)
+    assert t.new_since() == 20.0

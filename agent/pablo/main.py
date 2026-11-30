@@ -20,6 +20,7 @@ from livekit.agents.voice import room_io
 
 from .brains import InferenceBrain
 from .director import Director
+from .pointing import parse_target
 from .prompts import STARTER_CODE
 
 load_dotenv(".env.local")
@@ -116,6 +117,13 @@ async def entrypoint(ctx: JobContext) -> None:
                 director.on_typed(text)
         elif kind == "view":
             director.on_view(str(msg.get("id")))
+        elif kind == "point":
+            seq = msg.get("n")
+            director.on_point(
+                parse_target(msg.get("hover")),
+                parse_target(msg.get("pin")),
+                seq if isinstance(seq, int) else None,
+            )
         elif kind == "config":
             voice["on"] = bool(msg.get("voice"))
 

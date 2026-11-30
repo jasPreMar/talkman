@@ -18,12 +18,13 @@ import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from .doc import Doc, State
-from .ops import Edit, Escalate, Insert, Lines, Op, Patch, Replay, Rewrite, Say, Show, Sub
+from .ops import Edit, Escalate, Insert, Lines, Malformed, Op, Patch, Replay, Rewrite, Say, Show, Sub
 from .patching import Numbered, PatchError, apply_edits
+from .pointing import Pointed, Pointing, Target
 from .transcript import Transcript
 
 log = logging.getLogger("pablo.director")
@@ -35,6 +36,10 @@ FANOUT = 2
 """Identical fast calls raced for each set of words. The first answer wins."""
 MAX_TEXTS = 2
 """Different sets of words that may be in flight at once."""
+POINT_LOOKBACK_S = 1.0
+"""How far before words were heard the pointer still counts as pointing for them.
+Words are heard about half a second after they are said, and a hand tends to
+arrive before the word it goes with."""
 
 
 @dataclass
@@ -46,6 +51,8 @@ class BrainContext:
     new: str
     sentence: str = ""
     """The sentence `new` belongs to, including any part already acted on."""
+    pointed: Pointed = field(default_factory=Pointed)
+    """What the designer was pointing at while saying `new`, and what is selected."""
 
 
 class Brain(Protocol):
@@ -88,6 +95,7 @@ class _Call:
     """Some of its words were still unsettled when it was asked."""
     segment: int = 0
     first_state: int = 0
+    pointed: Pointed = field(default_factory=Pointed)
     task: asyncio.Task | None = None
 
 
@@ -108,6 +116,7 @@ class Director:
         self.starter = starter
         self.doc = doc or Doc()
         self.transcript = Transcript()
+        self.pointing = Pointing(clock)
         self.clock = clock
         self.min_new_words = MIN_NEW_WORDS
         self.settle_s = INTERIM_SETTLE_S
@@ -166,14 +175,14 @@ class Director:
 
     def on_interim(self, text: str) -> None:
         before = self.transcript.new_text()
-        self.transcript.on_interim(text)
+        self.transcript.on_interim(text, self.clock())
         self._note_revision()
         if self.transcript.new_text() != before:
             self._interim_changed_at = self.clock()
             self._wake.set()
 
     def on_final(self, text: str) -> None:
-        self.transcript.on_final(text)
+        self.transcript.on_final(text, self.clock())
         self._note_revision()
         self._segment += 1
         self._final_pending = True
@@ -191,6 +200,10 @@ class Director:
         self.transcript.add_typed(text)
         self._final_pending = True
         self._wake.set()
+
+    def on_point(self, hover: Target | None, selected: Target | None, seq: int | None = None) -> None:
+        """The pointer moved to another element, or the selection changed."""
+        self.pointing.update(hover, selected, seq)
 
     def on_result(self, id: str, ok: bool, error: str | None = None) -> None:
         if ok:
@@ -315,6 +328,16 @@ class Director:
             for call in [c for c in self._calls if c.new == oldest]:
                 self._cancel(call)
         sentence = t.sentence_text()
+        # Typed words have no moment they were said, so only a selection applies to them.
+        heard = t.new_since()
+        pointed = self.pointing.pointed(None if heard is None else heard - POINT_LOOKBACK_S)
+        if pointed:
+            log.info(
+                "%r with pointer on %s, selected %s",
+                new,
+                [f"<{r.target.tag}> line {r.target.line}" for r in pointed.rests],
+                pointed.selected and f"<{pointed.selected.tag}> line {pointed.selected.line}",
+            )
         for _ in range(max(1, self.fanout)):
             call = _Call(
                 new=new,
@@ -323,6 +346,7 @@ class Director:
                 only_final=only_final,
                 interim=t.has_interim(),
                 segment=self._segment,
+                pointed=pointed,
             )
             self._calls.append(call)
             call.task = self._spawn(self._fast_call(call))
@@ -358,8 +382,10 @@ class Director:
             return True
 
         try:
-            ctx = self._ctx(call.new, call.sentence)
-            await self._consume(self.brain.fast(ctx), call.new, escalate=True, claim=claim, shown=ctx.code)
+            ctx = self._ctx(call.new, call.sentence, call.pointed)
+            await self._consume(
+                self.brain.fast(ctx), call.new, escalate=True, claim=claim, shown=ctx.code, pointed=call.pointed
+            )
         except asyncio.CancelledError:
             if claimed:
                 self._writing = False
@@ -396,7 +422,7 @@ class Director:
             await self._activity("idle")
         self._wake.set()
 
-    def _ctx(self, new: str, sentence: str = "") -> BrainContext:
+    def _ctx(self, new: str, sentence: str = "", pointed: Pointed | None = None) -> BrainContext:
         base = self.doc.base
         return BrainContext(
             code=base.code,
@@ -405,6 +431,7 @@ class Director:
             handled=self.transcript.handled_text(),
             new=new,
             sentence=sentence,
+            pointed=pointed or Pointed(),
         )
 
     async def _problem(self, err: BaseException) -> None:
@@ -437,10 +464,12 @@ class Director:
         retry_patch: bool = True,
         claim: Callable[[], bool] | None = None,
         shown: str | None = None,
+        pointed: Pointed | None = None,
     ) -> bool:
         """Apply operations as they stream in. Returns whether anything happened.
 
         `shown` is the file the model was shown, which is what its line numbers refer to.
+        `pointed` goes with the words to whichever brain is asked next about them.
         """
         produced = False
         numbered: Numbered | None = None
@@ -471,7 +500,7 @@ class Director:
                     except PatchError as err:
                         log.info("patch failed for %r: %s", op.label, err)
                         if retry_patch:
-                            produced |= await self._retry_patch(op.label, str(err), cause)
+                            produced |= await self._retry_patch(op.label, str(err), cause, pointed)
                         else:
                             await self.send({"t": "drop", "id": None, "label": op.label, "reason": str(err)})
                         break
@@ -491,6 +520,14 @@ class Director:
                         message["replaces"] = replaces
                     await self.send(message)
                     produced = True
+                elif isinstance(op, Malformed):
+                    # The model meant to change something and garbled it. Ask again.
+                    log.info("unreadable operation %r: %s", op.label, op.reason)
+                    if retry_patch:
+                        produced |= await self._retry_patch(op.label, op.reason, cause, pointed)
+                    else:
+                        await self.send({"t": "drop", "id": None, "label": op.label, "reason": op.reason})
+                    break
                 elif isinstance(op, Show):
                     try:
                         target = self.doc.resolve(op.id)
@@ -513,7 +550,7 @@ class Director:
                     log.info("escalate: %s", op.brief)
                     await self._activity("building", op.brief)
                     produced |= await self._consume(
-                        self.brain.slow(self._ctx(cause), op.brief), cause, escalate=False
+                        self.brain.slow(self._ctx(cause, pointed=pointed), op.brief), cause, escalate=False
                     )
                     break
         finally:
@@ -522,13 +559,13 @@ class Director:
                 await aclose()
         return produced
 
-    async def _retry_patch(self, label: str, error: str, cause: str) -> bool:
+    async def _retry_patch(self, label: str, error: str, cause: str, pointed: Pointed | None = None) -> bool:
         """An edit did not match the file. Ask the fast brain to issue it again."""
         message = (
             f'Your edit "{label}" could not be applied: {error}. '
             "Re-issue it against the current file."
         )
-        ctx = self._ctx(cause)
+        ctx = self._ctx(cause, pointed=pointed)
         return await self._consume(
             self.brain.retry(ctx, message), cause, escalate=False, retry_patch=False, shown=ctx.code
         )

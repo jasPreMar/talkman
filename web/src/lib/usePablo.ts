@@ -10,6 +10,7 @@ import {
   type ActivityStatus,
   type AgentMessage,
   type ClientMessage,
+  type PointTarget,
   type StateFields,
 } from "./protocol";
 import { clearSession, loadSession, saveSession } from "./storage";
@@ -32,6 +33,10 @@ const DWELL_MS = 300;
 const HELLO_RETRY_MS = 1500;
 const MIC_KEY = "pablo.mic";
 const VIEW_DEBOUNCE_MS = 200;
+/** The pointer has to rest this long before the agent hears about it, so sweeps are not sent. */
+const POINT_REST_MS = 70;
+/** After the last words, the pointer keeps meaning something for this long. */
+const SPEAKING_MS = 1500;
 
 const stateFields = (s: StateFields): StateFields => ({
   id: s.id,
@@ -60,6 +65,9 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
   const [voice, setVoiceState] = useState(false);
   const [replaying, setReplaying] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // The element the designer selected, and whether the next click selects one.
+  const [selection, setSelection] = useState<PointTarget | null>(null);
+  const [picking, setPickingState] = useState(false);
   // Bumping this reconnects: a fresh room and agent, rebuilt from the saved session.
   const [attempt, setAttempt] = useState(0);
 
@@ -76,6 +84,10 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
   const readyRef = useRef(false);
   const queued = useRef<string[]>([]);
   const autoRetries = useRef(0);
+  const point = useRef<{ hover: PointTarget | null; pin: PointTarget | null }>({ hover: null, pin: null });
+  const pointSeq = useRef(0);
+  const pointTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speakingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const update = useCallback((next: Timeline) => {
     tl.current = next;
@@ -92,6 +104,13 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     if (!local || room.current?.state !== "connected") return;
     local.sendText(JSON.stringify(message), { topic: TOPIC_TO_AGENT }).catch(() => {});
   }, []);
+
+  // Tell the agent what the pointer is on and what is selected.
+  const sendPoint = useCallback(() => {
+    if (pointTimer.current) clearTimeout(pointTimer.current);
+    pointTimer.current = null;
+    send({ t: "point", n: ++pointSeq.current, hover: point.current.hover, pin: point.current.pin });
+  }, [send]);
 
   const sendView = useCallback(
     (id: string) => {
@@ -196,6 +215,8 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
           setConnection("ready");
           readyRef.current = true;
           autoRetries.current = 0;
+          // A new agent does not know what is selected or pointed at.
+          sendPoint();
           for (const text of queued.current.splice(0)) send({ t: "text", text });
           // Restore what the designer had switched on before a reconnect.
           if (wanted.current.voice) send({ t: "config", voice: true });
@@ -213,6 +234,10 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
           stateQueue.current = stateQueue.current.then(() => replay());
           break;
         case "heard": {
+          // While the designer is speaking, the design shows what the pointer is on.
+          bridge.current?.setPointing({ speaking: true });
+          if (speakingTimer.current) clearTimeout(speakingTimer.current);
+          speakingTimer.current = setTimeout(() => bridge.current?.setPointing({ speaking: false }), SPEAKING_MS);
           const key = `v${message.seg}`;
           setCaptions((list) => {
             const caption = { key, text: message.text, final: message.final, at: Date.now() };
@@ -237,7 +262,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
           break;
       }
     },
-    [addLog, applyMic, receiveState, replay, send],
+    [addLog, applyMic, receiveState, replay, send, sendPoint],
   );
 
   const scrubRef = useRef(scrub);
@@ -278,6 +303,18 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     bridge.current = frame;
     frame.onRuntimeError = (_id, error) => console.warn("[pablo] design error:", error);
     frame.onHistoryKey = (direction) => scrubRef.current(tl.current.view + direction);
+    frame.onPicked = () => setPickingState(false);
+    frame.onPoint = (hover, pin) => {
+      const pinChanged = JSON.stringify(pin) !== JSON.stringify(point.current.pin);
+      point.current = { hover, pin };
+      if (pinChanged) {
+        setSelection(pin);
+        sendPoint();
+      } else {
+        if (pointTimer.current) clearTimeout(pointTimer.current);
+        pointTimer.current = setTimeout(sendPoint, POINT_REST_MS);
+      }
+    };
     // A frame that has just loaded (or reloaded) is empty: give it the state on screen.
     frame.onReady = () => {
       const state = tl.current.states[tl.current.view];
@@ -438,6 +475,13 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     [send],
   );
 
+  const setPicking = useCallback((on: boolean) => {
+    setPickingState(on);
+    bridge.current?.setPointing({ picking: on });
+  }, []);
+
+  const clearSelection = useCallback(() => bridge.current?.unpin(), []);
+
   const reconnect = useCallback(() => {
     autoRetries.current = 0;
     setAttempt((n) => n + 1);
@@ -462,6 +506,10 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     problem,
     scrubbedAt,
     landed,
+    selection,
+    picking,
+    setPicking,
+    clearSelection,
     scrub,
     replay,
     stopReplay,

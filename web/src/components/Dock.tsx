@@ -1,7 +1,8 @@
 "use client";
 
 import { useRef, useState, type ReactNode, type RefObject } from "react";
-import { ArrowUp, MessageSquare, Mic, MicOff, Volume2, VolumeX } from "lucide-react";
+import { ArrowUp, MessageSquare, Mic, MicOff, MousePointerClick, Volume2, VolumeX, X } from "lucide-react";
+import type { PointTarget } from "@/lib/protocol";
 import { useMicLevel } from "@/lib/useMicLevel";
 
 type Props = {
@@ -12,11 +13,17 @@ type Props = {
   voice: boolean;
   chatOpen: boolean;
   disabled: boolean;
+  /** The next click on the design selects an element. */
+  picking: boolean;
+  /** The element the designer selected: what "this" means until it is cleared. */
+  selection: PointTarget | null;
   inputRef: RefObject<HTMLInputElement | null>;
   onSend: (text: string) => void;
   onMic: (on: boolean) => void;
   onVoice: (on: boolean) => void;
   onChat: (open: boolean) => void;
+  onPick: (on: boolean) => void;
+  onClearSelection: () => void;
 };
 
 const iconButton =
@@ -32,6 +39,10 @@ export function Dock({ inputRef, children, ...props }: Props) {
     props.onSend(text);
     setText("");
   };
+
+  // The selection reads as the kind of element and what it shows: button "Send".
+  const selected = props.selection;
+  const selectionLabel = selected ? `${selected.tag}${selected.text ? ` “${selected.text}”` : ""}` : "";
 
   return (
     <div className="mx-auto w-full max-w-[640px]">
@@ -61,13 +72,53 @@ export function Dock({ inputRef, children, ...props }: Props) {
           {props.mic ? <Mic size={18} /> : <MicOff size={18} />}
         </button>
 
-        <div className="flex h-9 min-w-0 flex-1 items-center rounded-full bg-black/5 pl-3.5 pr-1 focus-within:ring-2 focus-within:ring-neutral-900">
+        <button
+          type="button"
+          onClick={() => props.onPick(!props.picking)}
+          aria-pressed={props.picking}
+          aria-label="Select an element"
+          title={
+            props.picking
+              ? "Click an element in the design to select it (Esc cancels)"
+              : "Select an element to talk about (S). Holding ⌥ and clicking it works too"
+          }
+          className={`${iconButton} ${
+            props.picking ? "bg-[#2f6bff] text-white" : "text-neutral-700 hover:bg-black/5"
+          }`}
+        >
+          <MousePointerClick size={18} />
+        </button>
+
+        <div
+          className={`flex h-9 min-w-0 flex-1 items-center rounded-full bg-black/5 pr-1 focus-within:ring-2 focus-within:ring-neutral-900 ${
+            props.selection ? "pl-1.5" : "pl-3.5"
+          }`}
+        >
+          {props.selection && (
+            <span className="mr-2 flex h-6 max-w-[50%] shrink-0 items-center rounded-full bg-[#2f6bff]/12 pl-2 text-xs font-medium text-[#1d4ed8]">
+              <span className="truncate">
+                <span className="sr-only">Selected: </span>
+                {selectionLabel}
+              </span>
+              <button
+                type="button"
+                onClick={props.onClearSelection}
+                aria-label="Clear the selection"
+                title="Clear the selection (Esc)"
+                className="ml-0.5 grid size-6 shrink-0 place-items-center rounded-full hover:bg-[#2f6bff]/15 focus-visible:outline-2 focus-visible:outline-[#2f6bff]"
+              >
+                <X size={12} />
+              </button>
+            </span>
+          )}
           <input
             ref={inputRef}
             value={text}
             onChange={(event) => setText(event.target.value)}
             disabled={props.disabled}
-            placeholder={props.mic ? "Listening. Or type a change" : "Type a change"}
+            placeholder={
+              props.selection ? "Say or type a change" : props.mic ? "Listening. Or type a change" : "Type a change"
+            }
             aria-label="Type a change"
             className="h-full min-w-0 flex-1 bg-transparent text-sm text-neutral-900 outline-none placeholder:text-neutral-500"
           />

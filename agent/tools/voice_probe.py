@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import difflib
 import json
 import os
 import re
@@ -63,6 +64,10 @@ class Phrase:
 class RunResult:
     phrases: list[Phrase] = field(default_factory=list)
     extra_states: int = 0
+    before: str = ""
+    """The design when the speech began."""
+    after: str = ""
+    pointed_at: str = ""
 
 
 def synthesize(script: str, rate: int) -> tuple[bytes, list[Phrase]]:
@@ -92,7 +97,24 @@ def synthesize(script: str, rate: int) -> tuple[bytes, list[Phrase]]:
     return pcm, phrases
 
 
-async def run_once(script: str, seed: str | None, speech_rate: int, tail: float, verbose: bool) -> RunResult:
+def point_at(code: str, text: str) -> dict | None:
+    """What the browser would report with the pointer on the element showing `text`."""
+    lines = code.split("\n")
+    # An element whose whole text this is comes before one that merely contains it.
+    whole = [i for i, line in enumerate(lines) if f">{text}<" in line or line.strip() == text]
+    for index in whole or [i for i, line in enumerate(lines) if text in line]:
+        # The element is opened on this line or, when its text sits on a line of its own, above it.
+        for number in range(index, -1, -1):
+            tag = re.search(r"<([A-Za-z][A-Za-z0-9]*)", lines[number])
+            if tag:
+                src = lines[number].strip()[:160]
+                return {"id": 1, "line": number + 1, "tag": tag.group(1).lower(), "text": text, "src": src, "path": []}
+    return None
+
+
+async def run_once(
+    script: str, seed: str | None, speech_rate: int, tail: float, verbose: bool, point: str | None = None
+) -> RunResult:
     pcm, phrases = synthesize(script, speech_rate)
     result = RunResult(phrases=phrases)
 
@@ -141,6 +163,11 @@ async def run_once(script: str, seed: str | None, speech_rate: int, tail: float,
                         break
         elif kind == "state":
             say(f"STATE  {msg['id']:4} {msg['kind']:6} {msg['label']}")
+            result.after = msg["code"]
+            if point and t0:
+                # A browser describes the element again after each change to the design.
+                again = point_at(msg["code"], point)
+                await send({"t": "point", "n": int(now() * 1000) + 2, "hover": again, "pin": None})
             await send({"t": "result", "id": msg["id"], "ok": True})
             if not t0:
                 seed_states += 1
@@ -206,6 +233,16 @@ async def run_once(script: str, seed: str | None, speech_rate: int, tail: float,
             last = seed_states
             if quiet >= 16:
                 break
+
+    result.before = result.after
+    if point:
+        # Rest the pointer on an element, as a designer would while saying "this".
+        target = point_at(result.before, point)
+        if target is None:
+            raise SystemExit(f"nothing in the design shows {point!r}")
+        result.pointed_at = f"line {target['line']}: {target['src']}"
+        await send({"t": "point", "n": 1, "hover": target, "pin": None})
+        await asyncio.sleep(0.5)
 
     frame_bytes = RATE // 100 * 2  # 10 ms
     silence = b"\0" * frame_bytes
@@ -292,6 +329,7 @@ async def main() -> None:
     parser.add_argument("--rate", type=int, default=175, help="words per minute")
     parser.add_argument("--tail", type=float, default=6.0, help="seconds to listen after the audio ends")
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--point", help="rest the pointer on the element showing this text while speaking")
     args = parser.parse_args()
 
     load_dotenv(".env.local")
@@ -304,8 +342,14 @@ async def main() -> None:
     for i in range(args.runs):
         if args.verbose:
             print(f"--- run {i + 1}")
-        results.append(await run_once(script, seed, args.rate, args.tail, args.verbose))
+        results.append(await run_once(script, seed, args.rate, args.tail, args.verbose, args.point))
     report(results)
+    if args.point:
+        # Show what changed, to check the change landed on what was pointed at.
+        for result in results:
+            print(f"\npointer on {result.pointed_at}")
+            diff = difflib.unified_diff(result.before.split("\n"), result.after.split("\n"), lineterm="", n=0)
+            print("\n".join(line for line in diff if not line.startswith(("---", "+++"))) or "(no change)")
 
 
 if __name__ == "__main__":

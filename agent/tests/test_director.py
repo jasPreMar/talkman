@@ -625,3 +625,66 @@ async def test_tail_of_an_acted_sentence_takes_the_first_answer(rig):
     assert brain.calls[-1][1].sentence == "Give it a soft shadow."
     assert states(sent)[-1]["code"] == "<button>Shadow</button>\n"  # not applied twice
     assert brain.cancelled[-1] == "shadow."
+
+
+# -- pointing -----------------------------------------------------------------------------
+
+
+def _target(id, line, tag, text=""):
+    from pablo.pointing import Target
+
+    return Target(id=id, line=line, tag=tag, text=text)
+
+
+async def test_spoken_words_carry_what_the_pointer_was_on(rig):
+    d, brain, sent, _ = rig
+    d.on_point(_target(1, 1, "button", "Go"), None, 1)
+    d.on_final("make this bigger")
+    await d.wait_idle()
+    pointed = brain.calls[0][1].pointed
+    assert [r.target.tag for r in pointed.rests] == ["button"] and pointed.rests[0].here
+    assert pointed.selected is None
+
+
+async def test_typed_words_carry_only_the_selection(rig):
+    d, brain, sent, _ = rig
+    d.on_point(_target(1, 1, "button", "Go"), _target(2, 1, "span"), 1)
+    d.on_typed("make this bigger")
+    await d.wait_idle()
+    pointed = brain.calls[0][1].pointed
+    assert pointed.rests == () and pointed.selected.tag == "span"
+
+
+async def test_nothing_pointed_at_leaves_the_context_empty(rig):
+    d, brain, sent, _ = rig
+    d.on_final("make the button bigger")
+    await d.wait_idle()
+    assert not brain.calls[0][1].pointed
+
+
+async def test_the_pointer_goes_with_the_words_to_the_builder_and_to_a_retry(rig):
+    d, brain, sent, _ = rig
+    d.on_point(_target(1, 1, "button", "Go"), None, 1)
+    brain.fast_script = [[Escalate("Add a menu here")], [swap("Missing", "X")]]
+    brain.slow_script = [[swap("Go", "Menu")]]
+    d.on_final("add a menu here")
+    await d.wait_idle()
+    assert brain.kinds() == ["fast", "slow"]
+    assert brain.calls[1][1].pointed.rests[0].target.tag == "button"
+    d.on_final("and make this red")
+    await d.wait_idle()
+    assert brain.kinds() == ["fast", "slow", "fast", "retry"]
+    assert brain.calls[3][1].pointed.rests[0].target.tag == "button"
+
+
+async def test_an_unreadable_operation_is_asked_for_again(rig):
+    from pablo.ops import Malformed
+
+    d, brain, sent, _ = rig
+    brain.fast_script = [[Malformed("Send", 'a <sub> needs " ==> "')]]
+    brain.retry_script = [[swap("Go", "Send")]]
+    d.on_final("make it say send")
+    await d.wait_idle()
+    assert brain.kinds() == ["fast", "retry"]
+    assert "==>" in brain.calls[1][2]
+    assert states(sent)[-1]["code"] == "<button>Send</button>\n"

@@ -1,0 +1,337 @@
+// Pointing: what the designer's pointer is on, and what they have selected.
+//
+// Every rendered element knows the source line it was written on (see
+// compile.ts). This module watches the pointer, reports the element under it
+// to the parent, and draws the outline that shows what "this" means. The
+// outline lives outside the design's root and never takes pointer events, so
+// the design itself is not changed by being pointed at.
+import { SOURCE_LINE } from "./compile";
+
+export type PointTarget = {
+  /** Stable for as long as the same DOM element is on screen. */
+  id: number;
+  line: number;
+  tag: string;
+  /** What the element shows: its text, label, placeholder or icon name. */
+  text: string;
+  /** The source line it was written on. */
+  src: string;
+  /** Enclosing elements, nearest first. The nearest also says what it shows. */
+  path: { line: number; tag: string; text?: string }[];
+  /** Its position among the elements rendered from the same line, when a loop repeats it. */
+  nth?: number;
+  of?: number;
+};
+
+type Options = {
+  root: HTMLElement;
+  post: (message: Record<string, unknown>) => void;
+  /** The text of a line of the source on screen. */
+  sourceLine: (line: number) => string;
+};
+
+const ACCENT = "#2f6bff";
+const MAX_TEXT = 60;
+const MAX_SRC = 160;
+const MAX_PATH = 3;
+
+const ids = new WeakMap<Element, number>();
+let nextId = 1;
+
+function idOf(element: Element): number {
+  let id = ids.get(element);
+  if (!id) ids.set(element, (id = nextId++));
+  return id;
+}
+
+const squeeze = (text: string, max: number) => text.replace(/\s+/g, " ").trim().slice(0, max);
+
+function textOf(element: Element): string {
+  const label = element.getAttribute("aria-label");
+  if (label) return squeeze(label, MAX_TEXT);
+  if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+    return squeeze(element.placeholder || element.value, MAX_TEXT);
+  }
+  if (element instanceof HTMLImageElement) return squeeze(element.alt, MAX_TEXT);
+  if (element instanceof SVGElement) {
+    // Icons name themselves in their class: "lucide lucide-arrow-up".
+    const icon = /lucide-([a-z0-9-]+)/.exec(element.getAttribute("class") ?? "");
+    return icon ? `${icon[1]} icon` : "";
+  }
+  return squeeze((element as HTMLElement).innerText ?? element.textContent ?? "", MAX_TEXT);
+}
+
+export function setupPointer({ root, post, sourceLine }: Options) {
+  const selector = `[${SOURCE_LINE}]`;
+  let hover: Element | null = null;
+  let pin: Element | null = null;
+  /** The parent says the designer is speaking, so the pointer means something. */
+  let speaking = false;
+  /** The next click selects instead of reaching the design. */
+  let picking = false;
+  /** Holding Option does the same for as long as it is held. */
+  let alt = false;
+  let at: { x: number; y: number } | null = null;
+  let posted = "";
+  /** Where the selection was written, for finding it again when an edit replaces its element. */
+  let pinnedAt: { line: number; index: number; around: string } | null = null;
+
+  // -- what is under the pointer ------------------------------------------------
+
+  const written = (node: EventTarget | null): Element | null => {
+    const element = node instanceof Element ? node.closest(selector) : null;
+    return element && root.contains(element) ? element : null;
+  };
+
+  const describe = (element: Element | null): PointTarget | null => {
+    if (!element) return null;
+    const line = Number(element.getAttribute(SOURCE_LINE));
+    const tag = element.tagName.toLowerCase();
+    const path: PointTarget["path"] = [];
+    for (
+      let parent = element.parentElement?.closest(selector);
+      parent && root.contains(parent) && path.length < MAX_PATH;
+      parent = parent.parentElement?.closest(selector)
+    ) {
+      path.push({ line: Number(parent.getAttribute(SOURCE_LINE)), tag: parent.tagName.toLowerCase() });
+    }
+    // An icon or an image has no words of its own: its parent's words say which one it is.
+    if (path.length) path[0].text = textOf(element.parentElement!.closest(selector)!).slice(0, 40);
+    const target: PointTarget = {
+      id: idOf(element),
+      line,
+      tag,
+      text: textOf(element),
+      src: sourceLine(line).trim().slice(0, MAX_SRC),
+      path,
+    };
+    const alike = [...root.querySelectorAll(`[${SOURCE_LINE}="${line}"]`)].filter((e) => e.tagName === element.tagName);
+    if (alike.length > 1) {
+      target.nth = alike.indexOf(element) + 1;
+      target.of = alike.length;
+    }
+    return target;
+  };
+
+  const around = (line: number) => `${sourceLine(line - 1)}\n${sourceLine(line + 1)}`;
+  const fromLine = (line: number) => [...root.querySelectorAll(`[${SOURCE_LINE}="${line}"]`)];
+
+  const setPin = (element: Element | null) => {
+    pin = element;
+    if (!element) {
+      pinnedAt = null;
+      return;
+    }
+    const line = Number(element.getAttribute(SOURCE_LINE));
+    pinnedAt = { line, index: fromLine(line).indexOf(element), around: around(line) };
+  };
+
+  /**
+   * An edit can swap the selected element for a new one (another icon, another
+   * tag) written on the same line. Follow it there, but only when the lines
+   * either side are untouched: otherwise that line number now means something else.
+   */
+  const keepPin = () => {
+    if (pin?.isConnected) setPin(pin);
+    else if (pinnedAt && around(pinnedAt.line) === pinnedAt.around) {
+      setPin(fromLine(pinnedAt.line)[pinnedAt.index] ?? null);
+    } else setPin(null);
+  };
+
+  const report = () => {
+    const message = { type: "point", hover: describe(hover), pin: describe(pin) };
+    const key = JSON.stringify(message);
+    if (key === posted) return;
+    posted = key;
+    post(message);
+  };
+
+  // -- the outline ----------------------------------------------------------------
+
+  const layer = document.createElement("div");
+  layer.setAttribute("aria-hidden", "true");
+  layer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;contain:strict;";
+  document.documentElement.appendChild(layer);
+
+  // While selecting, the cursor says so over every element, whatever cursor it sets itself.
+  const cursor = document.createElement("style");
+  cursor.textContent = "html[data-pablo-selecting], html[data-pablo-selecting] * { cursor: crosshair !important; }";
+  document.head.appendChild(cursor);
+
+  const makeBox = (selected: boolean) => {
+    const box = document.createElement("div");
+    box.style.cssText =
+      `position:absolute;box-sizing:border-box;display:none;border-radius:3px;` +
+      (selected
+        ? `border:2px solid ${ACCENT};`
+        : `border:1px solid ${ACCENT};background:color-mix(in srgb, ${ACCENT} 7%, transparent);`);
+    const tab = document.createElement("div");
+    tab.style.cssText =
+      `position:absolute;left:-1px;padding:1px 5px;border-radius:3px;white-space:nowrap;` +
+      `font:500 10px/14px ui-sans-serif,system-ui,sans-serif;` +
+      (selected ? `background:${ACCENT};color:#fff;` : `background:#fff;color:${ACCENT};box-shadow:0 0 0 1px ${ACCENT};`);
+    box.appendChild(tab);
+    layer.appendChild(box);
+    return { box, tab };
+  };
+  const hoverBox = makeBox(false);
+  const pinBox = makeBox(true);
+
+  const place = ({ box, tab }: { box: HTMLElement; tab: HTMLElement }, element: Element | null) => {
+    if (!element || !element.isConnected) {
+      box.style.display = "none";
+      return;
+    }
+    const rect = element.getBoundingClientRect();
+    box.style.display = "block";
+    box.style.left = `${rect.left}px`;
+    box.style.top = `${rect.top}px`;
+    box.style.width = `${rect.width}px`;
+    box.style.height = `${rect.height}px`;
+    tab.textContent = element.tagName.toLowerCase();
+    // The name sits above the element, or inside it when there is no room above.
+    tab.style.top = rect.top >= 18 ? "-17px" : "1px";
+  };
+
+  let drawing = 0;
+  const draw = () => {
+    drawing = 0;
+    if (pin && !pin.isConnected) {
+      keepPin();
+      report();
+    }
+    const showHover = hover && hover !== pin && (speaking || picking || alt);
+    place(pinBox, pin);
+    place(hoverBox, showHover ? hover : null);
+    document.documentElement.toggleAttribute("data-pablo-selecting", picking || alt);
+    // Follow the element while it is outlined: the design can move under it.
+    if (pin || showHover) drawing = requestAnimationFrame(draw);
+  };
+  const redraw = () => {
+    if (!drawing) drawing = requestAnimationFrame(draw);
+  };
+
+  // -- the pointer --------------------------------------------------------------------
+
+  const setHover = (element: Element | null) => {
+    if (element === hover) return;
+    hover = element;
+    report();
+    redraw();
+  };
+
+  window.addEventListener(
+    "pointermove",
+    (event) => {
+      at = { x: event.clientX, y: event.clientY };
+      if (alt !== event.altKey) {
+        alt = event.altKey;
+        redraw();
+      }
+      setHover(written(event.target));
+    },
+    { capture: true, passive: true },
+  );
+  document.documentElement.addEventListener("pointerleave", () => {
+    at = null;
+    setHover(null);
+  });
+  // The design scrolled or changed under a pointer that did not move.
+  const recheck = () => {
+    if (at) setHover(written(document.elementFromPoint(at.x, at.y)));
+    redraw();
+  };
+  window.addEventListener("scroll", recheck, { capture: true, passive: true });
+
+  const stopPicking = () => {
+    if (!picking) return;
+    picking = false;
+    post({ type: "picked" });
+    redraw();
+  };
+
+  // While selecting, clicks belong to Pablo: the design must not react to them.
+  const selecting = (event: MouseEvent) => picking || event.altKey;
+  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "dblclick", "contextmenu"]) {
+    window.addEventListener(
+      type,
+      (event) => {
+        if (!selecting(event as MouseEvent)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      },
+      { capture: true },
+    );
+  }
+  window.addEventListener(
+    "click",
+    (event) => {
+      if (!selecting(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const element = written(event.target);
+      // Clicking the selection again, or empty space, clears it.
+      setPin(element === pin ? null : element);
+      report();
+      stopPicking();
+      redraw();
+    },
+    { capture: true },
+  );
+
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key === "Alt" && !alt) {
+        alt = true;
+        redraw();
+      } else if (event.key === "Escape" && picking) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        stopPicking();
+      }
+    },
+    { capture: true },
+  );
+  // Escape lets go of the selection, unless the design used the key itself.
+  window.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !pin || event.defaultPrevented) return;
+    setPin(null);
+    report();
+    redraw();
+  });
+  window.addEventListener("keyup", (event) => {
+    if (event.key === "Alt") {
+      alt = false;
+      redraw();
+    }
+  });
+  window.addEventListener("blur", () => {
+    alt = false;
+    redraw();
+  });
+
+  return {
+    /** The design changed: line numbers moved and elements may be gone. */
+    refresh() {
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          keepPin();
+          if (hover && !hover.isConnected) hover = null;
+          recheck();
+          report();
+        }),
+      );
+    },
+    configure(next: { speaking?: boolean; picking?: boolean }) {
+      if (next.speaking !== undefined) speaking = next.speaking;
+      if (next.picking !== undefined) picking = next.picking;
+      redraw();
+    },
+    unpin() {
+      setPin(null);
+      report();
+      redraw();
+    },
+  };
+}

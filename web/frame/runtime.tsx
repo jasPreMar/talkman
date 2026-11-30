@@ -8,8 +8,14 @@ import RefreshRuntime from "./refresh-setup";
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { compile, evaluate, type Compiled, type Evaluated } from "./compile";
+import { setupPointer } from "./pointer";
 
 type ApplyMessage = { type: "apply"; id: string; code: string; validate: boolean };
+type ParentMessage =
+  | ApplyMessage
+  | { type: "ping" }
+  | { type: "pointing"; speaking?: boolean; picking?: boolean }
+  | { type: "unpin" };
 
 class Boundary extends React.Component<
   { onError: (error: unknown) => void; children: React.ReactNode },
@@ -51,6 +57,12 @@ let epoch = 0;
 let current: Committed | null = null;
 let lastGood: Committed | null = null;
 let liveFailed = false;
+
+const pointer = setupPointer({
+  root: document.getElementById("root")!,
+  post,
+  sourceLine: (line) => current?.compiled.lines[line - 1] ?? "",
+});
 
 function onLiveError(error: unknown) {
   const failedId = current?.id ?? null;
@@ -101,6 +113,8 @@ function commit(id: string, compiled: Compiled, evaluated: Evaluated) {
   } else {
     RefreshRuntime.performReactRefresh();
   }
+  // Lines have moved and elements may have gone: look again at what is pointed at.
+  pointer.refresh();
 }
 
 // -- off-screen validation -----------------------------------------------------
@@ -161,9 +175,11 @@ let queue: Promise<void> = Promise.resolve();
 
 window.addEventListener("message", (event) => {
   if (event.source !== window.parent) return;
-  const message = event.data as ApplyMessage | { type: "ping" } | undefined;
+  const message = event.data as ParentMessage | undefined;
   if (message?.type === "apply") queue = queue.then(() => apply(message));
   else if (message?.type === "ping") post({ type: "ready" });
+  else if (message?.type === "pointing") pointer.configure(message);
+  else if (message?.type === "unpin") pointer.unpin();
 });
 
 // Undo and redo belong to Pablo's history, wherever the keyboard focus is. The

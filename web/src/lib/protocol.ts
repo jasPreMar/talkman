@@ -27,8 +27,23 @@ export type AgentMessage =
   | { t: "drop"; id: string | null; label?: string; reason: string }
   | { t: "problem"; text: string };
 
+/** An element of the design, described by where it is written in the source. */
+export type PointTarget = {
+  /** Stable for as long as the same element is on screen. */
+  id: number;
+  line: number;
+  tag: string;
+  text: string;
+  src: string;
+  path: { line: number; tag: string; text?: string }[];
+  nth?: number;
+  of?: number;
+};
+
 export type ClientMessage =
   | { t: "hello"; states: StateFields[]; view: string | null }
+  // What the pointer is on, and what is selected. `n` orders the messages.
+  | { t: "point"; n: number; hover: PointTarget | null; pin: PointTarget | null }
   | { t: "result"; id: string; ok: boolean; error?: string }
   | { t: "text"; text: string }
   | { t: "view"; id: string }

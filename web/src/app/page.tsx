@@ -59,7 +59,7 @@ export default function Page() {
   const lastWordsAt = pablo.captions.at(-1)?.at ?? 0;
   const reviewing = pablo.replaying || (!timeline.following && lastWordsAt <= pablo.scrubbedAt);
 
-  const { replaying, replay, stopReplay, mic, setMic } = pablo;
+  const { replaying, replay, stopReplay, mic, setMic, picking, setPicking, selection, clearSelection } = pablo;
 
   // Keyboard: history is undo and redo, and the transport works like a video's.
   // Keys pressed inside the design go to the design, since it is a separate frame.
@@ -94,7 +94,12 @@ export default function Page() {
       else if (event.key === "Home") scrub(0);
       else if (event.key === "End") scrub(count - 1);
       else if (key === "m") void setMic(!mic);
-      else if (event.key === " " && target?.tagName !== "BUTTON") {
+      else if (key === "s") setPicking(!picking);
+      else if (event.key === "Escape") {
+        // Escape backs out of selecting first, then lets go of the selection.
+        if (picking) setPicking(false);
+        else if (selection) clearSelection();
+      } else if (event.key === " " && target?.tagName !== "BUTTON") {
         event.preventDefault();
         if (replaying) stopReplay();
         else replay();
@@ -102,7 +107,7 @@ export default function Page() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [scrub, timeline.view, count, replaying, replay, stopReplay, mic, setMic]);
+  }, [scrub, timeline.view, count, replaying, replay, stopReplay, mic, setMic, picking, setPicking, selection, clearSelection]);
 
   // Work is only worth showing once it has gone on for a moment.
   const working = pablo.activity.status !== "idle";
@@ -226,11 +231,15 @@ export default function Page() {
               voice={pablo.voice}
               chatOpen={chatOpen}
               disabled={pablo.connection === "error"}
+              picking={picking}
+              selection={selection}
               inputRef={input}
               onSend={pablo.sendText}
               onMic={pablo.setMic}
               onVoice={pablo.setVoice}
               onChat={setChatOpen}
+              onPick={setPicking}
+              onClearSelection={clearSelection}
             >
               <Captions
                 captions={pablo.captions}

@@ -132,3 +132,18 @@ def test_insert_at_top():
     doc = Numbered(FILE)
     doc.insert_after(0, "first")
     assert doc.text.startswith("first\na\n")
+
+
+def test_sub_on_a_miscounted_line_lands_on_the_neighbour_that_has_the_text():
+    doc = Numbered("a = 1\nb = 2\nc = 3\nd = 4\n")
+    doc.sub(3, "b = 2", "b = 20")  # the model said line 3, the text is on line 2
+    assert doc.text == "a = 1\nb = 20\nc = 3\nd = 4\n"
+
+
+def test_sub_on_a_miscounted_line_fails_when_neighbours_are_ambiguous_or_far():
+    doc = Numbered("x = 1\ny\nx = 1\n\n\n\nz = 9\n")
+    with pytest.raises(PatchError):
+        doc.sub(2, "x = 1", "x = 2")  # lines 1 and 3 both have it
+    with pytest.raises(PatchError):
+        doc.sub(2, "z = 9", "z = 0")  # five lines away is not a miscount
+    assert doc.text == "x = 1\ny\nx = 1\n\n\n\nz = 9\n"

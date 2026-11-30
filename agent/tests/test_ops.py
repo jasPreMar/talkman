@@ -1,4 +1,4 @@
-from pablo.ops import Edit, Escalate, Insert, Lines, OpParser, Patch, Replay, Rewrite, Say, Show, Sub
+from pablo.ops import Edit, Escalate, Insert, Lines, Malformed, OpParser, Patch, Replay, Rewrite, Say, Show, Sub
 
 RESPONSE = """Sure.
 <edit label="Label: Send">
@@ -117,9 +117,23 @@ def test_step_groups_changes_into_one_patch():
     assert _all(OpParser(), text, size=4) == [Patch("Rename", [Sub(2, "Send", "Go"), Sub(9, "Send", "Go")])]
 
 
-def test_malformed_line_operations_are_dropped():
-    text = '<sub line="x" label="a">a ==> b</sub><sub line="3" label="b">no arrow</sub><replay/>'
-    assert _all(OpParser(), text) == [Replay()]
+def test_unreadable_line_operations_are_reported_not_dropped():
+    text = '<sub line="x" label="a">a ==> b</sub><sub line="3" label="b">text-sm">text-base</sub><replay/>'
+    a, b, replay = _all(OpParser(), text)
+    assert (a.label, b.label, replay) == ("a", "b", Replay())
+    assert isinstance(a, Malformed) and "line numbers" in a.reason
+    assert isinstance(b, Malformed) and "==>" in b.reason
+
+
+def test_an_escaped_arrow_still_reads():
+    text = '<sub line="3" label="Red">border-neutral-200 ==&gt; border-red-500</sub>'
+    assert _all(OpParser(), text) == [Patch("Red", [Sub(3, "border-neutral-200", "border-red-500")])]
+
+
+def test_a_step_with_an_unreadable_change_is_reported_whole():
+    text = '<step label="Both"><sub line="2">a ==> b</sub><sub line="3">c">d</sub></step>'
+    (op,) = _all(OpParser(), text)
+    assert isinstance(op, Malformed) and op.label == "Both"
 
 
 def test_cut_off_step_is_dropped():

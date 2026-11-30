@@ -81,6 +81,9 @@ def _apply_one(code: str, search: str, replace: str) -> str:
     return "\n".join(code_lines[:start] + fixed + code_lines[start + n :])
 
 
+NEAR_LINES = 2
+
+
 class Numbered:
     """A file addressed by the line numbers the model was shown.
 
@@ -117,7 +120,19 @@ class Numbered:
         text = self._rows[i][1]
         count = text.count(find)
         if count == 0:
-            raise PatchError(f"line {line} does not contain {find!r}. The line is: {text.strip()!r}")
+            # Models miscount by a line now and then. When exactly one line right
+            # next to the one named holds the text, that is the line that was meant.
+            near = [
+                j
+                for j in range(max(0, i - NEAR_LINES), min(len(self._rows), i + NEAR_LINES + 1))
+                if self._rows[j][1].count(find) == 1
+            ]
+            if len(near) != 1:
+                raise PatchError(f"line {line} does not contain {find!r}. The line is: {text.strip()!r}")
+            i = near[0]
+            text = self._rows[i][1]
+            self._rows[i] = (self._rows[i][0], text.replace(find, replace, 1))
+            return
         if count > 1:
             raise PatchError(
                 f"{find!r} occurs {count} times in line {line}, include more of the line to make it unique"

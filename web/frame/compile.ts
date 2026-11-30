@@ -14,7 +14,12 @@ export type Compiled = {
   ) => void;
   /** Changes when hook usage changes, which forces components to remount. */
   signature: string;
+  /** The source, line by line, for saying where a rendered element was written. */
+  lines: string[];
 };
+
+/** Rendered elements carry the source line they were written on, so pointing at one finds its code. */
+export const SOURCE_LINE = "data-pablo-line";
 
 export type Evaluated = {
   App: React.ComponentType;
@@ -59,9 +64,53 @@ const jsxRuntime = {
   jsxs: withIcons(JsxRuntime.jsxs as JsxFactory),
 };
 
+// Icons pass unknown props on to their <svg>, so they can carry a source line too.
+const iconTypes = new Set<unknown>(Object.values(Lucide));
+
+/**
+ * The compiler says which line each element was written on. Elements that end
+ * up in the DOM (tags and icons) keep it as an attribute. The design's own
+ * components never see it.
+ */
+function jsxDEV(
+  type: unknown,
+  props: Record<string, unknown>,
+  key: unknown,
+  isStatic: boolean,
+  source?: { lineNumber?: number },
+) {
+  const resolved = shadowedIcons.get(type) ?? type;
+  const line = source?.lineNumber;
+  const rendered = typeof resolved === "string" || iconTypes.has(resolved);
+  const marked = line && rendered ? { ...props, [SOURCE_LINE]: line } : props;
+  return ((isStatic ? JsxRuntime.jsxs : JsxRuntime.jsx) as JsxFactory)(resolved, marked, key);
+}
+
+/**
+ * For `<a {...props} key={k}>` the compiler calls createElement instead, with
+ * the line in a `__source` prop. Same treatment, and the bookkeeping props
+ * must not reach the DOM.
+ */
+function createElement(type: unknown, config: Record<string, unknown> | null, ...children: unknown[]) {
+  const create = React.createElement as (...args: unknown[]) => unknown;
+  if (!config || !("__source" in config || "__self" in config)) return create(type, config, ...children);
+  const props = { ...config };
+  const line = (props.__source as { lineNumber?: number } | undefined)?.lineNumber;
+  delete props.__source;
+  delete props.__self;
+  const resolved = shadowedIcons.get(type) ?? type;
+  if (line && (typeof resolved === "string" || iconTypes.has(resolved))) props[SOURCE_LINE] = line;
+  return create(resolved, props, ...children);
+}
+
+const reactForDesigns = new Proxy(React, {
+  get: (target, key) => (key === "createElement" ? createElement : Reflect.get(target, key)),
+});
+
 const modules: Record<string, unknown> = {
-  react: React,
+  react: reactForDesigns,
   "react/jsx-runtime": jsxRuntime,
+  "react/jsx-dev-runtime": { jsxDEV, Fragment: JsxRuntime.Fragment },
   "lucide-react": lucide,
 };
 
@@ -135,7 +184,8 @@ export function compile(source: string): Compiled {
     code = transform(source, {
       transforms: ["typescript", "jsx", "imports"],
       jsxRuntime: "automatic",
-      production: true,
+      // The development transform passes each element's source line to jsxDEV above.
+      production: false,
     }).code;
   } catch (error) {
     throw withSourceLine(error, source);
@@ -146,7 +196,7 @@ export function compile(source: string): Compiled {
   // The design's code is strict; the `with` around it only supplies the ambient names.
   const body = `with (__scope) { (function () { ${code}\n${tail}\n}).call(undefined); }`;
   const run = new Function("__scope", "require", "module", "exports", "__register", body);
-  return { run: run as Compiled["run"], signature: hookSignature(source) };
+  return { run: run as Compiled["run"], signature: hookSignature(source), lines: source.split("\n") };
 }
 
 export function evaluate(compiled: Compiled): Evaluated {

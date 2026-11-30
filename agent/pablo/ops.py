@@ -80,11 +80,20 @@ class Escalate:
     brief: str
 
 
-Op = Edit | Patch | Rewrite | Show | Replay | Say | Escalate
+@dataclass(frozen=True)
+class Malformed:
+    """A complete operation that could not be read. It is retried, not dropped:
+    the designer asked for something and must not be met with silence."""
+
+    label: str
+    reason: str
+
+
+Op = Edit | Patch | Rewrite | Show | Replay | Say | Escalate | Malformed
 
 _OPEN = re.compile(r"<(edit|rewrite|show|replay|say|escalate|sub|lines|insert|step)\b([^>\n]*)>")
 _CHANGE = re.compile(r"<(sub|lines|insert)\b([^>\n]*)>(.*?)</\1>", re.DOTALL)
-_ARROW = re.compile(r" ?==> ?")
+_ARROW = re.compile(r" ?==(?:>|&gt;) ?")  # models sometimes escape the arrow
 _BLOCK = re.compile(
     r"<{5,9} SEARCH[^\n]*\n(.*?)\n={5,9}[ \t]*\n(.*?)\n?>{5,9} REPLACE", re.DOTALL
 )
@@ -134,12 +143,13 @@ class OpParser:
         return []
 
     @staticmethod
-    def _change(name: str, attrs: dict[str, str], body: str) -> Change | None:
+    def _change(name: str, attrs: dict[str, str], body: str) -> Change | str | None:
+        """A change, or the reason it cannot be read, or None for one that does nothing."""
         try:
             if name == "sub":
                 parts = _ARROW.split(body.strip("\n"), maxsplit=1)
                 if len(parts) != 2 or not parts[0]:
-                    return None
+                    return 'a <sub> needs " ==> " between the text to replace and its replacement'
                 return Sub(int(attrs["line"]), parts[0], parts[1])
             text = body[1:] if body.startswith("\n") else body
             text = text[:-1] if text.endswith("\n") else text
@@ -149,7 +159,7 @@ class OpParser:
             if name == "insert":
                 return Insert(int(attrs["after"]), text) if text else None
         except (KeyError, ValueError):
-            return None
+            return f"a <{name}> needs its line numbers as attributes"
         return None
 
     @staticmethod
@@ -157,15 +167,19 @@ class OpParser:
         label = attrs.get("label", "").strip()
         if name in ("sub", "lines", "insert"):
             change = OpParser._change(name, attrs, body)
+            if isinstance(change, str):
+                return Malformed(label, change)
             return Patch(label, [change]) if change else None
         if name == "step":
             changes = [
                 OpParser._change(kind, dict(_ATTR.findall(raw)), inner)
                 for kind, raw, inner in _CHANGE.findall(body)
             ]
-            if not changes or any(c is None for c in changes):
-                return None
-            return Patch(label, [c for c in changes if c is not None])
+            unreadable = [c for c in changes if isinstance(c, str)]
+            if unreadable:
+                return Malformed(label, unreadable[0])
+            done = [c for c in changes if c is not None and not isinstance(c, str)]
+            return Patch(label, done) if done else Malformed(label, "the <step> holds no change")
         if name == "edit":
             if _EMPTY_SEARCH_BLOCK.search(body):
                 return None

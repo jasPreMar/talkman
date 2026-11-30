@@ -36,6 +36,8 @@ lk app env -w -d .env.local
 - List options ("should it say send, submit, create?") and each one appears in turn. Choosing one that was already shown ("send, I guess") goes back to it instantly.
 - Drag the scrubber to move through history. The play button replays the whole session in a few seconds. Saying "how it started", "where it got" or "play it back" does the same by voice.
 - Speaking while you are looking at an earlier state continues from that state. Nothing is deleted.
+- Point while you talk. With the pointer on something in the design, "this", "that" and "here" mean that thing: "make this bigger", "can you change this icon?", "remove this". While you speak, the element under the pointer is outlined, so you can see what "this" is. The outline is only there while you are speaking, and the design stays fully usable.
+- To point for a typed change, or to keep pointing at one thing, select it: click the select button and then the element, or hold Option and click the element. It stays selected, shown in the text box, until you press Escape or click it again. Typed changes use the selection only, since a pointer cannot rest on the design while you type in the bar.
 - The line above the scrubber shows what you said and, next to it, what that became: the name of each change as it lands, or "Building" while longer work is under way. Pablo's own interface stays in the bar under the canvas and never covers the design.
 - The microphone button's ring moves with your voice, so you can see you are being heard. Pablo remembers whether the microphone was on and restores it next time.
 - The speaker button turns spoken replies on. They are off by default.
@@ -47,6 +49,9 @@ lk app env -w -d .env.local
 | Left, Right, Home, End | Step through history, or jump to the start or the latest state. |
 | Space | Replay, or stop a replay. |
 | M | Microphone on or off. |
+| S | Select an element: the next click on the design selects instead of clicking. |
+| Option+click | Select the element under the pointer, without pressing S first. |
+| Escape | Stop selecting, or clear the selection. |
 | / | Type a change. Escape leaves the box. |
 
 The single-key shortcuts work when the keyboard focus is in Pablo's bar or on the page, not inside the design, where keys belong to the design.
@@ -72,7 +77,9 @@ browser                                   agent (Python, LiveKit Agents)
 
 - `agent/pablo/director.py` is the edit loop. It reads the transcript as it streams and does not wait for the end of a turn. Calls to the fast brain race: each question is asked twice, a newer question never waits for an older one, and the first answer wins.
 - The fast brain edits by line number (`<sub line="12">Send ==> Submit</sub>`), which keeps its replies to a few tokens. The slow brain uses search-and-replace blocks and whole-file rewrites.
+- A garbled edit, or one that names a line one off, is not dropped: the edit lands on the neighbouring line when that is unambiguous, and otherwise the fast brain is asked to issue it again.
 - Designs need no import lines: React and every lucide-react icon are already in scope in the canvas.
+- Pointing works through source lines. The canvas compiles each design so that every rendered element carries the line it was written on (`web/frame/compile.ts`), and `web/frame/pointer.ts` reports the element under the pointer and draws the outline. `agent/pablo/pointing.py` remembers where the pointer rested and hands the brains what was pointed at while the words were being said, with the line to edit. When a loop draws the element several times, it says so, and which copy was meant.
 - `agent/pablo/brains.py` calls the models through LiveKit Inference. `agent/pablo/prompts.py` holds the prompts.
 - `web/frame/` runs inside the canvas frame. It compiles the design with Sucrase, checks each new state off-screen, and swaps it in with react-refresh so the DOM and component state survive.
 - `web/src/lib/usePablo.ts` connects the room, the frame and the timeline.
@@ -103,6 +110,8 @@ Measured with `tools/voice_probe.py --standard` on 2026-11-29, from the end of a
 
 About 0.5s of the typical delay is audio transit and speech-to-text, and about 0.3s is the fast brain. Going back to a state already shown usually lands before the phrase has finished.
 
+Measured again on 2026-11-30 with pointing in place: every phrase of the standard script still changed the design, and the fast brain's share was 0.36s (median). That run's speech-to-text was slower than usual, so its totals (median 0.93s) are not comparable with the table.
+
 Acting this early means acting on words speech-to-text may still change. When it corrects words that already caused a change, Pablo undoes that change and puts the corrected words to the fast brain again.
 
 ## Cost and credits
@@ -123,7 +132,8 @@ Measurement tools, all run from `agent/`:
 
 - `uv run python -m pablo.bench fast` checks the fast brain's behavior and speed across models. `latency` shows the spread over repeated runs. `lab` writes each slow model's result to `web/public/lab/` for comparing by eye.
 - `uv run python tools/stt_probe.py` measures how quickly each speech-to-text model surfaces a spoken word.
-- `uv run python tools/voice_probe.py --standard --runs 3` speaks a fixed script of synthesized audio into a real room and reports, per phrase, the time from the end of the phrase to the change on screen. This is the latency benchmark. Add `--verbose` for the full timeline, or pass your own script: `--seed "a text box with a send button" "!make it blue |0.5| !now make it red"`.
+- `uv run python tools/voice_probe.py --standard --runs 3` speaks a fixed script of synthesized audio into a real room and reports, per phrase, the time from the end of the phrase to the change on screen. This is the latency benchmark. Add `--verbose` for the full timeline, or pass your own script: `--seed "a text box with a send button" "!make it blue |0.5| !now make it red"`. Add `--point Save` to rest the pointer on the element showing "Save" while it speaks; it then prints the lines that changed.
+- `uv run python -m pablo.point_eval` checks that the fast brain changes the right element when the designer points: a plain "make this red", a request worded as a question, an element drawn by a loop, two things pointed at in one sentence, and words that name their own target while the pointer rests elsewhere. Each case runs several times and is scored as a pass rate.
 
 ## Not built yet
 
