@@ -3,11 +3,16 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { PanelLeft } from "lucide-react";
 import { Captions } from "@/components/Captions";
-import { ChatPanel } from "@/components/ChatPanel";
 import { Dock } from "@/components/Dock";
+import { FilePicker } from "@/components/FilePicker";
+import { GitButton } from "@/components/GitButton";
 import { Scrubber } from "@/components/Scrubber";
+import { SidePanel } from "@/components/SidePanel";
+import { ViewControls } from "@/components/ViewControls";
 import { flyWords } from "@/lib/flyWords";
-import { usePablo, type Connection } from "@/lib/usePablo";
+import { useHost, useWhere, type Host } from "@/lib/host";
+import { usePablo, type Connection, type DesignTarget } from "@/lib/usePablo";
+import type { View } from "@/lib/view";
 
 const CONNECTION_TEXT: Record<Connection, string> = {
   connecting: "Connecting",
@@ -50,30 +55,130 @@ function canvasFrame(): CanvasFrame {
 
 const noSubscription = () => () => {};
 
+// Pablo's own surfaces follow the system's light or dark setting.
+const DARK = "(prefers-color-scheme: dark)";
+const watchTheme = (onChange: () => void) => {
+  const query = window.matchMedia(DARK);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+};
+const isDark = () => window.matchMedia(DARK).matches;
+
+/**
+ * Where this tab is decides what the workbench is about: the scratch design, a
+ * session, or one component inside a session. Each gets a workbench of its
+ * own, started clean, so nothing of one leaks into another.
+ */
 export default function Page() {
+  const host = useHost();
+  const where = useWhere();
+  const [chatOpen, setChatOpen] = useState(false);
+  return (
+    <Workbench
+      key={`${where.sessionId ?? ""}|${where.file ?? ""}`}
+      host={host}
+      currentId={where.sessionId}
+      file={where.file}
+      setCurrent={where.setSession}
+      setFile={where.setFile}
+      chatOpen={chatOpen}
+      setChatOpen={setChatOpen}
+    />
+  );
+}
+
+type WorkbenchProps = {
+  host: Host;
+  /** The session this tab is in. Null is the scratch design. */
+  currentId: string | null;
+  /** The component being worked on in that session. Null when none is picked. */
+  file: string | null;
+  setCurrent: (id: string | null) => void;
+  setFile: (file: string | null) => void;
+  chatOpen: boolean;
+  setChatOpen: (open: boolean) => void;
+};
+
+function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setChatOpen }: WorkbenchProps) {
   const frame = useRef<HTMLIFrameElement>(null);
+  // A session's project, running. Pablo's layer on that page talks to this window.
+  const running = useRef<HTMLIFrameElement>(null);
   const input = useRef<HTMLInputElement>(null);
   // The talk key's state: whether Space is down, held long enough to talk, and when it was last tapped.
   const space = useRef({ down: false, holding: false, tappedAt: 0, timer: null as ReturnType<typeof setTimeout> | null });
-  const pablo = usePablo(() => frame.current?.contentWindow);
-  const [chatOpen, setChatOpen] = useState(false);
+  const { readFile, writeFile } = host;
+  // What this workbench designs. Fixed for its whole life: the page gives a new one to anything else.
+  const [target] = useState<DesignTarget>(() =>
+    !currentId
+      ? { kind: "scratch" }
+      : file
+        ? {
+            kind: "file",
+            key: `${currentId}:${file}`,
+            path: file,
+            read: () => readFile(currentId, file),
+            write: (code) => writeFile(currentId, file, code),
+          }
+        : { kind: "none" },
+  );
+  const pablo = usePablo(() => (currentId ? running.current : frame.current)?.contentWindow, target);
   // Words said while pointing fly from the pointer into the toolbar.
   const flyLayer = useRef<HTMLDivElement>(null);
   const { setPointedWordsHandler } = pablo;
   useEffect(() => {
     setPointedWordsHandler((words, at) => {
       const layer = flyLayer.current;
-      const canvas = frame.current?.getBoundingClientRect();
-      const target = document.querySelector("[data-fly-target]")?.getBoundingClientRect();
-      if (!layer || !canvas || !target) return;
+      const canvas = (currentId ? running.current : frame.current)?.getBoundingClientRect();
+      const toolbar = document.querySelector("[data-fly-target]")?.getBoundingClientRect();
+      if (!layer || !canvas || !toolbar) return;
       flyWords(
         layer,
         words,
         { x: canvas.left + at.x, y: canvas.top + at.y },
-        { x: target.left + target.width / 2, y: target.top + target.height / 2 },
+        { x: toolbar.left + toolbar.width / 2, y: toolbar.top + toolbar.height / 2 },
       );
     });
-  }, [setPointedWordsHandler]);
+  }, [setPointedWordsHandler, currentId]);
+  const session = host.state.sessions.find((s) => s.id === currentId && !s.archived) ?? null;
+  // Whether there is something here that words can change: the scratch design, or a picked component.
+  const designing = target.kind !== "none";
+  const preview = session?.preview ?? null;
+  const { start } = host;
+  const sessionId = session?.id;
+  const previewStatus = preview?.status;
+  useEffect(() => {
+    // Opening a session runs its project.
+    if (sessionId && previewStatus === "stopped") void start(sessionId).catch(() => {});
+  }, [sessionId, previewStatus, start]);
+
+  // How the design is looked at. Until the designer chooses, a page fills the
+  // window and anything smaller is shown at its own size, centred.
+  const [chosenView, setChosenView] = useState<View | null>(null);
+  const auto: View = session || pablo.content.page ? { kind: "fill" } : { kind: "fit" };
+  // A project's running page fills the canvas or a viewport: it has no size of its own to centre.
+  const view: View = !chosenView || (session && chosenView.kind === "fit") ? auto : chosenView;
+  const dark = useSyncExternalStore(watchTheme, isDark, () => false);
+  const { setStage } = pablo;
+  useEffect(() => {
+    // The surface around a centred design matches Pablo's own: white, or near black.
+    setStage(view.kind === "fit" ? "fit" : "fill", dark ? "#0a0a0a" : "#ffffff");
+  }, [setStage, view.kind, dark]);
+  // The window's own size, for the readout when the design fills it.
+  const stage = useRef<HTMLDivElement>(null);
+  const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    const element = stage.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) =>
+      setStageSize({ width: entry.contentRect.width, height: entry.contentRect.height }),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const readout =
+    view.kind === "size" ? view : view.kind === "fit" && pablo.content.width > 0 ? pablo.content : stageSize;
+  const sized = view.kind === "size";
+
   // Speaking is the default way in. Text mode swaps the talk button for a composer.
   const [textMode, setTextMode] = useState(false);
   const [hiddenSay, setHiddenSay] = useState(0);
@@ -233,21 +338,76 @@ export default function Page() {
     <main className="fixed inset-0 flex flex-col bg-white dark:bg-neutral-900">
       {/* The design owns the whole window. Pablo's own interface floats over it. */}
       <div className="relative min-h-0 flex-1">
-        {canvas && (
-          <iframe
-            ref={frame}
-            src={canvas.src}
-            title="Design canvas"
-            sandbox={canvas.sandbox}
-            className="absolute inset-0 size-full border-0"
-          />
-        )}
+        {/* The stage. A viewport of a chosen size sits centred on it and scrolls when it
+            is larger than the window. Otherwise the canvas takes all of it. The markup
+            keeps one shape so that changing the view never reloads the canvas. */}
+        <div ref={stage} className="absolute inset-0 overflow-auto bg-white dark:bg-neutral-950">
+          <div className={sized ? "grid min-h-full w-max min-w-full place-items-center px-6 pb-24 pt-16" : "size-full"}>
+            {/* The scratch design's canvas stays loaded while a project is shown, so it is
+                there, unchanged, on coming back. */}
+            {canvas && (
+              <iframe
+                ref={frame}
+                src={canvas.src}
+                title="Design canvas"
+                sandbox={canvas.sandbox}
+                style={sized ? { width: view.width, height: view.height } : undefined}
+                className={`${currentId ? "hidden" : "block"} ${
+                  sized ? "shrink-0 border border-black/10 bg-white dark:border-white/15" : "size-full border-0"
+                }`}
+              />
+            )}
+            {/* A session shows its project, run by the project's own dev server. */}
+            {session && preview?.status === "ready" && preview.url && (
+              <iframe
+                key={session.id}
+                ref={running}
+                src={preview.url}
+                title={`${session.name} running`}
+                allow="clipboard-read; clipboard-write; microphone; camera"
+                style={sized ? { width: view.width, height: view.height } : undefined}
+                className={`block bg-white ${
+                  sized ? "shrink-0 border border-black/10 dark:border-white/15" : "size-full border-0"
+                }`}
+              />
+            )}
+          </div>
+        </div>
 
         {/* Before anything is designed, the canvas is Pablo's own empty page and follows the
             system theme. Once there is a design, its own colours show instead. */}
-        {count <= 1 && (
+        {!currentId && count <= 1 && (
           <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-white px-6 text-center text-neutral-400 dark:bg-neutral-950 dark:text-neutral-500">
             {showHint && <p>Hold space and speak your design into existence, or type it.</p>}
+          </div>
+        )}
+
+        {/* A session that is not showing yet says where it has got to, or what went wrong. */}
+        {session && preview && preview.status !== "ready" && (
+          <div className="absolute inset-0 z-10 grid place-items-center bg-white px-6 dark:bg-neutral-950">
+            {preview.status === "failed" ? (
+              <div className="w-full max-w-lg text-sm" role="alert">
+                <p className="font-medium text-neutral-900 dark:text-neutral-100">{session.name} could not be run.</p>
+                <p className="mt-1 text-neutral-600 dark:text-neutral-300">{preview.error}</p>
+                {preview.log.length > 0 && (
+                  <pre className="mt-3 max-h-48 overflow-auto rounded-lg bg-black/5 p-3 text-xs leading-5 text-neutral-700 dark:bg-white/10 dark:text-neutral-300">
+                    {preview.log.join("\n")}
+                  </pre>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void host.start(session.id).catch(() => {})}
+                  className="mt-3 h-9 rounded-lg bg-neutral-900 px-3 text-sm font-medium text-white hover:bg-neutral-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200 dark:focus-visible:outline-white"
+                >
+                  Try again
+                </button>
+              </div>
+            ) : (
+              <p className="flex items-center gap-2 text-sm text-neutral-500 dark:text-neutral-400" role="status">
+                <span className="size-1.5 animate-pulse rounded-full bg-amber-500" />
+                {preview.step || "Starting"}…
+              </p>
+            )}
           </div>
         )}
 
@@ -256,8 +416,8 @@ export default function Page() {
           <button
             type="button"
             onClick={() => setChatOpen(true)}
-            aria-label="Show the session log"
-            title="Session log"
+            aria-label="Show sessions"
+            title="Sessions"
             // A plain secondary button: its own surface, so it reads on any design.
             className="absolute left-3 top-3 z-20 grid size-9 place-items-center rounded-lg border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 shadow-sm hover:bg-neutral-50 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-neutral-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
           >
@@ -265,11 +425,30 @@ export default function Page() {
           </button>
         )}
 
-        <ChatPanel
+        {(session ? preview?.status === "ready" : count > 1) && (
+          <div className={`absolute top-3 z-20 ${chatOpen ? "left-[364px]" : "left-14"}`}>
+            <ViewControls view={view} readout={readout} canFit={!session} onChange={setChosenView} />
+          </div>
+        )}
+
+        {/* Which component to work on, and the next step in getting the work back into the project. */}
+        {session && (
+          <div className="absolute right-3 top-3 z-20 flex items-start gap-2">
+            <FilePicker host={host} sessionId={session.id} file={file} onPick={setFile} />
+            <GitButton session={session} host={host} />
+          </div>
+        )}
+
+        <SidePanel
           open={chatOpen}
+          onClose={() => setChatOpen(false)}
+          host={host}
+          current={session}
+          onSelect={setCurrent}
+          file={file}
+          onLeaveFile={() => setFile(null)}
           log={pablo.log}
           timeline={timeline}
-          onClose={() => setChatOpen(false)}
           onJump={scrub}
         />
 
@@ -277,7 +456,21 @@ export default function Page() {
         <div ref={flyLayer} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 overflow-hidden mix-blend-difference" />
 
         {/* Pablo's own interface floats over the bottom of the design: what was said, then the toolbar. */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex flex-col items-center gap-2 px-3">
+        {/* With no component picked there is nothing for words to change, so the toolbar
+            steps aside and says how to begin. */}
+        {!designing && (
+          <p className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3">
+            <span className="rounded-full border border-black/10 bg-white px-4 py-2 text-xs text-neutral-600 shadow-lg dark:border-white/15 dark:bg-neutral-900 dark:text-neutral-300">
+              Choose a component, top right, to change it by voice.
+            </span>
+          </p>
+        )}
+
+        <div
+          className={`pointer-events-none absolute inset-x-0 bottom-3 z-20 flex-col items-center gap-2 px-3 ${
+            designing ? "flex" : "hidden"
+          }`}
+        >
           {pablo.problem && (
             <p className="max-w-lg rounded-2xl bg-red-600 px-4 py-2 text-sm text-white shadow-lg" role="alert">
               {pablo.problem}
@@ -339,7 +532,7 @@ export default function Page() {
                       onScrub={scrub}
                       onReplay={pablo.replay}
                       onStopReplay={pablo.stopReplay}
-                      onNew={() => void pablo.newSession()}
+                      onNew={target.kind === "scratch" ? () => void pablo.newSession() : undefined}
                     />
                   ) : null
                 }

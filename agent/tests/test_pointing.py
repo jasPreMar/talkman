@@ -48,7 +48,8 @@ def test_parse_target_rejects_what_it_cannot_use():
     assert parse_target(None) is None
     assert parse_target({"tag": "div"}) is None
     assert parse_target({"line": "x", "tag": "div"}) is None
-    assert parse_target({"line": 0, "tag": "div"}) is None
+    assert parse_target({"line": -1, "tag": "div"}) is None
+    assert parse_target({"line": 0, "tag": "div"}) is not None  # no line: known only by how it looks
     assert parse_target({"line": 3, "tag": "div><script"}) is None
 
 
@@ -223,3 +224,32 @@ def test_context_carries_selection_and_pointer_after_the_words():
     text = render_context(ctx, numbered=True)
     assert text.index("<new>") < text.index("<selected>line 5") < text.index("<pointer>\nline 4")
     assert "<pointer>" not in render_context(BrainContext(CODE, "s1", [], "", "make it blue"))
+
+
+# -- an element of a page Pablo did not build ---------------------------------------------------
+
+
+def test_an_element_without_a_line_is_described_by_how_it_looks():
+    raw = {"id": 3, "line": 0, "tag": "button", "text": "Send", "cls": "rounded-full bg-black px-3", "path": [{"line": 0, "tag": "form"}]}
+    target = parse_target(raw)
+    assert target is not None and target.cls == "rounded-full bg-black px-3"
+    text = describe(target, CODE)
+    assert text.startswith('the <button> showing "Send" with class "rounded-full bg-black px-3", inside <form>')
+    assert "find it by its text and class names" in text and "line" not in text.split(".")[0]
+
+
+def test_project_prompts_keep_the_file_and_never_rewrite_it():
+    from pablo.prompts import FAST_PROJECT, FAST_SYSTEM, REPAIR_PROJECT, SLOW_PROJECT, _FOR_PROJECT
+
+    for old, _ in _FOR_PROJECT:
+        assert old not in FAST_PROJECT + SLOW_PROJECT + REPAIR_PROJECT, old[:50]
+    for system in (FAST_PROJECT, SLOW_PROJECT, REPAIR_PROJECT):
+        assert "from the designer's own project" in system and "single React file" not in system
+    assert "<rewrite" not in FAST_PROJECT and "<rewrite" not in SLOW_PROJECT and "<rewrite" not in REPAIR_PROJECT
+    assert "<rewrite" in FAST_SYSTEM  # the design made from nothing still starts with one
+
+
+def test_context_names_the_project_file():
+    ctx = BrainContext(code=CODE, head_id="s1", states=[], handled="", new="x", project="web/src/Dock.tsx")
+    assert '<file path="web/src/Dock.tsx">' in render_context(ctx, numbered=True)
+    assert "<file>\n" in render_context(BrainContext(CODE, "s1", [], "", "x"))

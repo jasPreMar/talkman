@@ -18,8 +18,7 @@ export type Compiled = {
   lines: string[];
 };
 
-/** Rendered elements carry the source line they were written on, so pointing at one finds its code. */
-export const SOURCE_LINE = "data-pablo-line";
+import { SOURCE_LINE } from "./source";
 
 export type Evaluated = {
   App: React.ComponentType;

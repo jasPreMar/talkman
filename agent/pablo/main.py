@@ -108,7 +108,7 @@ async def entrypoint(ctx: JobContext) -> None:
             return
         kind = msg.get("t")
         if kind == "hello":
-            await director.on_hello(msg.get("states") or [], msg.get("view"))
+            await director.on_hello(msg.get("states") or [], msg.get("view"), str(msg.get("project") or ""))
         elif kind == "result":
             director.on_result(str(msg.get("id")), bool(msg.get("ok")), msg.get("error"))
         elif kind == "text":

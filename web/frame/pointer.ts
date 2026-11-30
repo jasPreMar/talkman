@@ -5,7 +5,7 @@
 // to the parent, and draws the outline that shows what "this" means. The
 // outline lives outside the design's root and never takes pointer events, so
 // the design itself is not changed by being pointed at.
-import { SOURCE_LINE } from "./compile";
+import { SOURCE_LINE } from "./source";
 import { createMeasurer, show as showSize } from "./measure";
 
 export type PointTarget = {
@@ -21,6 +21,8 @@ export type PointTarget = {
   path: { line: number; tag: string; text?: string }[];
   /** The words right under the pointer, when the element holds more than those. */
   under?: string;
+  /** Its class names, which are usually written in the source as they appear. */
+  cls?: string;
   /** Its position among the elements rendered from the same line, when a loop repeats it. */
   nth?: number;
   of?: number;
@@ -31,6 +33,12 @@ type Options = {
   post: (message: Record<string, unknown>) => void;
   /** The text of a line of the source on screen. */
   sourceLine: (line: number) => string;
+  /**
+   * Whether elements carry the source line they were written on. They do in
+   * Pablo's own canvas. On a page from a real project they do not, and an
+   * element is known only by how it looks: its tag, text and class names.
+   */
+  tagged?: boolean;
 };
 
 const ACCENT = "#2f6bff";
@@ -66,7 +74,7 @@ function textOf(element: Element): string {
   return squeeze((element as HTMLElement).innerText ?? element.textContent ?? "", MAX_TEXT);
 }
 
-export function setupPointer({ root, post, sourceLine }: Options) {
+export function setupPointer({ root, post, sourceLine, tagged = true }: Options) {
   const selector = `[${SOURCE_LINE}]`;
   let hover: Element | null = null;
   let pin: Element | null = null;
@@ -82,12 +90,36 @@ export function setupPointer({ root, post, sourceLine }: Options) {
   // -- what is under the pointer ------------------------------------------------
 
   const written = (node: EventTarget | null): Element | null => {
-    const element = node instanceof Element ? node.closest(selector) : null;
+    if (!(node instanceof Element)) return null;
+    if (!tagged) return node !== root && root.contains(node) ? node : null;
+    const element = node.closest(selector);
     return element && root.contains(element) ? element : null;
+  };
+
+  /** An element known only by how it looks. */
+  const byLooks = (element: Element): PointTarget => {
+    const path: PointTarget["path"] = [];
+    for (let parent = element.parentElement; parent && parent !== root && path.length < MAX_PATH; parent = parent.parentElement) {
+      path.push({ line: 0, tag: parent.tagName.toLowerCase() });
+    }
+    if (path.length) path[0].text = textOf(element.parentElement!).slice(0, 40);
+    const cls = squeeze(element.getAttribute("class") ?? "", MAX_SRC);
+    const target: PointTarget = { id: idOf(element), line: 0, tag: element.tagName.toLowerCase(), text: textOf(element), src: "", path };
+    if (cls) target.cls = cls;
+    // Siblings that look the same are copies of one thing, usually drawn by a loop.
+    const alike = [...(element.parentElement?.children ?? [])].filter(
+      (e) => e.tagName === element.tagName && e.getAttribute("class") === element.getAttribute("class"),
+    );
+    if (alike.length > 1) {
+      target.nth = alike.indexOf(element) + 1;
+      target.of = alike.length;
+    }
+    return target;
   };
 
   const describe = (element: Element | null): PointTarget | null => {
     if (!element) return null;
+    if (!tagged) return byLooks(element);
     const line = Number(element.getAttribute(SOURCE_LINE));
     const tag = element.tagName.toLowerCase();
     const path: PointTarget["path"] = [];
@@ -121,7 +153,7 @@ export function setupPointer({ root, post, sourceLine }: Options) {
 
   const setPin = (element: Element | null) => {
     pin = element;
-    if (!element) {
+    if (!element || !tagged) {
       pinnedAt = null;
       return;
     }

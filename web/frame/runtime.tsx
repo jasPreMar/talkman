@@ -8,13 +8,16 @@ import RefreshRuntime from "./refresh-setup";
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { compile, evaluate, type Compiled, type Evaluated } from "./compile";
+import { forwardKeys } from "./keys";
 import { setupPointer } from "./pointer";
+import { setupStage, type StageLayout } from "./stage";
 
 type ApplyMessage = { type: "apply"; id: string; code: string; validate: boolean };
 type ParentMessage =
   | ApplyMessage
   | { type: "ping" }
   | { type: "pointing"; picking?: boolean }
+  | { type: "stage"; layout: StageLayout; surface: string }
   | { type: "unpin" };
 
 class Boundary extends React.Component<
@@ -57,6 +60,8 @@ let epoch = 0;
 let current: Committed | null = null;
 let lastGood: Committed | null = null;
 let liveFailed = false;
+
+const stage = setupStage(document.getElementById("root")!, post);
 
 const pointer = setupPointer({
   root: document.getElementById("root")!,
@@ -115,6 +120,7 @@ function commit(id: string, compiled: Compiled, evaluated: Evaluated) {
   }
   // Lines have moved and elements may have gone: look again at what is pointed at.
   pointer.refresh();
+  stage.measure();
 }
 
 // -- off-screen validation -----------------------------------------------------
@@ -179,38 +185,10 @@ window.addEventListener("message", (event) => {
   if (message?.type === "apply") queue = queue.then(() => apply(message));
   else if (message?.type === "ping") post({ type: "ready" });
   else if (message?.type === "pointing") pointer.configure(message);
+  else if (message?.type === "stage") stage.set(message.layout, message.surface);
   else if (message?.type === "unpin") pointer.unpin();
 });
 
-// Undo and redo belong to Pablo's history, wherever the keyboard focus is. The
-// one exception is a field in the design that is being typed in, which keeps
-// its own undo.
-window.addEventListener("keydown", (event) => {
-  if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-  const key = event.key.toLowerCase();
-  if (key !== "z" && key !== "y") return;
-  const target = event.target as Element | null;
-  if (target?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
-  event.preventDefault();
-  post({ type: "key", key, shift: event.shiftKey });
-});
-
-// Pablo's own shortcuts work wherever the keyboard focus is. A click on the
-// design puts the focus in this frame, so the keys are passed up to the page.
-// They stay with the design when it is using them: in a field, on a control,
-// or when the design's own code handled the key.
-const SHORTCUTS = new Set([" ", "t", "s", "m", "/", "Escape"]);
-const USING_KEYS = 'input, textarea, select, button, a[href], summary, [contenteditable=""], [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
-for (const phase of ["keydown", "keyup"] as const) {
-  window.addEventListener(phase, (event) => {
-    if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
-    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-    if (!SHORTCUTS.has(key)) return;
-    if ((event.target as Element | null)?.closest?.(USING_KEYS)) return;
-    // Space would otherwise scroll the design.
-    if (key === " ") event.preventDefault();
-    post({ type: "shortcut", phase, key, repeat: event.repeat });
-  });
-}
+forwardKeys(post);
 
 post({ type: "ready" });

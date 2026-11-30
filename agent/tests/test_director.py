@@ -703,3 +703,43 @@ async def test_a_rate_limit_is_not_reported_as_used_up_credits():
     await d._problem(err)
     text = sent[-1]["text"]
     assert "rate limited" in text and "clears within a minute" in text and "credit" not in text
+
+
+async def test_a_saved_session_with_nothing_designed_starts_from_the_current_starter():
+    sent: list[dict] = []
+
+    async def send(msg):
+        sent.append(msg)
+
+    brain = FakeBrain()
+    d = Director(brain, send, starter=STARTER)
+    d.settle_s = 0.05
+    d.fanout = 1
+    d.start()
+    old = {"id": "s1", "parent": None, "code": "<old starter/>\n", "label": "Start", "cause": "", "kind": "start"}
+    await d.on_hello([old], "s1")
+    d.on_typed("a button")
+    await d.wait_idle()
+    assert brain.calls[0][1].code == STARTER
+    await d.aclose()
+
+
+async def test_a_project_file_keeps_its_own_content_and_is_named_to_the_brains():
+    sent: list[dict] = []
+
+    async def send(msg):
+        sent.append(msg)
+
+    brain = FakeBrain()
+    d = Director(brain, send, starter=STARTER)
+    d.settle_s = 0.05
+    d.fanout = 1
+    d.start()
+    real = {"id": "s1", "parent": None, "code": "export function Dock() {}\n", "label": "Start", "cause": "", "kind": "start"}
+    await d.on_hello([real], "s1", "web/src/components/Dock.tsx")
+    d.on_typed("make it wider")
+    await d.wait_idle()
+    ctx = brain.calls[0][1]
+    assert ctx.code == "export function Dock() {}\n"  # not swapped for the empty starter
+    assert ctx.project == "web/src/components/Dock.tsx"
+    await d.aclose()

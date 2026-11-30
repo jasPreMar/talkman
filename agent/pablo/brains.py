@@ -17,7 +17,15 @@ from livekit.agents import inference, llm
 
 from .director import BrainContext
 from .ops import Op, OpParser
-from .prompts import FAST_SYSTEM, REPAIR_SYSTEM, SLOW_SYSTEM, render_context
+from .prompts import (
+    FAST_PROJECT,
+    FAST_SYSTEM,
+    REPAIR_PROJECT,
+    REPAIR_SYSTEM,
+    SLOW_PROJECT,
+    SLOW_SYSTEM,
+    render_context,
+)
 
 log = logging.getLogger("pablo.brains")
 
@@ -141,14 +149,18 @@ class InferenceBrain:
         await asyncio.gather(ping(self._fast), ping(self._slow))
 
     def fast(self, ctx: BrainContext) -> AsyncIterator[Op]:
-        return stream_ops(self._fast, FAST_SYSTEM, render_context(ctx, numbered=True), "fast")
+        system = FAST_PROJECT if ctx.project else FAST_SYSTEM
+        return stream_ops(self._fast, system, render_context(ctx, numbered=True), "fast")
 
     def slow(self, ctx: BrainContext, brief: str) -> AsyncIterator[Op]:
-        return stream_ops(self._slow, SLOW_SYSTEM, render_context(ctx, brief=brief), "slow")
+        system = SLOW_PROJECT if ctx.project else SLOW_SYSTEM
+        return stream_ops(self._slow, system, render_context(ctx, brief=brief), "slow")
 
     def retry(self, ctx: BrainContext, error: str) -> AsyncIterator[Op]:
         """Re-issue an edit that did not match the file. Stays on the fast model."""
-        return stream_ops(self._fast, FAST_SYSTEM, render_context(ctx, error=error, numbered=True), "retry")
+        system = FAST_PROJECT if ctx.project else FAST_SYSTEM
+        return stream_ops(self._fast, system, render_context(ctx, error=error, numbered=True), "retry")
 
     def repair(self, ctx: BrainContext, error: str) -> AsyncIterator[Op]:
-        return stream_ops(self._slow, REPAIR_SYSTEM, render_context(ctx, error=error), "repair")
+        system = REPAIR_PROJECT if ctx.project else REPAIR_SYSTEM
+        return stream_ops(self._slow, system, render_context(ctx, error=error), "repair")

@@ -13,7 +13,8 @@ type Props = {
   onReplay: () => void;
   onStopReplay: () => void;
   /** Clear the session and start a new design. */
-  onNew: () => void;
+  /** Clears everything and starts again. Not offered for a file of a real project. */
+  onNew?: () => void;
 };
 
 const MAX_TICKS = 160;
@@ -123,24 +124,28 @@ export function Scrubber({ timeline, replaying, busy, onScrub, onReplay, onStopR
             <ChevronLast size={15} />
           </button>
         )}
-        {/* Starting over lives here, out of the way. It asks once more before clearing. */}
-        {confirming ? (
-          <button
-            type="button"
-            onClick={onNew}
-            title="This clears the design and its history"
-            className="h-7 rounded-full bg-red-600 px-3 text-xs font-medium text-white hover:bg-red-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
-          >
-            Clear everything
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setConfirming(true)}
-            className="h-7 rounded-full bg-black/5 dark:bg-white/10 px-3 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-black/10 dark:hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
-          >
-            Start new
-          </button>
+        {onNew && (
+          <>
+            {/* Starting over lives here, out of the way. It asks once more before clearing. */}
+            {confirming ? (
+              <button
+                type="button"
+                onClick={onNew}
+                title="This clears the design and its history"
+                className="h-7 rounded-full bg-red-600 px-3 text-xs font-medium text-white hover:bg-red-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
+              >
+                Clear everything
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirming(true)}
+                className="h-7 rounded-full bg-black/5 dark:bg-white/10 px-3 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-black/10 dark:hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
+              >
+                Start new
+              </button>
+            )}
+          </>
         )}
       </div>
     </div>

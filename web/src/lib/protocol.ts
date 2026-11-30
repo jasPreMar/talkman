@@ -38,12 +38,15 @@ export type PointTarget = {
   path: { line: number; tag: string; text?: string }[];
   /** The words right under the pointer, when the element holds more than those. */
   under?: string;
+  /** Its class names. Set for a page from a real project, where no source line is known. */
+  cls?: string;
   nth?: number;
   of?: number;
 };
 
 export type ClientMessage =
-  | { t: "hello"; states: StateFields[]; view: string | null }
+  // `project` is the file's path when it belongs to a real project and was not made from nothing.
+  | { t: "hello"; states: StateFields[]; view: string | null; project?: string }
   // What the pointer is on, and what is selected. `n` orders the messages.
   | { t: "point"; n: number; hover: PointTarget | null; pin: PointTarget | null }
   | { t: "result"; id: string; ok: boolean; error?: string }

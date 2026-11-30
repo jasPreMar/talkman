@@ -11,10 +11,7 @@ from .patching import number_lines
 from .pointing import render as render_pointed
 
 STARTER_CODE = """export default function App() {
-  return (
-    <div className="min-h-screen bg-white flex items-center justify-center font-sans text-neutral-900">
-    </div>
-  );
+  return null;
 }
 """
 
@@ -22,7 +19,11 @@ _FILE_RULES = """## The file
 - One file. `export default function App()` is the root. Define any other components in the same file.
 - Do not write import lines. Everything from React (`useState`, `useEffect`, `useRef`, `Fragment`, ...) and every lucide-react icon is already in scope. Use icons by their `Icon` names: `<ArrowUpIcon />`, `<ImageIcon />`, `<SearchIcon />`. Nothing else is installed.
 - Style with Tailwind utility classes (v4). Arbitrary values such as `text-[15px]` or `max-w-[720px]` are fine. For keyframes or anything utilities cannot express, put a `<style>` element inside a component.
-- The design owns the whole viewport. The root element sets its own background and layout: a lone component sits centered in a `min-h-screen` flex container, a page or app fills the screen and scrolls.
+- A component is just the component. A button, a card, a form, a menu: the root element is that thing itself, at its own size. The canvas already shows it centred on a plain surface, so never wrap it in a page, never centre it, and never give it `min-h-screen` or a page background.
+  Right, for "a blue button": `return <button className="rounded-lg bg-blue-600 px-4 py-2 text-white">Hello</button>;`
+  Wrong: `return <div className="min-h-screen flex items-center justify-center"><button ...>Hello</button></div>;`
+- A page, a dashboard or an app does fill the viewport: its root is a `min-h-screen` element that sets its own background and layout, and scrolls.
+- When a lone component grows into a page (a sidebar, a header, several sections), give the root `min-h-screen` then. When the file already has a page-sized root, keep it.
 - It is real, working code: use hooks for state, real hover, focus and disabled states, semantic and accessible markup. Menus open, inputs accept text, tabs switch.
 - Images may load from the network. Make no other network requests.
 - Work to the standard of a senior product designer: restrained palette, consistent spacing, clear type hierarchy, nothing decorative that was not asked for."""
@@ -97,6 +98,7 @@ Other operations:
 - `<replay/>` plays the whole session from the first state.
 - `<escalate>brief</escalate>` hands a large change to a slower, stronger builder.
 - `<say>one short sentence</say>` answers the designer in words.
+- `<rewrite label="Short label">`, then the complete file, then `</rewrite>` replaces the whole file. Use it only when <file> is empty, which is when its component returns `null`: nothing has been designed yet, so there are no lines worth editing. For anything large, <escalate> instead.
 - `<wait/>` does nothing.
 
 ## When to act
@@ -162,6 +164,58 @@ REPAIR_SYSTEM = f"""You are Pablo's repair step. A designer is watching one live
 {_FILE_RULES}"""
 
 
+_PROJECT_RULES = """## The file
+- <file> is a file from the designer's own project. It is real code, built by the project's own dev server, and other files depend on it.
+- Keep what the rest of the project relies on: its imports, its exports, the names of its components, their props and their types. Change those only when the designer asks for something that needs it.
+- Follow the file's own conventions. Use the same way of styling it already uses (utility classes, CSS modules, styled components, plain CSS), the same component library, the same naming and formatting. Do not bring in a new library or a second way of styling.
+- Use what the file already imports. Add an import only for something you now use, and only from a package or file the project clearly has. Never invent a module.
+- Leave behaviour, state, accessibility and types working around your change.
+- Work to the standard of a senior product designer: consistent with what is already there, and nothing decorative that was not asked for."""
+
+_REWRITE_FAST = '- `<rewrite label="Short label">`, then the complete file, then `</rewrite>` replaces the whole file. Use it only when <file> is empty, which is when its component returns `null`: nothing has been designed yet, so there are no lines worth editing. For anything large, <escalate> instead.\n'
+_REWRITE_SLOW = '- When the file is nearly empty or most of it changes, start with `<rewrite label="Short label">`, then the complete new file, then `</rewrite>`. Keep that first rewrite to the page\'s structure so it appears quickly, then add the rest as <edit> steps.'
+_REWRITE_REPAIR = '- Reply with one <edit>, or one `<rewrite label="...">complete file</rewrite>` if the file is beyond patching.'
+
+# What changes when the file belongs to a real project and was not made from nothing.
+_FOR_PROJECT = [
+    (_FILE_RULES, _PROJECT_RULES),
+    (
+        "looking at one live design: a single React file, rendered full screen.",
+        "looking at one file from the designer's own project, while the project runs in front of you both.",
+    ),
+    (
+        "about one live design: a single React file, rendered full screen in front of them.",
+        "about one file from their own project, while the project runs in front of them.",
+    ),
+    (
+        "watching one live design: a single React file.",
+        "watching their own project run, and working on one file of it.",
+    ),
+    (
+        "- <file>: the current source. It is exactly what is on screen.",
+        "- <file>: the current source of that file, with its path. The running project is built from it.",
+    ),
+    # A real file is never replaced whole: everything not asked about must stay exactly as it is.
+    (_REWRITE_FAST, ""),
+    (
+        _REWRITE_SLOW,
+        "- Never replace the whole file. Make the change with <edit> steps, so that everything you were not asked to touch stays exactly as it is.",
+    ),
+    (_REWRITE_REPAIR, "- Reply with one <edit>."),
+]
+
+
+def _for_project(system: str) -> str:
+    for old, new in _FOR_PROJECT:
+        system = system.replace(old, new)
+    return system
+
+
+FAST_PROJECT = _for_project(FAST_SYSTEM)
+SLOW_PROJECT = _for_project(SLOW_SYSTEM)
+REPAIR_PROJECT = _for_project(REPAIR_SYSTEM)
+
+
 def render_context(
     ctx: BrainContext,
     *,
@@ -179,8 +233,9 @@ def render_context(
             line += "  (on screen)"
         lines.append(line)
     states = "\n".join(lines)
+    path = f' path="{ctx.project}"' if ctx.project else ""
     parts = [
-        f"<file>\n{number_lines(ctx.code) if numbered else ctx.code.rstrip()}\n</file>",
+        f"<file{path}>\n{number_lines(ctx.code) if numbered else ctx.code.rstrip()}\n</file>",
         f"<states>\n{states}\n</states>",
         f"<earlier>{ctx.handled}</earlier>",
     ]

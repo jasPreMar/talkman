@@ -3,7 +3,7 @@
 // Wires the canvas frame, the LiveKit room and the timeline together.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ParticipantKind, Room, RoomEvent, Track, type RemoteTrack } from "livekit-client";
-import { FrameBridge } from "./frame";
+import { FrameBridge, type ApplyResult } from "./frame";
 import {
   TOPIC_FROM_AGENT,
   TOPIC_TO_AGENT,
@@ -13,7 +13,7 @@ import {
   type PointTarget,
   type StateFields,
 } from "./protocol";
-import { clearSession, loadSession, saveSession } from "./storage";
+import { SCRATCH_KEY, clearSession, loadSession, saveSession } from "./storage";
 import { EMPTY, amend, append, replayDuration, replayFrames, scrubTo, type DesignState, type Timeline } from "./timeline";
 
 export type Connection = "connecting" | "waiting" | "ready" | "offline" | "error";
@@ -47,7 +47,45 @@ const stateFields = (s: StateFields): StateFields => ({
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-export function usePablo(getFrameWindow: () => Window | null | undefined) {
+/** What is being designed. */
+export type DesignTarget =
+  /** A design made from nothing, compiled in Pablo's own canvas and kept in the browser. */
+  | { kind: "scratch" }
+  /** A file of a real project, in a session's worktree. The project's own dev server shows it. */
+  | { kind: "file"; key: string; path: string; read: () => Promise<string>; write: (code: string) => Promise<void> }
+  /** A session with no file picked: the project is running, and there is nothing to change yet. */
+  | { kind: "none" };
+
+const SCRATCH: DesignTarget = { kind: "scratch" };
+
+let asked = 0;
+/** Ask Pablo's layer on a project's page whether the page is showing an error. */
+function askForError(page: Window | null | undefined): Promise<string | null> {
+  if (!page) return Promise.resolve(null);
+  const n = ++asked;
+  return new Promise((resolve) => {
+    const finish = (error: string | null) => {
+      window.removeEventListener("message", onMessage);
+      clearTimeout(timer);
+      resolve(error);
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.source === page && event.data?.type === "checked" && event.data.n === n) finish(event.data.error ?? null);
+    };
+    window.addEventListener("message", onMessage);
+    // No answer means the page is reloading, which is not an error.
+    const timer = setTimeout(() => finish(null), 400);
+    page.postMessage({ type: "check", n }, "*");
+  });
+}
+
+/**
+ * @param target What is being designed. It must not change for the life of the
+ *   component: remount (with a `key`) to switch to something else.
+ */
+export function usePablo(getFrameWindow: () => Window | null | undefined, target: DesignTarget = SCRATCH) {
+  const targetRef = useRef(target);
+  const storageKey = target.kind === "file" ? `pablo.file:${target.key}` : SCRATCH_KEY;
   const [timeline, setTimeline] = useState<Timeline>(EMPTY);
   const [connection, setConnection] = useState<Connection>("connecting");
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -66,6 +104,9 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
   // The element the designer selected, and whether the next click selects one.
   const [selection, setSelection] = useState<PointTarget | null>(null);
   const [picking, setPickingState] = useState(false);
+  // The design's own size as the canvas measures it, and whether it is a page.
+  const [content, setContent] = useState({ width: 0, height: 0, page: false });
+  const stage = useRef<{ layout: "fill" | "fit"; surface: string }>({ layout: "fill", surface: "#ffffff" });
   // Bumping this reconnects: a fresh room and agent, rebuilt from the saved session.
   const [attempt, setAttempt] = useState(0);
 
@@ -122,15 +163,44 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     [send],
   );
 
+  /**
+   * Put a state on screen. The scratch design is compiled in Pablo's canvas,
+   * which checks it out of sight first. A project file is written to disk and
+   * the project's own dev server rebuilds the page: if the page then shows an
+   * error, the previous content goes back and the change is reported as failed.
+   */
+  const put = useCallback(async (id: string, code: string, validate: boolean): Promise<ApplyResult> => {
+    const where = targetRef.current;
+    if (where.kind !== "file") {
+      return bridge.current ? bridge.current.apply(id, code, validate) : { ok: false, error: "The canvas is not ready." };
+    }
+    getFrameWindow()?.postMessage({ type: "mark" }, "*");
+    await where.write(code);
+    if (!validate) return { ok: true };
+    // Give the dev server time to rebuild, looking twice for an error.
+    for (const wait of [350, 500]) {
+      await sleep(wait);
+      const error = await askForError(getFrameWindow());
+      if (error) {
+        const working = tl.current.states[tl.current.view];
+        if (working) await where.write(working.code);
+        return { ok: false, error };
+      }
+    }
+    return { ok: true };
+    // The frame window getter is stable for the life of the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const show = useCallback(
     (index: number) => {
       const next = scrubTo(tl.current, index);
       update(next);
       const state = next.states[next.view];
-      if (state) void bridge.current?.apply(state.id, state.code, false);
+      if (state) void put(state.id, state.code, false);
       return state ?? null;
     },
-    [update],
+    [put, update],
   );
 
   const stopReplay = useCallback(() => {
@@ -199,7 +269,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
         if (wait > 0) await sleep(wait);
       }
       const validate = message.kind !== "jump";
-      const result = await bridge.current!.apply(message.id, message.code, validate);
+      const result = await put(message.id, message.code, validate);
       if (!result.ok) {
         send({ t: "result", id: message.id, ok: false, error: result.error });
         return;
@@ -210,7 +280,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
       const state = { ...stateFields(message), at: Date.now() };
       const next = message.replaces ? amend(tl.current, state, message.replaces) : append(tl.current, state);
       update(next);
-      void saveSession({ states: next.states, view: next.view });
+      void saveSession({ states: next.states, view: next.view }, storageKey);
       send({ t: "result", id: message.id, ok: true });
       if (message.kind !== "start") {
         const replaced = message.replaces;
@@ -218,7 +288,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
         addLog({ kind: "op", label: message.label, stateId: message.id, stateKind: message.kind });
       }
     },
-    [addLog, send, stopReplay, update],
+    [addLog, put, send, stopReplay, storageKey, update],
   );
 
   const onAgentMessage = useCallback(
@@ -320,11 +390,20 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
       retryTimer = setTimeout(() => setAttempt((n) => n + 1), 1200 * autoRetries.current);
     };
 
+    const where = targetRef.current;
+    // A session with nothing picked has nothing to change, so no agent is called in.
+    if (where.kind === "none") return;
+
     const frame = new FrameBridge(getFrameWindow);
     bridge.current = frame;
     frame.onRuntimeError = (_id, error) => console.warn("[pablo] design error:", error);
     frame.onHistoryKey = (direction) => scrubRef.current(tl.current.view + direction);
     frame.onPicked = () => setPickingState(false);
+    frame.setStage(stage.current.layout, stage.current.surface);
+    frame.onSize = (size) =>
+      setContent((now) =>
+        now.width === size.width && now.height === size.height && now.page === size.page ? now : size,
+      );
     frame.onCursor = (at) => {
       cursor.current = at;
     };
@@ -341,6 +420,8 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     };
     // A frame that has just loaded (or reloaded) is empty: give it the state on screen.
     frame.onReady = () => {
+      // Only Pablo's own canvas loads empty. A project's page is drawn by its own dev server.
+      if (where.kind !== "scratch") return;
       const state = tl.current.states[tl.current.view];
       if (state) void frame.apply(state.id, state.code, false);
     };
@@ -357,12 +438,36 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
       if (!hasAgent || lk.state !== "connected") return;
       const t = tl.current;
       const states = t.states.map(stateFields);
-      const hello: ClientMessage = { t: "hello", states, view: t.states[t.view]?.id ?? null };
+      const hello: ClientMessage = {
+        t: "hello",
+        states,
+        view: t.states[t.view]?.id ?? null,
+        ...(where.kind === "file" ? { project: where.path } : {}),
+      };
       lk.localParticipant.sendText(JSON.stringify(hello), { topic: TOPIC_TO_AGENT }).catch(() => {});
     };
 
     (async () => {
-      const saved = await loadSession();
+      let saved = await loadSession(storageKey);
+      if (where.kind === "file") {
+        let onDisk: string;
+        try {
+          onDisk = await where.read();
+        } catch (error) {
+          if (cancelled) return;
+          setErrorText(error instanceof Error ? error.message : String(error));
+          setConnection("error");
+          return;
+        }
+        // The history only holds if the file is still what it last left there. On a
+        // first visit, or when the file was changed elsewhere, start again from the file.
+        const shown = saved?.states[saved.view];
+        if (!shown || shown.code !== onDisk) {
+          const start = { id: "s1", parent: null, code: onDisk, label: "Start", cause: "", kind: "start" as const, at: Date.now() };
+          saved = { states: [start], view: 0 };
+          void saveSession(saved, storageKey);
+        }
+      }
       if (cancelled) return;
       if (saved?.states.length) {
         const restored = scrubTo({ states: saved.states, view: 0, following: false }, saved.view);
@@ -389,7 +494,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
           setLog(entries.slice(-400));
         }
         const state = restored.states[restored.view];
-        void frame.apply(state.id, state.code, false);
+        if (where.kind === "scratch") void frame.apply(state.id, state.code, false);
       }
 
       try {
@@ -498,6 +603,12 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     onPointedWords.current = handler;
   }, []);
 
+  /** How the design sits in the canvas: filling it, or centred at its natural size. */
+  const setStage = useCallback((layout: "fill" | "fit", surface: string) => {
+    stage.current = { layout, surface };
+    bridge.current?.setStage(layout, surface);
+  }, []);
+
   const setPicking = useCallback((on: boolean) => {
     setPickingState(on);
     bridge.current?.setPointing({ picking: on });
@@ -511,7 +622,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
   }, []);
 
   const newSession = useCallback(async () => {
-    await clearSession();
+    await clearSession(SCRATCH_KEY);
     window.location.reload();
   }, []);
 
@@ -531,6 +642,8 @@ export function usePablo(getFrameWindow: () => Window | null | undefined) {
     landed,
     selection,
     picking,
+    content,
+    setStage,
     setPointedWordsHandler,
     setPicking,
     clearSelection,

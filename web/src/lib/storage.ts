@@ -2,30 +2,31 @@
 import { del, get, set } from "idb-keyval";
 import type { DesignState } from "./timeline";
 
-const KEY = "pablo.session";
+/** The scratch design's history. A file in a session has its own, under its own key. */
+export const SCRATCH_KEY = "pablo.session";
 
 export type SavedSession = { states: DesignState[]; view: number };
 
-export async function loadSession(): Promise<SavedSession | null> {
+export async function loadSession(key: string = SCRATCH_KEY): Promise<SavedSession | null> {
   try {
-    const saved = await get<SavedSession>(KEY);
+    const saved = await get<SavedSession>(key);
     return saved && Array.isArray(saved.states) ? saved : null;
   } catch {
     return null;
   }
 }
 
-export async function saveSession(session: SavedSession): Promise<void> {
+export async function saveSession(session: SavedSession, key: string = SCRATCH_KEY): Promise<void> {
   try {
-    await set(KEY, session);
+    await set(key, session);
   } catch {
     // Storage can be unavailable (private windows). The session still works in memory.
   }
 }
 
-export async function clearSession(): Promise<void> {
+export async function clearSession(key: string = SCRATCH_KEY): Promise<void> {
   try {
-    await del(KEY);
+    await del(key);
   } catch {
     /* nothing to clear */
   }

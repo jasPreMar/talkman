@@ -39,6 +39,8 @@ class Target:
     of: int = 0
     under: str = ""
     """The words right under the pointer, when the element holds more than those."""
+    cls: str = ""
+    """Its class names, which are usually written in the source as they appear."""
 
 
 @dataclass(frozen=True)
@@ -91,10 +93,11 @@ def parse_target(raw: object) -> Target | None:
             nth=int(raw.get("nth") or 0),
             of=int(raw.get("of") or 0),
             under=_clean(raw.get("under"), 80),
+            cls=_clean(raw.get("cls"), 160),
         )
     except (KeyError, TypeError, ValueError):
         return None
-    if line < 1 or not tag.replace("-", "").isalnum():
+    if line < 0 or not tag.replace("-", "").isalnum():
         return None
     return target
 
@@ -176,7 +179,28 @@ def locate(target: Target, code: str) -> int | None:
     return None
 
 
+def _by_looks(target: Target) -> str:
+    """An element known only by how it appears on the page, for finding in the file by eye."""
+    showing = f' showing "{target.text}"' if target.text else ""
+    text = f"the <{target.tag}>{showing}"
+    if target.cls:
+        text += f' with class "{target.cls}"'
+    if target.under and target.under != target.text:
+        text += f', with the pointer right on the words "{target.under}"'
+    steps = [f"<{tag}>" + (f' showing "{shows}"' if shows else "") for _, tag, shows in target.path]
+    if steps:
+        text += ", inside " + ", inside ".join(steps)
+    if target.of > 1:
+        text += f". It is number {target.nth} of {target.of} like it"
+    return (
+        text + ". Its place in <file> is not known: find it by its text and class names. If it is not written"
+        " in this file, it comes from another one, and this file cannot change it"
+    )
+
+
 def describe(target: Target, code: str) -> str:
+    if target.line == 0:
+        return _by_looks(target)
     line = locate(target, code)
     showing = f' showing "{target.text}"' if target.text else ""
     if line is None:

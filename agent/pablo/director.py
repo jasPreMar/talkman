@@ -53,6 +53,8 @@ class BrainContext:
     """The sentence `new` belongs to, including any part already acted on."""
     pointed: Pointed = field(default_factory=Pointed)
     """What the designer was pointing at while saying `new`, and what is selected."""
+    project: str = ""
+    """The file's path in the designer's own project. Empty for a design made from nothing."""
 
 
 class Brain(Protocol):
@@ -123,6 +125,7 @@ class Director:
         self.fanout = FANOUT
         self.max_texts = MAX_TEXTS
         self.ready = False
+        self.project = ""
 
         self._wake = asyncio.Event()
         self._dispatching = False
@@ -223,14 +226,19 @@ class Director:
             self._forget_attempt()
             self._wake.set()
 
-    async def on_hello(self, states: list[dict], view: str | None) -> None:
+    async def on_hello(self, states: list[dict], view: str | None, project: str = "") -> None:
         if self.ready:
             await self.send({"t": "ready"})
             return
         self.ready = True
+        self.project = project
         await self.send({"t": "ready"})
         if states:
             self.doc.load(states, view)
+            if not project and len(self.doc.order) == 1 and self.doc.head.kind == "start":
+                # Nothing has been designed yet. Begin from the starting file as
+                # it is now, not from one an older version saved in the browser.
+                self.doc.head.code = self.starter
         else:
             start = self.doc.add(self.starter, "Start", "", "start")
             await self.send(start.to_msg())
@@ -432,6 +440,7 @@ class Director:
             new=new,
             sentence=sentence,
             pointed=pointed or Pointed(),
+            project=self.project,
         )
 
     async def _problem(self, err: BaseException) -> None:
@@ -607,6 +616,7 @@ class Director:
             states=self.doc.recent(40),
             handled=self.transcript.handled_text(),
             new=state.cause,
+            project=self.project,
         )
         stream = self.brain.repair(ctx, f"The file failed to render: {error}")
         repaired: State | None = None

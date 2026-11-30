@@ -34,6 +34,7 @@ lk app env -w -d .env.local
 
 Pablo's own interface is a small floating toolbar over the design. It follows your system's light or dark setting; the design keeps its own colours.
 
+- **View.** The switcher in the top left chooses how the design is looked at: at its own size, centred on a plain surface (100%); filling the window; or in a tablet or phone viewport. The size beside it opens a panel for any other size. Until you choose, a page fills the window and anything smaller is shown at 100%. A component is written as just the component, with no page around it, so a button is a button.
 - **Speak.** Hold Space and think out loud, or tap Space twice to keep listening. The button in the middle of the toolbar reads "Spacebar" and does the same when held or clicked. It says "Connecting…" for the few seconds after a page load before the agent has joined, and shows your voice as a waveform while it listens.
 - **Type.** Press T, or the T button, to swap the talk button for a text box. Escape goes back to speaking. Typing and speaking do the same thing.
 - List options ("should it say send, submit, create?") and each one appears in turn. Choosing one that was already shown ("send, I guess") goes back to it instantly.
@@ -59,6 +60,26 @@ Pablo's own interface is a small floating toolbar over the design. It follows yo
 | Left, Right, Home, End | Step through history, or jump to the start or the latest state. |
 
 These keys work wherever the keyboard focus is, including after a click on the design. They stay with the design only when it is using them: in one of its text fields, on one of its buttons or links, or when its own code handles the key.
+
+## Projects and sessions
+
+Pablo can also open code that is already on your machine.
+
+- **Workspace.** A project folder you open with "Open folder" in the side panel. It is named after the folder.
+- **Session.** A piece of work inside a workspace. Each new session gets a city for a name, its own branch (`pablo/<name>`) and its own git worktree: a second copy of the code in `~/.pablo/worktrees`. Nothing a session does touches your own checkout until you merge, and sessions do not disturb each other, so several can be open in different tabs.
+- **Running it.** Opening a session runs the project's own dev command in that worktree and shows the page in the canvas. Pablo does not build your code itself, so this works for whatever the project is: a `dev` script in its `package.json` (Next.js, Vite, Vue, anything), or a folder of plain HTML files, which is served as it is and reloads when a file changes.
+- **The side panel.** The back arrow goes up to the list of workspaces and their sessions. A session's name is a button showing its details: project, branch, the branch it merges into, when it was made, its folder. The menu beside it renames or archives it. Archiving stops it running and hides it; its branch and files are kept.
+- **Commit and merge.** One button, top right, is the next step: Commit while there are uncommitted changes, then Merge into the branch the session started from, then "Up to date". The dot beside a session's name shows the same thing: amber for uncommitted changes, blue for commits not yet merged, green for nothing to do.
+- A folder that is not a git repository still opens. Its session works in the folder itself, with no branch and no commit button.
+- A session starts from your last commit. Changes you have not committed in your own checkout are not in it, and its details say how many were left behind.
+
+- **Diving into a component.** "Choose a component" at the top right lists the project's component and page files. Picking one is diving in: the toolbar, the history and the record are then about that file. What you say or type changes it in the session's worktree, and the project's own dev server rebuilds the page, so the change shows where the component is used. Undo, redo and the scrubber rewrite the file. The cross beside the name leaves the component.
+- **Pointing in a project.** Pointing, selecting and measuring work on a project's page too. Pablo did not build that page, so it knows an element by its tag, text and class names and finds it in the file by those, with no line number. An element written in another file cannot be changed from the one you dived into.
+- **When an edit breaks the project.** After each change Pablo asks the page whether it is showing an error, such as the dev server's build error. If it is, the previous content of the file goes back and the change is tried again. The broken state can be visible for a moment, unlike in a scratch design, which is checked out of sight first.
+
+Not built yet: showing a component on its own, away from the page it is used on, and pull requests.
+
+`host/server.mjs` does all of this. It is a small server on this machine only, started by `./dev.sh`. It keeps its list in `~/.pablo/state.json`, answers only requests from Pablo's own page that carry a secret kept in `~/.pablo/token`, and stops every dev server it started when it stops. `host/proxy.mjs` sits in front of each project's dev server so the page can be shown in the canvas and given Pablo's layer; hot reload passes straight through. That layer is `web/frame/layer.ts`, built by `pnpm frame` along with the canvas. On the agent's side a project file gets its own instructions (`_PROJECT_RULES` in `agent/pablo/prompts.py`): keep the file's imports, exports and conventions, and never replace it whole.
 
 ## How it works
 
@@ -141,6 +162,10 @@ cd agent && uv run pytest
 
 ```bash
 cd web && pnpm test
+```
+
+```bash
+cd host && node --test
 ```
 
 Measurement tools, all run from `agent/`:
