@@ -184,21 +184,20 @@ export default function Page() {
           onJump={scrub}
         />
 
-        {pablo.problem && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-4">
+        {/* Everything said, by either side, floats just above the bar and goes away again. */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex flex-col items-center gap-2 px-4">
+          {pablo.problem && (
             <p className="max-w-lg rounded-2xl bg-red-600 px-4 py-2 text-sm text-white shadow-lg" role="alert">
               {pablo.problem}
             </p>
-          </div>
-        )}
-
-        {sayText && !pablo.problem && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-4">
+          )}
+          {sayText && !pablo.problem && (
             <p className="max-w-md rounded-2xl bg-neutral-900 px-4 py-2 text-sm text-white shadow-lg" role="status">
               {sayText}
             </p>
-          </div>
-        )}
+          )}
+          <Captions captions={pablo.captions} cause={reviewing ? (state?.cause ?? "") : null} result={result} />
+        </div>
       </div>
 
       <footer className="shrink-0 border-t border-black/10 bg-white px-3 py-2">
@@ -240,23 +239,20 @@ export default function Page() {
               onChat={setChatOpen}
               onPick={setPicking}
               onClearSelection={clearSelection}
-            >
-              <Captions
-                captions={pablo.captions}
-                cause={reviewing ? (state?.cause ?? "") : null}
-                result={result}
-              />
-              {count > 0 && (
-                <Scrubber
-                  timeline={timeline}
-                  replaying={pablo.replaying}
-                  busy={longWork || slow}
-                  onScrub={scrub}
-                  onReplay={pablo.replay}
-                  onStopReplay={pablo.stopReplay}
-                />
-              )}
-            </Dock>
+              rewound={count > 0 && !timeline.following && !pablo.replaying}
+              history={
+                count > 0 ? (
+                  <Scrubber
+                    timeline={timeline}
+                    replaying={pablo.replaying}
+                    busy={longWork || slow}
+                    onScrub={scrub}
+                    onReplay={pablo.replay}
+                    onStopReplay={pablo.stopReplay}
+                  />
+                ) : null
+              }
+            />
           </div>
 
           <div className="flex h-9 w-44 shrink-0 items-center justify-end max-sm:hidden">

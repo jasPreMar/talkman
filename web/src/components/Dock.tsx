@@ -1,13 +1,15 @@
 "use client";
 
-import { useRef, useState, type ReactNode, type RefObject } from "react";
-import { ArrowUp, MessageSquare, Mic, MicOff, MousePointerClick, Volume2, VolumeX, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { ArrowUp, History, MessageSquare, Mic, MicOff, MousePointerClick, Volume2, VolumeX, X } from "lucide-react";
 import type { PointTarget } from "@/lib/protocol";
 import { useMicLevel } from "@/lib/useMicLevel";
 
 type Props = {
-  /** The caption line and the scrubber, stacked above the controls. */
-  children: ReactNode;
+  /** The history scrubber, shown in a popover from the history button. Null when there is no history yet. */
+  history: ReactNode;
+  /** The designer is looking at an earlier state. */
+  rewound: boolean;
   mic: boolean;
   micTrack: MediaStreamTrack | null;
   voice: boolean;
@@ -29,8 +31,30 @@ type Props = {
 const iconButton =
   "grid size-9 shrink-0 place-items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 disabled:opacity-40";
 
-export function Dock({ inputRef, children, ...props }: Props) {
+export function Dock({ inputRef, history, ...props }: Props) {
   const [text, setText] = useState("");
+  // History is out of the way until asked for: it is not part of the working loop.
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const dock = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setHistoryOpen(false);
+    };
+    const onDown = (event: PointerEvent) => {
+      if (!dock.current?.contains(event.target as Node)) setHistoryOpen(false);
+    };
+    // A click on the design lands in its frame, which takes the focus from this page.
+    const onBlur = () => setHistoryOpen(false);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [historyOpen]);
   const micButton = useRef<HTMLButtonElement>(null);
   useMicLevel(props.mic ? props.micTrack : null, micButton);
 
@@ -45,11 +69,19 @@ export function Dock({ inputRef, children, ...props }: Props) {
   const selectionLabel = selected ? `${selected.tag}${selected.text ? ` “${selected.text}”` : ""}` : "";
 
   return (
-    <div className="mx-auto w-full max-w-[640px]">
-      {children}
-
+    <div ref={dock} className="relative mx-auto w-full max-w-[640px]">
+      {historyOpen && history && (
+        <div
+          id="history-popover"
+          role="group"
+          aria-label="History"
+          className="absolute inset-x-0 bottom-full z-30 mb-3 rounded-2xl border border-black/10 bg-white px-3 py-2 shadow-lg"
+        >
+          {history}
+        </div>
+      )}
       <form
-        className="mt-1 flex items-center gap-1.5"
+        className="flex items-center gap-1.5"
         onSubmit={(event) => {
           event.preventDefault();
           submit();
@@ -143,6 +175,22 @@ export function Dock({ inputRef, children, ...props }: Props) {
           className={`${iconButton} ${props.voice ? "bg-black/10 text-neutral-900" : "text-neutral-500 hover:bg-black/5"}`}
         >
           {props.voice ? <Volume2 size={18} /> : <VolumeX size={18} />}
+        </button>
+
+        <button
+          type="button"
+          disabled={!history}
+          onClick={() => setHistoryOpen(!historyOpen)}
+          aria-expanded={historyOpen}
+          aria-controls="history-popover"
+          aria-label={props.rewound ? "History. You are looking at an earlier state" : "History"}
+          title={props.rewound ? "History. You are looking at an earlier state" : "History: scrub back or replay"}
+          className={`${iconButton} relative ${
+            historyOpen ? "bg-black/10 text-neutral-900" : "text-neutral-500 hover:bg-black/5"
+          }`}
+        >
+          <History size={18} />
+          {props.rewound && <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-amber-500 ring-2 ring-white" />}
         </button>
 
         <button

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Caption } from "@/lib/usePablo";
 
 type Props = {
@@ -12,13 +12,12 @@ type Props = {
 };
 
 const VISIBLE_MS = 6000;
-/** Rough width of one italic character, for fitting the newest words on the line. */
-const CHAR_PX = 7.4;
-const LABEL_CHAR_PX = 6.6;
+/** About two lines of the bubble. Older words drop off the front. */
+const MAX_CHARS = 110;
 
 /**
- * One quiet line in Pablo's own bar: what the designer said, then what it
- * became. It never sits on the design, whatever the design is.
+ * The designer's own words, as a speech bubble rising from the bar, with what
+ * they became tagged beneath it. It appears while they speak and goes away.
  */
 export function Captions({ captions, cause, result }: Props) {
   // Starts at 0 so nothing time-dependent is read during prerender.
@@ -30,44 +29,40 @@ export function Captions({ captions, cause, result }: Props) {
     return () => clearInterval(timer);
   }, [captions.length]);
 
-  // The line shows the newest words, so it needs to know how many fit.
-  const line = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(640);
-  useEffect(() => {
-    const element = line.current;
-    if (!element) return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  const labelWidth = result ? Math.min(width * 0.45, result.text.length * LABEL_CHAR_PX + 28) : 0;
-  const maxChars = Math.max(12, Math.floor((width - labelWidth) / CHAR_PX));
-
   const live = captions.filter((c) => now - c.at < VISIBLE_MS).slice(-3);
   let lines = cause !== null ? (cause ? [{ key: "cause", text: cause }] : []) : live;
 
-  // One line only: keep the newest words, drop the oldest.
-  while (lines.length > 1 && lines.reduce((n, l) => n + l.text.length + 1, 0) > maxChars) {
+  // Keep the newest words, drop the oldest.
+  while (lines.length > 1 && lines.reduce((n, l) => n + l.text.length + 1, 0) > MAX_CHARS) {
     lines = lines.slice(1);
   }
   const last = lines.at(-1);
-  const current = last && last.text.length > maxChars ? `…${last.text.slice(1 - maxChars)}` : last?.text;
+  const current = last && last.text.length > MAX_CHARS ? `…${last.text.slice(1 - MAX_CHARS)}` : last?.text;
+
+  if (!current && !result) return null;
 
   return (
-    <div ref={line} className="flex h-6 items-center justify-center gap-2">
-      <p aria-live="off" className="min-w-0 truncate font-serif text-[15px] italic leading-6">
-        {lines.slice(0, -1).map((line) => (
-          <span key={line.key} className="text-neutral-400">
-            {line.text}{" "}
-          </span>
-        ))}
-        {current && <span className="text-neutral-900">{current}</span>}
-      </p>
+    <div className="flex max-w-[min(34rem,100%)] flex-col items-center gap-1.5">
+      {current && (
+        <p
+          aria-live="off"
+          className="relative rounded-2xl border border-black/10 bg-white px-4 py-2 text-center font-serif text-[15px] italic leading-snug shadow-lg"
+        >
+          {lines.slice(0, -1).map((line) => (
+            <span key={line.key} className="text-neutral-400">
+              {line.text}{" "}
+            </span>
+          ))}
+          <span className="text-neutral-900">{current}</span>
+          {/* The tail points down at the bar, where the designer's voice comes from. */}
+          <span className="absolute -bottom-[5px] left-1/2 size-2.5 -translate-x-1/2 rotate-45 border-b border-r border-black/10 bg-white" />
+        </p>
+      )}
       {result && (
         <span
           role={result.working ? "status" : undefined}
           title={result.detail || undefined}
-          className="max-w-[45%] shrink-0 truncate rounded-md bg-neutral-900 px-1.5 py-0.5 text-[11px] font-medium leading-4 text-white"
+          className="max-w-full truncate rounded-md bg-neutral-900 px-1.5 py-0.5 text-[11px] font-medium leading-4 text-white shadow"
         >
           {result.text}
           {result.working && <span className="motion-safe:animate-pulse">…</span>}

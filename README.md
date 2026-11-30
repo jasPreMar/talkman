@@ -34,11 +34,11 @@ lk app env -w -d .env.local
 
 - Click the microphone and think out loud, or type in the box. Both do the same thing.
 - List options ("should it say send, submit, create?") and each one appears in turn. Choosing one that was already shown ("send, I guess") goes back to it instantly.
-- Drag the scrubber to move through history. The play button replays the whole session in a few seconds. Saying "how it started", "where it got" or "play it back" does the same by voice.
+- The history button opens the scrubber in a popover; it is out of the way until you want it. Drag it to move through history. A dot on the button means you are looking at an earlier state. The play button replays the whole session in a few seconds. Saying "how it started", "where it got" or "play it back" does the same by voice.
 - Speaking while you are looking at an earlier state continues from that state. Nothing is deleted.
 - Point while you talk. With the pointer on something in the design, "this", "that" and "here" mean that thing: "make this bigger", "can you change this icon?", "remove this". While you speak, the element under the pointer is outlined, so you can see what "this" is. The outline is only there while you are speaking, and the design stays fully usable.
 - To point for a typed change, or to keep pointing at one thing, select it: click the select button and then the element, or hold Option and click the element. It stays selected, shown in the text box, until you press Escape or click it again. Typed changes use the selection only, since a pointer cannot rest on the design while you type in the bar.
-- The line above the scrubber shows what you said and, next to it, what that became: the name of each change as it lands, or "Building" while longer work is under way. Pablo's own interface stays in the bar under the canvas and never covers the design.
+- What you say appears as a speech bubble just above the bar, with the name of the change it became tagged beneath it (or "Building" while longer work is under way). It fades a few seconds after you stop. The bar itself holds only the controls.
 - The microphone button's ring moves with your voice, so you can see you are being heard. Pablo remembers whether the microphone was on and restores it next time.
 - The speaker button turns spoken replies on. They are off by default.
 - The chat button opens the session log: what you said and every change it caused.
