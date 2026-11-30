@@ -213,10 +213,12 @@ export default function Page() {
           />
         )}
 
-        {showHint && (
-          <p className="pointer-events-none absolute inset-0 z-10 grid place-items-center px-6 text-center text-neutral-400 dark:text-neutral-500">
-            Turn on the microphone and say what you want to design, or type it below.
-          </p>
+        {/* Before anything is designed, the canvas is Pablo's own empty page and follows the
+            system theme. Once there is a design, its own colours show instead. */}
+        {count <= 1 && (
+          <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-white px-6 text-center text-neutral-400 dark:bg-neutral-950 dark:text-neutral-500">
+            {showHint && <p>Hold Space and say what you want to design, or type it below.</p>}
+          </div>
         )}
 
         {/* Opens the session log. It gives way to the panel, which has its own close button. */}
