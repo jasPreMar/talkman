@@ -218,7 +218,7 @@ export function Dock({ inputRef, history, ...props }: Props) {
                 <Waveform track={props.micTrack} />
               ) : (
                 <>
-                  Spacebar
+                  Space
                   <AudioLines size={16} />
                 </>
               )}
