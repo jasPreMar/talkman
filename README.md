@@ -4,6 +4,8 @@ A design tool that keeps you in the flow. You speak or type, and one live design
 
 The design is real code: a single React file styled with Tailwind, compiled and updated in place in the browser.
 
+Picking this up? Read [docs/NEXT.md](docs/NEXT.md) first: it says what matters next and where the code stands.
+
 ## Run it
 
 You need Node, pnpm, uv, and the LiveKit CLI linked to a LiveKit Cloud project (`lk cloud auth`).
