@@ -46,6 +46,10 @@ class Change:
     hidden: tuple[str, str] | None = None
     attrs: dict[str, tuple[str, str]] = field(default_factory=dict)
     """Attributes, before and after, where they differ. Most are not drawn: a tooltip, a link's address."""
+    holds: tuple[tuple[str, str], ...] = ()
+    """For something added: the tag and words of what it holds that says or shows something."""
+    more: int = 0
+    """For something added: how many more such things it holds than are listed."""
 
     @property
     def own(self) -> bool:
@@ -70,6 +74,10 @@ class Change:
             out["hidden"] = list(self.hidden)
         if self.attrs:
             out["attrs"] = {name: list(pair) for name, pair in self.attrs.items()}
+        if self.holds:
+            out["holds"] = [list(pair) for pair in self.holds]
+        if self.more:
+            out["more"] = self.more
         return out
 
 
@@ -96,7 +104,10 @@ class Look:
 @dataclass(frozen=True)
 class Effect:
     changed: bool
+    """Something in view is drawn differently."""
     text: str
+    unseen: bool = False
+    """Something changed that is not drawn: a tooltip, a link's address."""
 
 
 # -- reading the page's message ---------------------------------------------------
@@ -134,6 +145,12 @@ def _change(raw: object) -> Change | None:
         if (pair := _pair(value, str)) is not None
     }
     line = raw.get("line")
+    holds: list[tuple[str, str]] = []
+    for item in raw.get("holds") if isinstance(raw.get("holds"), list) else ():
+        # As the page sends it, or as a record keeps it.
+        tag, text = (item.get("tag"), item.get("text")) if isinstance(item, dict) else (tuple(item) + ("", ""))[:2] if isinstance(item, (list, tuple)) else ("", "")
+        if isinstance(tag, str) and tag:
+            holds.append((tag[:24].lower(), " ".join(str(text or "").split())[:80]))
     return Change(
         what=raw["what"],
         key=str(raw.get("key") or "")[:120],
@@ -145,6 +162,8 @@ def _change(raw: object) -> Change | None:
         words=_pair(raw.get("words"), str),
         hidden=_pair(raw.get("hidden"), str),
         attrs=attrs,
+        holds=tuple(holds[:40]),
+        more=_count(raw.get("more")),
     )
 
 
@@ -244,18 +263,27 @@ def _details(change: Change) -> list[str]:
     return out
 
 
-def _describe(change: Change) -> str:
+def _describe(change: Change, max_details: int = MAX_DETAILS) -> str:
     if change.what != "changed":
-        return f"{change.what} {name(change)}"
+        told = f"{change.what} {name(change)}"
+        if change.holds:
+            # A new thing is known by what is in it, not by its outermost element alone.
+            listed = [f'<{tag}> "{_value(text)}"' if text else f"<{tag}>" for tag, text in change.holds[:max_details]]
+            rest = len(change.holds) - len(listed) + change.more
+            told += " holding " + ", ".join(listed) + (f" and {rest} more" if rest else "")
+        return told
     details = _details(change)
-    shown = ", ".join(details[:MAX_DETAILS])
-    if len(details) > MAX_DETAILS:
-        shown += f" and {len(details) - MAX_DETAILS} more"
+    shown = ", ".join(details[:max_details])
+    if len(details) > max_details:
+        shown += f" and {len(details) - max_details} more"
     return f"{name(change)}: {shown}"
 
 
-def effect(look: Look) -> Effect | None:
-    """What a state did on screen, in a sentence. None when there was nothing to compare it with."""
+def effect(look: Look, max_named: int = MAX_NAMED, max_details: int = MAX_DETAILS) -> Effect | None:
+    """What a state did on screen, in a sentence. None when there was nothing to compare it with.
+
+    `max_named` elements are spelled out, with `max_details` differences each. The rest are counted.
+    """
     if look.first:
         return None
     seen = [change for change in look.changes if change.visible]
@@ -263,14 +291,14 @@ def effect(look: Look) -> Effect | None:
         # Something may have changed all the same: a tooltip, a link's address. It is named,
         # so that "nothing in view" is not taken for "nothing at all".
         unseen = [f"{', '.join(change.attrs)} on {name(change)}" for change in look.changes if change.attrs]
-        extra = f" Changed without showing: {'; '.join(unseen[:MAX_NAMED])}." if unseen else ""
-        return Effect(False, NOTHING + extra)
+        extra = f" Changed without showing: {'; '.join(unseen[:max_named])}." if unseen else ""
+        return Effect(False, NOTHING + extra, unseen=bool(unseen))
     own = [change for change in seen if change.own]
     moved = [change for change in seen if not change.own]
     # What changed in itself is the news. What only moved or resized is most often the result
     # of it, and is spelled out only when there is nothing else to say.
-    named, rest = (own[:MAX_NAMED], own[MAX_NAMED:] + moved) if own else (moved[:1], moved[1:])
-    parts = [_describe(change) for change in named]
+    named, rest = (own[:max_named], own[max_named:] + moved) if own else (moved[:1], moved[1:])
+    parts = [_describe(change, max_details) for change in named]
     others = len(rest) + look.more
     if others:
         only_moved = not look.more and all(not change.own for change in rest)

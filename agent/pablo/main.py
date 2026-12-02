@@ -242,7 +242,11 @@ async def entrypoint(ctx: JobContext) -> None:
         kind = msg.get("t")
         if kind == "hello":
             await director.on_hello(
-                msg.get("states") or [], msg.get("view"), str(msg.get("project") or ""), bool(msg.get("fetch"))
+                msg.get("states") or [],
+                msg.get("view"),
+                str(msg.get("project") or ""),
+                bool(msg.get("fetch")),
+                bool(msg.get("try")),
             )
             # A page that has just arrived has seen neither the models nor the figures yet.
             tell_models(again=True)
@@ -257,6 +261,9 @@ async def entrypoint(ctx: JobContext) -> None:
         elif kind == "file":
             # Another file of the project, which the agent asked the page for.
             director.on_file(msg.get("n"), msg.get("path"), msg.get("code"))
+        elif kind == "tried":
+            # What an edit would change on screen, drawn out of sight for a second look.
+            director.on_tried(msg)
         elif kind == "seen":
             # What the page drew for a state, and what changed on screen since the one before.
             await director.on_seen(msg)

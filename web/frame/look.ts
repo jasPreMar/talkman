@@ -4,7 +4,7 @@
 // the designer's own project: it only looks at the DOM. See seen.ts for what is
 // read and how two readings are compared.
 import { iconOf, textOf } from "./pointer";
-import { compare, type Box, type Facts } from "./seen";
+import { compare, Readings, type Box, type Facts } from "./seen";
 import { SOURCE_LINE } from "./source";
 
 type Post = (message: Record<string, unknown>) => void;
@@ -234,7 +234,7 @@ async function settled() {
 
 export function setupLook(root: Element, post: Post, layout: () => string = () => "") {
   const read = createReader(root);
-  let last: { id: string | null; facts: Facts[] } | null = null;
+  const readings = new Readings();
   let turn = 0;
 
   return {
@@ -244,17 +244,21 @@ export function setupLook(root: Element, post: Post, layout: () => string = () =
      */
     mark(id: string | null = null) {
       turn += 1;
-      last = { id, facts: read().facts };
+      readings.keep(id, read().facts);
     },
-    /** State `id` has just been put on screen: read it once it has come to rest, and say what changed. */
-    async look(id: string) {
+    /**
+     * State `id` has just been put on screen: read it once it has come to rest, and say what
+     * changed. With `since`, what changed is measured from that state's reading when it is
+     * still kept: a state that takes another's place is measured from the one before both.
+     */
+    async look(id: string, since: string | null = null) {
       const mine = ++turn;
       await settled();
       // A later change is on screen already. Its look covers this one, measured from the same place.
       if (mine !== turn) return;
       const { facts, beyond } = read();
-      const before = last;
-      last = { id, facts };
+      const before = readings.before(since);
+      readings.keep(id, facts);
       const changes = before ? compare(before.facts, facts) : [];
       post({
         type: "seen",

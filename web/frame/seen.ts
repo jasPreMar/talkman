@@ -57,7 +57,14 @@ export type Change = {
   hidden?: [string, string];
   /** Attributes, before and after, where they differ. "" stands for not set. */
   attrs?: Record<string, [string, string]>;
+  /** For something added: what it holds that says or shows something, in the order drawn. */
+  holds?: { tag: string; text: string }[];
+  /** For something added: how many more such things it holds than `holds` lists. */
+  more?: number;
 };
+
+/** How many of the things a new element holds are listed. The rest are counted. */
+const MAX_HELD = 12;
 
 /** A size or place counts as changed from this many pixels: less is rounding. */
 const MOVED = 0.5;
@@ -128,18 +135,51 @@ function differ(before: Facts, after: Facts): Change | null {
  * drawn, with what is gone last.
  */
 export function compare(before: Facts[], after: Facts[]): Change[] {
-  // The same element is the same element. One that was made again in the same
-  // place, with the same tag, is taken for the one that was there.
+  // Which element now is which element before? An element is told by how it looks first, and by
+  // being the same node second. A framework reuses a node for something else when it suits it:
+  // put a button in before another, and the old button's node becomes the new button while the
+  // old button gets a new node. To the designer a button was added, and that is what is reported.
+  const looks = (facts: Facts) => [facts.tag, facts.cls, facts.own, facts.text, JSON.stringify(facts.attrs ?? {})].join("\u0001");
   const byUid = new Map(before.map((facts) => [facts.uid, facts]));
   const pairs = new Map<Facts, Facts>();
   const taken = new Set<Facts>();
+  // First, the same node still looking the same: nothing happened to it but perhaps its place.
   for (const now of after) {
     const was = byUid.get(now.uid);
+    if (was && looks(was) === looks(now)) {
+      pairs.set(now, was);
+      taken.add(was);
+    }
+  }
+  // Then, another node that looks the same as one not yet accounted for: the same thing to look
+  // at, made again or moved. It has the same tag, classes, attributes and words.
+  const loose = new Map<string, Facts[]>();
+  for (const was of before) {
+    if (taken.has(was)) continue;
+    const same = loose.get(looks(was));
+    if (same) same.push(was);
+    else loose.set(looks(was), [was]);
+  }
+  for (const now of after) {
+    if (pairs.has(now)) continue;
+    const was = loose.get(looks(now))?.shift();
     if (was) {
       pairs.set(now, was);
       taken.add(was);
     }
   }
+
+  // Then, the same node looking different: it changed where it is.
+  for (const now of after) {
+    if (pairs.has(now)) continue;
+    const was = byUid.get(now.uid);
+    if (was && !taken.has(was)) {
+      pairs.set(now, was);
+      taken.add(was);
+    }
+  }
+
+  // Last, what sits in the same place with the same tag is taken for what was there, however it changed.
   const spare = new Map<string, Facts>();
   for (const was of before) if (!taken.has(was)) spare.set(`${was.key} ${was.tag}`, was);
   for (const now of after) {
@@ -180,6 +220,21 @@ export function compare(before: Facts[], after: Facts[]): Change[] {
     if (change.box || change.styles || change.words || change.hidden || change.attrs) changes.push(change);
   }
 
+  // Something new is reported once, by its outermost element. What it holds is listed with
+  // it, so that a new thing is not known by its wrapper alone.
+  const fresh = after.filter((facts) => !pairs.has(facts));
+  for (const change of changes) {
+    if (change.what !== "added") continue;
+    const inside = fresh.filter((facts) => facts.key.startsWith(`${change.key}/`));
+    // What says something itself, or shows something and holds nothing further that is new.
+    const telling = inside.filter(
+      (facts) => facts.own || (facts.text && !inside.some((other) => other.key.startsWith(`${facts.key}/`))),
+    );
+    if (!telling.length) continue;
+    change.holds = telling.slice(0, MAX_HELD).map((facts) => ({ tag: facts.tag, text: facts.own || facts.text }));
+    if (telling.length > MAX_HELD) change.more = telling.length - MAX_HELD;
+  }
+
   const goneAt = new Set<string>();
   for (const was of before) {
     if (taken.has(was)) continue;
@@ -187,4 +242,35 @@ export function compare(before: Facts[], after: Facts[]): Change[] {
     if (!goneAt.has(parentOf(was.key))) changes.push(named("removed", was));
   }
   return changes;
+}
+
+/**
+ * The readings a look can be measured from. Mostly that is the latest one. A
+ * change that takes the place of another (a second try at the same thing) is
+ * measured from the state before both, so the readings of the last few states
+ * are kept under their names.
+ */
+export class Readings {
+  private kept = new Map<string, Facts[]>();
+  private last: { id: string | null; facts: Facts[] } | null = null;
+
+  constructor(private max = 6) {}
+
+  /** What is on screen now, known as `id` when it is a state's. */
+  keep(id: string | null, facts: Facts[]) {
+    this.last = { id, facts };
+    if (!id) return;
+    this.kept.delete(id);
+    this.kept.set(id, facts);
+    for (const oldest of this.kept.keys()) {
+      if (this.kept.size <= this.max) break;
+      this.kept.delete(oldest);
+    }
+  }
+
+  /** The reading to measure from: the one kept as `since` when there is one, else the latest. */
+  before(since?: string | null): { id: string | null; facts: Facts[] } | null {
+    const kept = since ? this.kept.get(since) : undefined;
+    return kept && since ? { id: since, facts: kept } : this.last;
+  }
 }

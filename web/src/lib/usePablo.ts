@@ -3,6 +3,7 @@
 // Wires the canvas frame, the LiveKit room and the timeline together.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ParticipantKind, Room, RoomEvent, Track, type RemoteTrack } from "livekit-client";
+import { createTrier, type Tried } from "./tryout";
 import { FrameBridge, type ApplyResult } from "./frame";
 import {
   TOPIC_FROM_AGENT,
@@ -116,7 +117,12 @@ export function askForError(page: Window | null | undefined): Promise<string | n
  * @param target What is being designed. It must not change for the life of the
  *   component: remount (with a `key`) to switch to something else.
  */
-export function usePablo(getFrameWindow: () => Window | null | undefined, target: DesignTarget = SCRATCH) {
+export function usePablo(
+  getFrameWindow: () => Window | null | undefined,
+  target: DesignTarget = SCRATCH,
+  /** A second canvas, hidden, where an edit can be drawn and measured before the designer sees it. */
+  getTrialWindow?: () => Window | null | undefined,
+) {
   const targetRef = useRef(target);
   const storageKey = target.kind === "file" ? `pablo.file:${target.key}` : SCRATCH_KEY;
   const [timeline, setTimeline] = useState<Timeline>(EMPTY);
@@ -153,6 +159,8 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
 
   const tl = useRef<Timeline>(EMPTY);
   const bridge = useRef<FrameBridge | null>(null);
+  // Draws an edit out of sight and says what it would change. Only a design made from nothing has one.
+  const trier = useRef<ReturnType<typeof createTrier> | null>(null);
   const room = useRef<Room | null>(null);
   const stateQueue = useRef<Promise<void>>(Promise.resolve());
   const lastShown = useRef({ at: 0, cause: "" });
@@ -252,7 +260,8 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
       const problem = await where.check?.(where.path, code);
       if (problem) return { ok: false, error: `${UNREADABLE} ${problem}` };
     }
-    getFrameWindow()?.postMessage({ type: "mark" }, "*");
+    // What is on screen before the write, by the name of its state: a change is measured from it.
+    getFrameWindow()?.postMessage({ type: "mark", id: tl.current.states[tl.current.view]?.id }, "*");
     await where.write(code);
     written.current.main = code;
     if (!validate) return { ok: true };
@@ -429,7 +438,9 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
       if (arrived.current.size > 200) arrived.current.clear();
       arrived.current.add(message.id);
       // A project's page is rebuilt by its own dev server, so it is asked to look once that has happened.
-      if (targetRef.current.kind === "file") getFrameWindow()?.postMessage({ type: "look", id: message.id }, "*");
+      if (targetRef.current.kind === "file") {
+        getFrameWindow()?.postMessage({ type: "look", id: message.id, since: message.since }, "*");
+      }
       if (message.kind !== "start") {
         const replaced = message.replaces;
         if (replaced) setLog((entries) => entries.filter((e) => !(e.kind === "op" && e.stateId === replaced)));
@@ -462,6 +473,18 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
         case "state":
           stateQueue.current = stateQueue.current.then(() => receiveState(message)).catch(console.error);
           break;
+        case "try": {
+          // The agent is going over a change again and wants to know what an edit would do.
+          const answer = (tried: Tried) =>
+            send(
+              tried.ok
+                ? { t: "tried", n: message.n, ok: true, ...tried.seen }
+                : { t: "tried", n: message.n, ok: false, error: tried.error, ...(tried.broken ? { broken: true } : {}) },
+            );
+          if (!trier.current) answer({ ok: false, broken: true, error: "There is no hidden canvas to try it in." });
+          else void trier.current(message.base, message.code, stage.current).then(answer);
+          break;
+        }
         case "need": {
           // The agent wants the file a component is written in, to make a change there.
           const where = targetRef.current;
@@ -584,6 +607,8 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
 
     const frame = new FrameBridge(getFrameWindow);
     bridge.current = frame;
+    const trial = where.kind === "scratch" && getTrialWindow ? new FrameBridge(getTrialWindow) : null;
+    trier.current = trial ? createTrier(trial) : null;
     frame.onRuntimeError = (_id, error) => console.warn("[pablo] design error:", error);
     frame.onHistoryKey = (direction) => scrubRef.current(tl.current.view + direction);
     frame.onPicked = () => setPickingState(false);
@@ -650,6 +675,8 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
         states,
         view: t.states[t.view]?.id ?? null,
         ...(where.kind === "file" ? { project: where.path, fetch: !!where.others } : {}),
+        // An edit can be tried out of sight here.
+        ...(trial ? { try: true } : {}),
       };
       lk.localParticipant.sendText(JSON.stringify(hello), { topic: TOPIC_TO_AGENT }).catch(() => {});
     };
@@ -758,6 +785,8 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
       if (retryTimer) clearTimeout(retryTimer);
       window.removeEventListener("pointermove", onOwnControls, { capture: true });
       frame.dispose();
+      trial?.dispose();
+      trier.current = null;
       void lk.disconnect();
       if (room.current === lk) room.current = null;
     };

@@ -20,7 +20,8 @@ export type StateFields = {
   side?: SideChange;
 };
 
-export type ActivityStatus = "idle" | "thinking" | "building" | "fixing";
+// "checking": a change went wrong and is being gone over again, out of sight.
+export type ActivityStatus = "idle" | "thinking" | "building" | "fixing" | "checking";
 
 /** What a state did on screen, as measured: a sentence, and whether anything in view changed at all. */
 export type Effect = { changed: boolean; text: string };
@@ -45,10 +46,14 @@ export type Seen = {
 };
 
 export type AgentMessage =
-  | ({ t: "state"; replaces?: string } & StateFields)
+  // `replaces` names the state this one takes the place of. `since` names the state its effect
+  // is to be measured from, when that is not simply the one on screen before it.
+  | ({ t: "state"; replaces?: string; since?: string } & StateFields)
   | { t: "ready" }
   // The agent asks for the file a component is written in, to make a change there. `from` is the file whose import it is.
   | { t: "need"; n: number; from: string; open: OpenHint }
+  // Draw `code` out of sight and say what it would change on screen, compared with `base` as drawn.
+  | { t: "try"; n: number; base: string; code: string }
   | { t: "replay" }
   | { t: "heard"; seg: number; text: string; final: boolean }
   // `open` is there when Pablo is saying the change belongs to another component: which one,
@@ -155,7 +160,19 @@ export type ClientMessage =
   // `project` is the file's path when it belongs to a real project and was not made from nothing.
   // `fetch` says the page can hand over other files of the project when asked with `need`.
   // Each state comes with what it was measured to do on screen, when that is known.
-  | { t: "hello"; states: (StateFields & { effect?: Effect })[]; view: string | null; project?: string; fetch?: boolean }
+  // `try` says the page can draw an edit out of sight and measure it.
+  | {
+      t: "hello";
+      states: (StateFields & { effect?: Effect })[];
+      view: string | null;
+      project?: string;
+      fetch?: boolean;
+      try?: boolean;
+    }
+  // The answer to a `try`: what the edit would change, or why it did not draw. With `broken`,
+  // the trying itself failed and says nothing about the edit.
+  | ({ t: "tried"; n: number; ok: true } & Seen)
+  | { t: "tried"; n: number; ok: false; error: string; broken?: boolean }
   // The answer to a `need`: the file's path in the session and its text, or no path when there is no such file.
   | { t: "file"; n: number; path: string | null; code?: string }
   // What the pointer is on, and what is selected. `n` orders the messages. `hover` is null

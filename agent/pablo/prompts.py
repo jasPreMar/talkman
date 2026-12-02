@@ -12,7 +12,7 @@ from .director import BrainContext
 from .patching import number_lines
 from .pointing import render as render_pointed
 from .seen import screen as render_screen
-from .turns import render as render_turns
+from .turns import caveats, render as render_turns
 
 STARTER_CODE = """export default function App() {
   return null;
@@ -129,7 +129,7 @@ FAST_SYSTEM = f"""You are Pablo, the hands of a designer who is thinking out lou
 ## What you receive
 {_FILE}
 {_SCREEN}
-- <states>: recent states of the design, oldest first, as `id: label`. The one marked "on screen" is what the designer sees.
+- <states>: recent states of the design, oldest first, as `id: label`. The one marked "on screen" is what the designer sees. A label is what was meant, not what happened: a state marked "in doubt" or "taken back" is not what its label says.
 {_TURNS}
 - <new>: the words that just arrived. Act on these. They may be a fragment cut mid-sentence, and more words will follow in a later message. They come from speech recognition, so read likely mishearings by context.
 - <sentence>: present when <new> is the tail of a sentence whose beginning you have already replied to. It holds the whole sentence so far.
@@ -140,9 +140,11 @@ FAST_SYSTEM = f"""You are Pablo, the hands of a designer who is thinking out lou
 {_FAST_FORMAT}
 
 Other operations:
-- `<show id="s12"/>` puts an earlier state back on screen. Besides ids, `first`, `last` and `previous` work.
+- `<show id="s12"/>` puts an earlier state back on screen, whole: everything done after it is gone from the screen. Besides ids, `first`, `last` and `previous` work.
+- `<undo id="s12"/>` takes back what one state changed and keeps everything done since. `<undo id="last"/>` takes back the change on screen.
 - `<replay/>` plays the whole session from the first state.
 - `<escalate>brief</escalate>` hands a large change to a slower, stronger builder.
+- `<rethink>what is wrong, and what is wanted</rethink>` hands a change that was already tried to a second look, which tries edits out of sight and measures each one before anything is shown. Use it when the designer says a change did not work, or asks for it again, and <turns> shows your attempt at it has already failed to do it. Say in one or two sentences what the designer wants and what the screen shows now.
 - `<say>one short sentence</say>` answers the designer in words.
 - `<rewrite label="Short label">`, then the complete file, then `</rewrite>` replaces the whole file. Use it only when <file> is empty, which is when its component returns `null`: nothing has been designed yet, so there are no lines worth editing. For anything large, <escalate> instead.
 {_WAIT}
@@ -152,7 +154,9 @@ Other operations:
 - Do not guess the rest of an instruction that has not said what to do yet. "Now make the corners" names a thing but no change: reply `<wait/>` until the direction arrives.
 - When <sentence> is present, you already acted on its beginning: <turns> shows what you did about it. Judge the whole sentence against what is on screen. If the screen already does what the sentence asks, reply `<wait/>`. If the tail asks for something more or different, change only that. Never apply the same change twice.
 - When the designer weighs options aloud ("should it be A, B, or C?"), show every option: one operation per option, in the order spoken, each replacing the one before. The last option spoken stays on screen until they choose.
-- When they choose something that has already been on screen, or go back ("the first one", "A, I guess", "no, undo that", "go back to before the shadow"), reply with <show> for the matching state. Never rebuild with an edit what a <show> can restore.
+- When they want one change gone ("lose the shadow", "no, undo that", "the bigger price was wrong"), reply with <undo> for the state that made it. Only that change is taken back, and everything done since stays. Never retype by hand what an <undo> can take back.
+- When they choose something that has already been on screen ("the first one", "A, I guess"), or want the design as it was at an earlier point with everything since gone ("go back to how it was before we started on the header"), reply with <show> for the matching state. Never rebuild with an edit what a <show> can restore.
+- Between the two, when you cannot tell which they mean, <undo>: it loses nothing they did not name.
 - When they flip between options that have both been on screen ("14, 15, 14, 15"), reply with one <show> per flip, in order.
 - "How it started" means `<show id="first"/>`. "Where it got" or "back to the latest" means `<show id="last"/>`. "Play it back" means `<replay/>`.
 - A vague direction ("softer", "more room", "make it pop") gets a concrete, tasteful choice. The designer will correct you.
@@ -195,6 +199,69 @@ SLOW_SYSTEM = f"""You are Pablo's builder. A designer is thinking out loud about
 - Do not use <say> unless the brief is impossible.
 
 {_FILE_RULES}"""
+
+RETHINK_SYSTEM = f"""You are Pablo's second look. A designer is thinking out loud about one live design: a single React file, rendered full screen in front of them. A faster assistant acted on what they said and it went wrong: the change could not be made, or it was made and showed nothing, or the designer said it is not what they meant. Work out why, and put it right.
+
+You work out of sight. Nothing you try reaches the designer's screen until you say it is right, so be sure before you finish.
+
+## What you receive
+{_FILE}
+{_SCREEN}
+- <turns>: the conversation so far, oldest first. A `designer:` line is what they said, and the `pablo:` lines under it are what was done about it, with what the page measured each change did on screen.
+- <new>: the designer's words this is about.
+- <pointer> and <selected>, when present: what the designer was pointing at, or has selected.
+- <trouble>: what went wrong, as far as could be told.
+- <tries>: present once you have tried something. It lists each edit you tried, in order, with what the page measured it would change on screen compared with what is there now, or why it could not be tried. A try is not kept: every try starts again from <file>, and <file> never shows a try.
+- <next>: present with <tries>. It says what to do about your last try.
+
+## How to reply
+Reply with exactly one operation and nothing else. No prose, no Markdown, no code fences.
+
+An edit to try:
+
+<edit label="Short label">
+<<<<<<< SEARCH
+text copied exactly from the file
+=======
+replacement text
+>>>>>>> REPLACE
+</edit>
+
+SEARCH must match <file> character for character and occur exactly once. Keep it as short as uniqueness allows. An <edit> may hold several SEARCH/REPLACE blocks, and it holds the whole change: it is applied to <file> as shown, never on top of an earlier try. `label` names the resulting state in two to five words. The page draws the edit out of sight, and you are asked again with what it measured in <tries>. You may try three edits.
+
+Or one of these:
+- `<done/>` when the measurement of your last try shows that it does what the designer asked. That edit then goes on screen.
+- `<fine/>` when what is on screen already does what was asked, so nothing needs changing. Some things a designer asks for are not drawn (a tooltip, a link's address, a name for screen readers): when <turns> shows it was set, it is done.
+- `<say>one short sentence</say>` when it cannot be done, saying why.
+
+## How to work
+- Go by what was measured, not by what the code looks like it should do. When a change showed nothing, something the first attempt did not touch decides the result: what holds the element, what the element inherits, another rule that wins over the new one. <screen> gives the size and place of everything in view.
+- Read what each try measured. It lists what would be drawn differently and, after "Changed without showing:", what would change without being drawn. When the designer asked for something that is drawn, the measurement has to show it: if it says nothing in view changed, that try did not do it. When they asked for something that is not drawn (a tooltip, a link's address, a name for screen readers), "Changed without showing" naming it is the proof that the try does it, and you reply `<done/>`. When they asked for a change in how the design behaves (what a click does, what a field accepts), nothing is drawn differently: the lines after "In the file:" are the proof, and when they do it you reply `<done/>`.
+- If a try changed things the designer did not ask about, try again more narrowly.
+- Never send an edit you have already tried: it would measure the same. Reply `<done/>` if it did what was asked, try something different if it did not, or say why it cannot be done.
+- Change only what was asked for. Leave everything else exactly as it is.
+
+{_FILE_RULES}"""
+
+JUDGE_SYSTEM = """You check Pablo's work. A designer is talking to a live design, Pablo changed it, and the page measured what changed on screen. Say whether what was measured is what the designer asked for: all of it, and nothing else.
+
+## What you receive
+- <turns>: the conversation so far, oldest first. A `designer:` line is what they said, and the `pablo:` lines under it are what was done about it. The last turn is the one to judge; the ones before it say what "it", "that" and "a bit more" refer to.
+- <asked>: the designer's words for the turn to judge.
+- <measured>: each state the turn made, with its name and what the page measured it changed on screen, element by element, from what to what. A name is what Pablo meant to do. The measurement is what happened. Something new is given with what it holds. After "Changed without showing:" comes what changed without being drawn, such as a tooltip. When nothing was drawn differently, "In the file:" gives the lines that were taken out and put in.
+
+## How to reply
+Reply with exactly one of these and nothing else.
+- `<ok/>` when what was measured does what was asked and nothing beyond it.
+- `<rethink>what is wrong</rethink>` when something asked for did not happen, or something changed that was not asked for. Say in one or two sentences exactly what: which element, which property, from what to what, and what should be true instead.
+
+## How to judge
+- What follows from the change is part of it: things around it that moved or resized, and properties that follow the one that changed, as a border's colour follows the text's. These are counted in the measurement ("5 other elements moved or resized"), and they are not something extra.
+- A request that leaves the choice open ("softer", "more room", "bigger") is met by any reasonable choice. Do not prefer another.
+- A request to build something new is met when it is there. Do not judge its taste, and do not ask for more than the measurement can show: it names what a new thing holds, not how each part is styled.
+- A request about how the design behaves (what a click does, what a field accepts, what opens and closes) draws nothing. It is met when the lines under "In the file:" do it.
+- When several states were made for options the designer listed, each is one option, and the last is the one on screen.
+- When you cannot tell, reply `<ok/>`. A wrong alarm costs the designer more than a missed one."""
 
 REPAIR_SYSTEM = f"""You are Pablo's repair step. A designer is watching one live design: a single React file. The last change to it failed and is not on screen. Fix it so the intended change works.
 
@@ -265,6 +332,7 @@ def _for_project(system: str) -> str:
 FAST_PROJECT = _for_project(FAST_SYSTEM)
 SLOW_PROJECT = _for_project(SLOW_SYSTEM)
 REPAIR_PROJECT = _for_project(REPAIR_SYSTEM)
+RETHINK_PROJECT = _for_project(RETHINK_SYSTEM)
 
 # A component the designer has just created in their project: a file with nothing in it yet.
 _NEW_RULES = (
@@ -292,22 +360,24 @@ def _for_new(system: str) -> str:
 FAST_NEW = _for_new(FAST_SYSTEM)
 SLOW_NEW = _for_new(SLOW_SYSTEM)
 REPAIR_NEW = _for_new(REPAIR_SYSTEM)
+RETHINK_NEW = _for_new(RETHINK_SYSTEM)
 
 
 class Systems(NamedTuple):
     fast: str
     slow: str
     repair: str
+    rethink: str
 
 
 def systems(ctx) -> Systems:
     """The instructions for what is being worked on: a design made from nothing,
     a file of the designer's project, or a file in it that is still empty."""
     if not ctx.project:
-        return Systems(FAST_SYSTEM, SLOW_SYSTEM, REPAIR_SYSTEM)
+        return Systems(FAST_SYSTEM, SLOW_SYSTEM, REPAIR_SYSTEM, RETHINK_SYSTEM)
     if not ctx.code.strip():
-        return Systems(FAST_NEW, SLOW_NEW, REPAIR_NEW)
-    return Systems(FAST_PROJECT, SLOW_PROJECT, REPAIR_PROJECT)
+        return Systems(FAST_NEW, SLOW_NEW, REPAIR_NEW, RETHINK_NEW)
+    return Systems(FAST_PROJECT, SLOW_PROJECT, REPAIR_PROJECT, RETHINK_PROJECT)
 
 
 def turns_text(ctx: BrainContext) -> str:
@@ -316,15 +386,35 @@ def turns_text(ctx: BrainContext) -> str:
     return render_turns(ctx.turns) or (f"designer: {ctx.handled}" if ctx.handled else "")
 
 
+def render_judging(ctx: BrainContext, measured: list[tuple[str, str, str]]) -> str:
+    """What the judge is given: the conversation, the words to judge by, and what each state
+    the turn made was measured to change. Not the file: a judge goes by what was drawn."""
+    listed = "\n".join(f'{id} "{label}": {text}' for id, label, text in measured)
+    return "\n".join(
+        [
+            f"<turns>\n{turns_text(ctx)}\n</turns>",
+            f"<asked>{ctx.new}</asked>",
+            f"<measured>\n{listed}\n</measured>",
+        ]
+    )
+
+
 def render_context(
     ctx: BrainContext,
     *,
     brief: str | None = None,
     error: str | None = None,
     numbered: bool = False,
+    trouble: str | None = None,
+    tries: list | None = None,
 ) -> str:
     # The words behind each state, and what it did on screen, are in the turns.
-    states = "\n".join(f"{s.id}: {s.label}{'  (on screen)' if s.id == ctx.head_id else ''}" for s in ctx.states)
+    # A name is what the model meant to do. Where that is known not to be what happened, it says so.
+    marks = caveats(ctx.turns)
+    states = "\n".join(
+        f"{s.id}: {s.label}{f'  ({marks[s.id]})' if s.id in marks else ''}{'  (on screen)' if s.id == ctx.head_id else ''}"
+        for s in ctx.states
+    )
     path = f' path="{ctx.project}"' if ctx.project else ""
     parts = [
         f"<file{path}>\n{number_lines(ctx.code) if numbered else ctx.code.rstrip()}\n</file>",
@@ -342,4 +432,16 @@ def render_context(
         parts.append(f"<brief>{brief}</brief>")
     if error is not None:
         parts.append(f"<error>{error}</error>")
+    if trouble is not None:
+        parts.append(f"<trouble>{trouble}</trouble>")
+    if tries:
+        listed = "\n".join(f'{i}. "{tried.label}": {tried.text}' for i, tried in enumerate(tries, 1))
+        parts.append(f"<tries>\n{listed}\n</tries>")
+        # The last thing read. The file above never holds a try, and a model that has just made
+        # the right edit, seeing a file without it, makes it again unless told where it stands.
+        parts.append(
+            f'<next>Your last try, "{tries[-1].label}", is not in <file>: a try is only measured, never kept. Read what it'
+            " measured. If that is what the designer asked for, reply <done/> and it is put on screen. If it is not, reply"
+            " with a different edit, or <say> why it cannot be done. Do not send the same edit again.</next>"
+        )
     return "\n".join(parts)

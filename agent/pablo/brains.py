@@ -21,10 +21,10 @@ from livekit.agents import APIConnectOptions, APIError, APIStatusError, inferenc
 from livekit.agents.inference._utils import extract_quota_usage
 
 from .budget import Budget, Budgets, Following
-from .director import BrainContext
+from .director import BrainContext, Try
 from .ops import Op, OpParser
 from .pointing import render as render_pointed
-from .prompts import render_context, systems, turns_text
+from .prompts import JUDGE_SYSTEM, render_context, render_judging, systems, turns_text
 from .seen import screen as render_screen
 from .trace import Trace
 from .usage import Credits
@@ -344,7 +344,7 @@ class InferenceBrain:
         return text
 
     def _ops(
-        self, brain: str, system: str, user: str, tag: str, ctx: BrainContext, **about: str
+        self, brain: str, system: str, user: str, tag: str, ctx: BrainContext, **about: object
     ) -> AsyncIterator[Op]:
         # What the model was asked, in the parts it was made from. The file and the
         # instructions are named by hash, since most questions share them.
@@ -381,6 +381,30 @@ class InferenceBrain:
         """Re-issue an edit that did not match the file. Stays on the fast model."""
         return self._ops(
             "fast", systems(ctx).fast, render_context(ctx, error=error, numbered=True), "retry", ctx, error=error
+        )
+
+    def rethink(self, ctx: BrainContext, trouble: str, tries: list[Try]) -> AsyncIterator[Op]:
+        """Go over a change that went wrong, with what was tried since and what the page measured of it."""
+        return self._ops(
+            "slow",
+            systems(ctx).rethink,
+            render_context(ctx, trouble=trouble, tries=tries),
+            "rethink",
+            ctx,
+            trouble=trouble,
+            tries=[{"label": tried.label, "text": tried.text} for tried in tries],
+        )
+
+    def judge(self, ctx: BrainContext, measured: list[tuple[str, str, str]]) -> AsyncIterator[Op]:
+        """Is what a turn was measured to do what the designer asked? The slower model says,
+        so that it is not the model that made the change that vouches for it."""
+        return self._ops(
+            "slow",
+            JUDGE_SYSTEM,
+            render_judging(ctx, measured),
+            "judge",
+            ctx,
+            measured=[{"id": id, "label": label, "text": text} for id, label, text in measured],
         )
 
     def repair(self, ctx: BrainContext, error: str) -> AsyncIterator[Op]:
