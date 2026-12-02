@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { PanelLeft } from "lucide-react";
+import { CornerDownLeft, PanelLeft } from "lucide-react";
 import { Captions } from "@/components/Captions";
 import { Dock } from "@/components/Dock";
 import { FilePicker } from "@/components/FilePicker";
@@ -15,7 +15,9 @@ import { ComponentStart } from "@/components/ComponentStart";
 import { NewComponentDialog } from "@/components/NewComponentDialog";
 import { CursorWords } from "@/components/CursorWords";
 import { CURSORS } from "../../frame/cursors";
+import { changedElsewhere, enterOpens, offerIn, resolveComponent } from "@/lib/elsewhere";
 import { useHost, useWhere, type Host } from "@/lib/host";
+import type { PointTarget } from "@/lib/protocol";
 import { usePablo, type Caption, type Connection, type DesignTarget } from "@/lib/usePablo";
 import type { View } from "@/lib/view";
 
@@ -78,6 +80,18 @@ export default function Page() {
   const host = useHost();
   const where = useWhere();
   const [chatOpen, setChatOpen] = useState(false);
+  // What the designer asked for when a change turned out to belong to another
+  // component, kept while that component opens so it can be asked for there.
+  const [carry, setCarry] = useState<Carry | null>(null);
+  const { openFrom } = where;
+  const openComponent = useCallback(
+    (next: Carry) => {
+      setCarry(next.text ? next : null);
+      openFrom(next.file);
+    },
+    [openFrom],
+  );
+  const carried = useCallback(() => setCarry(null), []);
   return (
     <Workbench
       key={`${where.sessionId ?? ""}|${where.file ?? ""}`}
@@ -86,11 +100,19 @@ export default function Page() {
       file={where.file}
       setCurrent={where.setSession}
       setFile={where.setFile}
+      cameFrom={where.cameFrom}
+      onBack={where.goBack}
+      onOpenComponent={openComponent}
+      carry={carry && carry.file === where.file ? carry : null}
+      onCarried={carried}
       chatOpen={chatOpen}
       setChatOpen={setChatOpen}
     />
   );
 }
+
+/** Words to say again in a component that was opened because the change belongs to it. */
+type Carry = { file: string; text: string; about: PointTarget | null };
 
 type WorkbenchProps = {
   host: Host;
@@ -100,20 +122,41 @@ type WorkbenchProps = {
   file: string | null;
   setCurrent: (id: string | null) => void;
   setFile: (file: string | null) => void;
+  /** The component this one was opened from, for the way back. */
+  cameFrom: string | null;
+  onBack: () => void;
+  /** Open another component because a change belongs to it, taking the designer's words along. */
+  onOpenComponent: (carry: Carry) => void;
+  /** What was asked for in the component this one was opened from. */
+  carry: Carry | null;
+  onCarried: () => void;
   chatOpen: boolean;
   setChatOpen: (open: boolean) => void;
 };
 
 const NO_CAPTIONS: Caption[] = [];
 
-function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setChatOpen }: WorkbenchProps) {
+function Workbench({
+  host,
+  currentId,
+  file,
+  setCurrent,
+  setFile,
+  cameFrom,
+  onBack,
+  onOpenComponent,
+  carry,
+  onCarried,
+  chatOpen,
+  setChatOpen,
+}: WorkbenchProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   // A session's project, running. Pablo's layer on that page talks to this window.
   const running = useRef<HTMLIFrameElement>(null);
   const input = useRef<HTMLInputElement>(null);
   // The talk key's state: whether Space is down, held long enough to talk, and when it was last tapped.
   const space = useRef({ down: false, holding: false, tappedAt: 0, timer: null as ReturnType<typeof setTimeout> | null });
-  const { readFile, writeFile } = host;
+  const { readFile, writeFile, files: listFiles, defines: findDefines, check: checkFile } = host;
   // What this workbench designs. Fixed for its whole life: the page gives a new one to anything else.
   const [target] = useState<DesignTarget>(() =>
     !currentId
@@ -125,6 +168,20 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
             path: file,
             read: () => readFile(currentId, file),
             write: (code) => writeFile(currentId, file, code),
+            check: (path, code) => checkFile(currentId, path, code),
+            // A change that belongs to a component this file only uses is made in that component's file.
+            others: {
+              find: async (from, open) => {
+                const [files, defines] = await Promise.all([
+                  listFiles(currentId),
+                  findDefines(currentId, [open.component, ...open.others]),
+                ]);
+                const path = resolveComponent(files, from, open, defines);
+                return path ? { path, code: await readFile(currentId, path) } : null;
+              },
+              read: (path) => readFile(currentId, path),
+              write: (path, code) => writeFile(currentId, path, code),
+            },
           }
         : { kind: "none" },
   );
@@ -155,10 +212,21 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
   const { start } = host;
   const sessionId = session?.id;
   const previewStatus = preview?.status;
+  const stopped = previewStatus === "stopped";
+  // A picked file that is itself a page is looked at the way a page is: filling the canvas, in its app.
+  const wholePage = file !== null && (preview?.file ?? null) === file && !!preview?.whole;
   useEffect(() => {
-    // Opening a session runs its project.
-    if (sessionId && previewStatus === "stopped") void start(sessionId).catch(() => {});
-  }, [sessionId, previewStatus, start]);
+    // Opening a session runs its project, and picking a file runs the app that owns it: a
+    // project may hold several. The host keeps what is running when that is already the one.
+    if (sessionId) void start(sessionId, file).catch(() => {});
+  }, [sessionId, file, stopped, start]);
+  // The project's page is opened where the picked file's page is, once the host has said where
+  // that is. Until then the frame waits, so it does not load one page and then another.
+  // (A host started before it reported this says nothing: the frame then loads as it always did.)
+  const aimed = preview?.file === undefined || (preview.file ?? null) === file;
+  const route = aimed ? (preview?.route ?? null) : null;
+  /** The picked file's page has an address with a part that changes, so it could not be opened. */
+  const pattern = aimed ? (preview?.pattern ?? null) : null;
 
   // How the design is looked at. Until the designer chooses, a page fills the
   // window and anything smaller is shown at its own size, centred.
@@ -166,7 +234,7 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
   // Until one is chosen: a picked component is shown on its own, a project with
   // nothing picked fills the canvas, and a scratch design depends on whether it is a page.
   const auto: View = currentId
-    ? { kind: file ? "fit" : "fill" }
+    ? { kind: file && !wholePage ? "fit" : "fill" }
     : { kind: pablo.content.page ? "fill" : "fit" };
   // A whole project page has no size of its own to centre: only a picked component does.
   const view: View = !chosenView || (currentId && !file && chosenView.kind === "fit") ? auto : chosenView;
@@ -263,6 +331,76 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
 
   const { mic, setMic, picking, setPicking, selection, clearSelection } = pablo;
 
+  // A component opened because a change belongs to it starts with that change: the
+  // designer's words are put to it as if typed here, with what they had pointed at.
+  const { sendText } = pablo;
+  const carriedOver = useRef(false);
+  useEffect(() => {
+    if (!carry || carriedOver.current) return;
+    carriedOver.current = true;
+    sendText(carry.text, carry.about);
+    onCarried();
+  }, [carry, sendText, onCarried]);
+
+  // A change that belongs to another component is made in that component's file,
+  // and the component is then offered to open: a button, and Enter. When the
+  // change could not be made from here, Pablo says where it belongs and the
+  // offer carries the words along instead. Either way it stands while it is the
+  // last thing that happened.
+  // Gone back past it, the change is not there to open.
+  const changedIn = pablo.timeline.following ? changedElsewhere(pablo.log) : null;
+  const offered = offerIn(pablo.log);
+  const offeredId = pablo.log.at(-1)?.id ?? 0;
+  const [found, setFound] = useState<{ id: number; file: string | null } | null>(null);
+  const [declined, setDeclined] = useState(0);
+  useEffect(() => {
+    if (!offered || !currentId || !file) return;
+    let stale = false;
+    const { open } = offered;
+    // A component is often not in a file of its own name, so the host is asked what defines it.
+    Promise.all([listFiles(currentId), findDefines(currentId, [open.component, ...open.others])]).then(
+      ([files, defines]) => !stale && setFound({ id: offered.id, file: resolveComponent(files, file, open, defines) }),
+      () => !stale && setFound({ id: offered.id, file: null }),
+    );
+    return () => {
+      stale = true;
+    };
+    // The offer is the same one for as long as its id is.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offeredId, currentId, file, listFiles, findDefines]);
+  const waiting = offered && found?.id === offered.id ? found.file : null;
+  const offerFile = declined === offeredId ? null : (changedIn ?? waiting);
+  const offerName = offerFile ? offerFile.slice(offerFile.lastIndexOf("/") + 1) : "";
+  const takeOffer = useCallback(() => {
+    if (!offerFile) return;
+    // Already changed there: only the component is opened. Otherwise the words go along, to be asked there.
+    if (changedIn) onOpenComponent({ file: offerFile, text: "", about: null });
+    else if (offered) onOpenComponent({ file: offerFile, text: offered.words ?? "", about: offered.about ?? null });
+  }, [changedIn, offered, offerFile, onOpenComponent]);
+  const openButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!offerFile) return;
+    // Enter presses whatever has the focus, so the offer takes it, unless the designer
+    // is in a text box or inside the design, where Enter is theirs.
+    const active = document.activeElement;
+    const busy = active instanceof HTMLElement && (active.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "IFRAME"].includes(active.tagName));
+    if (!busy) openButton.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const focus = target && {
+        tag: target.tagName,
+        value: target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ? target.value : "",
+        composer: target === input.current,
+        editable: target.isContentEditable,
+      };
+      if (!enterOpens(event, focus)) return;
+      event.preventDefault();
+      takeOffer();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [offerFile, takeOffer]);
+
   // Keyboard: history is undo and redo, and the transport works like a video's.
   // Keys pressed inside the design go to the design, since it is a separate frame.
   useEffect(() => {
@@ -307,8 +445,10 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
         setTextMode(true);
       }
       else if (event.key === "Escape") {
-        // Escape backs out of selecting first, then lets go of the selection.
-        if (picking) setPicking(false);
+        // Escape turns down an offer to open another component, then backs out of
+        // selecting, then lets go of the selection.
+        if (offerFile) setDeclined(offeredId);
+        else if (picking) setPicking(false);
         else if (textMode) setTextMode(false);
         else if (selection) clearSelection();
       } else if (event.key === " ") {
@@ -354,7 +494,7 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [scrub, timeline.view, count, mic, setMic, picking, setPicking, selection, clearSelection, textMode]);
+  }, [scrub, timeline.view, count, mic, setMic, picking, setPicking, selection, clearSelection, textMode, offerFile, offeredId]);
 
   // Work is only worth showing once it has gone on for a moment.
   const working = pablo.activity.status !== "idle";
@@ -430,11 +570,11 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
               />
             )}
             {/* A session shows its project, run by the project's own dev server. */}
-            {session && preview?.status === "ready" && preview.url && (
+            {session && preview?.status === "ready" && preview.url && aimed && (
               <iframe
                 key={session.id}
                 ref={running}
-                src={componentPreview.path ? preview.url.replace(/\/$/, "") + componentPreview.path : preview.url}
+                src={preview.url.replace(/\/$/, "") + (componentPreview.path ?? route ?? "/")}
                 title={`${session.name} running`}
                 allow="clipboard-read; clipboard-write; microphone; camera"
                 style={sized ? { width: view.width, height: view.height } : undefined}
@@ -487,7 +627,7 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
                 )}
                 <button
                   type="button"
-                  onClick={() => void host.start(session.id).catch(() => {})}
+                  onClick={() => void host.start(session.id, file).catch(() => {})}
                   className="mt-3 h-9 rounded-lg bg-neutral-900 px-3 text-sm font-medium text-white hover:bg-neutral-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200 dark:focus-visible:outline-white"
                 >
                   Try again
@@ -552,7 +692,25 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
                   pulled out on its own. Anything you say still changes {fileName}.
                 </p>
               )}
+              {pattern && (
+                <p className="mt-1.5">
+                  Its page is at <code className="break-all">{pattern}</code>, which has a part that changes, so Pablo
+                  could not open it for you. Go to one in the app.
+                </p>
+              )}
             </div>
+          </div>
+        )}
+
+        {/* A page whose address could not be opened: the app shows, and a note says where the page is. */}
+        {session && preview?.status === "ready" && file && pattern && !alone && (
+          <div className="pointer-events-none absolute inset-x-0 top-14 z-20 flex justify-center px-3" role="status">
+            <p className="pointer-events-auto max-w-md rounded-lg border border-black/10 bg-white px-3 py-2 text-center text-xs leading-5 text-neutral-600 shadow-sm dark:border-white/15 dark:bg-neutral-900 dark:text-neutral-300">
+              {fileName} {wholePage ? "is the page at" : "belongs to the page at"} <code className="break-all">{pattern}</code>.
+              Part of that address changes, so Pablo
+              could not open it for you and the app&apos;s first page is showing. Go to one in the app. Anything you say
+              still changes {fileName}.
+            </p>
           </div>
         )}
 
@@ -581,7 +739,15 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
         {session && (
           <div className="absolute right-3 top-3 z-20 flex items-start gap-2">
             {file && (
-              <FilePicker host={host} sessionId={session.id} file={file} onPick={setFile} onCreate={() => setCreating(true)} />
+              <FilePicker
+                host={host}
+                sessionId={session.id}
+                file={file}
+                onPick={setFile}
+                onCreate={() => setCreating(true)}
+                cameFrom={cameFrom}
+                onBack={onBack}
+              />
             )}
             <GitButton session={session} host={host} />
           </div>
@@ -606,6 +772,7 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
           canvas={canvasRect}
           onFrameCursor={pablo.setCursorHandler}
           talking={pablo.mic}
+          idle={pablo.pointerIdle}
         />
 
         {/* Pablo's own interface floats over the bottom of the design: what was said, then the toolbar. */}
@@ -620,10 +787,35 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
               {pablo.problem}
             </p>
           )}
-          {sayText && !pablo.problem && (
-            <p className="max-w-md rounded-2xl bg-neutral-900 dark:bg-white px-4 py-2 text-sm text-white dark:text-neutral-900 shadow-lg" role="status">
-              {sayText}
-            </p>
+          {/* A change that belongs to another component: Pablo says so, and offers to open it. */}
+          {offerFile && !pablo.problem ? (
+            <div
+              role="status"
+              className="pointer-events-auto flex max-w-lg items-center gap-3 rounded-2xl bg-neutral-900 py-1.5 pl-4 pr-1.5 text-sm text-white shadow-lg dark:bg-white dark:text-neutral-900"
+            >
+              <span className="min-w-0">{changedIn ? `Changed in ${offerName}.` : offered?.text}</span>
+              <button
+                ref={openButton}
+                type="button"
+                onClick={takeOffer}
+                title={`Open ${offerFile} (Enter). Escape dismisses.`}
+                className="flex h-8 shrink-0 items-center gap-1.5 rounded-xl bg-white pl-3 pr-2 font-medium text-neutral-900 hover:bg-neutral-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white dark:bg-neutral-900 dark:text-white dark:hover:bg-neutral-800 dark:focus-visible:outline-neutral-900"
+              >
+                Open
+                <span className="sr-only"> {offerName}</span>
+                {/* The Enter key, which does the same. */}
+                <span className="grid h-5 w-6 place-items-center rounded-md bg-black/10 dark:bg-white/15" aria-hidden="true">
+                  <CornerDownLeft size={13} />
+                </span>
+              </button>
+            </div>
+          ) : (
+            sayText &&
+            !pablo.problem && (
+              <p className="max-w-md rounded-2xl bg-neutral-900 dark:bg-white px-4 py-2 text-sm text-white dark:text-neutral-900 shadow-lg" role="status">
+                {sayText}
+              </p>
+            )
           )}
           <Captions cause={reviewing ? (state?.cause ?? "") : null} result={result} />
 
@@ -666,6 +858,11 @@ function Workbench({ host, currentId, file, setCurrent, setFile, chatOpen, setCh
                 onVoice={pablo.setVoice}
                 onPick={setPicking}
                 onClearSelection={clearSelection}
+                onPointed={pablo.setPointedHandler}
+                onTyping={pablo.keepPointer}
+                usage={pablo.usage}
+                models={pablo.models}
+                onModel={pablo.setModel}
                 rewound={count > 0 && !timeline.following && !pablo.replaying}
                 history={
                   count > 0 ? (

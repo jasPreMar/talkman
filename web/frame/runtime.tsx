@@ -18,7 +18,9 @@ type ParentMessage =
   | { type: "ping" }
   | { type: "pointing"; picking?: boolean; talking?: boolean }
   | { type: "stage"; layout: StageLayout; surface: string }
-  | { type: "unpin" };
+  | { type: "unpin" }
+  | { type: "keep" }
+  | { type: "away" };
 
 class Boundary extends React.Component<
   { onError: (error: unknown) => void; children: React.ReactNode },
@@ -187,6 +189,8 @@ window.addEventListener("message", (event) => {
   else if (message?.type === "pointing") pointer.configure(message);
   else if (message?.type === "stage") stage.set(message.layout, message.surface);
   else if (message?.type === "unpin") pointer.unpin();
+  else if (message?.type === "keep") pointer.keep();
+  else if (message?.type === "away") pointer.away();
 });
 
 forwardKeys(post);

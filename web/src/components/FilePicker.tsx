@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Component, Plus, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, Component, Plus, X } from "lucide-react";
 import type { Host } from "@/lib/host";
+import { searchPaths } from "@/lib/search";
 
 type Props = {
   host: Host;
@@ -12,6 +13,9 @@ type Props = {
   onPick: (file: string | null) => void;
   /** Start a new component: the dialog that names it opens elsewhere. */
   onCreate: () => void;
+  /** The component this one was opened from, when a change turned out to belong here. */
+  cameFrom?: string | null;
+  onBack?: () => void;
 };
 
 const surface = "rounded-lg border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 shadow-sm";
@@ -26,7 +30,7 @@ const folderOf = (file: string) => file.slice(0, Math.max(0, file.lastIndexOf("/
  * one is "diving in": the toolbar, history and the record are then about that
  * file, and what is said changes it.
  */
-export function FilePicker({ host, sessionId, file, onPick, onCreate }: Props) {
+export function FilePicker({ host, sessionId, file, onPick, onCreate, cameFrom, onBack }: Props) {
   const [open, setOpen] = useState(false);
   const [files, setFiles] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -59,8 +63,7 @@ export function FilePicker({ host, sessionId, file, onPick, onCreate }: Props) {
     };
   }, [open, sessionId, listFiles]);
 
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = (files ?? []).filter((path) => words.every((word) => path.toLowerCase().includes(word))).slice(0, 200);
+  const shown = searchPaths(files ?? [], query).slice(0, 200);
 
   const pick = (next: string | null) => {
     setOpen(false);
@@ -71,12 +74,23 @@ export function FilePicker({ host, sessionId, file, onPick, onCreate }: Props) {
   return (
     <div ref={box} className="relative">
       <div className={`flex h-9 items-center ${surface}`}>
+        {cameFrom && onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label={`Back to ${nameOf(cameFrom)}`}
+            title={`Back to ${nameOf(cameFrom)}`}
+            className={`ml-1 grid size-7 shrink-0 place-items-center rounded-md text-neutral-600 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/10 hover:text-neutral-900 dark:hover:text-neutral-100 ${focusRing}`}
+          >
+            <ArrowLeft size={15} />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setOpen(!open)}
           aria-expanded={open}
           title={file ?? "Pick a component to work on"}
-          className={`flex h-full max-w-56 items-center gap-1.5 rounded-lg pl-2.5 pr-2 text-sm ${
+          className={`flex h-full max-w-56 items-center gap-1.5 rounded-lg ${cameFrom && onBack ? "pl-1.5" : "pl-2.5"} pr-2 text-sm ${
             file ? "font-medium text-neutral-900 dark:text-neutral-100" : "text-neutral-600 dark:text-neutral-300"
           } hover:text-neutral-900 dark:hover:text-neutral-100 ${focusRing}`}
         >

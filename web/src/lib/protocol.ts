@@ -6,6 +6,9 @@ export const TOPIC_TO_AGENT = "pablo.client";
 
 export type StateKind = "start" | "edit" | "jump" | "repair";
 
+/** What a step did to another file of the project: the file as it was, and as the step left it. */
+export type SideChange = { path: string; before: string; code: string };
+
 export type StateFields = {
   id: string;
   parent: string | null;
@@ -13,6 +16,8 @@ export type StateFields = {
   label: string;
   cause: string;
   kind: StateKind;
+  /** Set when the change belonged to another component and was made in its file. `code` is then unchanged. */
+  side?: SideChange;
 };
 
 export type ActivityStatus = "idle" | "thinking" | "building" | "fixing";
@@ -20,14 +25,88 @@ export type ActivityStatus = "idle" | "thinking" | "building" | "fixing";
 export type AgentMessage =
   | ({ t: "state"; replaces?: string } & StateFields)
   | { t: "ready" }
+  // The agent asks for the file a component is written in, to make a change there. `from` is the file whose import it is.
+  | { t: "need"; n: number; from: string; open: OpenHint }
   | { t: "replay" }
   | { t: "heard"; seg: number; text: string; final: boolean }
-  | { t: "say"; text: string }
+  // `open` is there when Pablo is saying the change belongs to another component: which one,
+  // with the designer's words and what they pointed at, to take along if they open it.
+  | { t: "say"; text: string; open?: OpenHint; words?: string; about?: PointTarget }
   | { t: "activity"; status: ActivityStatus; detail: string }
   | { t: "drop"; id: string | null; label?: string; reason: string }
   | { t: "problem"; text: string }
   // The answer to a `preview` request: the file's text, or why it could not be written.
-  | { t: "preview"; n: number; code?: string; error?: string };
+  | { t: "preview"; n: number; code?: string; error?: string }
+  // How close Pablo is to each of the model service's limits. Sent when it changes.
+  | ({ t: "usage" } & Usage)
+  // Which model does each kind of work, and what can be chosen in its place. Sent when it changes.
+  | ({ t: "models" } & Models);
+
+/** The kinds of work a model does: hearing, speaking, and the two that write code. */
+export type ModelKind = "stt" | "tts" | "fast" | "slow";
+
+/** One of the model service's limits, and how much of it is in use. */
+export type Gauge = {
+  id: string;
+  label: string;
+  /** How much of the limit is in use, from 0 to 100. */
+  used: number;
+  /** The amounts behind `used`, such as "62 of 100". */
+  amount: string;
+  /** What the amount is counted over, such as "last minute". */
+  span: string;
+  /** The figure is Pablo's own count, not one the service gave. */
+  own: boolean;
+};
+
+export type Usage = {
+  /** Every limit of the models in use, the ones that stop Pablo soonest first. */
+  gauges: Gauge[];
+  /** The project's monthly credits, shared by every model. `used` is null when the service has not said. */
+  credits: { out: boolean; used: number | null };
+  /** The service's own page, which shows the rest. */
+  link: string;
+};
+
+export type ModelOption = { id: string; name: string };
+
+export type KindModels = {
+  kind: ModelKind;
+  name: string;
+  /** The id of the model in use, and what to call it. */
+  model: string;
+  model_name: string;
+  /** The models shown first, the one in use among them, and the rest. */
+  top: ModelOption[];
+  more: ModelOption[];
+  /** How hard the model is asked to think, where it has that control. A null value leaves it to the model. */
+  effort: { value: string | null; options: string[] } | null;
+  /** Whether it is asked twice over for speed, where that applies. */
+  fast: boolean | null;
+  /** Something is chosen for this kind that going back to the default would undo. */
+  changed: boolean;
+};
+
+export type Models = {
+  /** The kind whose model stands for them all where there is room to name one. */
+  lead: ModelKind;
+  kinds: KindModels[];
+};
+
+/** A change to one kind of work. Only what is given changes. */
+export type ModelChange = { kind: ModelKind; id?: string; effort?: string | null; fast?: boolean; reset?: true };
+
+/** What the agent knows about a component a change belongs to, for finding its file. */
+export type OpenHint = {
+  /** The component's name, as the file uses it. */
+  component: string;
+  /** Where the file being worked on imports it from, as written there. Empty when it does not. */
+  source: string;
+  /** The file the page saw it come from, when the framework says. */
+  file: string;
+  /** The other components that draw the element, nearest first. */
+  others: string[];
+};
 
 /** An element of the design, described by where it is written in the source. */
 export type PointTarget = {
@@ -44,17 +123,26 @@ export type PointTarget = {
   cls?: string;
   nth?: number;
   of?: number;
+  /** The components that draw it, nearest first, when the framework's development build says. */
+  by?: { name?: string; file?: string }[];
 };
 
 export type ClientMessage =
   // `project` is the file's path when it belongs to a real project and was not made from nothing.
-  | { t: "hello"; states: StateFields[]; view: string | null; project?: string }
-  // What the pointer is on, and what is selected. `n` orders the messages.
+  // `fetch` says the page can hand over other files of the project when asked with `need`.
+  | { t: "hello"; states: StateFields[]; view: string | null; project?: string; fetch?: boolean }
+  // The answer to a `need`: the file's path in the session and its text, or no path when there is no such file.
+  | { t: "file"; n: number; path: string | null; code?: string }
+  // What the pointer is on, and what is selected. `n` orders the messages. `hover` is null
+  // when the pointer is not pointing: off the design, or hidden for not having moved.
   | { t: "point"; n: number; hover: PointTarget | null; pin: PointTarget | null }
   | { t: "result"; id: string; ok: boolean; error?: string }
-  | { t: "text"; text: string }
+  // Typed words, with what the pointer was on when they were sent.
+  | { t: "text"; text: string; hover?: PointTarget | null }
   | { t: "view"; id: string }
   | { t: "config"; voice: boolean }
+  // Change the model of one kind of work, or how it is set, from now on.
+  | ({ t: "model" } & ModelChange)
   // Write a preview of the component in `path`: a file that draws just it, with example content.
   | {
       t: "preview";

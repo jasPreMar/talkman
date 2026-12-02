@@ -11,6 +11,8 @@
 // the framework. Each framework's development build remembers it in its own
 // way, so each has a small finder. With none that matches, nothing is hidden.
 
+import { chooseSurface, type Rgba } from "./surface";
+
 type Post = (message: Record<string, unknown>) => void;
 
 const ON = "data-pablo-solo";
@@ -21,7 +23,7 @@ const EDGE = 32;
 
 // -- finders ------------------------------------------------------------------------------
 
-type Fiber = {
+export type Fiber = {
   type?: unknown;
   stateNode?: unknown;
   child?: Fiber | null;
@@ -29,7 +31,7 @@ type Fiber = {
   return?: Fiber | null;
 };
 
-const fiberOf = (element: Element): Fiber | null => {
+export const fiberOf = (element: Element): Fiber | null => {
   for (const key of Object.keys(element)) {
     if (key.startsWith("__reactFiber$")) return (element as unknown as Record<string, Fiber>)[key];
   }
@@ -37,7 +39,7 @@ const fiberOf = (element: Element): Fiber | null => {
 };
 
 /** The name a React component was written with, through memo and forwardRef wrappers. */
-const reactName = (type: unknown): string => {
+export const reactName = (type: unknown): string => {
   if (typeof type === "function") {
     const component = type as { displayName?: string; name?: string };
     return component.displayName || component.name || "";
@@ -130,6 +132,61 @@ const find = (names: string[], file: string): Element[] => {
   return [];
 };
 
+// -- the surface behind it ------------------------------------------------------------------
+
+let painter: CanvasRenderingContext2D | null | undefined;
+const parsed = new Map<string, Rgba>();
+
+/** A colour as the browser understands it, however the page wrote it. */
+function rgba(colour: string): Rgba {
+  const known = parsed.get(colour);
+  if (known) return known;
+  if (painter === undefined) {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    painter = canvas.getContext("2d", { willReadFrequently: true });
+  }
+  let value: Rgba = [0, 0, 0, 0];
+  if (painter) {
+    painter.clearRect(0, 0, 1, 1);
+    painter.fillStyle = "#000";
+    painter.fillStyle = colour;
+    painter.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = painter.getImageData(0, 0, 1, 1).data;
+    // Drawn pixels hold a colour already weighted by how solid it is.
+    value = a ? [(r * 255) / a, (g * 255) / a, (b * 255) / a, a / 255] : [0, 0, 0, 0];
+  }
+  parsed.set(colour, value);
+  return value;
+}
+
+const cssOf = ([r, g, b]: Rgba) => `rgb(${Math.round(r)} ${Math.round(g)} ${Math.round(b)})`;
+
+/**
+ * The colour to show these elements on: what the app has behind them. Read
+ * while the page is as the app drew it, with nothing of Pablo's hiding it.
+ */
+function surfaceFor(roots: Element[], preferred: string): string {
+  const first = roots[0];
+  const behind: Rgba[] = [];
+  for (let parent = first.parentElement; parent; parent = parent.parentElement) {
+    behind.push(rgba(getComputedStyle(parent).backgroundColor));
+  }
+  const own = getComputedStyle(first);
+  // A page that says nothing is on the browser's own colour: white, or dark when the page asks for dark.
+  const scheme = getComputedStyle(document.documentElement).colorScheme || "";
+  const dark = /dark/.test(scheme) && (!/light/.test(scheme) || window.matchMedia("(prefers-color-scheme: dark)").matches);
+  return cssOf(
+    chooseSurface({
+      behind,
+      canvas: dark ? [18, 18, 18, 1] : [255, 255, 255, 1],
+      // Words on a colour of the component's own are read against that, not against the surface.
+      text: rgba(own.backgroundColor)[3] > 0.5 ? null : rgba(own.color),
+      preferred: rgba(preferred),
+    }),
+  );
+}
+
 // -- showing it alone ----------------------------------------------------------------------
 
 export function setupSolo(post: Post) {
@@ -155,10 +212,29 @@ export function setupSolo(post: Post) {
   let watch = 0;
   let looked = 0;
 
+  /**
+   * Shift a component without its own animation running. A component that
+   * animates all its properties would glide to its new place, and be measured
+   * part of the way there: the next correction then overshoots, and it bounces
+   * around the page. Moving it is Pablo's doing and no part of the design, so
+   * it happens at once, and whatever transition the component has is put back.
+   */
+  const shiftTo = (root: Element, value: string) => {
+    const style = (root as HTMLElement).style;
+    const transition = style.getPropertyValue("transition");
+    const priority = style.getPropertyPriority("transition");
+    style.setProperty("transition", "none", "important");
+    style.translate = value;
+    // Reading its box applies the shift now, while nothing is animated.
+    void root.getBoundingClientRect();
+    if (transition) style.setProperty("transition", transition, priority);
+    else style.removeProperty("transition");
+  };
+
   const unmark = () => {
     roots.forEach((root, index) => {
       root.removeAttribute(ROOT);
-      (root as HTMLElement).style.translate = before[index] ?? "";
+      shiftTo(root, before[index] ?? "");
     });
     document.querySelectorAll(`[${PATH}]`).forEach((element) => element.removeAttribute(PATH));
     document.documentElement.removeAttribute(ON);
@@ -174,6 +250,16 @@ export function setupSolo(post: Post) {
     post(message);
   };
 
+  /** The colours the component has now, cheaply: when they change, the page's colours have. */
+  const colours = (root: Element) => {
+    const parts = [getComputedStyle(root).color, getComputedStyle(root).backgroundColor];
+    for (let parent = root.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+      parts.push(getComputedStyle(parent).backgroundColor);
+    }
+    return parts.join("|");
+  };
+  let coloured = "";
+
   const mark = () => {
     if (!wanted) return;
     looked = performance.now();
@@ -184,14 +270,36 @@ export function setupSolo(post: Post) {
       return;
     }
     before = roots.map((root) => (root as HTMLElement).style.translate);
+    // Before anything is hidden: the page's own colours are still what the app set.
+    const surface = surfaceFor(roots, wanted.surface);
     for (const root of roots) {
       root.setAttribute(ROOT, "");
       for (let parent = root.parentElement; parent && parent !== document.documentElement; parent = parent.parentElement) {
         parent.setAttribute(PATH, "");
       }
     }
-    document.documentElement.style.setProperty("--pablo-surface", wanted.surface);
+    document.documentElement.style.setProperty("--pablo-surface", surface);
     document.documentElement.setAttribute(ON, "");
+    coloured = colours(roots[0]);
+  };
+
+  /**
+   * An edit may have changed the page's colours: read the surface again, as the
+   * app now draws it. Unless `sure`, only when the component's own colours moved.
+   */
+  const repaint = (sure: boolean) => {
+    const live = roots.filter((root) => root.isConnected);
+    if (!wanted || !live.length || !document.documentElement.hasAttribute(ON)) return;
+    const now = colours(live[0]);
+    if (!sure && now === coloured) return;
+    coloured = now;
+    // Pablo's own surface is lifted for the reading and put straight back, before anything is drawn.
+    document.documentElement.removeAttribute(ON);
+    const surface = surfaceFor(live, wanted.surface);
+    document.documentElement.setAttribute(ON, "");
+    if (document.documentElement.style.getPropertyValue("--pablo-surface") !== surface) {
+      document.documentElement.style.setProperty("--pablo-surface", surface);
+    }
   };
 
   /** Put the component in the middle, wherever its own layout puts it, and say how large it is. */
@@ -208,7 +316,7 @@ export function setupSolo(post: Post) {
       if (Math.abs(x - shift.x) > 0.5 || Math.abs(y - shift.y) > 0.5) {
         shift = { x, y };
         // `translate` is separate from `transform`, so a transform the component has of its own still applies.
-        for (const root of roots) (root as HTMLElement).style.translate = `${x}px ${y}px`;
+        for (const root of roots) shiftTo(root, `${x}px ${y}px`);
       }
       tell({ type: "soloed", found: true, width: Math.round(width * 10) / 10, height: Math.round(height * 10) / 10 });
     }
@@ -242,7 +350,13 @@ export function setupSolo(post: Post) {
       if (!frame) frame = requestAnimationFrame(centre);
       // For the same reason a timer keeps looking too: a component that appears
       // only once the page has finished starting up is still found in a hidden tab.
-      if (!watch) watch = window.setInterval(() => settle(false), 500);
+      if (!watch) {
+        watch = window.setInterval(() => {
+          settle(false);
+          // A change of theme reaches the component's colours without touching the page's elements.
+          repaint(false);
+        }, 500);
+      }
     },
     /** Put the whole page back. */
     clear() {
@@ -257,6 +371,7 @@ export function setupSolo(post: Post) {
     /** The page changed: the component's elements may be new ones. */
     refresh() {
       settle(true);
+      repaint(true);
       if (wanted && !frame) frame = requestAnimationFrame(centre);
     },
   };

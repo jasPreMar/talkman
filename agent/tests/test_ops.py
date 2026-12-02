@@ -123,6 +123,8 @@ def test_unreadable_line_operations_are_reported_not_dropped():
     assert (a.label, b.label, replay) == ("a", "b", Replay())
     assert isinstance(a, Malformed) and "line numbers" in a.reason
     assert isinstance(b, Malformed) and "==>" in b.reason
+    # The model is shown what it wrote, and told the way to replace whole lines.
+    assert 'You wrote: `text-sm">text-base`' in b.reason and "<lines" in b.reason
 
 
 def test_an_escaped_arrow_still_reads():
@@ -143,3 +145,13 @@ def test_cut_off_step_is_dropped():
 
 def test_missing_label_is_left_empty_for_the_director_to_fill():
     assert _all(OpParser(), '<sub line="2">a ==> b</sub>') == [Patch("", [Sub(2, "a", "b")])]
+
+
+def test_elsewhere_names_the_component_a_change_belongs_to():
+    from pablo.ops import Elsewhere
+
+    (op,) = OpParser().feed('<elsewhere component="Button">That is part of Button.</elsewhere>')
+    assert op == Elsewhere("Button", "That is part of Button.")
+    # Without a component there is nothing to open: it is only something said.
+    (op,) = OpParser().feed("<elsewhere>That lives somewhere else.</elsewhere>")
+    assert op == Say("That lives somewhere else.")

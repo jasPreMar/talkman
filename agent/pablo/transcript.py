@@ -118,6 +118,11 @@ class Transcript:
         times = (self._final_at + self._interim_at)[self._handled :]
         return times[0] if times else None
 
+    def new_heard(self) -> tuple[float, float] | None:
+        """When the first and the last of the new spoken words were heard. None when none was spoken."""
+        times = [at for at in (self._final_at + self._interim_at)[self._handled :] if at is not None]
+        return (times[0], times[-1]) if times else None
+
     def sentence_text(self) -> str:
         """The segment the first new word belongs to, including any handled part.
 

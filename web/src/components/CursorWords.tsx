@@ -12,6 +12,8 @@ type Props = {
   onFrameCursor: (handler: (at: { x: number; y: number } | null) => void) => void;
   /** The microphone is open: Pablo draws the pointer itself, with the voice's glow. */
   talking: boolean;
+  /** The pointer over the design was put away for not moving: it points at nothing, and is not drawn. */
+  idle: boolean;
 };
 
 const VISIBLE_MS = 6000;
@@ -26,7 +28,7 @@ const EDGE = 8;
  * cursor chat shows who is saying what and where. It appears while they
  * speak and goes away a few seconds after.
  */
-export function CursorWords({ captions, canvas, onFrameCursor, talking }: Props) {
+export function CursorWords({ captions, canvas, onFrameCursor, talking, idle }: Props) {
   const bubble = useRef<HTMLParagraphElement>(null);
   const pointer = useRef<HTMLDivElement>(null);
   /** Where the pointer was last seen. Null until it has moved at all. */
@@ -79,11 +81,11 @@ export function CursorWords({ captions, canvas, onFrameCursor, talking }: Props)
       onFrameCursor(() => {});
     };
     // Placed again whenever the words change, since the bubble's size changes with them.
-  }, [canvas, onFrameCursor, current, lines.length, talking]);
+  }, [canvas, onFrameCursor, current, lines.length, talking, idle]);
 
   return (
     <>
-      {talking && (
+      {talking && !idle && (
         <div ref={pointer} aria-hidden="true" className="pointer-events-none fixed left-0 top-0 z-40 size-8 will-change-transform">
           {/* The glow of a voice, around the pointer's tip. */}
           <span

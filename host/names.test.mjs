@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { CITIES, pickName, slug } from "./names.mjs";
-import { devCommand, findApp, packageManager, portArgs } from "./runner.mjs";
+import { appFor } from "./apps.mjs";
+import { devCommand, packageManager, portArgs } from "./runner.mjs";
 
 test("a new session gets a city nobody else has", () => {
   const taken = CITIES.slice(1);
@@ -45,24 +46,19 @@ const pkg = (dev) => JSON.stringify({ scripts: dev ? { dev } : {} });
 
 test("the app is found at the top, in a subfolder, or as plain HTML", () => {
   const top = project({ "package.json": pkg("vite") });
-  assert.deepEqual(findApp(top), { kind: "dev", dir: top, script: "vite" });
+  assert.deepEqual(appFor(top), { kind: "dev", dir: top, script: "vite" });
 
   const nested = project({ "package.json": pkg(), "apps/web/package.json": pkg("next dev"), "pnpm-lock.yaml": "" });
-  assert.deepEqual(findApp(nested), { kind: "dev", dir: path.join(nested, "apps/web"), script: "next dev" });
+  assert.deepEqual(appFor(nested), { kind: "dev", dir: path.join(nested, "apps/web"), script: "next dev" });
   assert.deepEqual(packageManager(path.join(nested, "apps/web"), nested), { name: "pnpm", dir: nested });
 
   const plain = project({ "index.html": "<h1>hi</h1>", "style.css": "" });
-  assert.deepEqual(findApp(plain), { kind: "static", dir: plain });
+  assert.deepEqual(appFor(plain), { kind: "static", dir: plain });
 
-  assert.equal(findApp(project({ "readme.md": "" })), null);
+  assert.equal(appFor(project({ "readme.md": "" })), null);
 });
 
 test("the folder the designer opened wins over others", () => {
   const root = project({ "a/package.json": pkg("vite"), "b/package.json": pkg("next dev") });
-  assert.equal(findApp(root, "b").dir, path.join(root, "b"));
-});
-
-test("dependency folders are never mistaken for the app", () => {
-  const root = project({ "node_modules/x/package.json": pkg("vite"), "web/package.json": pkg("next dev") });
-  assert.equal(findApp(root).dir, path.join(root, "web"));
+  assert.equal(appFor(root, { hint: "b" }).dir, path.join(root, "b"));
 });

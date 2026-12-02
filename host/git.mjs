@@ -40,6 +40,72 @@ export async function branchExists(repo, branch) {
   }
 }
 
+/**
+ * The branches a session can start from or merge into, the most recently
+ * worked on first. A branch that only exists on a remote is listed under the
+ * remote's name (`origin/feature`), unless there is a local branch for it.
+ */
+export async function branches(repo) {
+  const refs = await git(repo, "for-each-ref", "--sort=-committerdate", "--format=%(refname)", "refs/heads", "refs/remotes");
+  const remotes = (await git(repo, "remote")).split("\n").filter(Boolean);
+  const local = [];
+  const remote = [];
+  for (const ref of refs.split("\n").filter(Boolean)) {
+    if (ref.startsWith("refs/heads/")) local.push(ref.slice("refs/heads/".length));
+    else if (!ref.endsWith("/HEAD")) remote.push(ref.slice("refs/remotes/".length));
+  }
+  const have = new Set(local);
+  const short = (name) => {
+    const owner = remotes.find((candidate) => name.startsWith(candidate + "/"));
+    return owner ? name.slice(owner.length + 1) : name;
+  };
+  return {
+    current: await currentBranch(repo),
+    branches: [
+      ...local.map((name) => ({ name, remote: false })),
+      ...remote.filter((name) => !have.has(short(name))).map((name) => ({ name, remote: true })),
+    ],
+  };
+}
+
+const refExists = (repo, ref) =>
+  git(repo, "rev-parse", "--verify", "--quiet", ref).then(
+    () => true,
+    () => false,
+  );
+
+/**
+ * Where a session that starts from `name` begins (`from`) and the branch its
+ * work merges back into (`target`). No name means whatever is checked out. A
+ * branch that only exists on a remote gets its local branch first, the way
+ * checking it out would make one, since work can only be merged into a local branch.
+ */
+export async function startingPoint(repo, name) {
+  if (!name) return { from: "HEAD", target: await currentBranch(repo) };
+  if (await refExists(repo, `refs/heads/${name}`)) return { from: name, target: name };
+  if (await refExists(repo, `refs/remotes/${name}`)) {
+    const remotes = (await git(repo, "remote")).split("\n").filter(Boolean);
+    const owner = remotes.find((candidate) => name.startsWith(candidate + "/"));
+    const local = owner ? name.slice(owner.length + 1) : name;
+    if (!(await refExists(repo, `refs/heads/${local}`))) await git(repo, "branch", "--track", "--", local, `refs/remotes/${name}`);
+    return { from: local, target: local };
+  }
+  throw new Error(`There is no branch called ${name}.`);
+}
+
+/**
+ * Every file in a folder that git tracks or would track: ignored files are
+ * left out, at any depth. Null when the folder is not in a git repository.
+ */
+export async function trackedFiles(folder) {
+  try {
+    const listed = await git(folder, "ls-files", "--cached", "--others", "--exclude-standard", "-z");
+    return listed.split("\0").filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
 /** A new branch from `base`, checked out in its own folder beside the repository's history. */
 export async function addWorktree(repo, folder, branch, base) {
   await git(repo, "worktree", "add", "-b", branch, folder, base);

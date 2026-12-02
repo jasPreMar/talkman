@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowUp, AudioLines, History, MousePointerClick, Type, Volume2, VolumeX, X } from "lucide-react";
-import type { PointTarget } from "@/lib/protocol";
+import type { ModelChange, Models, PointTarget, Usage } from "@/lib/protocol";
+import { ModelPicker } from "./ModelPicker";
+import { UsageMenu } from "./UsageMenu";
 import { Waveform } from "./Waveform";
 
 type Props = {
@@ -30,6 +32,16 @@ type Props = {
   onVoice: (on: boolean) => void;
   onPick: (on: boolean) => void;
   onClearSelection: () => void;
+  /** Registers for the element the pointer is on, which goes along with what is typed. */
+  onPointed: (handler: (hover: PointTarget | null) => void) => void;
+  /** Called as the designer types, so a pointer resting on the design stays showing meanwhile. */
+  onTyping: () => void;
+  /** How close Pablo is to the model service's limits. Null until the agent has said. */
+  usage: Usage | null;
+  /** Which model does each kind of work, and what can be chosen. Null until the agent has said. */
+  models: Models | null;
+  /** Change the model of one kind of work, or how it is set. */
+  onModel: (change: ModelChange) => void;
 };
 
 /** Held this long, the talk button is "hold to talk"; released sooner, it is a click. */
@@ -65,6 +77,15 @@ export function Dock({ inputRef, history, ...props }: Props) {
     };
   }, [historyOpen]);
 
+  // In text mode the composer shows what the pointer is on: that is what "this" will mean.
+  const [pointed, setPointed] = useState<PointTarget | null>(null);
+  const { textMode, onPointed } = props;
+  useEffect(() => {
+    if (!textMode) return;
+    onPointed(setPointed);
+    return () => onPointed(() => {});
+  }, [textMode, onPointed]);
+
   const submit = () => {
     if (!text.trim()) return;
     props.onSend(text);
@@ -97,7 +118,10 @@ export function Dock({ inputRef, history, ...props }: Props) {
 
   // The selection reads as the kind of element and what it shows: button "Send".
   const selected = props.selection;
-  const selectionLabel = selected ? `${selected.tag}${selected.text ? ` “${selected.text}”` : ""}` : "";
+  const labelOf = (target: PointTarget) => `${target.tag}${target.text ? ` “${target.text}”` : ""}`;
+  const selectionLabel = selected ? labelOf(selected) : "";
+  // A selection is what "this" means when there is one. Otherwise it is what the pointer is on.
+  const pointing = !selected && props.textMode ? pointed : null;
 
   return (
     <div ref={dock} className="relative min-w-0">
@@ -152,9 +176,20 @@ export function Dock({ inputRef, history, ...props }: Props) {
 
         <div
           className={`relative flex h-9 min-w-0 shrink items-center rounded-full bg-black/5 dark:bg-white/10 transition-[width] duration-200 ease-out motion-reduce:transition-none focus-within:ring-2 focus-within:ring-neutral-900 dark:focus-within:ring-white ${
-            props.selection ? "pl-1.5" : props.textMode ? "pl-3.5" : ""
+            props.selection || pointing ? "pl-1.5" : props.textMode ? "pl-3.5" : ""
           } ${props.textMode ? "w-[22rem] pr-1" : props.selection ? "w-64" : "w-36"}`}
         >
+          {pointing && (
+            <span
+              title="What your pointer is on. What you type applies to it. Hold ⌥ and click it to keep it selected."
+              className="mr-2 flex h-6 max-w-[45%] shrink-0 items-center rounded-full border border-dashed border-[#2f6bff]/50 px-2 text-xs font-medium text-[#1d4ed8] dark:text-[#9db8ff]"
+            >
+              <span className="truncate">
+                <span className="sr-only">Pointing at: </span>
+                {labelOf(pointing)}
+              </span>
+            </span>
+          )}
           {props.selection && (
             <span className="mr-2 flex h-6 max-w-[50%] shrink-0 items-center rounded-full bg-[#2f6bff]/12 pl-2 text-xs font-medium text-[#1d4ed8] dark:text-[#9db8ff]">
               <span className="truncate">
@@ -178,9 +213,12 @@ export function Dock({ inputRef, history, ...props }: Props) {
                 ref={inputRef}
                 autoFocus
                 value={text}
-                onChange={(event) => setText(event.target.value)}
+                onChange={(event) => {
+                  setText(event.target.value);
+                  props.onTyping();
+                }}
                 disabled={props.disabled}
-                placeholder={props.selection ? "Type a change to it" : "Type a change"}
+                placeholder={props.selection || pointing ? "Type a change to it" : "Type a change"}
                 aria-label="Type a change"
                 className="h-full min-w-0 flex-1 bg-transparent text-sm text-neutral-900 dark:text-neutral-100 outline-none placeholder:text-neutral-500 dark:placeholder:text-neutral-400"
               />
@@ -252,6 +290,10 @@ export function Dock({ inputRef, history, ...props }: Props) {
           <History size={18} />
           {props.rewound && <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-amber-500 ring-2 ring-white dark:ring-neutral-900" />}
         </button>
+
+        <ModelPicker models={props.models} onChange={props.onModel} />
+
+        <UsageMenu usage={props.usage} buttonClass={iconButton} />
       </form>
     </div>
   );

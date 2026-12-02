@@ -67,7 +67,7 @@ def test_the_element_under_the_pointer_is_what_was_pointed_at():
     p.update(BUTTON, None)
     clock.now += 0.4
     (rest,) = p.during(clock.now - 1.0)
-    assert (rest.target, rest.here, rest.parked, round(rest.seconds, 2)) == (BUTTON, True, False, 0.4)
+    assert (rest.target, rest.here) == (BUTTON, True)
 
 
 def test_rests_come_back_in_order_and_passing_through_does_not_count():
@@ -93,7 +93,6 @@ def test_what_was_left_before_the_words_began_is_not_included():
     clock.now += 5.0
     got = p.during(clock.now - 1.0)
     assert [r.target.tag for r in got] == ["button"]
-    assert got[0].parked  # it had been there well before the words
 
 
 def test_pointer_off_the_design_points_at_nothing():
@@ -116,7 +115,7 @@ def test_the_same_element_described_afresh_is_one_rest():
     p.update(renamed, None)  # an edit moved its line and changed its text
     clock.now += 0.1
     got = p.during(clock.now - 2.0)
-    assert len(got) == 1 and got[0].target == renamed and got[0].seconds > 0.5
+    assert len(got) == 1 and got[0].target == renamed
 
 
 def test_messages_that_arrive_out_of_order_are_ignored():
@@ -126,7 +125,18 @@ def test_messages_that_arrive_out_of_order_are_ignored():
     assert p.during(0)[0].target == BUTTON
 
 
-def test_typed_words_only_get_the_selection():
+def test_typed_words_get_what_the_pointer_was_on_when_they_were_sent():
+    """The page sends it with the words. Where the pointer has been otherwise says nothing about them."""
+    clock = Clock()
+    p = Pointing(clock)
+    p.update(INPUT, None)
+    clock.now += 0.5
+    assert p.pointed(None, typed=(BUTTON,)) == Pointed((Rest(BUTTON, here=True, typed=True),), None)
+    # Typed with the pointer hidden, or over Pablo's own toolbar: nothing came with the words.
+    assert not p.pointed(None)
+
+
+def test_a_selection_goes_with_typed_and_spoken_words_alike():
     clock = Clock()
     p = Pointing(clock)
     p.update(INPUT, BUTTON)
@@ -134,6 +144,33 @@ def test_typed_words_only_get_the_selection():
     assert p.pointed(None) == Pointed((), BUTTON)
     spoken = p.pointed(clock.now - 1.0)
     assert [r.target for r in spoken.rests] == [INPUT] and spoken.selected == BUTTON
+
+
+def test_where_the_pointer_went_after_the_words_is_not_what_was_pointed_at():
+    """The model may be asked well after the words, and the pointer has moved on by then."""
+    clock = Clock()
+    p = Pointing(clock)
+    p.update(INPUT, None)  # pointing at the field
+    clock.now += 2.0
+    said_from, said_to = clock.now - 1.0, clock.now  # "make this tighter"
+    clock.now += 1.5
+    p.update(BUTTON, None)  # then on to something else, while Pablo was busy
+    clock.now += 3.0
+    got = p.during(said_from, said_to)
+    assert [(r.target.tag, r.here) for r in got] == [("input", True)]
+
+
+def test_a_pointer_that_was_put_away_before_the_words_is_not_pointing():
+    """The page reports no element once the pointer is hidden for not moving, or is over the toolbar."""
+    clock = Clock()
+    p = Pointing(clock)
+    p.update(BUTTON, None)
+    clock.now += 4.0
+    p.update(None, None)  # hidden
+    clock.now += 2.0
+    assert p.during(clock.now - 1.0, clock.now) == ()
+    # Words that began while it was still showing keep it.
+    assert [r.here for r in p.during(clock.now - 3.0, clock.now)] == [False]
 
 
 def test_pointing_at_the_selection_is_not_listed_twice():
@@ -202,14 +239,23 @@ def test_describe_says_when_a_loop_draws_several():
 
 def test_render_distinguishes_arriving_from_resting_and_numbers_several():
     pointed = Pointed(
-        (Rest(INPUT, here=False), Rest(BUTTON, here=True, parked=False, seconds=0.4)),
+        (Rest(INPUT, here=False), Rest(BUTTON, here=True)),
         None,
     )
     (block,) = render(pointed, CODE)
     assert block.startswith("<pointer>\n1. line 4") and "\n2. line 5" in block
-    assert "then moved on" in block and "moved there as these words were said" in block
-    parked = Pointed((Rest(BUTTON, here=True, parked=True, seconds=12.2),), None)
-    assert "has not moved for 12 seconds" in render(parked, CODE)[0]
+    assert "then moved on" in block and "was on it as these words were said" in block
+    typed = Pointed((Rest(BUTTON, here=True, typed=True),), None)
+    assert "was on it when this was typed" in render(typed, CODE)[0]
+
+
+def test_a_showing_pointer_is_never_played_down():
+    """The page only reports a pointer that is showing. Nothing here may tell the model to doubt it."""
+    from pablo.prompts import FAST_PROJECT, FAST_SYSTEM
+
+    block = render(Pointed((Rest(BUTTON, here=True),), None), CODE)[0]
+    for text in (block, FAST_SYSTEM, FAST_PROJECT):
+        assert "has not moved" not in text and "may only be resting" not in text
 
 
 def test_context_carries_selection_and_pointer_after_the_words():
@@ -233,15 +279,22 @@ def test_an_element_without_a_line_is_described_by_how_it_looks():
     raw = {"id": 3, "line": 0, "tag": "button", "text": "Send", "cls": "rounded-full bg-black px-3", "path": [{"line": 0, "tag": "form"}]}
     target = parse_target(raw)
     assert target is not None and target.cls == "rounded-full bg-black px-3"
+    # Its text and most of its classes are on one line of the file: that is where it is written.
     text = describe(target, CODE)
-    assert text.startswith('the <button> showing "Send" with class "rounded-full bg-black px-3", inside <form>')
+    assert text.startswith('line 5 `<button className="rounded-full bg-black">Send</button>`: the <button> showing "Send"')
+    assert "found by its text and class names" in text
+    # Nothing in the file looks like it: the model is told how to look, and that it may be elsewhere.
+    text = describe(parse_target({**raw, "text": "Pay", "cls": "btn-primary"}), CODE)
+    assert text.startswith('the <button> showing "Pay" with class "btn-primary", inside <form>')
     assert "find it by its text and class names" in text and "line" not in text.split(".")[0]
 
 
 def test_project_prompts_keep_the_file_and_never_rewrite_it():
     from pablo.prompts import FAST_PROJECT, FAST_SYSTEM, REPAIR_PROJECT, SLOW_PROJECT, _FOR_PROJECT
 
-    for old, _ in _FOR_PROJECT:
+    for old, new in _FOR_PROJECT:
+        if old in new:
+            continue  # a line that gains something for a project, and stays
         assert old not in FAST_PROJECT + SLOW_PROJECT + REPAIR_PROJECT, old[:50]
     for system in (FAST_PROJECT, SLOW_PROJECT, REPAIR_PROJECT):
         assert "from the designer's own project" in system and "single React file" not in system
@@ -269,3 +322,128 @@ def test_a_new_empty_project_file_is_written_whole_and_named_after_itself():
     assert systems(empty).fast is FAST_NEW
     assert systems(written).fast is FAST_PROJECT
     assert systems(scratch).fast is FAST_SYSTEM
+
+
+# -- which component draws an element, and where that is written ------------------------------
+
+CARD = """import { Button } from "@/components/ui/button";
+import Badge from "./Badge";
+
+export function PriceCard({ plan }) {
+  return (
+    <div className="rounded-xl border p-6">
+      <Badge>{plan.tag}</Badge>
+      <h3 className="text-lg font-medium">{plan.name}</h3>
+      <Button className="mt-4 w-full">Buy</Button>
+    </div>
+  );
+}
+"""
+
+
+def _seen(**fields):
+    return parse_target({"id": 1, "line": 0, "tag": "div", "text": "", "path": [], **fields})
+
+
+def test_parse_target_reads_the_components_that_draw_an_element():
+    target = _seen(tag="button", by=[{"name": "Button"}, {"name": "PriceCard"}, {"file": "/repo/src/Pricing.vue"}, "junk"])
+    assert target.by == (("Button", ""), ("PriceCard", ""), ("", "/repo/src/Pricing.vue"))
+
+
+def test_an_element_written_in_this_file_is_given_its_line():
+    heading = _seen(tag="h3", text="Pro", cls="text-lg font-medium", by=[{"name": "PriceCard"}])
+    text = describe(heading, CODE.replace(CODE, CARD))
+    assert "line 8 `<h3 className=\"text-lg font-medium\">{plan.name}</h3>`" in text
+    assert "another file" not in text
+
+
+def test_an_element_drawn_by_a_component_this_file_only_uses_says_so():
+    """The button's own classes are not in this file: `Button` writes them, in its own file."""
+    button = _seen(tag="button", text="Buy", cls="inline-flex h-9 items-center rounded-md bg-black", by=[{"name": "Button"}, {"name": "PriceCard"}])
+    text = describe(button, CARD)
+    assert "written in the component `Button`, which `PriceCard` in this file uses at line 9" in text
+    assert "written in another file" in text and '<elsewhere component="Button">' in text
+
+
+def test_an_element_this_file_does_not_draw_at_all_names_who_does():
+    footer = _seen(tag="p", text="Made in Oslo", cls="text-sm", by=[{"name": "Footer"}, {"name": "RootLayout"}])
+    text = describe(footer, CARD)
+    assert "does not seem to be part of what this file draws" in text and "`Footer`, which `RootLayout` uses" in text
+    assert '<elsewhere component="Footer">' in text
+
+
+def test_a_line_is_only_given_when_one_line_plainly_matches():
+    twice = "<p className=\"text-sm\">One</p>\n<p className=\"text-sm\">Two</p>\n"
+    assert "line " not in describe(_seen(tag="p", text="Three", cls="text-sm"), twice).split(". ")[0]
+    # The words on the line settle it.
+    assert "line 2 " in describe(_seen(tag="p", text="Two", cls="text-sm"), twice)
+
+
+def test_the_file_of_an_imported_component_is_read_from_the_import():
+    from pablo.pointing import import_source
+
+    assert import_source("Button", CARD) == "@/components/ui/button"
+    assert import_source("Badge", CARD) == "./Badge"
+    assert import_source("Icon", 'import Thing, { Star as Icon } from "../icons";') == "../icons"
+    assert import_source("Chart", 'const Chart = dynamic(() => import("./Chart"), { ssr: false });') == "./Chart"
+    assert import_source("PriceCard", CARD) == ""  # defined here, not imported
+
+
+def test_only_a_project_is_told_about_other_files():
+    """A design made from nothing is one file: nothing in it lives anywhere else."""
+    from pablo.prompts import FAST_NEW, FAST_PROJECT, FAST_SYSTEM
+
+    assert "<elsewhere" not in FAST_SYSTEM
+    assert '<elsewhere component="Name">' in FAST_PROJECT and "<elsewhere" in FAST_NEW
+    assert "by how it looks on the page" in FAST_PROJECT and "by how it looks on the page" not in FAST_SYSTEM
+
+
+PAGE = """import { Dock } from "@/components/Dock";
+
+export default function Page() {
+  return (
+    <main>
+      <Dock mic={false} />
+    </main>
+  );
+}
+"""
+
+
+def test_a_component_inside_the_one_this_file_uses_names_both():
+    """The icon is drawn by `Type`, which `Dock` uses, which this file uses. Either may be where the change belongs."""
+    icon = _seen(tag="svg", text="type icon", cls="lucide lucide-type", by=[{"name": "Type"}, {"name": "Dock"}, {"name": "Page"}, {"name": "Root"}])
+    text = describe(icon, PAGE)
+    assert "written in the component `Type`, which `Dock` uses, which `Page` in this file uses at line 6" in text
+    assert "What this file gives `Dock` there" in text
+    assert "What `Type` and `Dock` themselves are made of is written in other files" in text
+    assert '<elsewhere component="Dock">' in text
+    # Who uses this file's own component is said too: a change to where it sits belongs there.
+    assert "`Page` is used by `Root`" in text
+
+
+PROVIDER = """import { Button } from "./ui/button";
+
+export function ProviderButton({ provider }) {
+  return <Button className="provider">Continue with {provider}</Button>;
+}
+"""
+
+
+def test_who_uses_the_component_is_said_so_an_arrangement_can_go_to_them():
+    """Two buttons to swap are each a `ProviderButton`. Their order is written by whoever uses it."""
+    button = _seen(tag="button", text="Continue with GitHub", cls="btn provider",
+                   by=[{"name": "Button"}, {"name": "ProviderButton"}, {"name": "SignInPanel"}, {"name": "Page"}])
+    text = describe(button, PROVIDER)
+    assert "written in the component `Button`, which `ProviderButton` in this file uses at line 4" in text
+    assert "`ProviderButton` is used by `SignInPanel`, which `Page` uses" in text
+    # From a file that draws none of it, the whole way out is given.
+    text = describe(button, "export default function Terms() {\n  return <p>Terms</p>;\n}\n")
+    assert "written in the component `Button`, which `ProviderButton` uses, which `SignInPanel` uses, which `Page` uses" in text
+
+
+def test_the_model_is_told_which_component_a_change_belongs_to():
+    from pablo.prompts import FAST_PROJECT
+
+    assert "belongs to the component it is written in" in FAST_PROJECT
+    assert "belongs to the component that uses them" in FAST_PROJECT

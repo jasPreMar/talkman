@@ -2,7 +2,8 @@
 
 // The page's side of Pablo's local host: workspaces (project folders), their
 // sessions (each a branch in its own worktree), and what can be done to them.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { back, dive, pick, readWhere, writeWhere, type Where } from "./trail";
 
 export type Workspace = {
   id: string;
@@ -21,7 +22,20 @@ export type Preview = {
   url: string | null;
   error: string | null;
   log: string[];
+  /** Which app of the project is running, as a folder inside it. Empty for the project's own folder. */
+  app: string | null;
+  /** The picked file the app was last asked to show. */
+  file: string | null;
+  /** The address of that file's page, when its path says: `route` can be opened, `pattern` has a part that changes. */
+  route: string | null;
+  pattern: string | null;
+  /** The picked file is itself a page, or what wraps one, and not a part of a page. */
+  whole: boolean;
 };
+
+/** A branch a session can start from or merge into. One that only exists on a remote is named with it: `origin/feature`. */
+export type Branch = { name: string; remote: boolean };
+export type Branches = { current: string | null; branches: Branch[] };
 
 export type Session = {
   id: string;
@@ -31,6 +45,9 @@ export type Session = {
   archived: boolean;
   /** Null when the workspace is not a git repository: the session then works in the folder itself. */
   branch: string | null;
+  /** The branch it started from. Missing on sessions made before this was recorded. */
+  base?: string | null;
+  /** The branch its work merges back into. */
   target: string | null;
   worktree: string;
   /** Uncommitted changes in the designer's own checkout that the session did not start with. */
@@ -126,13 +143,37 @@ export function useHost() {
     /** Opens the system's folder dialog. Resolves with the workspace, or null when cancelled. */
     openFolder: useCallback(() => act<Workspace | null>("POST", "/workspaces/pick"), [act]),
     addFolder: useCallback((path: string) => act<Workspace>("POST", "/workspaces", { path }), [act]),
-    newSession: useCallback((workspaceId: string) => act<Session>("POST", `/workspaces/${workspaceId}/sessions`), [act]),
+    /** A new session. In a git repository it starts from `base`, or from what is checked out when none is given. */
+    newSession: useCallback(
+      (workspaceId: string, base?: string) => act<Session>("POST", `/workspaces/${workspaceId}/sessions`, base ? { base } : {}),
+      [act],
+    ),
+    branches: useCallback((workspaceId: string) => call<Branches>("GET", `/workspaces/${workspaceId}/branches`), [call]),
+    /** Change the branch a session's work merges into. */
+    setTarget: useCallback((id: string, target: string) => act<Session>("PATCH", `/sessions/${id}`, { target }), [act]),
     rename: useCallback((id: string, name: string) => act<Session>("PATCH", `/sessions/${id}`, { name }), [act]),
     archive: useCallback((id: string, archived: boolean) => act<Session>("PATCH", `/sessions/${id}`, { archived }), [act]),
-    start: useCallback((id: string) => act<Session>("POST", `/sessions/${id}/start`), [act]),
+    /** Run the session's project: the app that owns `file`, when the project holds several. */
+    start: useCallback(
+      (id: string, file?: string | null) => act<Session>("POST", `/sessions/${id}/start`, file ? { file } : {}),
+      [act],
+    ),
     commit: useCallback((id: string, message: string) => act<Session>("POST", `/sessions/${id}/commit`, { message }), [act]),
     /** The files in a session that hold interface: components and pages. */
     files: useCallback(async (id: string) => (await call<{ files: string[] }>("GET", `/sessions/${id}/files`)).files, [call]),
+    /** For each component's name, the files that define it. Empty from a host that cannot say. */
+    defines: useCallback(
+      async (id: string, names: string[]) => {
+        try {
+          const route = `/sessions/${id}/defines?names=${encodeURIComponent(names.join(","))}`;
+          return (await call<{ defines: Record<string, string[]> }>("GET", route)).defines ?? {};
+        } catch {
+          // A host started before it learned this answers "Not found": go by file names alone.
+          return {};
+        }
+      },
+      [call],
+    ),
     readFile: useCallback(
       async (id: string, path: string) =>
         (await call<{ content: string }>("GET", `/sessions/${id}/file?path=${encodeURIComponent(path)}`)).content,
@@ -141,6 +182,18 @@ export function useHost() {
     writeFile: useCallback(
       async (id: string, path: string, content: string) => {
         await call("PUT", `/sessions/${id}/file`, { path, content });
+      },
+      [call],
+    ),
+    /** What is wrong with this text as code, were it written to the file. Null when nothing is, or the host cannot say. */
+    check: useCallback(
+      async (id: string, path: string, content: string) => {
+        try {
+          return (await call<{ problem: string | null }>("POST", `/sessions/${id}/check`, { path, content })).problem ?? null;
+        } catch {
+          // A host started before it learned this: the change is written and judged by the page, as before.
+          return null;
+        }
       },
       [call],
     ),
@@ -190,25 +243,27 @@ const read = () => window.location.search;
  */
 export function useWhere() {
   const search = useSyncExternalStore(watch, read, () => "");
-  const params = new URLSearchParams(search);
-  const go = useCallback((session: string | null, file: string | null) => {
+  const where = useMemo(() => readWhere(search), [search]);
+  const go = useCallback((next: Where) => {
     const url = new URL(window.location.href);
-    if (session) url.searchParams.set("s", session);
-    else url.searchParams.delete("s");
-    if (session && file) url.searchParams.set("f", file);
-    else url.searchParams.delete("f");
+    writeWhere(url, next);
     window.history.pushState(null, "", url);
     window.dispatchEvent(new Event(CHANGED));
   }, []);
-  const sessionId = params.get("s");
+  // Read afresh when acting: the address may have moved on since this was drawn.
+  const now = () => readWhere(window.location.search);
   return {
-    sessionId,
-    file: sessionId ? params.get("f") : null,
-    setSession: useCallback((id: string | null) => go(id, null), [go]),
-    setFile: useCallback(
-      (file: string | null) => go(new URLSearchParams(window.location.search).get("s"), file),
-      [go],
-    ),
+    sessionId: where.session,
+    file: where.file,
+    /** The component this one was opened from, when it was reached from another and not picked from the list. */
+    cameFrom: where.trail.length ? where.trail[where.trail.length - 1] : null,
+    setSession: useCallback((id: string | null) => go({ session: id, file: null, trail: [] }), [go]),
+    /** Pick a component from the list, or leave the one open. */
+    setFile: useCallback((file: string | null) => go(pick(now(), file)), [go]),
+    /** Open a component from the one being worked on, keeping the way back. */
+    openFrom: useCallback((file: string) => go(dive(now(), file)), [go]),
+    /** Back to the component this one was opened from. */
+    goBack: useCallback(() => go(back(now())), [go]),
   };
 }
 

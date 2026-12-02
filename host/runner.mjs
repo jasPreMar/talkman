@@ -1,16 +1,15 @@
 // Running a project the way the project runs itself.
 //
-// Pablo finds the project's own dev command, runs it on a free port, and waits
-// for it to answer. A folder with no dev command but an HTML file is served as
-// it is, with a reload when a file changes. Nothing here knows about any one
-// framework beyond how to ask its dev server for a particular port.
+// Pablo runs the dev command of the app it chose (see apps.mjs) on a free port,
+// and waits for it to answer. A folder with no dev command but an HTML file is
+// served as it is, with a reload when a file changes. Nothing here knows about
+// any one framework beyond how to ask its dev server for a particular port.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 
-const SKIP = new Set(["node_modules", ".git", ".next", "dist", "build", "out", ".turbo", ".cache", "coverage"]);
 const LOG_LINES = 200;
 
 const readJson = (file) => {
@@ -52,46 +51,6 @@ export const answering = (port) =>
     }
   });
 
-/**
- * Where the project's app lives and how to run it.
- * Looks in the folder itself, then one and two levels down, for a `package.json`
- * with a `dev` script. Failing that, for an HTML file to serve as it is.
- */
-export function findApp(root, hint = "") {
-  const folders = [];
-  const walk = (folder, depth) => {
-    folders.push(folder);
-    if (depth === 2) return;
-    let entries = [];
-    try {
-      entries = fs.readdirSync(folder, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (entry.isDirectory() && !SKIP.has(entry.name) && !entry.name.startsWith(".")) {
-        walk(path.join(folder, entry.name), depth + 1);
-      }
-    }
-  };
-  walk(root, 0);
-
-  // The folder the designer opened comes first, then the shallowest.
-  const hinted = hint ? path.join(root, hint) : root;
-  const rank = (folder) => (folder === hinted ? -1 : folder.split(path.sep).length);
-  folders.sort((a, b) => rank(a) - rank(b));
-
-  for (const folder of folders) {
-    const script = readJson(path.join(folder, "package.json"))?.scripts?.dev;
-    if (script) return { kind: "dev", dir: folder, script };
-  }
-  for (const folder of [hinted, root, path.join(root, "public")]) {
-    if (fs.existsSync(path.join(folder, "index.html"))) return { kind: "static", dir: folder };
-  }
-  const html = folders.find((folder) => fs.readdirSync(folder).some((name) => name.endsWith(".html")));
-  return html ? { kind: "static", dir: html } : null;
-}
-
 /** The package manager a project uses, from the nearest lockfile at or above `dir`. */
 export function packageManager(dir, root) {
   const locks = [
@@ -128,6 +87,33 @@ export function devCommand(manager, script, port) {
   // npm needs `--` before words meant for the script. The others pass them on.
   const args = manager === "npm" && extra.length ? ["run", "dev", "--", ...extra] : ["run", "dev", ...extra];
   return { command: manager, args };
+}
+
+/** How each package manager runs a command the project has installed. */
+const RUN_INSTALLED = { npm: ["npx"], pnpm: ["pnpm", "exec"], yarn: ["yarn"], bun: ["bunx"] };
+
+/**
+ * The command line that starts an app (see apps.mjs) on a port, and the folder
+ * to run it in. A package's own `dev` script runs in the package's folder. In
+ * a workspace with a task runner the app is started through the runner, which
+ * first runs whatever the app's dev task depends on in other packages.
+ */
+export function commandFor(app, manager, port) {
+  const [command, ...first] = RUN_INSTALLED[manager.name] ?? RUN_INSTALLED.npm;
+  if (app.nx) {
+    return { command, args: [...first, "nx", "run", `${app.nx.project}:${app.nx.target}`, `--port=${port}`], cwd: app.nx.root };
+  }
+  if (app.turbo) {
+    const filter = `--filter=./${path.relative(app.turbo, app.dir).split(path.sep).join("/")}`;
+    // Turborepo hands a task only the environment it lists. Loose mode hands it all of it, PORT included.
+    const extra = portArgs(app.script, port);
+    return {
+      command,
+      args: [...first, "turbo", "run", "dev", filter, "--env-mode=loose", ...(extra.length ? ["--", ...extra] : [])],
+      cwd: app.turbo,
+    };
+  }
+  return { ...devCommand(manager.name, app.script, port), cwd: app.dir };
 }
 
 const MIME = {
@@ -215,21 +201,24 @@ export function logTail() {
 }
 
 /** Start a project's dev server and resolve with where it answers. */
-export async function startDevServer({ app, root, port, log, onExit }) {
+export async function startDevServer({ app, root, port, log, onExit, onStart, stopped = () => false }) {
   const manager = packageManager(app.dir, root);
   if (!fs.existsSync(path.join(manager.dir, "node_modules"))) {
     log(`Installing dependencies with ${manager.name}\n`);
     await runToEnd(manager.name, ["install"], { cwd: manager.dir, env: process.env }, log);
   }
-  const { command, args } = devCommand(manager.name, app.script, port);
-  log(`Running ${command} ${args.join(" ")}\n`);
+  // Another app may have been asked for while this one was installing.
+  if (stopped()) throw new Error("Stopped before it started.");
+  const { command, args, cwd } = commandFor(app, manager, port);
+  log(`Running ${command} ${args.join(" ")} in ${path.relative(root, cwd) || "the project's folder"}\n`);
   // Its own process group, so the whole tree can be stopped together.
   const child = spawn(command, args, {
-    cwd: app.dir,
+    cwd,
     env: { ...process.env, PORT: String(port), BROWSER: "none", FORCE_COLOR: "0" },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
+  onStart?.(child);
   let announced = null;
   const watch = (chunk) => {
     log(chunk);
@@ -248,6 +237,10 @@ export async function startDevServer({ app, root, port, log, onExit }) {
   const deadline = Date.now() + 180_000;
   while (Date.now() < deadline) {
     if (exited) throw new Error("The dev server stopped before it was ready.");
+    if (stopped()) {
+      stopTree(child);
+      throw new Error("Stopped before it was ready.");
+    }
     for (const candidate of new Set([port, announced].filter(Boolean))) {
       const host = await answering(candidate);
       if (host) return { child, host, port: candidate };

@@ -1,10 +1,11 @@
 """How much has been sent to the model service in the last minute.
 
-LiveKit Inference turns requests away once a project has sent a set number of
-tokens, or made a set number of requests, in any 60 seconds. Pablo asks the
-fast brain on every word, so a few sentences can reach that. The budget keeps
-the count the service keeps, so the edit loop can slow down before it is
-refused instead of after.
+LiveKit Inference turns requests away once a project has sent a model a set
+number of tokens, or made it a set number of requests, in any 60 seconds. It
+keeps that count for each model by itself. Pablo asks the fast brain on every
+word, so a few sentences can reach that. A budget keeps the count the service
+keeps for one model, so the edit loop can slow down before it is refused
+instead of after, and `Budgets` hands out the budget of each model.
 
 The service counts a request in full when it is sent, including one that is
 cancelled a moment later. So a request is charged an estimate as it leaves,
@@ -14,11 +15,16 @@ The limit belongs to the project, not to one process, and every room runs in a
 process of its own. Given a `path`, the count is kept in a small file that
 every agent process on this machine appends to. Keeping count never gets in
 the way of an edit: if the file cannot be used, the count stays in memory.
+
+The limits themselves are settings until the service states them, which it
+does with a refusal. What it stated is kept in a second small file, so the
+next room starts from the service's figure.
 """
 
 from __future__ import annotations
 
 import enum
+import json
 import logging
 import os
 import re
@@ -31,10 +37,18 @@ log = logging.getLogger("pablo.budget")
 
 WINDOW_S = 60.0
 """The service counts over the last 60 seconds, sliding."""
-DEFAULT_LIMIT = 200_000
-"""Tokens a minute. Set `PABLO_TPM_LIMIT` to the project's own figure."""
+DEFAULT_LIMIT = 600_000
+"""Tokens a minute for each LLM: what LiveKit documents for its free plan, and
+shows on the project's Usage and limits page. Set `PABLO_TPM_LIMIT` to the
+project's own figure. Believing a limit that is too high puts itself right,
+since the first refusal states the real one. Believing one that is too low
+never does: Pablo would slow down early for good, with nothing to say so."""
 DEFAULT_REQUESTS = 100
-"""Requests a minute. Set `PABLO_RPM_LIMIT` to the project's own figure."""
+"""Requests a minute for each LLM, from the same page. Set `PABLO_RPM_LIMIT` to
+the project's own figure."""
+STATED_FOR_S = 24 * 3600.0
+"""How long a limit the service stated is kept in place of the setting. A limit
+that was raised since brings no refusal to say so, so it is asked for again."""
 EASE_AT = 0.5
 """Share of a limit from which each question is asked once instead of being raced."""
 TIGHT_AT = 0.75
@@ -80,9 +94,14 @@ Entry = tuple[float, int, int]
 """When, how many tokens, how many requests. A correction has no requests."""
 
 
+def home() -> Path:
+    """Pablo's own folder, where the agent processes on this machine share what they know."""
+    return Path(os.getenv("PABLO_HOME") or Path.home() / ".pablo")
+
+
 def shared_path() -> Path:
     """The count every agent process on this machine shares, in Pablo's own folder."""
-    return Path(os.getenv("PABLO_HOME") or Path.home() / ".pablo") / "tokens.log"
+    return home() / "tokens.log"
 
 
 def _from_env(name: str, default: int) -> int:
@@ -109,13 +128,27 @@ class Budget:
         clock: Callable[[], float] = time.time,
         path: str | Path | None = None,
         chars_per_token: float = CHARS_PER_TOKEN,
+        model: str | None = None,
+        limits: str | Path | None = None,
+        changed: Callable[[], None] | None = None,
     ) -> None:
-        self.limit = limit or _from_env("PABLO_TPM_LIMIT", DEFAULT_LIMIT)
-        self.request_limit = requests or _from_env("PABLO_RPM_LIMIT", DEFAULT_REQUESTS)
+        """`model` is the model this count is of: only what was sent to it is
+        counted. Without one, everything in the file is. `limits` is the file
+        where limits the service stated are kept. `changed` is called whenever
+        the count or a limit changes here."""
+        self.model = model.replace(" ", "_") if model else None
         self.clock = clock
+        self.changed = changed
         self._path = Path(path) if path else None
+        self._limits = Path(limits) if limits and model else None
         self._ratio = chars_per_token
         self._memory: list[Entry] = []
+        self._heard_at: float | None = None
+        stated = self._stated()
+        self.confirmed = bool(stated) and not limit
+        """Whether the token limit is the service's own figure and not a setting."""
+        self.limit = limit or stated.get("tpm") or _from_env("PABLO_TPM_LIMIT", DEFAULT_LIMIT)
+        self.request_limit = requests or stated.get("rpm") or _from_env("PABLO_RPM_LIMIT", DEFAULT_REQUESTS)
 
     # -- charging -----------------------------------------------------------
 
@@ -134,7 +167,12 @@ class Budget:
         replaces the estimate. Without one (it was cancelled, or it failed) it
         is charged for the `streamed` characters that had come back."""
         if total_tokens:
-            self._record(spent.at, total_tokens - spent.tokens, 0)
+            if self._heard_at is not None and self._heard_at >= spent.at:
+                # The service gave its own count after this request reached it, and the count
+                # here was raised to that. What it had not seen yet is the reply.
+                self._record(spent.at, max(0, total_tokens - prompt_tokens), 0)
+            else:
+                self._record(spent.at, total_tokens - spent.tokens, 0)
             if prompt_tokens and spent.chars >= RATIO_FROM_CHARS:
                 seen = spent.chars / prompt_tokens
                 self._ratio = min(8.0, max(1.0, self._ratio + RATIO_STEP * (seen - self._ratio)))
@@ -169,11 +207,15 @@ class Budget:
         ones believed here, and the count is raised to its count, which may
         include requests that were not sent from this machine. A figure left
         at zero was not given."""
-        if token_limit:
-            self.limit = token_limit
-        if request_limit:
-            self.request_limit = request_limit
+        limits = (token_limit or self.limit, request_limit or self.request_limit)
+        if limits != (self.limit, self.request_limit) or (token_limit and not self.confirmed):
+            self.limit, self.request_limit = limits
+            self.confirmed = self.confirmed or bool(token_limit)
+            self._keep_limits()
+            self._announce()
         now = self.clock()
+        if tokens or requests:
+            self._heard_at = now
         if tokens > self.used():
             self._record(now, tokens - self.used(), 0)
         if requests > self.requests():
@@ -188,6 +230,15 @@ class Budget:
     def requests(self) -> int:
         """Requests made in the last minute."""
         return _totals(self._live(self.clock()))[1]
+
+    def share(self) -> float:
+        """How much of the fuller of the two limits is used, from 0 to 1."""
+        tokens, requests, _ = _totals(self._live(self.clock()))
+        return min(1.0, max(tokens / self.limit, requests / self.request_limit))
+
+    def heard(self) -> bool:
+        """Whether the service itself said how much it has counted, within the last minute."""
+        return self._heard_at is not None and self.clock() - self._heard_at < WINDOW_S
 
     def level(self) -> Level:
         tokens, requests, largest = _totals(self._live(self.clock()))
@@ -219,15 +270,31 @@ class Budget:
     def _record(self, at: float, tokens: int, requests: int) -> None:
         if not tokens and not requests:
             return
+        self._write(at, tokens, requests)
+        self._announce()
+
+    def _write(self, at: float, tokens: int, requests: int) -> None:
         if self._path:
             try:
                 self._path.parent.mkdir(parents=True, exist_ok=True)
                 with self._path.open("a") as file:
-                    file.write(f"{at:.3f} {tokens} {requests}\n")
+                    file.write(self._line(at, tokens, requests))
                 return
             except OSError as err:
                 self._forget_file(err)
         self._memory.append((at, tokens, requests))
+
+    def _line(self, at: float, tokens: int, requests: int, model: str | None = None) -> str:
+        """A line of the shared file: when, tokens, requests, and the model when it is known."""
+        model = model or self.model
+        return f"{at:.3f} {tokens} {requests}{f' {model}' if model else ''}\n"
+
+    def _announce(self) -> None:
+        if self.changed:
+            try:
+                self.changed()
+            except Exception:  # noqa: BLE001 - whoever is listening must not stop the count
+                log.exception("could not announce a change in the count")
 
     def _live(self, now: float) -> list[Entry]:
         """Everything recorded in the last minute, by any process."""
@@ -242,43 +309,124 @@ class Budget:
         except OSError as err:
             self._forget_file(err)
             return self._live(now)
-        entries: list[Entry] = []
+        entries: list[tuple[float, int, int, str | None]] = []
         for line in text.splitlines():
             try:
-                at, tokens, requests = line.split()
-                entries.append((float(at), int(tokens), int(requests)))
+                at, tokens, requests, *model = line.split()
+                entries.append((float(at), int(tokens), int(requests), model[0] if model else None))
             except ValueError:
                 continue  # a line another process was still writing
         live = [entry for entry in entries if entry[0] > since]
         if len(text) > PRUNE_BYTES and len(live) < len(entries):
             self._rewrite(live)
-        return live
+        # Everything, or only what went to this count's model.
+        return [entry[:3] for entry in live if not self.model or entry[3] == self.model]
 
-    def _rewrite(self, live: list[Entry]) -> None:
+    def _rewrite(self, live: list[tuple[float, int, int, str | None]]) -> None:
         assert self._path
         scratch = self._path.with_name(f"{self._path.name}.{os.getpid()}.tmp")
         try:
-            scratch.write_text("".join(f"{at:.3f} {tokens} {requests}\n" for at, tokens, requests in live))
+            scratch.write_text("".join(self._line(at, tokens, requests, model or "") for at, tokens, requests, model in live))
             os.replace(scratch, self._path)
         except OSError:
             pass  # it stays large for now; the next reader tries again
+
+    # -- the limits the service stated --------------------------------------
+
+    def _stated(self) -> dict[str, int]:
+        """What the service last said this model's limits are, if it ever did."""
+        if not self._limits:
+            return {}
+        try:
+            entry = json.loads(self._limits.read_text()).get(self.model) or {}
+            if self.clock() - float(entry.get("at") or 0) > STATED_FOR_S:
+                return {}
+            return {key: int(entry[key]) for key in ("tpm", "rpm") if entry.get(key)}
+        except (OSError, ValueError, TypeError, AttributeError):
+            return {}
+
+    def _keep_limits(self) -> None:
+        if not self._limits or not self.confirmed:
+            return
+        try:
+            try:
+                everything = json.loads(self._limits.read_text())
+            except (OSError, ValueError):
+                everything = {}
+            everything[self.model] = {"tpm": self.limit, "rpm": self.request_limit, "at": self.clock()}
+            self._limits.parent.mkdir(parents=True, exist_ok=True)
+            scratch = self._limits.with_name(f"{self._limits.name}.{os.getpid()}.tmp")
+            scratch.write_text(json.dumps(everything, indent=1))
+            os.replace(scratch, self._limits)
+        except OSError as err:
+            log.warning("cannot keep the limits in %s (%s)", self._limits, err)
 
     def _forget_file(self, err: OSError) -> None:
         log.warning("cannot keep the token count in %s (%s), counting in memory instead", self._path, err)
         self._path = None
 
 
+class Budgets:
+    """The budget of each model. The service counts each model by itself, so
+    moving a brain to another model moves it to that model's own minute.
+
+    Given a `folder`, the counts and the limits the service stated are shared
+    there with every other agent process on this machine."""
+
+    def __init__(
+        self,
+        folder: str | Path | None = None,
+        *,
+        clock: Callable[[], float] = time.time,
+        changed: Callable[[], None] | None = None,
+    ) -> None:
+        self.folder = Path(folder) if folder else None
+        self.clock = clock
+        self.changed = changed
+        self._made: dict[str, Budget] = {}
+
+    def of(self, model: str) -> Budget:
+        if model not in self._made:
+            self._made[model] = Budget(
+                clock=self.clock,
+                model=model,
+                path=self.folder / "tokens.log" if self.folder else None,
+                limits=self.folder / "limits.json" if self.folder else None,
+                changed=self._changed,
+            )
+        return self._made[model]
+
+    def _changed(self) -> None:
+        if self.changed:
+            self.changed()
+
+
+class Following:
+    """A budget that is whichever budget `pick` gives at the moment it is asked.
+
+    The edit loop paces itself by the fast brain's model, and that model can be
+    changed while a room is open."""
+
+    def __init__(self, pick: Callable[[], Budget]) -> None:
+        self._pick = pick
+
+    def __getattr__(self, name: str):
+        return getattr(self._pick(), name)
+
+
 class QuotaLog(logging.Handler):
     """Hears the SDK say a request was refused.
 
-    The service stamps a refusal with the project's limits and its own counts.
+    The service stamps a refusal with the model's limits and its own counts.
     The SDK passes those on only in the line it logs, as `tpm_limit`,
-    `tpm_used`, `rpm_limit` and `rpm_used`, so that is where they are read.
+    `tpm_used`, `rpm_limit` and `rpm_used`, beside the `model`, so that is
+    where they are read. `budget` is one budget, or what gives the budget of a
+    model by its name.
     """
 
-    def __init__(self, budget: Budget) -> None:
+    def __init__(self, budget: Budget | Callable[[str], Budget]) -> None:
         super().__init__()
-        self.budget = budget
+        self._of = budget if callable(budget) else (lambda _model: budget)
 
     def emit(self, record: logging.LogRecord) -> None:
         def figure(name: str) -> int:
@@ -288,7 +436,7 @@ class QuotaLog(logging.Handler):
                 return 0
 
         if figure("tpm_limit") or figure("rpm_limit"):
-            self.budget.told(
+            self._of(str(getattr(record, "model", "") or "")).told(
                 token_limit=figure("tpm_limit"),
                 tokens=figure("tpm_used"),
                 request_limit=figure("rpm_limit"),
