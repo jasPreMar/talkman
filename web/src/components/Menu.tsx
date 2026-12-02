@@ -65,7 +65,7 @@ type Props = {
  * A menu whose lines can open further menus beside it. It follows the usual
  * keys: up and down move, right or Enter opens a submenu, left goes back, and
  * Escape (handled by whoever opened the menu) closes it all. Space is left
- * alone, since here it is the talk key on every button.
+ * alone: it presses the button that has the focus.
  */
 export function MenuPanel({ entries, label, focus, className, wide = false, onBack, onArrive }: Props) {
   const close = useContext(MenuClose);
@@ -111,7 +111,7 @@ export function MenuPanel({ entries, label, focus, className, wide = false, onBa
 
   const onKey = (event: KeyboardEvent) => {
     // Keys pressed in a menu are the menu's: the page's shortcuts (arrows move through
-    // history, letters switch modes) must not act on them. Space stays the talk key.
+    // history, letters switch modes) must not act on them. Command, the talk key, passes through.
     if (event.key !== " " && event.key !== "Tab" && !event.metaKey && !event.ctrlKey) event.stopPropagation();
     if (event.key === "Tab") return close(false);
     const all = items();

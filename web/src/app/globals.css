@@ -23,3 +23,13 @@ body {
 .pablo-pointer :is(button, a, summary, label, [role="button"]) {
   cursor: var(--pablo-cursor, default);
 }
+
+/* With the pointer at rest, Pablo's own controls fade away and the design is all there is to
+   look at. What Pablo has to say (what was heard, what changed, what it could not do) stays. */
+.pablo-chrome {
+  transition: opacity 300ms ease;
+}
+[data-zen="true"] .pablo-chrome {
+  opacity: 0;
+  pointer-events: none;
+}

@@ -45,33 +45,56 @@ export function createTrier(frame: TrialFrame, waitMs = SEEN_WAIT_MS) {
 
   let count = 0;
   let queue: Promise<unknown> = Promise.resolve();
+  /** What the canvas has drawn and read back, and on which stage: the next edit to it is measured from that reading. */
+  let showing: { code: string; stage: string } | null = null;
 
-  async function once(base: string, code: string, stage: { layout: "fill" | "fit"; surface: string }): Promise<Tried> {
+  async function once(
+    base: string,
+    code: string,
+    stage: { layout: "fill" | "fit"; surface: string },
+    afresh = false,
+  ): Promise<Tried> {
     // The canvas keeps what it compiled under each name, so every drawing gets its own.
     count += 1;
     const baseId = `base-${count}`;
     const tryId = `try-${count}`;
-    // The same stage as the canvas on screen, or sizes would not mean the same.
-    frame.setStage(stage.layout, stage.surface);
+    const on = `${stage.layout} ${stage.surface}`;
 
-    // What is on screen now. It has to be read back before the edit is drawn: the edit
-    // is measured from the last thing the canvas looked at.
-    const before = seenFor(baseId);
-    const first = await frame.apply(baseId, base, false);
-    if (!first.ok) {
-      before.forget();
-      return { ok: false, broken: true, error: `What is on screen could not be drawn out of sight: ${first.error ?? ""}` };
+    // What is on screen now has to be drawn and read back before the edit is: the edit is
+    // measured from the last thing the canvas looked at. When every edit is tried before it
+    // is shown, that is most often what the canvas is showing already, from the edit before.
+    const reuse = !afresh && showing !== null && showing.code === base && showing.stage === on;
+    if (!reuse) {
+      showing = null;
+      // The same stage as the canvas on screen, or sizes would not mean the same.
+      frame.setStage(stage.layout, stage.surface);
+      const before = seenFor(baseId);
+      const first = await frame.apply(baseId, base, false);
+      if (!first.ok) {
+        before.forget();
+        return { ok: false, broken: true, error: `What is on screen could not be drawn out of sight: ${first.error ?? ""}` };
+      }
+      if (!(await before.promise)) return { ok: false, broken: true, error: "The hidden canvas did not say what it drew." };
+      showing = { code: base, stage: on };
     }
-    if (!(await before.promise)) return { ok: false, broken: true, error: "The hidden canvas did not say what it drew." };
 
     const after = seenFor(tryId);
     const second = await frame.apply(tryId, code, true);
     if (!second.ok) {
+      // The canvas keeps showing what it showed.
       after.forget();
       return { ok: false, error: second.error ?? "It did not draw." };
     }
     const seen = await after.promise;
-    return seen ? { ok: true, seen } : { ok: false, broken: true, error: "The hidden canvas did not say what it drew." };
+    if (!seen) {
+      showing = null;
+      return { ok: false, broken: true, error: "The hidden canvas did not say what it drew." };
+    }
+    showing = { code, stage: on };
+    // The canvas had nothing to measure from after all (its window changed size since, say).
+    // That says nothing of the edit, so it is drawn again from what is on screen.
+    if (seen.first && reuse) return once(base, code, stage, true);
+    return { ok: true, seen };
   }
 
   /** Draw `base`, then `code`, out of sight, and say what `code` changes. One at a time. */

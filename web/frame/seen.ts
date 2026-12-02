@@ -61,6 +61,17 @@ export type Change = {
   holds?: { tag: string; text: string }[];
   /** For something added: how many more such things it holds than `holds` lists. */
   more?: number;
+  /** For something added: how many parts it holds that have no words: a bar, a line, a shape. */
+  wordless?: number;
+  /** The tag it had before, when the element was given another tag where it stands. */
+  was?: string;
+  /**
+   * Where in the page as it was the change happened: for an element that changed or went,
+   * where it was; for one that was added, the nearest thing around it that was already there.
+   * Empty at the very top. What the designer pointed at is known by where it was, so this
+   * says whether a change was to that thing, inside it, or somewhere else.
+   */
+  within?: string;
 };
 
 /** How many of the things a new element holds are listed. The rest are counted. */
@@ -83,6 +94,10 @@ const named = (what: Change["what"], facts: Facts): Change => ({
 function differ(before: Facts, after: Facts): Change | null {
   const change = named("changed", after);
   let any = false;
+  if (before.tag !== after.tag) {
+    change.was = before.tag;
+    any = true;
+  }
 
   const box: Change["box"] = {};
   SIDES.forEach((side, i) => {
@@ -179,7 +194,26 @@ export function compare(before: Facts[], after: Facts[]): Change[] {
     }
   }
 
-  // Last, what sits in the same place with the same tag is taken for what was there, however it changed.
+  // Then, another node with the same tag that shows the same words: the same thing written out
+  // again a little differently, as when a whole block is retyped with a smaller icon in it.
+  // Only where there are words to go by: an unnamed box could be anything.
+  const worded = new Map<string, Facts[]>();
+  for (const was of before) {
+    if (taken.has(was) || !was.text) continue;
+    const same = worded.get(`${was.tag}\u0001${was.text}`);
+    if (same) same.push(was);
+    else worded.set(`${was.tag}\u0001${was.text}`, [was]);
+  }
+  for (const now of after) {
+    if (pairs.has(now) || !now.text) continue;
+    const was = worded.get(`${now.tag}\u0001${now.text}`)?.shift();
+    if (was) {
+      pairs.set(now, was);
+      taken.add(was);
+    }
+  }
+
+  // Then, what sits in the same place with the same tag is taken for what was there, however it changed.
   const spare = new Map<string, Facts>();
   for (const was of before) if (!taken.has(was)) spare.set(`${was.key} ${was.tag}`, was);
   for (const now of after) {
@@ -189,6 +223,19 @@ export function compare(before: Facts[], after: Facts[]): Change[] {
       pairs.set(now, was);
       taken.add(was);
       spare.delete(`${now.key} ${now.tag}`);
+    }
+  }
+
+  // Last, what sits in the same place and shows the same words under another tag: the element
+  // was given another tag where it stands, and what it holds is not gone.
+  const placed = new Map<string, Facts>();
+  for (const was of before) if (!taken.has(was) && was.text) placed.set(`${was.key}\u0001${was.text}`, was);
+  for (const now of after) {
+    if (pairs.has(now) || !now.text) continue;
+    const was = placed.get(`${now.key}\u0001${now.text}`);
+    if (was && !taken.has(was)) {
+      pairs.set(now, was);
+      taken.add(was);
     }
   }
 
@@ -217,7 +264,7 @@ export function compare(before: Facts[], after: Facts[]): Change[] {
     }
     // What was handed down still counts for this element's own children.
     changedAt.set(now.key, { ...change, styles: differ(was, now)?.styles });
-    if (change.box || change.styles || change.words || change.hidden || change.attrs) changes.push(change);
+    if (change.box || change.styles || change.words || change.hidden || change.attrs || change.was) changes.push(change);
   }
 
   // Something new is reported once, by its outermost element. What it holds is listed with
@@ -230,6 +277,9 @@ export function compare(before: Facts[], after: Facts[]): Change[] {
     const telling = inside.filter(
       (facts) => facts.own || (facts.text && !inside.some((other) => other.key.startsWith(`${facts.key}/`))),
     );
+    // A bar, a line, a shape: part of what was made, with nothing to name it by. It is counted.
+    const wordless = inside.filter((facts) => !facts.own && !facts.text).length;
+    if (wordless) change.wordless = wordless;
     if (!telling.length) continue;
     change.holds = telling.slice(0, MAX_HELD).map((facts) => ({ tag: facts.tag, text: facts.own || facts.text }));
     if (telling.length > MAX_HELD) change.more = telling.length - MAX_HELD;
@@ -239,7 +289,22 @@ export function compare(before: Facts[], after: Facts[]): Change[] {
   for (const was of before) {
     if (taken.has(was)) continue;
     goneAt.add(was.key);
-    if (!goneAt.has(parentOf(was.key))) changes.push(named("removed", was));
+    if (!goneAt.has(parentOf(was.key))) changes.push({ ...named("removed", was), within: was.key });
+  }
+
+  // Where each change happened, in the page as it was.
+  const nowAt = new Map(after.map((facts) => [facts.key, facts]));
+  for (const change of changes) {
+    if (change.what === "removed") continue;
+    change.within = "";
+    for (let key = change.key; key; key = parentOf(key)) {
+      const now = nowAt.get(key);
+      const was = now && pairs.get(now);
+      if (was) {
+        change.within = was.key;
+        break;
+      }
+    }
   }
   return changes;
 }
@@ -251,26 +316,44 @@ export function compare(before: Facts[], after: Facts[]): Change[] {
  * are kept under their names.
  */
 export class Readings {
-  private kept = new Map<string, Facts[]>();
-  private last: { id: string | null; facts: Facts[] } | null = null;
+  private kept = new Map<string, { facts: Facts[]; view: string }>();
+  private last: { id: string | null; facts: Facts[]; view: string } | null = null;
 
   constructor(private max = 6) {}
 
-  /** What is on screen now, known as `id` when it is a state's. */
-  keep(id: string | null, facts: Facts[]) {
-    this.last = { id, facts };
+  /**
+   * What is on screen now, known as `id` when it is a state's. `view` is the size of the
+   * window it was read in: the same page is drawn differently in a window of another size.
+   */
+  keep(id: string | null, facts: Facts[], view = "") {
+    this.last = { id, facts, view };
     if (!id) return;
     this.kept.delete(id);
-    this.kept.set(id, facts);
+    this.kept.set(id, { facts, view });
     for (const oldest of this.kept.keys()) {
       if (this.kept.size <= this.max) break;
       this.kept.delete(oldest);
     }
   }
 
-  /** The reading to measure from: the one kept as `since` when there is one, else the latest. */
-  before(since?: string | null): { id: string | null; facts: Facts[] } | null {
+  /**
+   * The reading to measure from: the one kept as `since` when there is one, else the latest.
+   * Never one read in a window of another size than `view`: what differs between those two
+   * is where the window put things, not what a change did. Then there is nothing to measure from.
+   */
+  before(since?: string | null, view = ""): { id: string | null; facts: Facts[] } | null {
     const kept = since ? this.kept.get(since) : undefined;
-    return kept && since ? { id: since, facts: kept } : this.last;
+    if (kept && since && kept.view === view) return { id: since, facts: kept.facts };
+    return this.last && this.last.view === view ? { id: this.last.id, facts: this.last.facts } : null;
+  }
+
+  /** The state that was read last, when what was read last was a state. */
+  latest(): string | null {
+    return this.last?.id ?? null;
+  }
+
+  /** The size of window the last reading was taken in. Null before anything was read. */
+  viewed(): string | null {
+    return this.last ? this.last.view : null;
   }
 }

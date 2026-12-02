@@ -16,7 +16,7 @@ type Props = {
   micTrack: MediaStreamTrack | null;
   voice: boolean;
   disabled: boolean;
-  /** The next click on the design selects an element. */
+  /** Pointing is on: a click on the design selects what is under it, and does not reach the design. */
   picking: boolean;
   /** The element the designer selected: what "this" means until it is cleared. */
   selection: PointTarget | null;
@@ -92,7 +92,7 @@ export function Dock({ inputRef, history, ...props }: Props) {
     setText("");
   };
 
-  // The talk button works like the Space key: hold it to talk, click it to
+  // The talk button works like the Command key: hold it to talk, click it to
   // keep listening or to stop.
   const press = useRef<{ timer: ReturnType<typeof setTimeout> | null; holding: boolean }>({ timer: null, holding: false });
   const talkDown = () => {
@@ -146,11 +146,11 @@ export function Dock({ inputRef, history, ...props }: Props) {
           type="button"
           onClick={() => props.onPick(!props.picking)}
           aria-pressed={props.picking}
-          aria-label="Select an element"
+          aria-label={props.picking ? "Pointing is on. Turn it off to use the design itself" : "Pointing is off. Turn it on"}
           title={
             props.picking
-              ? "Click an element in the design to select it (Esc cancels)"
-              : "Select an element to talk about (S). Holding ⌥ and clicking it works too"
+              ? "Pointing is on: click something to select it, and say or type what to do with it. Turn it off to use the design itself (S)"
+              : "Pointing is off: clicks go to the design. Turn it on to point at things (S)"
           }
           className={`${iconButton} ${
             props.picking ? "bg-[#2f6bff] text-white" : "text-neutral-700 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/10"
@@ -181,7 +181,7 @@ export function Dock({ inputRef, history, ...props }: Props) {
         >
           {pointing && (
             <span
-              title="What your pointer is on. What you type applies to it. Hold ⌥ and click it to keep it selected."
+              title="What your pointer is on. What you type applies to it. Click it to keep it selected."
               className="mr-2 flex h-6 max-w-[45%] shrink-0 items-center rounded-full border border-dashed border-[#2f6bff]/50 px-2 text-xs font-medium text-[#1d4ed8] dark:text-[#9db8ff]"
             >
               <span className="truncate">
@@ -246,7 +246,7 @@ export function Dock({ inputRef, history, ...props }: Props) {
               }}
               aria-pressed={props.mic}
               aria-label={props.mic ? "Stop listening" : "Hold to talk, or click to keep listening"}
-              title={props.mic ? "Listening. Click, or tap Space twice, to stop" : "Hold Space to talk. Tap it twice to keep listening"}
+              title={props.mic ? "Listening. Click, or tap ⌘ twice, to stop" : "Hold ⌘ and talk, then let go to send. Tap it twice to keep listening"}
               className="relative flex h-full min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full text-sm text-neutral-500 dark:text-neutral-400 outline-none hover:text-neutral-700 dark:hover:text-neutral-200 disabled:opacity-40"
             >
               {props.connecting ? (
@@ -255,7 +255,7 @@ export function Dock({ inputRef, history, ...props }: Props) {
                 <Waveform track={props.micTrack} />
               ) : (
                 <>
-                  Space
+                  Hold ⌘
                   <AudioLines size={16} />
                 </>
               )}

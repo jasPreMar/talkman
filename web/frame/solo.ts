@@ -15,7 +15,7 @@ import { chooseSurface, type Rgba } from "./surface";
 
 type Post = (message: Record<string, unknown>) => void;
 
-const ON = "data-pablo-solo";
+export const ON = "data-pablo-solo";
 const ROOT = "data-pablo-solo-root";
 const PATH = "data-pablo-solo-path";
 /** Room kept clear around a component too large to centre. */

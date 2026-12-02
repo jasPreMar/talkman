@@ -21,6 +21,9 @@ export type StateFields = {
 };
 
 // "checking": a change went wrong and is being gone over again, out of sight.
+/** Nothing came of a message: what it was, what Pablo says of it, and what is offered. */
+export type Cant = { turn: number; words: string; text: string; options: { id: string; label: string }[] };
+
 export type ActivityStatus = "idle" | "thinking" | "building" | "fixing" | "checking";
 
 /** What a state did on screen, as measured: a sentence, and whether anything in view changed at all. */
@@ -61,6 +64,9 @@ export type AgentMessage =
   | { t: "say"; text: string; open?: OpenHint; words?: string; about?: PointTarget }
   | { t: "activity"; status: ActivityStatus; detail: string }
   | { t: "drop"; id: string | null; label?: string; reason: string }
+  // Nothing came of a message the designer sent. `options` are what can be done about it,
+  // the first being the one Return takes.
+  | ({ t: "cant" } & Cant)
   // What state `id` did on screen, from what the page measured after drawing it.
   | ({ t: "effect"; id: string } & Effect)
   | { t: "problem"; text: string }
@@ -154,6 +160,10 @@ export type PointTarget = {
   of?: number;
   /** The components that draw it, nearest first, when the framework's development build says. */
   by?: { name?: string; file?: string }[];
+  /** Where it sits in the tree, as the canvas's reading of the page names elements. */
+  key?: string;
+  /** Left, top, width and height in CSS pixels, from the top left of the document. */
+  box?: [number, number, number, number];
 };
 
 export type ClientMessage =
@@ -171,8 +181,9 @@ export type ClientMessage =
     }
   // The answer to a `try`: what the edit would change, or why it did not draw. With `broken`,
   // the trying itself failed and says nothing about the edit.
-  | ({ t: "tried"; n: number; ok: true } & Seen)
-  | { t: "tried"; n: number; ok: false; error: string; broken?: boolean }
+  // `took` is how long the page took over it, in milliseconds.
+  | ({ t: "tried"; n: number; took?: number; ok: true } & Seen)
+  | { t: "tried"; n: number; took?: number; ok: false; error: string; broken?: boolean }
   // The answer to a `need`: the file's path in the session and its text, or no path when there is no such file.
   | { t: "file"; n: number; path: string | null; code?: string }
   // What the pointer is on, and what is selected. `n` orders the messages. `hover` is null
@@ -185,6 +196,10 @@ export type ClientMessage =
   // Typed words, with what the pointer was on when they were sent.
   | { t: "text"; text: string; hover?: PointTarget | null }
   | { t: "view"; id: string }
+  // The talk key went down or came up. What is said while it is held is sent as one message.
+  | { t: "talk"; on: boolean }
+  // An offer taken up after nothing came of a message: `how` is the option's id.
+  | { t: "again"; turn: number; how: string }
   | { t: "config"; voice: boolean }
   // Change the model of one kind of work, or how it is set, from now on.
   | ({ t: "model" } & ModelChange)

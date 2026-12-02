@@ -447,3 +447,14 @@ def test_the_model_is_told_which_component_a_change_belongs_to():
 
     assert "belongs to the component it is written in" in FAST_PROJECT
     assert "belongs to the component that uses them" in FAST_PROJECT
+
+
+def test_what_is_pointed_at_comes_with_where_it_is_in_the_page_and_its_size():
+    from pablo.pointing import describe, parse_target
+
+    target = parse_target({"id": 4, "line": 1, "tag": "button", "text": "Go", "src": "<button>Go</button>", "path": [], "key": "0/2/1", "box": [558.2, 382, 84, 36]})
+    assert (target.key, target.box) == ("0/2/1", (558.2, 382.0, 84.0, 36.0))
+    assert describe(target, "<button>Go</button>\n").endswith('the <button> showing "Go", 84x36 at 558.2,382')
+    # A page that sends neither is still understood.
+    plain = parse_target({"id": 4, "line": 1, "tag": "button", "text": "Go", "src": "<button>Go</button>", "path": []})
+    assert (plain.key, plain.box) == ("", None)

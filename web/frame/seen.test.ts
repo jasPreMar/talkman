@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { compare, Readings, type Facts } from "./seen";
+import { compare as compareAll, Readings, type Change, type Facts } from "./seen";
+
+/** What changed, without where in the old page it happened: that has tests of its own below. */
+const compare = (before: Facts[], after: Facts[]): Change[] =>
+  compareAll(before, after).map((change) => {
+    const rest = { ...change };
+    delete rest.within;
+    return rest;
+  });
 
 const STYLES = { color: "#111827", "font-size": "15px", "padding-left": "12px" };
 
@@ -66,7 +74,8 @@ describe("what changed on screen between two looks", () => {
   it("reports something new once, by its outermost element", () => {
     const before = [el(1, "0")];
     const after = [el(1, "0"), el(2, "0/0", { tag: "button", text: "Send" }), el(3, "0/0/0", { tag: "svg" })];
-    expect(compare(before, after)).toEqual([{ what: "added", key: "0/0", tag: "button", line: 0, text: "Send" }]);
+    // The icon in it has no words: it is counted as a part.
+    expect(compare(before, after)).toEqual([{ what: "added", key: "0/0", tag: "button", line: 0, text: "Send", wordless: 1 }]);
   });
 
   it("reports something that is gone once, by its outermost element", () => {
@@ -171,6 +180,41 @@ describe("which earlier reading a look is measured from", () => {
     expect(readings.before()).toEqual({ id: null, facts: b });
     expect(readings.before("s1")).toEqual({ id: "s1", facts: a });
   });
+
+  // The same page in a window of another size is drawn elsewhere and at other sizes, and parts
+  // of it are out of view. Comparing the two would report changes nobody made.
+  it("is never one read in a window of another size", () => {
+    const readings = new Readings();
+    readings.keep("s1", a, "384x280");
+    expect(readings.before(null, "1024x768")).toBeNull();
+    expect(readings.before("s1", "1024x768")).toBeNull();
+    expect(readings.before("s1", "384x280")).toEqual({ id: "s1", facts: a });
+  });
+
+  it("falls back to the latest when the one asked for was read in a window of another size", () => {
+    const readings = new Readings();
+    readings.keep("s1", a, "384x280");
+    readings.keep("s2", b, "1024x768");
+    expect(readings.before("s1", "1024x768")).toEqual({ id: "s2", facts: b });
+  });
+
+  it("says which state was read last", () => {
+    const readings = new Readings();
+    expect(readings.latest()).toBeNull();
+    readings.keep("s1", a, "384x280");
+    readings.keep(null, b, "384x280");
+    expect(readings.latest()).toBeNull();
+    readings.keep("s2", c, "384x280");
+    expect(readings.latest()).toBe("s2");
+  });
+
+  it("says what size of window the last reading was taken in", () => {
+    const readings = new Readings();
+    expect(readings.viewed()).toBeNull();
+    readings.keep("s1", a, "0x0");
+    readings.keep("s2", b, "900x700");
+    expect(readings.viewed()).toBe("900x700");
+  });
 });
 
 describe("elements the framework made again somewhere else", () => {
@@ -265,5 +309,123 @@ describe("an element the framework reused for something else", () => {
     const before = [el(1, "0"), row(2, "0/0", 0), row(3, "0/1", 20)];
     const after = [el(1, "0"), row(2, "0/0", 0), row(3, "0/1", 40)];
     expect(compare(before, after).map((change) => [change.key, change.box?.top])).toEqual([["0/1", [20, 40]]]);
+  });
+});
+
+describe("an element made again that also looks a little different", () => {
+  it("is still the same thing when it has the same tag and shows the same words", () => {
+    // The controls were written out again with a smaller icon: a new node, new attributes, a new place.
+    const icon = (uid: number, key: string, size: string, left: number) =>
+      el(uid, key, { tag: "svg", text: "skip-back icon", attrs: { width: size, height: size }, box: [left, 0, Number(size), Number(size)] });
+    const before = [el(1, "0"), icon(2, "0/0", "28", 100)];
+    const after = [el(1, "0"), el(8, "0/0", { tag: "span" }), icon(9, "0/1", "26", 140)];
+    expect(compare(before, after)).toEqual([
+      { what: "added", key: "0/0", tag: "span", line: 0, text: "" },
+      {
+        what: "changed",
+        key: "0/1",
+        tag: "svg",
+        line: 0,
+        text: "skip-back icon",
+        box: { left: [100, 140], width: [28, 26], height: [28, 26] },
+        attrs: { width: ["28", "26"], height: ["28", "26"] },
+      },
+    ]);
+  });
+
+  it("is not matched by words when it has none: an unnamed box could be anything", () => {
+    const before = [el(1, "0"), el(2, "0/0", { cls: "a" })];
+    const after = [el(1, "0"), el(8, "0/0", { tag: "span" }), el(9, "0/1", { cls: "b" })];
+    expect(compare(before, after).map((change) => change.what)).toEqual(["added", "added", "removed"]);
+  });
+});
+
+describe("an element whose tag was changed where it stands", () => {
+  it("is the same element under another tag, and what it holds is not gone", () => {
+    // The page's outer <div> was made a <main>. Everything in it is still there.
+    const before = [el(1, "0", { text: "My tasks Add", attrs: {} }), el(2, "0/0", { tag: "h1", own: "My tasks", text: "My tasks" })];
+    const after = [
+      el(7, "0", { tag: "main", text: "My tasks Add", attrs: { "aria-label": "Task list" } }),
+      el(8, "0/0", { tag: "h1", own: "My tasks", text: "My tasks" }),
+    ];
+    expect(compare(before, after)).toEqual([
+      { what: "changed", key: "0", tag: "main", line: 0, text: "My tasks Add", was: "div", attrs: { "aria-label": ["", "Task list"] } },
+    ]);
+  });
+});
+
+describe("the parts of something new that have no words", () => {
+  it("are counted, since a bar or a line is part of what was made", () => {
+    const after = [
+      el(1, "0"),
+      el(2, "0/0", { text: "Midnight City" }),
+      el(3, "0/0/0", { tag: "p", own: "Midnight City", text: "Midnight City" }),
+      el(4, "0/0/1", { cls: "bar" }),
+      el(5, "0/0/1/0", { cls: "fill" }),
+    ];
+    const [added] = compare([el(1, "0")], after);
+    expect(added.holds).toEqual([{ tag: "p", text: "Midnight City" }]);
+    expect(added.wordless).toBe(2);
+  });
+});
+
+describe("where in the page as it was each change happened", () => {
+  it("is the element itself for one that changed, by where it was", () => {
+    const before = [el(1, "0"), el(2, "0/0", { tag: "button", own: "Go", text: "Go" })];
+    const after = [el(1, "0"), el(9, "0/0", { tag: "span" }), el(2, "0/1", { tag: "button", own: "Go", text: "Go", box: [0, 40, 100, 40] })];
+    const changes = compareAll(before, after);
+    // The button is now second among its parent's elements. It was first, and that is where it is known by.
+    expect(changes.find((change) => change.tag === "button")?.within).toBe("0/0");
+  });
+
+  it("is the nearest thing around it that was already there, for something added", () => {
+    const before = [el(1, "0"), el(2, "0/0", { cls: "card" })];
+    const after = [el(1, "0"), el(2, "0/0", { cls: "card" }), el(8, "0/0/0", { tag: "p", own: "Hi", text: "Hi" }), el(9, "0/0/0/0", { tag: "b" })];
+    expect(compareAll(before, after).map((change) => [change.what, change.within])).toEqual([["added", "0/0"]]);
+  });
+
+  it("is where it was, for something removed", () => {
+    const before = [el(1, "0"), el(2, "0/0", { tag: "p", own: "Hi", text: "Hi" })];
+    const after = [el(1, "0")];
+    expect(compareAll(before, after).map((change) => [change.what, change.within])).toEqual([["removed", "0/0"]]);
+  });
+
+  it("is nothing for something added at the very top", () => {
+    expect(compareAll([], [el(1, "0")])[0].within).toBe("");
+  });
+});
+
+describe("what changed without being drawn as the page stands", () => {
+  // look.ts keeps the styles for states the page is not in as one entry beside the elements.
+  const states = (attrs: Record<string, string>): Facts => ({
+    uid: -1,
+    key: "~styles",
+    tag: "style",
+    line: 0,
+    text: "for other states",
+    own: "",
+    cls: "",
+    box: [0, 0, 0, 0],
+    hidden: "",
+    attrs,
+  });
+
+  it("is a new style for a state the page is not in, when everything is drawn as before", () => {
+    const before = [el(1, "0", { tag: "button" }), states({})];
+    const after = [el(1, "0", { tag: "button" }), states({ ".btn:hover": "sets #1" })];
+    expect(compareAll(before, after)).toMatchObject([
+      { what: "changed", tag: "style", text: "for other states", attrs: { ".btn:hover": ["", "sets #1"] } },
+    ]);
+  });
+
+  it("is what an element does when its handler was written again", () => {
+    const before = [el(1, "0", { tag: "button", attrs: { onClick: "does #a" } }), states({})];
+    const after = [el(1, "0", { tag: "button", attrs: { onClick: "does #b" } }), states({})];
+    expect(compareAll(before, after)).toMatchObject([{ what: "changed", tag: "button", attrs: { onClick: ["does #a", "does #b"] } }]);
+  });
+
+  it("is nothing when the styles for other states are as they were", () => {
+    const same = { ".btn:hover": "sets #1" };
+    expect(compareAll([el(1, "0"), states(same)], [el(1, "0"), states({ ...same })])).toEqual([]);
   });
 });

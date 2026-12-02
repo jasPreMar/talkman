@@ -40,6 +40,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .seen import effect, parse as parse_look
+from .undo import changed_at
 
 AGENT_DIR = Path(__file__).resolve().parent.parent
 ROOT = AGENT_DIR.parent
@@ -96,8 +97,15 @@ def score(events: list[dict]) -> list[Turn]:
     began = 0.0
     second = False
     by_id: dict[str, Made] = {}
+    # Each state's file, so that a state is described by the element its change was made to.
+    files = {event.get("hash"): str(event.get("code") or "") for event in events if event.get("e") == "file"}
+    codes: dict[str, str] = {}
+    parents: dict[str, str] = {}
     for event in events:
         kind, at = event.get("e"), float(event.get("at") or 0.0)
+        if kind == "sent" and event.get("t") == "state" and event.get("file") in files:
+            codes[str(event.get("id"))] = files[event["file"]]
+            parents[str(event.get("id"))] = str(event.get("parent") or "")
         if kind == "heard" and event.get("how") == "typed":
             turn, began, second = Turn(words=str(event.get("text") or "")), at, False
             turns.append(turn)
@@ -124,7 +132,9 @@ def score(events: list[dict]) -> list[Turn]:
             turn.outcome = str(event.get("why") or "")
         elif kind == "seen" and not event.get("hand") and event.get("id") in by_id:
             look = parse_look(event)
-            told = effect(look, 8, 10) if look else None
+            id = str(event["id"])
+            edited = changed_at(codes[parents[id]], codes[id]) if parents.get(id) in codes and id in codes else None
+            told = effect(look, 8, 10, edited) if look else None
             if told:
                 by_id[event["id"]].changed = told.changed
                 by_id[event["id"]].measured = told.text
@@ -153,7 +163,9 @@ def grade(turn: Turn) -> str:
         return "not measured"
     if not turn.referee_final:
         return "wrong"
-    put_right = any(state.second for state in turn.states) and turn.referee_first is False
+    # The second look made it right: the first answer was wrong, or left nothing on screen at all.
+    first = [state for state in turn.states if not state.second]
+    put_right = any(state.second for state in turn.states) and (turn.referee_first is False or not first)
     return "put right" if put_right else "right first time"
 
 
@@ -227,11 +239,20 @@ KINDS = (
     "give a vague direction about feel, with no specifics",
     "ask for something that is set and not drawn: a tooltip, where a link goes, a name for screen readers",
     "ask a question about the design that needs no change",
+    # Harder ones: more than one thing at once, or a thing that has to be found or worked out.
+    "ask for two different changes in one sentence",
+    "ask for one thing in relation to another on screen: as wide as it, lined up with it, the same colour as it",
+    "pick out one of several similar things by where it is or what it says, and change only that one",
+    "change how something behaves: what happens on a click, on hover, or while typing",
+    "change how a group of things is arranged: their direction, their spacing, how they line up",
+    "ask for a change to everything of one kind at once: every heading, all the buttons, each row",
 )
 LATER_KINDS = (
     "follow on from your last request with a few words that only make sense after it: more, less, the other way",
     "say your last request did not come out as you meant, and say what you meant",
     "take back one thing you asked for earlier, not the latest, by describing it, and keep everything else",
+    "ask again, in other words, for something you asked for earlier, as if it had not come out right",
+    "change your mind about your last request: ask for the opposite, or for something else in its place",
 )
 """Kinds of request that need something to have been asked before them."""
 
@@ -613,6 +634,29 @@ async def measure(args: argparse.Namespace) -> None:
     print(f"\nEvery turn, with what was measured and what the referee said: {out / 'results.json'}")
 
 
+async def remark(out: Path, referee_model: str) -> dict[str, dict]:
+    """Mark a finished run again from the records it kept: no new sessions, only the referee.
+
+    Worth doing when what Pablo reports of a change has got better, since a turn is marked
+    on that report. The sessions themselves are as they were.
+    """
+    old = json.loads((out / "results.json").read_text())
+    results: dict[str, dict] = {}
+    for n, (name, pair) in enumerate(old["pairs"].items()):
+        turns: list[Turn] = []
+        for path in sorted((out / f"pair-{n}" / "traces").glob("*.jsonl")):
+            made = score(_read(path))
+            if made:
+                await mark(referee_model, made)
+                turns += made
+        if len(turns) == len(pair["turns"]):
+            for turn, was in zip(turns, pair["turns"]):
+                turn.kind = was.get("kind", "")
+        results[name] = {"summary": summarise(turns), "turns": [{**asdict(turn), "grade": grade(turn)} for turn in turns]}
+    (out / "results-remarked.json").write_text(json.dumps({**old, "referee": referee_model, "pairs": results}, indent=2))
+    return results
+
+
 def report(results: dict[str, dict]) -> None:
     order = ("right first time", "put right", "wrong", "not measured", "answered", "nothing done", "failed")
     for name, result in results.items():
@@ -642,7 +686,15 @@ def main() -> None:
     parser.add_argument("--designer", default=DEFAULT_DESIGNER, help="the model that plays the designer")
     parser.add_argument("--port", type=int, default=3310, help="the page's port; the two after it are used too")
     parser.add_argument("--out", default="", help="where to keep the run (default ~/.pablo/measure/<time>)")
-    asyncio.run(measure(parser.parse_args()))
+    parser.add_argument("--remark", default="", help="mark a finished run again from its folder, without running anything")
+    args = parser.parse_args()
+    if args.remark:
+        from dotenv import load_dotenv
+
+        load_dotenv(AGENT_DIR / ".env.local")
+        report(asyncio.run(remark(Path(args.remark), args.referee)))
+        return
+    asyncio.run(measure(args))
 
 
 if __name__ == "__main__":

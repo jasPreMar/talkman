@@ -9,7 +9,7 @@ type Post = (message: Record<string, unknown>) => void;
 const FIELDS = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 const USING_KEYS = `${FIELDS}, button, a[href], summary, [tabindex]:not([tabindex="-1"])`;
 // Enter takes Pablo's offer to open another component, when one is standing.
-const SHORTCUTS = new Set([" ", "t", "s", "m", "/", "Escape", "Enter"]);
+const SHORTCUTS = new Set(["t", "s", "m", "/", "Escape", "Enter"]);
 
 export function forwardKeys(post: Post) {
   // Undo and redo belong to Pablo's history, wherever the keyboard focus is. The
@@ -25,13 +25,25 @@ export function forwardKeys(post: Post) {
 
   for (const phase of ["keydown", "keyup"] as const) {
     window.addEventListener(phase, (event) => {
+      // Command is the talk key, held by itself. Pressed with another key it is a shortcut of
+      // the browser's or the design's, and Pablo's page is told so it stops listening.
+      if (event.key === "Meta") {
+        post({ type: "shortcut", phase, key: "Meta", repeat: event.repeat });
+        return;
+      }
+      if (event.metaKey && phase === "keydown") post({ type: "shortcut", phase, key: "MetaChord", repeat: false });
+      // Command and full stop hides Pablo's controls or brings them back, wherever the keyboard is.
+      if (event.metaKey && event.key === "." && phase === "keydown" && !event.repeat) {
+        event.preventDefault();
+        post({ type: "shortcut", phase, key: "Meta.", repeat: false });
+      }
       if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
       const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
       if (!SHORTCUTS.has(key)) return;
       if ((event.target as Element | null)?.closest?.(USING_KEYS)) return;
-      // Space would otherwise scroll the page.
-      if (key === " ") event.preventDefault();
       post({ type: "shortcut", phase, key, repeat: event.repeat });
     });
   }
+  // The window lost the keyboard with Command down (switching apps): the key's release is never heard here.
+  window.addEventListener("blur", () => post({ type: "shortcut", phase: "keyup", key: "Meta", repeat: false }));
 }

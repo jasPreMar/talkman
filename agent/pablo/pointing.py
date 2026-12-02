@@ -47,6 +47,10 @@ class Target:
     by: tuple[tuple[str, str], ...] = ()
     """The components that draw it, nearest first, each as a name and a file (either may be
     empty). Known on a project's page when the framework's development build says."""
+    key: str = ""
+    """Where it sits in the page's tree, as the page's reading names elements (see `seen.py`)."""
+    box: tuple[float, float, float, float] | None = None
+    """Left, top, width and height in CSS pixels, when the page gave them."""
 
 
 @dataclass(frozen=True)
@@ -66,6 +70,8 @@ class Pointed:
 
     rests: tuple[Rest, ...] = ()
     selected: Target | None = None
+    on: str = ""
+    """The state that was on screen then. Where a target is in the page holds for that page only."""
 
     def __bool__(self) -> bool:
         return bool(self.rests) or self.selected is not None
@@ -88,6 +94,19 @@ def _parse_by(raw: object) -> tuple[tuple[str, str], ...]:
         if any(owner) and owner not in out:
             out.append(owner)
     return tuple(out[:MAX_BY])
+
+
+def _box(raw: object) -> tuple[float, float, float, float] | None:
+    if not isinstance(raw, (list, tuple)) or len(raw) != 4:
+        return None
+    if not all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in raw):
+        return None
+    return (float(raw[0]), float(raw[1]), float(raw[2]), float(raw[3]))
+
+
+def _size(box: tuple[float, float, float, float]) -> str:
+    left, top, width, height = (f"{value:.1f}".rstrip("0").rstrip(".") for value in box)
+    return f"{width}x{height} at {left},{top}"
 
 
 def parse_target(raw: object) -> Target | None:
@@ -114,6 +133,8 @@ def parse_target(raw: object) -> Target | None:
             under=_clean(raw.get("under"), 80),
             cls=_clean(raw.get("cls"), 160),
             by=_parse_by(raw.get("by")),
+            key=_clean(raw.get("key"), 120) if isinstance(raw.get("key"), str) else "",
+            box=_box(raw.get("box")),
         )
     except (KeyError, TypeError, ValueError):
         return None
@@ -397,6 +418,9 @@ def describe(target: Target, code: str, project: str = "") -> str:
     if line is None:
         return f"a <{target.tag}>{showing} that is not in this version of the file"
     text = f"line {line} `{' '.join(code.split(chr(10))[line - 1].split())[:200]}`: the <{target.tag}>{showing}"
+    if target.box:
+        # As drawn. The sizes of what is around it are in <screen>.
+        text += f", {_size(target.box)}"
     if target.under and target.under != target.text:
         # The element holds more than this. These words are what the pointer is on.
         text += f', with the pointer right on the words "{target.under}"'

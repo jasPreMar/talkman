@@ -114,6 +114,8 @@ async def entrypoint(ctx: JobContext) -> None:
     director = Director(brain, send, speak, starter=STARTER_CODE, budget=brain.budget, trace=trace)
     # Fast mode asks the fast brain twice over and takes whichever answers first.
     director.fanout = choices.fanout()
+    # Every edit is drawn out of sight before it is shown, unless that is switched off.
+    director.check_first = (os.getenv("PABLO_CHECK_FIRST") or "1").strip().lower() not in ("0", "false", "no", "off")
     log.info(
         "models: %s, fast brain asked %d times over",
         " ".join(f"{kind}={model}{f':{effort[kind]}' if effort.get(kind) else ''}" for kind, model in using.items()),
@@ -261,6 +263,12 @@ async def entrypoint(ctx: JobContext) -> None:
         elif kind == "file":
             # Another file of the project, which the agent asked the page for.
             director.on_file(msg.get("n"), msg.get("path"), msg.get("code"))
+        elif kind == "talk":
+            # The talk key went down or came up. What is said while it is held is one message.
+            director.on_talk(bool(msg.get("on")))
+        elif kind == "again":
+            # The designer took up an offer made when nothing came of a message.
+            director.on_again(msg.get("turn"), msg.get("how"))
         elif kind == "tried":
             # What an edit would change on screen, drawn out of sight for a second look.
             director.on_tried(msg)

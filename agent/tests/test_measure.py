@@ -173,3 +173,52 @@ def test_a_port_something_is_listening_on_is_told_from_a_free_one():
         port = listening.getsockname()[1]
         assert in_use(port)
     assert not in_use(port)
+
+
+def test_a_record_is_scored_knowing_which_lines_each_state_changed():
+    """So that a turn is marked on the element the edit was made to, not on what it pushed aside."""
+    changes = [
+        {"what": "changed", "key": "0", "tag": "div", "line": 1, "text": "", "box": {"height": [40, 42]}},
+        {"what": "changed", "key": "0/0", "tag": "span", "line": 2, "text": "", "box": {"width": [8, 10]}},
+    ]
+    record = [
+        ev(0, "file", hash="aa", code="<div>\n<span class='a'/>\n</div>\n"),
+        ev(0, "sent", t="state", id="s1", kind="start", parent=None, file="aa"),
+        ev(1, "heard", how="typed", text="make the dot bigger"),
+        ev(2, "file", hash="bb", code="<div>\n<span class='b'/>\n</div>\n"),
+        ev(2, "sent", t="state", id="s2", kind="edit", parent="s1", label="Bigger dot", cause="make the dot bigger", file="bb"),
+        seen(3, "s2", "s1", changes),
+    ]
+    assert score(record)[0].states[0].measured == "<span> on line 2: width 8 → 10; 1 other element moved or resized."
+
+
+async def test_a_run_can_be_marked_again_from_its_saved_records(tmp_path, monkeypatch):
+    """When what Pablo reports gets better, old runs are worth reading again: no new sessions, only the referee."""
+    import json
+
+    import pablo.measure as measure
+
+    traces = tmp_path / "pair-0" / "traces"
+    traces.mkdir(parents=True)
+    (traces / "20260101-000000-pablo-aaaa.jsonl").write_text("\n".join(json.dumps({"n": i, **e}) for i, e in enumerate(RECORD)) + "\n")
+    (traces / "20260101-000001-pablo-bbbb.jsonl").write_text(json.dumps({"n": 0, **ev(0, "hello", states=0)}) + "\n")
+    old = {"seed": 7, "pairs": {"quick + strong": {"summary": {}, "turns": [{"kind": f"kind {n}"} for n in range(5)]}}}
+    (tmp_path / "results.json").write_text(json.dumps(old))
+
+    async def passes(model, before, turn, states):
+        return (True, "") if any(state.measured for state in states) else (None, "")
+
+    monkeypatch.setattr(measure, "referee", passes)
+    results = await measure.remark(tmp_path, "any-referee")
+    again = results["quick + strong"]
+    assert again["summary"]["turns"] == 5 and again["summary"]["grades"]["right first time"] == 2
+    assert [turn["kind"] for turn in again["turns"]] == [f"kind {n}" for n in range(5)]
+    assert json.loads((tmp_path / "results-remarked.json").read_text())["pairs"].keys() == {"quick + strong"}
+
+
+def test_a_turn_whose_only_state_came_from_the_second_look_was_put_right_not_right_first_time():
+    from pablo.measure import Made
+
+    turn = Turn(words="add a label", states=[Made("s5", "Label added", second=True, changed=False, measured="x")])
+    turn.referee_first, turn.referee_final = None, True
+    assert grade(turn) == "put right"
