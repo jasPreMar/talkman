@@ -10,6 +10,7 @@ import {
   TOPIC_TO_AGENT,
   type ActivityStatus,
   type AgentMessage,
+  type Cant,
   type ClientMessage,
   type Effect,
   type ModelChange,
@@ -149,6 +150,10 @@ export function usePablo(
   // The element the designer selected, and whether the next click selects one.
   const [selection, setSelection] = useState<PointTarget | null>(null);
   const [picking, setPickingState] = useState(false);
+  // Kept beside the state, for the canvas bridge that is made again when the connection is.
+  const pickingRef = useRef(false);
+  // Nothing came of the last message: what Pablo says of it and what it offers.
+  const [cant, setCant] = useState<Cant | null>(null);
   // The pointer over the design has been put away for not moving.
   const [pointerIdle, setPointerIdle] = useState(false);
   // The design's own size as the canvas measures it, and whether it is a page.
@@ -184,6 +189,8 @@ export function usePablo(
   // For drawing spoken words leaving the pointer: where it is, how many words of
   // each stretch of speech have been seen, and who wants to hear about new ones.
   const onCursor = useRef<(at: { x: number; y: number } | null) => void>(() => {});
+  // Called whenever the pointer moves over the design, which this page cannot see for itself.
+  const onMoved = useRef<() => void>(() => {});
   // Who wants to know what the pointer is on, as it changes.
   const onPointed = useRef<(hover: PointTarget | null) => void>(() => {});
 
@@ -471,20 +478,29 @@ export function usePablo(
           }
           break;
         case "state":
+          setCant(null);
           stateQueue.current = stateQueue.current.then(() => receiveState(message)).catch(console.error);
           break;
         case "try": {
           // The agent is going over a change again and wants to know what an edit would do.
-          const answer = (tried: Tried) =>
+          // How long the page took over it goes back too: the designer waits for this before a change shows.
+          const began = performance.now();
+          const answer = (tried: Tried) => {
+            const took = Math.round(performance.now() - began);
             send(
               tried.ok
-                ? { t: "tried", n: message.n, ok: true, ...tried.seen }
-                : { t: "tried", n: message.n, ok: false, error: tried.error, ...(tried.broken ? { broken: true } : {}) },
+                ? { t: "tried", n: message.n, took, ok: true, ...tried.seen }
+                : { t: "tried", n: message.n, took, ok: false, error: tried.error, ...(tried.broken ? { broken: true } : {}) },
             );
+          };
           if (!trier.current) answer({ ok: false, broken: true, error: "There is no hidden canvas to try it in." });
           else void trier.current(message.base, message.code, stage.current).then(answer);
           break;
         }
+        case "cant":
+          setCant({ turn: message.turn, words: message.words, text: message.text, options: message.options });
+          addLog({ kind: "note", text: message.text });
+          break;
         case "need": {
           // The agent wants the file a component is written in, to make a change there.
           const where = targetRef.current;
@@ -612,12 +628,16 @@ export function usePablo(
     frame.onRuntimeError = (_id, error) => console.warn("[pablo] design error:", error);
     frame.onHistoryKey = (direction) => scrubRef.current(tl.current.view + direction);
     frame.onPicked = () => setPickingState(false);
+    frame.setPointing({ picking: pickingRef.current, sticky: true });
     frame.setStage(stage.current.layout, stage.current.surface);
     frame.onSize = (size) =>
       setContent((now) =>
         now.width === size.width && now.height === size.height && now.page === size.page ? now : size,
       );
-    frame.onCursor = (at) => onCursor.current(at);
+    frame.onCursor = (at) => {
+      onCursor.current(at);
+      if (at) onMoved.current();
+    };
     frame.onSeen = (seen) => {
       // A state the designer went to by hand is measured too, so that Pablo knows what is on
       // screen. It is marked: what differs from the screen before says nothing about what it did.
@@ -805,6 +825,7 @@ export function usePablo(
       const trimmed = text.trim();
       if (!trimmed) return;
       const typed = { text: trimmed, hover: about === undefined ? point.current.hover : about };
+      setCant(null);
       // Typed before the agent is ready: keep it and send it the moment it is.
       if (readyRef.current) send({ t: "text", ...typed });
       else queued.current.push(typed);
@@ -820,6 +841,9 @@ export function usePablo(
       // Continuous listening comes back after a dropped connection. A momentary
       // hold does not: by then the key has been let go.
       if (remember) wanted.current.mic = on;
+      // A hold is one message: the agent keeps what is said until the key is let go.
+      else send({ t: "talk", on });
+      if (on) setCant(null);
       // Before the agent is there, nobody is listening. Do not pretend to: the
       // talk button says it is still connecting.
       if (!readyRef.current) return;
@@ -832,7 +856,7 @@ export function usePablo(
         addLog({ kind: "note", text: "The microphone is not available. Check the browser's permission." });
       }
     },
-    [addLog, applyMic],
+    [addLog, applyMic, send],
   );
 
   const setVoice = useCallback(
@@ -846,6 +870,9 @@ export function usePablo(
   );
 
   /** Called with where the pointer is inside the design's frame, as it moves there. Null when it leaves. */
+  const setMovedHandler = useCallback((handler: () => void) => {
+    onMoved.current = handler;
+  }, []);
   const setCursorHandler = useCallback((handler: (at: { x: number; y: number } | null) => void) => {
     onCursor.current = handler;
   }, []);
@@ -870,10 +897,24 @@ export function usePablo(
     bridge.current?.setPointing({ talking: mic });
   }, [mic]);
 
+  /** Pointing is a mode: while it is on, a click on the design selects what is under it. */
   const setPicking = useCallback((on: boolean) => {
+    pickingRef.current = on;
     setPickingState(on);
-    bridge.current?.setPointing({ picking: on });
+    bridge.current?.setPointing({ picking: on, sticky: true });
   }, []);
+
+  /** Take up what Pablo offered when nothing came of a message: the option's id. */
+  const again = useCallback(
+    (how: string) => {
+      setCant((now) => {
+        if (now) send({ t: "again", turn: now.turn, how });
+        return null;
+      });
+    },
+    [send],
+  );
+  const dismissCant = useCallback(() => setCant(null), []);
 
   const clearSelection = useCallback(() => bridge.current?.unpin(), []);
 
@@ -909,10 +950,14 @@ export function usePablo(
     landed,
     selection,
     picking,
+    cant,
+    again,
+    dismissCant,
     pointerIdle,
     content,
     setStage,
     setCursorHandler,
+    setMovedHandler,
     setPointedHandler,
     keepPointer,
     setPicking,

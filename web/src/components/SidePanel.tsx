@@ -697,7 +697,7 @@ export function SidePanel({ open, onClose, host, current, onSelect, file, onLeav
   return (
     <aside
       aria-label={level === "list" ? "Sessions" : "Session"}
-      className="absolute bottom-3 left-3 top-3 z-30 flex w-[340px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-black/10 dark:border-white/15 bg-white/90 dark:bg-neutral-900/90 shadow-[0_8px_30px_rgba(0,0,0,0.12)] backdrop-blur-xl"
+      className="pablo-chrome absolute bottom-3 left-3 top-3 z-30 flex w-[340px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-black/10 dark:border-white/15 bg-white/90 dark:bg-neutral-900/90 shadow-[0_8px_30px_rgba(0,0,0,0.12)] backdrop-blur-xl"
     >
       {level === "list" ? (
         <>

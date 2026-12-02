@@ -205,6 +205,14 @@ class Turns:
         """The turn that made state `id`."""
         return next((turn.n for turn in reversed(self._turns) if any(deed.id == id for deed in turn.deeds)), None)
 
+    def silent(self, n: int) -> bool:
+        """Is there nothing to show for turn `n`: no state of it left standing, and nothing said?"""
+        turn = self._turn(n)
+        if turn is None:
+            return True
+        standing = any(deed.kind in ("changed", "showed") and not deed.gone for deed in turn.deeds)
+        return not standing and not any(deed.kind == "said" for deed in turn.deeds)
+
     def elsewhere(self, n: int) -> bool:
         """Did turn `n` change another file of the project?"""
         turn = self._turn(n)

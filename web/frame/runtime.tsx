@@ -9,7 +9,7 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { compile, evaluate, type Compiled, type Evaluated } from "./compile";
 import { forwardKeys } from "./keys";
-import { setupLook } from "./look";
+import { frame, setupLook } from "./look";
 import { setupPointer } from "./pointer";
 import { setupStage, type StageLayout } from "./stage";
 
@@ -46,7 +46,6 @@ const describe = (error: unknown): string => {
   return String(error).slice(0, 1200);
 };
 
-const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 // -- live root ---------------------------------------------------------------
 
@@ -160,9 +159,10 @@ async function validate(App: React.ComponentType): Promise<void> {
       </Boundary>,
     );
     // Two frames: effects run, and Tailwind generates styles for new classes
-    // before the live design starts using them.
-    await nextFrame();
-    await nextFrame();
+    // before the live design starts using them. Where no frames are drawn (the
+    // canvas out of sight, where every edit is drawn first) a moment does as well.
+    await frame();
+    await frame();
   } finally {
     root.unmount();
     host.remove();
@@ -199,8 +199,9 @@ window.addEventListener("message", (event) => {
   else if (message?.type === "stage") {
     const before = document.documentElement.getAttribute("data-pablo-stage");
     stage.set(message.layout, message.surface);
-    // How the design sits in the frame changed under it: what was read a moment ago is no longer what is drawn.
-    if (current && before !== message.layout) void seen.look(current.id);
+    // How the design sits in the frame changed under it: what was read a moment ago is no longer
+    // what is drawn. It is read again, and none of what moved is called a change the state made.
+    if (current && before !== message.layout) void seen.reread();
   }
   else if (message?.type === "unpin") pointer.unpin();
   else if (message?.type === "keep") pointer.keep();

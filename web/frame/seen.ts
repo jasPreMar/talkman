@@ -65,6 +65,13 @@ export type Change = {
   wordless?: number;
   /** The tag it had before, when the element was given another tag where it stands. */
   was?: string;
+  /**
+   * Where in the page as it was the change happened: for an element that changed or went,
+   * where it was; for one that was added, the nearest thing around it that was already there.
+   * Empty at the very top. What the designer pointed at is known by where it was, so this
+   * says whether a change was to that thing, inside it, or somewhere else.
+   */
+  within?: string;
 };
 
 /** How many of the things a new element holds are listed. The rest are counted. */
@@ -282,7 +289,22 @@ export function compare(before: Facts[], after: Facts[]): Change[] {
   for (const was of before) {
     if (taken.has(was)) continue;
     goneAt.add(was.key);
-    if (!goneAt.has(parentOf(was.key))) changes.push(named("removed", was));
+    if (!goneAt.has(parentOf(was.key))) changes.push({ ...named("removed", was), within: was.key });
+  }
+
+  // Where each change happened, in the page as it was.
+  const nowAt = new Map(after.map((facts) => [facts.key, facts]));
+  for (const change of changes) {
+    if (change.what === "removed") continue;
+    change.within = "";
+    for (let key = change.key; key; key = parentOf(key)) {
+      const now = nowAt.get(key);
+      const was = now && pairs.get(now);
+      if (was) {
+        change.within = was.key;
+        break;
+      }
+    }
   }
   return changes;
 }
@@ -294,26 +316,44 @@ export function compare(before: Facts[], after: Facts[]): Change[] {
  * are kept under their names.
  */
 export class Readings {
-  private kept = new Map<string, Facts[]>();
-  private last: { id: string | null; facts: Facts[] } | null = null;
+  private kept = new Map<string, { facts: Facts[]; view: string }>();
+  private last: { id: string | null; facts: Facts[]; view: string } | null = null;
 
   constructor(private max = 6) {}
 
-  /** What is on screen now, known as `id` when it is a state's. */
-  keep(id: string | null, facts: Facts[]) {
-    this.last = { id, facts };
+  /**
+   * What is on screen now, known as `id` when it is a state's. `view` is the size of the
+   * window it was read in: the same page is drawn differently in a window of another size.
+   */
+  keep(id: string | null, facts: Facts[], view = "") {
+    this.last = { id, facts, view };
     if (!id) return;
     this.kept.delete(id);
-    this.kept.set(id, facts);
+    this.kept.set(id, { facts, view });
     for (const oldest of this.kept.keys()) {
       if (this.kept.size <= this.max) break;
       this.kept.delete(oldest);
     }
   }
 
-  /** The reading to measure from: the one kept as `since` when there is one, else the latest. */
-  before(since?: string | null): { id: string | null; facts: Facts[] } | null {
+  /**
+   * The reading to measure from: the one kept as `since` when there is one, else the latest.
+   * Never one read in a window of another size than `view`: what differs between those two
+   * is where the window put things, not what a change did. Then there is nothing to measure from.
+   */
+  before(since?: string | null, view = ""): { id: string | null; facts: Facts[] } | null {
     const kept = since ? this.kept.get(since) : undefined;
-    return kept && since ? { id: since, facts: kept } : this.last;
+    if (kept && since && kept.view === view) return { id: since, facts: kept.facts };
+    return this.last && this.last.view === view ? { id: this.last.id, facts: this.last.facts } : null;
+  }
+
+  /** The state that was read last, when what was read last was a state. */
+  latest(): string | null {
+    return this.last?.id ?? null;
+  }
+
+  /** The size of window the last reading was taken in. Null before anything was read. */
+  viewed(): string | null {
+    return this.last ? this.last.view : null;
   }
 }

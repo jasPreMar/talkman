@@ -18,6 +18,7 @@ import { CURSORS } from "../../frame/cursors";
 import { changedElsewhere, enterOpens, offerIn, resolveComponent } from "@/lib/elsewhere";
 import { useHost, useWhere, type Host } from "@/lib/host";
 import type { Effect, PointTarget } from "@/lib/protocol";
+import { createZen } from "@/lib/zen";
 import { usePablo, type Caption, type Connection, type DesignTarget } from "@/lib/usePablo";
 import type { View } from "@/lib/view";
 
@@ -30,12 +31,18 @@ const CONNECTION_TEXT: Record<Connection, string> = {
 };
 
 const SAY_VISIBLE_MS = 7000;
-/** Space held this long is "hold to talk"; released sooner, it is a tap. */
+/** Command held this long by itself is "hold to talk"; released sooner, it is a tap. */
 const HOLD_MS = 180;
-/** Two taps of Space this close together switch continuous listening on or off. */
+/** Two taps of Command this close together switch continuous listening on or off. */
 const DOUBLE_TAP_MS = 350;
-/** After Space is released the microphone stays open this long, so the last word is not clipped. */
+/** After Command is released the microphone stays open this long, so the last word is not clipped. */
 const RELEASE_TAIL_MS = 250;
+/** Pablo's controls fade away once the pointer has rested this long: as long as the pointer itself takes to be put away. */
+const ZEN_IDLE_MS = 4000;
+/** After Command and full stop, a movement of the pointer this soon is the hand settling. */
+const ZEN_SETTLE_MS = 500;
+/** Where the browser keeps whether pointing is on. It is, until it is switched off. */
+const POINTING_KEY = "pablo.pointing";
 /** Quick edits just appear. Only work that takes longer than this is shown as work. */
 const SLOW_WORK_MS = 700;
 /** How long the name of a change stays up after it lands. */
@@ -160,7 +167,7 @@ function Workbench({
   // A second canvas, hidden behind the stage, where Pablo tries an edit before showing it.
   const trial = useRef<HTMLIFrameElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  // The talk key's state: whether Space is down, held long enough to talk, and when it was last tapped.
+  // The talk key's state: whether Command is down, held long enough to talk, and when it was last tapped.
   const space = useRef({ down: false, holding: false, tappedAt: 0, timer: null as ReturnType<typeof setTimeout> | null });
   const { readFile, writeFile, files: listFiles, defines: findDefines, check: checkFile } = host;
   // What this workbench designs. Fixed for its whole life: the page gives a new one to anything else.
@@ -202,19 +209,6 @@ function Workbench({
     [currentId],
   );
   // Holding Option measures, and the pointer says so.
-  const [optionHeld, setOptionHeld] = useState(false);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => setOptionHeld(event.altKey);
-    const onBlur = () => setOptionHeld(false);
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("keyup", onKey);
-    window.addEventListener("blur", onBlur);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("keyup", onKey);
-      window.removeEventListener("blur", onBlur);
-    };
-  }, []);
   const session = host.state.sessions.find((s) => s.id === currentId && !s.archived) ?? null;
   // Whether there is something here that words can change: the scratch design, or a picked component.
   const designing = target.kind !== "none";
@@ -339,7 +333,71 @@ function Workbench({
   const lastWordsAt = pablo.captions.at(-1)?.at ?? 0;
   const reviewing = pablo.replaying || (!timeline.following && lastWordsAt <= pablo.scrubbedAt);
 
-  const { mic, setMic, picking, setPicking, selection, clearSelection } = pablo;
+  const { mic, setMic, picking, setPicking, selection, clearSelection, cant, again, dismissCant } = pablo;
+
+  // With the hands off the mouse, Pablo's own controls get out of the way (see lib/zen.ts). Moving
+  // the mouse brings them back, and Command with full stop hides or shows them on purpose.
+  const [zen, setZen] = useState(false);
+  const { setMovedHandler } = pablo;
+  useEffect(() => {
+    const typing = () => {
+      const active = document.activeElement;
+      return active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement;
+    };
+    const controls = createZen(setZen, { idleMs: ZEN_IDLE_MS, settleMs: ZEN_SETTLE_MS, busy: typing });
+    const onMove = () => controls.moved();
+    const onKey = (event: KeyboardEvent) => {
+      // The second form is the same keys pressed inside the design, passed up from its frame.
+      if (!((event.metaKey && event.key === ".") || event.key === "Meta.")) return;
+      event.preventDefault();
+      controls.toggle();
+    };
+    window.addEventListener("pointermove", onMove, { passive: true });
+    window.addEventListener("keydown", onKey);
+    setMovedHandler(onMove);
+    return () => {
+      controls.dispose();
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("keydown", onKey);
+      setMovedHandler(() => {});
+    };
+  }, [setMovedHandler]);
+
+  // Pointing is on until it is switched off, and stays as it was left.
+  useEffect(() => {
+    let stored: string | null = null;
+    try {
+      stored = window.localStorage.getItem(POINTING_KEY);
+    } catch {
+      /* no storage: it starts on */
+    }
+    setPicking(stored !== "off");
+  }, [setPicking]);
+  const togglePointing = useCallback(() => {
+    const on = !picking;
+    setPicking(on);
+    try {
+      window.localStorage.setItem(POINTING_KEY, on ? "on" : "off");
+    } catch {
+      /* it still switches for this visit */
+    }
+  }, [picking, setPicking]);
+
+  // Return takes the first thing Pablo offers when nothing came of a message, unless the
+  // designer is typing or is inside the design, where Return is theirs.
+  useEffect(() => {
+    if (!cant) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const field = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
+      if (field && (target as HTMLInputElement).value !== "") return;
+      event.preventDefault();
+      again(cant.options[0]?.id ?? "again");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [cant, again]);
 
   // A component opened because a change belongs to it starts with that change: the
   // designer's words are put to it as if typed here, with what they had pointed at.
@@ -447,7 +505,7 @@ function Workbench({
       else if (event.key === "Home") scrub(0);
       else if (event.key === "End") scrub(count - 1);
       else if (key === "m") void setMic(!mic);
-      else if (key === "s") setPicking(!picking);
+      else if (key === "s") togglePointing();
       else if (key === "t") {
         // T opens the composer. It only turns text mode on: once the box has the
         // focus, T is just a letter.
@@ -457,32 +515,34 @@ function Workbench({
       else if (event.key === "Escape") {
         // Escape turns down an offer to open another component, then backs out of
         // selecting, then lets go of the selection.
-        if (offerFile) setDeclined(offeredId);
-        else if (picking) setPicking(false);
+        if (cant) dismissCant();
+        else if (offerFile) setDeclined(offeredId);
         else if (textMode) setTextMode(false);
         else if (selection) clearSelection();
-      } else if (event.key === " ") {
-        // Space is the talk key: hold it to talk, tap it twice to keep listening.
-        // That holds even when a button has the focus, as one does after being
-        // clicked. Enter still presses a focused button.
-        event.preventDefault();
-        const talk = space.current;
-        if (event.repeat || talk.down) return;
-        talk.down = true;
-        talk.timer = setTimeout(() => {
-          talk.timer = null;
-          // Already listening continuously: holding adds nothing.
-          if (mic) return;
-          talk.holding = true;
-          void setMic(true, false);
-        }, HOLD_MS);
       }
     };
-    const onKeyUp = (event: KeyboardEvent) => {
+    // Command is the talk key: hold it by itself to talk, tap it twice to keep listening.
+    // Held with another key it is a shortcut, of the browser's or the design's, and not talk.
+    const onTalkKey = (event: KeyboardEvent) => {
       const talk = space.current;
-      if (event.key !== " " || !talk.down) return;
-      // A focused button presses itself when Space is released. Not while it is the talk key.
-      event.preventDefault();
+      if (event.key !== "Meta") {
+        if ((event.metaKey || event.key === "MetaChord") && talk.down) endTalk(true);
+        return;
+      }
+      if (event.repeat || talk.down) return;
+      talk.down = true;
+      talk.timer = setTimeout(() => {
+        talk.timer = null;
+        // Already listening continuously: holding adds nothing.
+        if (mic) return;
+        talk.holding = true;
+        void setMic(true, false);
+      }, HOLD_MS);
+    };
+    /** The key came up, or stopped being the talk key because another was pressed with it. */
+    const endTalk = (chord: boolean) => {
+      const talk = space.current;
+      if (!talk.down) return;
       talk.down = false;
       if (talk.holding) {
         talk.holding = false;
@@ -492,19 +552,29 @@ function Workbench({
       if (!talk.timer) return;
       clearTimeout(talk.timer);
       talk.timer = null;
+      if (chord) return;
       const now = performance.now();
       if (now - talk.tappedAt < DOUBLE_TAP_MS) {
         talk.tappedAt = 0;
         void setMic(!mic);
       } else talk.tappedAt = now;
     };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === "Meta") endTalk(false);
+    };
+    // Switching to another app with Command down: its release is never heard here.
+    const onBlur = () => endTalk(true);
+    window.addEventListener("keydown", onTalkKey);
+    window.addEventListener("blur", onBlur);
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKeyUp);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("keydown", onTalkKey);
+      window.removeEventListener("blur", onBlur);
     };
-  }, [scrub, timeline.view, count, mic, setMic, picking, setPicking, selection, clearSelection, textMode, offerFile, offeredId]);
+  }, [scrub, timeline.view, count, mic, setMic, togglePointing, selection, clearSelection, textMode, offerFile, offeredId, cant, dismissCant]);
 
   // Work is only worth showing once it has gone on for a moment.
   const working = pablo.activity.status !== "idle";
@@ -558,8 +628,9 @@ function Workbench({
 
   return (
     <main
+      data-zen={zen}
       className="pablo-pointer fixed inset-0 flex flex-col bg-white dark:bg-neutral-900"
-      style={{ "--pablo-cursor": CURSORS[pablo.picking || optionHeld ? "measure" : pablo.mic ? "talk" : "arrow"] } as CSSProperties}
+      style={{ "--pablo-cursor": CURSORS[pablo.picking ? "measure" : pablo.mic ? "talk" : "arrow"] } as CSSProperties}
     >
       {/* The design owns the whole window. Pablo's own interface floats over it. */}
       <div className="relative min-h-0 flex-1">
@@ -618,7 +689,7 @@ function Workbench({
             system theme. Once there is a design, its own colours show instead. */}
         {!currentId && count <= 1 && (
           <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-white px-6 text-center text-neutral-400 dark:bg-neutral-950 dark:text-neutral-500">
-            {showHint && <p>Hold space and speak your design into existence, or type it.</p>}
+            {showHint && <p>Hold ⌘ and say what you want, then let go. Or type it.</p>}
           </div>
         )}
 
@@ -637,7 +708,7 @@ function Workbench({
         {/* A new component is a blank file: the same invitation as a design made from nothing. */}
         {session && blank && (
           <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-white px-6 text-center text-neutral-400 dark:bg-neutral-950 dark:text-neutral-500">
-            {pablo.captions.length === 0 && <p>Hold space and speak your design into existence, or type it.</p>}
+            {pablo.captions.length === 0 && <p>Hold ⌘ and say what you want, then let go. Or type it.</p>}
           </div>
         )}
 
@@ -678,14 +749,14 @@ function Workbench({
             aria-label="Show sessions"
             title="Sessions"
             // A plain secondary button: its own surface, so it reads on any design.
-            className="absolute left-3 top-3 z-20 grid size-9 place-items-center rounded-lg border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 shadow-sm hover:bg-neutral-50 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-neutral-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
+            className="pablo-chrome absolute left-3 top-3 z-20 grid size-9 place-items-center rounded-lg border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 shadow-sm hover:bg-neutral-50 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-neutral-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
           >
             <PanelLeft size={18} />
           </button>
         )}
 
         {(session ? preview?.status === "ready" && file !== null : count > 1) && (
-          <div className={`absolute top-3 z-20 ${chatOpen ? "left-[364px]" : "left-14"}`}>
+          <div className={`pablo-chrome absolute top-3 z-20 ${chatOpen ? "left-[364px]" : "left-14"}`}>
             <ViewControls view={view} readout={readout} canFit={!currentId || file !== null} onChange={setChosenView} />
           </div>
         )}
@@ -765,7 +836,7 @@ function Workbench({
         )}
 
         {session && (
-          <div className="absolute right-3 top-3 z-20 flex items-start gap-2">
+          <div className="pablo-chrome absolute right-3 top-3 z-20 flex items-start gap-2">
             {file && (
               <FilePicker
                 host={host}
@@ -814,6 +885,35 @@ function Workbench({
             <p className="max-w-lg rounded-2xl bg-red-600 px-4 py-2 text-sm text-white shadow-lg" role="alert">
               {pablo.problem}
             </p>
+          )}
+          {/* Nothing came of a message: Pablo says so and offers what can be done, the first on Return. */}
+          {cant && !pablo.problem && (
+            <div
+              role="alert"
+              className="pointer-events-auto flex max-w-lg items-center gap-2 rounded-2xl bg-neutral-900 py-1.5 pl-4 pr-1.5 text-sm text-white shadow-lg dark:bg-white dark:text-neutral-900"
+            >
+              <span className="min-w-0 pr-1">{cant.text}</span>
+              {cant.options.map((option, index) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => again(option.id)}
+                  title={index === 0 ? `${option.label} (Return). Escape dismisses.` : option.label}
+                  className={
+                    index === 0
+                      ? "flex h-8 shrink-0 items-center gap-1.5 rounded-xl bg-white pl-3 pr-2 font-medium text-neutral-900 hover:bg-neutral-200 dark:bg-neutral-900 dark:text-white dark:hover:bg-neutral-800"
+                      : "h-8 shrink-0 rounded-xl px-3 text-white/80 hover:bg-white/10 hover:text-white dark:text-neutral-700 dark:hover:bg-black/5 dark:hover:text-neutral-900"
+                  }
+                >
+                  {option.label}
+                  {index === 0 && (
+                    <span className="grid h-5 w-6 place-items-center rounded-md bg-black/10 dark:bg-white/15" aria-hidden="true">
+                      <CornerDownLeft size={13} />
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
           )}
           {/* A change that belongs to another component: Pablo says so, and offers to open it. */}
           {offerFile && !pablo.problem ? (
@@ -868,7 +968,7 @@ function Workbench({
             </span>
           )}
 
-          <div className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 p-1.5 shadow-lg">
+          <div className="pablo-chrome pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 p-1.5 shadow-lg">
             <div className="min-w-0">
               <Dock
                 mic={pablo.mic}
@@ -884,7 +984,7 @@ function Workbench({
                 onSend={pablo.sendText}
                 onMic={pablo.setMic}
                 onVoice={pablo.setVoice}
-                onPick={setPicking}
+                onPick={togglePointing}
                 onClearSelection={clearSelection}
                 onPointed={pablo.setPointedHandler}
                 onTyping={pablo.keepPointer}

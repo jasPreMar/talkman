@@ -505,4 +505,9 @@ async def test_an_edit_that_left_another_file_as_it_was_is_given_as_that(elsewhe
     brain.fast_script = [[]]
     d.on_final("hmm")
     await d.wait_idle()
-    assert given() == 'designer: swap the two buttons\npablo: "Buttons swapped" changed nothing in components/Panel.tsx'
+    # The words were typed, so having come to nothing they are not left there: the designer is told.
+    assert given() == (
+        "designer: swap the two buttons\n"
+        'pablo: "Buttons swapped" changed nothing in components/Panel.tsx\n'
+        "pablo: told the designer nothing was changed"
+    )

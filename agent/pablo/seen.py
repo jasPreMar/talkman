@@ -57,6 +57,9 @@ class Change:
     """For something added: how many parts it holds that have no words: a bar, a line, a shape."""
     was: str = ""
     """The tag the element had before, when it was given another where it stands."""
+    within: str = ""
+    """Where in the page as it was the change happened: where the element was, or for something
+    added, the nearest thing around it that was already there."""
 
     @property
     def own(self) -> bool:
@@ -89,6 +92,8 @@ class Change:
             out["wordless"] = self.wordless
         if self.was:
             out["was"] = self.was
+        if self.within:
+            out["within"] = self.within
         return out
 
 
@@ -119,6 +124,10 @@ class Effect:
     text: str
     unseen: bool = False
     """Something changed that is not drawn: a tooltip, a link's address."""
+    outside: str = ""
+    """What changed in itself that is neither what the designer pointed at nor inside it. Empty
+    when nothing did, or nothing was pointed at. A fact for whoever judges, not a verdict:
+    "add a label beside this" is meant to change something outside this."""
 
 
 # -- reading the page's message ---------------------------------------------------
@@ -177,6 +186,7 @@ def _change(raw: object) -> Change | None:
         more=_count(raw.get("more")),
         wordless=_count(raw.get("wordless")),
         was=str(raw.get("was") or "")[:24].lower(),
+        within=str(raw.get("within") or "")[:120],
     )
 
 
@@ -313,8 +323,16 @@ def _about(look: Look, edited: set[int]) -> set[int]:
     return about
 
 
+def _inside(within: str, target: tuple[str, ...]) -> bool:
+    return any(within == key or within.startswith(key + "/") for key in target)
+
+
 def effect(
-    look: Look, max_named: int = MAX_NAMED, max_details: int = MAX_DETAILS, edited: set[int] | None = None
+    look: Look,
+    max_named: int = MAX_NAMED,
+    max_details: int = MAX_DETAILS,
+    edited: set[int] | None = None,
+    target: tuple[str, ...] = (),
 ) -> Effect | None:
     """What a state did on screen, in a sentence. None when there was nothing to compare it with.
 
@@ -324,6 +342,11 @@ def effect(
     elements written there are what the change was about, and are described first. Without
     it, an element whose size is all that changed cannot be told from one that was only
     pushed aside: "make the dot bigger" reads as a neighbour getting narrower.
+
+    `target` is where in the page what the designer pointed at was. What changed in itself
+    somewhere else is then said apart, and so is what the edit was made to when that is
+    somewhere else. Anything else that only moved or resized is never that: it follows from
+    the change.
     """
     if look.first:
         return None
@@ -335,22 +358,45 @@ def effect(
         extra = f" Changed without showing: {'; '.join(unseen[:max_named])}." if unseen else ""
         return Effect(False, NOTHING + extra, unseen=bool(unseen))
     about = _about(look, edited) if edited else set()
-    meant = [change for change in seen if change.line in about]
-    own = [change for change in seen if change.own and change not in meant]
-    moved = [change for change in seen if not change.own and change not in meant]
+    # With something pointed at, what changed in itself elsewhere is said apart, in a sentence of
+    # its own. So is what the edit was written on, though all that shows of it is another size.
+    elsewhere = (
+        [change for change in seen if (change.own or change.line in about) and not _inside(change.within, target)]
+        if target
+        else []
+    )
+    meant = [change for change in seen if change.line in about and change not in elsewhere]
+    own = [change for change in seen if change.own and change not in meant and change not in elsewhere]
+    moved = [change for change in seen if not change.own and change not in meant and change not in elsewhere]
     # What the edit was made to comes first, then what else changed in itself. What only moved
     # or resized is most often the result of those, and is spelled out only when there is
     # nothing else to say.
     first = meant + own
-    named, rest = (first[:max_named], first[max_named:] + moved) if first else (moved[:1], moved[1:])
-    parts = [_describe(change, max_details) for change in named]
+    # What was pointed at coming out another size is a change to it, whatever the edit was made to.
+    resized = [change for change in moved if _inside(change.within, target) and {"width", "height"} & set(change.box)]
+    if first or not elsewhere:
+        named, rest = (first[:max_named], first[max_named:] + moved) if first else (moved[:1], moved[1:])
+        parts = [_describe(change, max_details) for change in named]
+    elif resized:
+        rest = [change for change in moved if change is not resized[0]]
+        parts = [_describe(resized[0], max_details)]
+    else:
+        # Everything that changed in itself was somewhere else.
+        rest = moved
+        parts = ["what was pointed at did not change in itself"]
     others = len(rest) + look.more
     if others:
         only_moved = not look.more and all(not change.own for change in rest)
         noun = "element" if others == 1 else "elements"
         parts.append(f"{others} other {noun} {'moved or resized' if only_moved else 'changed'}")
     text = "; ".join(parts) + "."
-    return Effect(True, text[:1].upper() + text[1:])
+    text = text[:1].upper() + text[1:]
+    outside = "; ".join(_describe(change, max_details) for change in elsewhere[:max_named])
+    if len(elsewhere) > max_named:
+        outside += f"; and {len(elsewhere) - max_named} more"
+    if outside:
+        text += f" Outside what was pointed at: {outside}."
+    return Effect(True, text, outside=outside)
 
 
 # -- saying what is on screen --------------------------------------------------------

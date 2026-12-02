@@ -9,7 +9,7 @@ import { createErrorWatch } from "./errors";
 import { forwardKeys } from "./keys";
 import { setupLook } from "./look";
 import { setupPointer } from "./pointer";
-import { setupSolo } from "./solo";
+import { ON as ALONE, setupSolo } from "./solo";
 
 const post = (message: Record<string, unknown>) => window.parent.postMessage(message, "*");
 
@@ -45,7 +45,8 @@ function start() {
   const pointer = setupPointer({ root: document.body, post, sourceLine: () => "", tagged: false });
   const solo = setupSolo(post);
   // What the page looks like before and after a change, so the change is known by what it did here.
-  const seen = setupLook(document.body, post);
+  // A component shown on its own sits elsewhere than in the app: readings of the one are not measured against the other.
+  const seen = setupLook(document.body, post, () => (document.documentElement.hasAttribute(ALONE) ? "alone" : ""));
   forwardKeys(post);
 
   // The page changes under the pointer whenever the project hot-reloads an edit.
@@ -79,8 +80,13 @@ function start() {
     else if (message?.type === "keep") pointer.keep();
     else if (message?.type === "away") pointer.away();
     // One component on its own, or the whole page again.
-    else if (message?.type === "solo") solo.show(message.names ?? [], message.file ?? "", message.surface ?? "#fff");
-    else if (message?.type === "unsolo") solo.clear();
+    else if (message?.type === "solo") {
+      solo.show(message.names ?? [], message.file ?? "", message.surface ?? "#fff");
+      void seen.reread();
+    } else if (message?.type === "unsolo") {
+      solo.clear();
+      void seen.reread();
+    }
     // Before an edit, note what the page shows and throws already. After it, say whether there is an error it did not have.
     // The state on screen is named when the page knows it, so a later change can be measured from it.
     else if (message?.type === "mark") {

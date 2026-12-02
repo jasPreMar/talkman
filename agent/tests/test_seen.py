@@ -373,3 +373,73 @@ async def test_the_designer_is_told_about_the_element_the_edit_was_made_to(seein
     told = [m for m in sent if m["t"] == "effect"][-1]
     assert told["text"] == '<button> "Send": width 40 → 52; 1 other element moved or resized.'
     assert events("seen")[-1]["edited"] == [1]
+
+
+# -- what was pointed at ---------------------------------------------------------------------
+
+
+def pointed_at_the_button():
+    """The designer pointed at the button, which was at 0/1. The edit also changed the heading beside it."""
+    return [
+        changed(key="0/1", within="0/1", styles={"font-size": ["14px", "16px"]}),
+        changed(tag="h2", text="Pro", key="0/0", within="0/0", line=2, styles={"margin-top": ["20px", "0px"]}),
+        changed(tag="div", text="", key="0", within="0", line=1, box={"height": [120, 110]}),
+    ]
+
+
+def test_what_changed_outside_what_was_pointed_at_is_said_apart():
+    told = effect(parse(look(pointed_at_the_button())), target=("0/1",))
+    assert told.text == (
+        '<button> "Send": font-size 14px → 16px; 1 other element moved or resized. '
+        'Outside what was pointed at: <h2> "Pro": margin-top 20px → 0px.'
+    )
+    assert told.outside == '<h2> "Pro": margin-top 20px → 0px'
+
+
+def test_what_is_inside_what_was_pointed_at_is_part_of_it():
+    inside = [
+        changed(tag="div", text="", key="0/1", within="0/1", line=3, styles={"padding-left": ["8px", "12px"]}),
+        changed(tag="span", text="Go", key="0/1/0", within="0/1/0", line=4, styles={"color": ["#000000", "#ffffff"]}),
+        {"what": "added", "key": "0/1/1", "tag": "svg", "line": 5, "text": "arrow icon", "within": "0/1"},
+    ]
+    told = effect(parse(look(inside)), target=("0/1",))
+    assert told.outside == "" and "Outside" not in told.text
+
+
+def test_what_only_moved_or_resized_is_never_outside_since_it_follows_from_the_change():
+    told = effect(parse(look(pointed_at_the_button()[:1] + pointed_at_the_button()[2:])), target=("0/1",))
+    assert told.outside == ""
+
+
+def test_an_edit_made_to_something_else_is_outside_even_when_all_it_did_was_resize_it():
+    # "Make this bigger", pointing at the button, and the edit was written on the heading's line.
+    # A bigger font shows as a taller heading, which pushes the button down.
+    grew = [
+        changed(tag="h2", text="Pro", key="0/0", within="0/0", line=2, box={"height": [25.5, 33]}),
+        changed(key="0/1", within="0/1", box={"top": [80, 87.5]}),
+    ]
+    told = effect(parse(look(grew)), edited={2}, target=("0/1",))
+    assert told.text == (
+        "What was pointed at did not change in itself; 1 other element moved or resized. "
+        'Outside what was pointed at: <h2> "Pro": height 25.5 → 33.'
+    )
+
+
+def test_what_was_pointed_at_getting_another_size_is_said_though_the_edit_was_made_around_it():
+    # "Make this wider", and the edit was to the row that holds it: the button did get wider.
+    wider = [
+        changed(tag="div", text="Send", key="0", within="0", line=1, box={"width": [320, 400]}),
+        changed(key="0/1", within="0/1", box={"width": [84, 120]}),
+    ]
+    told = effect(parse(look(wider)), edited={1}, target=("0/1",))
+    assert told.text == '<button> "Send": width 84 → 120. Outside what was pointed at: <div> "Send": width 320 → 400.'
+
+
+def test_with_nothing_pointed_at_nothing_is_outside():
+    assert effect(parse(look(pointed_at_the_button()))).outside == ""
+
+
+def test_a_change_that_missed_what_was_pointed_at_altogether_says_so():
+    missed = [changed(tag="h2", text="Pro", key="0/0", within="0/0", line=2, styles={"margin-top": ["20px", "0px"]})]
+    told = effect(parse(look(missed)), target=("0/1",))
+    assert told.text == 'What was pointed at did not change in itself. Outside what was pointed at: <h2> "Pro": margin-top 20px → 0px.'

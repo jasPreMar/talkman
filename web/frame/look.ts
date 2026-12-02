@@ -3,8 +3,10 @@
 // The reading is the same for a design made in Pablo's canvas and for a page of
 // the designer's own project: it only looks at the DOM. See seen.ts for what is
 // read and how two readings are compared.
+import { withoutModes } from "./modes";
+import { handlersOf, idleRules } from "./unseen";
 import { iconOf, textOf } from "./pointer";
-import { compare, Readings, type Box, type Facts } from "./seen";
+import { compare, Readings, type Box, type Change, type Facts } from "./seen";
 import { SOURCE_LINE } from "./source";
 
 type Post = (message: Record<string, unknown>) => void;
@@ -18,6 +20,12 @@ const MAX_SENT_ELEMENTS = 150;
 const MAX_SENT_CHANGES = 60;
 /** How long a look waits for a transition the change set off, so it reads where things end up. */
 const SETTLE_MS = 600;
+/** How long the window's size has to hold still before the page is read again at that size. */
+const RESIZE_REST_MS = 150;
+/** How long after a mark its change may still be on the way. */
+const EXPECT_MS = 4000;
+/** How often the window is checked for having changed with no word of it. */
+const VIEW_CHECK_MS = 500;
 
 const NOT_DRAWN = new Set(["SCRIPT", "STYLE", "LINK", "META", "TEMPLATE", "NOSCRIPT", "TITLE", "BASE"]);
 
@@ -165,7 +173,43 @@ function attrsOf(element: Element): Record<string, string> {
     attrs[attr.name] = attr.value.slice(0, 120);
     kept += 1;
   }
+  // What it does when it is clicked or typed in is not drawn either, and is kept the same way:
+  // by a mark of each handler's code, which differs when the code does.
+  for (const [name, mark] of Object.entries(handlersOf(element))) {
+    if (kept >= MAX_ATTRS) break;
+    attrs[name] = mark;
+    kept += 1;
+  }
   return attrs;
+}
+
+/** Where the styles for states the page is not in are kept in a reading: one entry beside the elements. */
+const OTHER_STATES = "~styles";
+
+/**
+ * How things would look in a state the page is not in: hovered, focused, in a window of another
+ * size. None of it is drawn now, so none of it shows in any element's styles. It is read as the
+ * style rules that apply to nothing at the moment, and kept like an element's attributes, so
+ * that a change to it is reported as something that changed without showing.
+ */
+function otherStates(): Facts {
+  const idle = idleRules(
+    document.styleSheets as unknown as Iterable<{ cssRules: Iterable<unknown> }>,
+    (selector) => document.querySelector(selector) !== null,
+    (media) => window.matchMedia(media).matches,
+  );
+  return {
+    uid: -1,
+    key: OTHER_STATES,
+    tag: "style",
+    line: 0,
+    text: "for other states",
+    own: "",
+    cls: "",
+    box: [0, 0, 0, 0],
+    hidden: "",
+    attrs: idle,
+  };
 }
 
 export function createReader(root: Element) {
@@ -174,6 +218,12 @@ export function createReader(root: Element) {
 
   /** Every element under the root, as it is drawn now. `beyond` counts what a very large page left unread. */
   return function read(): { facts: Facts[]; beyond: number } {
+    // Pablo's own pointer changes the cursor over every element while it selects, is talked
+    // to, or rests. That is not the design's doing, so the design is read without it.
+    return withoutModes(document.documentElement, readNow);
+  };
+
+  function readNow(): { facts: Facts[]; beyond: number } {
     const facts: Facts[] = [];
     let styled = 0;
     let beyond = 0;
@@ -215,14 +265,23 @@ export function createReader(root: Element) {
     };
     let i = 0;
     for (const child of root.children) visit(child, String(i++), 1);
+    facts.push(otherStates());
     return { facts, beyond };
-  };
+  }
 }
 
 // -- looking -----------------------------------------------------------------------------------
 
-/** The next frame, or a moment later where no frames are drawn (a tab that is not showing). */
-const frame = () =>
+/**
+ * How long to wait for a frame that does not come. A browser draws few frames, or none, for a
+ * page that is not showing and for a canvas that is out of sight, which is where every edit is
+ * drawn first. Two frames' worth: by then styles are made and effects have run, and reading a
+ * size or a style works without anything being painted.
+ */
+const NO_FRAME_MS = 32;
+
+/** The next frame, or a moment later where no frames are drawn. */
+export const frame = () =>
   new Promise<void>((resolve) => {
     let done = false;
     const finish = () => {
@@ -230,7 +289,7 @@ const frame = () =>
       done = true;
     };
     requestAnimationFrame(finish);
-    setTimeout(finish, 80);
+    setTimeout(finish, NO_FRAME_MS);
   });
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -253,15 +312,69 @@ export function setupLook(root: Element, post: Post, layout: () => string = () =
   const read = createReader(root);
   const readings = new Readings();
   let turn = 0;
+  let looking = 0;
+  let again = 0;
+  let expectedUntil = 0;
+  /**
+   * The size of the window and how the design sits in it. A reading is only measured against
+   * one taken the same way.
+   */
+  const view = () => `${window.innerWidth}x${window.innerHeight} ${layout()}`;
+  const message = (id: string, since: string | null, first: boolean, facts: Facts[], changes: Change[], beyond: number) => ({
+    type: "seen",
+    id,
+    // The state the changes are measured from. Null on the first look, which has nothing to compare with.
+    since,
+    first,
+    view: [window.innerWidth, window.innerHeight],
+    layout: layout(),
+    elements: facts
+      .filter((f) => f.styles)
+      .slice(0, MAX_SENT_ELEMENTS)
+      .map((f) => ({ line: f.line, tag: f.tag, text: f.text, box: f.box, ...(f.hidden ? { hidden: f.hidden } : {}) })),
+    changes: changes.slice(0, MAX_SENT_CHANGES),
+    more: Math.max(0, changes.length - MAX_SENT_CHANGES),
+    beyond,
+  });
+
+  /**
+   * The same state is drawn differently now: the window changed size, or the design sits in
+   * it another way. Read it again once that has come to rest, as what the next change is
+   * measured from, and say what is on screen without calling any of it a change.
+   */
+  const reread = async () => {
+    const mine = ++again;
+    const at = turn;
+    await sleep(RESIZE_REST_MS);
+    await settled();
+    // Still moving, or a change is on screen or on its way: its own look reads the page. That
+    // look finds no reading from a window like this one, and so calls nothing a change either.
+    if (mine !== again || at !== turn || looking || Date.now() < expectedUntil) return;
+    // Nothing is different after all: what was read last still stands.
+    if (readings.viewed() === view()) return;
+    const id = readings.latest();
+    const { facts, beyond } = read();
+    readings.keep(id, facts, view());
+    if (id) post(message(id, null, true, facts, [], beyond));
+  };
+  window.addEventListener("resize", () => void reread());
+  // A page that is not showing is told nothing: no frames are drawn for it and no resize is
+  // announced, and it may have been read before it had any size at all. So a timer looks too.
+  window.setInterval(() => {
+    const read = readings.viewed();
+    if (read !== null && read !== view()) void reread();
+  }, VIEW_CHECK_MS);
 
   return {
+    reread,
     /**
      * Note what is on screen now without reporting it. The next look is measured
      * from here: call it right before a change whose arrival is not in our hands.
      */
     mark(id: string | null = null) {
       turn += 1;
-      readings.keep(id, read().facts);
+      expectedUntil = Date.now() + EXPECT_MS;
+      readings.keep(id, read().facts, view());
     },
     /**
      * State `id` has just been put on screen: read it once it has come to rest, and say what
@@ -270,29 +383,22 @@ export function setupLook(root: Element, post: Post, layout: () => string = () =
      */
     async look(id: string, since: string | null = null) {
       const mine = ++turn;
-      await settled();
+      looking += 1;
+      try {
+        await settled();
+      } finally {
+        looking -= 1;
+      }
       // A later change is on screen already. Its look covers this one, measured from the same place.
       if (mine !== turn) return;
+      expectedUntil = 0;
       const { facts, beyond } = read();
-      const before = readings.before(since);
-      readings.keep(id, facts);
+      // Only a reading from a window of this size says what the change did. Without one there
+      // is nothing to measure from, and nothing is called a change.
+      const before = readings.before(since, view());
+      readings.keep(id, facts, view());
       const changes = before ? compare(before.facts, facts) : [];
-      post({
-        type: "seen",
-        id,
-        // The state the changes are measured from. Null on the first look, which has nothing to compare with.
-        since: before?.id ?? null,
-        first: !before,
-        view: [window.innerWidth, window.innerHeight],
-        layout: layout(),
-        elements: facts
-          .filter((f) => f.styles)
-          .slice(0, MAX_SENT_ELEMENTS)
-          .map((f) => ({ line: f.line, tag: f.tag, text: f.text, box: f.box, ...(f.hidden ? { hidden: f.hidden } : {}) })),
-        changes: changes.slice(0, MAX_SENT_CHANGES),
-        more: Math.max(0, changes.length - MAX_SENT_CHANGES),
-        beyond,
-      });
+      post(message(id, before?.id ?? null, !before, facts, changes, beyond));
     },
   };
 }

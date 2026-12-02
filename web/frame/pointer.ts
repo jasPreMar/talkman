@@ -6,6 +6,7 @@
 // outline lives outside the design's root and never takes pointer events, so
 // the design itself is not changed by being pointed at.
 import { CURSORS } from "./cursors";
+import { MODES } from "./modes";
 import { SOURCE_LINE } from "./source";
 import { createMeasurer, show as showSize } from "./measure";
 import { ownersOf } from "./owners";
@@ -26,6 +27,10 @@ export type PointTarget = {
   under?: string;
   /** Its class names, which are usually written in the source as they appear. */
   cls?: string;
+  /** Where it sits in the tree, as look.ts names elements. */
+  key?: string;
+  /** Left, top, width and height in CSS pixels, from the top left of the document. */
+  box?: [number, number, number, number];
   /** Its position among the elements rendered from the same line, when a loop repeats it. */
   nth?: number;
   of?: number;
@@ -60,6 +65,24 @@ function idOf(element: Element): number {
   return id;
 }
 
+/** Where an element sits in the tree: its position among its parent's elements, from the root down. The same as look.ts gives. */
+function keyOf(element: Element, root: Element): string {
+  const steps: number[] = [];
+  for (let at: Element | null = element; at && at !== root; at = at.parentElement) {
+    const parent: Element | null = at.parentElement;
+    if (!parent) return "";
+    steps.unshift([...parent.children].indexOf(at));
+  }
+  return steps.join("/");
+}
+
+/** Left, top, width and height in CSS pixels from the top left of the document, as look.ts measures. */
+function boxOf(element: Element): [number, number, number, number] {
+  const rect = element.getBoundingClientRect();
+  const round = (value: number) => Math.round(value * 10) / 10;
+  return [round(rect.left + window.scrollX), round(rect.top + window.scrollY), round(rect.width), round(rect.height)];
+}
+
 const squeeze = (text: string, max: number) => text.replace(/\s+/g, " ").trim().slice(0, max);
 
 /** The name of the icon an <svg> draws, when it says: "lucide lucide-arrow-up" is the arrow-up icon. */
@@ -88,8 +111,8 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
   let pin: Element | null = null;
   /** The next click selects instead of reaching the design. */
   let picking = false;
-  /** Holding Option does the same for as long as it is held. */
-  let alt = false;
+  /** Selecting stays on after a click: pointing is a mode the designer switches on and off. */
+  let sticky = false;
   let at: { x: number; y: number } | null = null;
   let posted = "";
   /** Where the selection was written, for finding it again when an edit replaces its element. */
@@ -116,7 +139,16 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
     }
     if (path.length) path[0].text = textOf(element.parentElement!).slice(0, 40);
     const cls = squeeze(element.getAttribute("class") ?? "", MAX_SRC);
-    const target: PointTarget = { id: idOf(element), line: 0, tag: element.tagName.toLowerCase(), text: textOf(element), src: "", path };
+    const target: PointTarget = {
+      id: idOf(element),
+      line: 0,
+      tag: element.tagName.toLowerCase(),
+      text: textOf(element),
+      src: "",
+      path,
+      key: keyOf(element, root),
+      box: boxOf(element),
+    };
     if (cls) target.cls = cls;
     // Siblings that look the same are copies of one thing, usually drawn by a loop.
     const alike = [...(element.parentElement?.children ?? [])].filter(
@@ -154,6 +186,8 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
       text: textOf(element),
       src: sourceLine(line).trim().slice(0, MAX_SRC),
       path,
+      key: keyOf(element, root),
+      box: boxOf(element),
     };
     const alike = [...root.querySelectorAll(`[${SOURCE_LINE}="${line}"]`)].filter((e) => e.tagName === element.tagName);
     if (alike.length > 1) {
@@ -209,7 +243,7 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
   // What the pointer is on only counts while it is showing over the design. Left
   // still it is hidden, and then, as over Pablo's own toolbar, it points at nothing.
   const presence = createPresence((state) => {
-    document.documentElement.toggleAttribute("data-pablo-idle", state.idle);
+    document.documentElement.toggleAttribute(MODES.idle, state.idle);
     post({ type: "presence", ...state });
     report();
   });
@@ -237,10 +271,10 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
   const cursor = document.createElement("style");
   cursor.textContent =
     `html { cursor: ${CURSORS.arrow}; }` +
-    `html[data-pablo-talking], html[data-pablo-talking] * { cursor: ${CURSORS.talk} !important; }` +
+    `html[${MODES.talking}], html[${MODES.talking}] * { cursor: ${CURSORS.talk} !important; }` +
     // Put away for not moving. It comes back the moment it moves.
-    `html[data-pablo-idle], html[data-pablo-idle] * { cursor: none !important; }` +
-    `html[data-pablo-selecting], html[data-pablo-selecting] * { cursor: ${CURSORS.measure} !important; }`;
+    `html[${MODES.idle}], html[${MODES.idle}] * { cursor: none !important; }` +
+    `html[${MODES.selecting}], html[${MODES.selecting}] * { cursor: ${CURSORS.measure} !important; }`;
   document.head.appendChild(cursor);
 
   const makeBox = (selected: boolean) => {
@@ -290,7 +324,7 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
     }
     // Only selecting outlines what is under the pointer. Speaking does not: the
     // words flying from the pointer say what is being pointed at.
-    const selecting = picking || alt;
+    const selecting = picking;
     const showHover = hover && hover !== pin && selecting;
     // Selecting also measures: the element under the pointer, or the selected
     // one when the pointer is on it, with its distance from the selection.
@@ -299,7 +333,7 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
     else measurer.hide();
     place(pinBox, pin, selecting && measured === pin);
     place(hoverBox, showHover ? hover : null, true);
-    document.documentElement.toggleAttribute("data-pablo-selecting", picking || alt);
+    document.documentElement.toggleAttribute(MODES.selecting, picking);
     // Follow the element while it is outlined: the design can move under it.
     if (pin || showHover || measured) drawing = requestAnimationFrame(draw);
   };
@@ -337,10 +371,6 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
     (event) => {
       at = { x: event.clientX, y: event.clientY };
       tellCursor();
-      if (alt !== event.altKey) {
-        alt = event.altKey;
-        redraw();
-      }
       presence.moved();
       setHover(written(event.target));
     },
@@ -373,12 +403,12 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
   };
 
   // While selecting, clicks belong to Pablo: the design must not react to them.
-  const selecting = (event: MouseEvent) => picking || event.altKey;
+  const selecting = () => picking;
   for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "dblclick", "contextmenu"]) {
     window.addEventListener(
       type,
       (event) => {
-        if (!selecting(event as MouseEvent)) return;
+        if (!selecting()) return;
         event.preventDefault();
         event.stopImmediatePropagation();
       },
@@ -388,14 +418,14 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
   window.addEventListener(
     "click",
     (event) => {
-      if (!selecting(event)) return;
+      if (!selecting()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       const element = written(event.target);
       // Clicking the selection again, or empty space, clears it.
       setPin(element === pin ? null : element);
       report();
-      stopPicking();
+      if (!sticky) stopPicking();
       redraw();
     },
     { capture: true },
@@ -404,10 +434,8 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
   window.addEventListener(
     "keydown",
     (event) => {
-      if (event.key === "Alt" && !alt) {
-        alt = true;
-        redraw();
-      } else if (event.key === "Escape" && picking) {
+      // In the mode that stays on, Escape lets go of the selection (below) and leaves the mode alone.
+      if (event.key === "Escape" && picking && !sticky) {
         event.preventDefault();
         event.stopImmediatePropagation();
         stopPicking();
@@ -420,16 +448,6 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
     if (event.key !== "Escape" || !pin || event.defaultPrevented) return;
     setPin(null);
     report();
-    redraw();
-  });
-  window.addEventListener("keyup", (event) => {
-    if (event.key === "Alt") {
-      alt = false;
-      redraw();
-    }
-  });
-  window.addEventListener("blur", () => {
-    alt = false;
     redraw();
   });
 
@@ -445,9 +463,10 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
         }),
       );
     },
-    configure(next: { picking?: boolean; talking?: boolean }) {
+    configure(next: { picking?: boolean; talking?: boolean; sticky?: boolean }) {
       if (next.picking !== undefined) picking = next.picking;
-      if (next.talking !== undefined) document.documentElement.toggleAttribute("data-pablo-talking", next.talking);
+      if (next.sticky !== undefined) sticky = next.sticky;
+      if (next.talking !== undefined) document.documentElement.toggleAttribute(MODES.talking, next.talking);
       redraw();
     },
     unpin() {

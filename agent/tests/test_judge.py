@@ -104,6 +104,8 @@ async def judged():
     d.settle_s = 0.05
     d.fanout = 1
     d.try_wait_s = 0.5
+    # These are about what happens once a change is on screen. Drawing it out of sight first is in test_check_first.py.
+    d.check_first = False
     d.start()
     await d.on_hello([], None, can_try=True)
     await d.wait_idle()

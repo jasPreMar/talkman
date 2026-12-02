@@ -39,7 +39,7 @@ export class FrameBridge {
   onSize: (size: { width: number; height: number; page: boolean }) => void = () => {};
   /** The canvas read back what it drew for a state, and what changed on screen since the one before. */
   onSeen: (seen: Seen) => void = () => {};
-  private pointing = { picking: false, talking: false };
+  private pointing = { picking: false, talking: false, sticky: false };
   private stage: { layout: "fill" | "fit"; surface: string } = { layout: "fill", surface: "#ffffff" };
 
   constructor(private getWindow: () => Window | null | undefined) {
@@ -109,9 +109,10 @@ export class FrameBridge {
   }
 
   /**
-   * While `picking`, the next click on the design selects an element.
+   * While `picking`, a click on the design selects an element and does not reach the design.
+   * With `sticky` it stays that way after a click, until it is switched off.
    */
-  setPointing(next: { picking?: boolean; talking?: boolean }) {
+  setPointing(next: { picking?: boolean; talking?: boolean; sticky?: boolean }) {
     Object.assign(this.pointing, next);
     this.getWindow()?.postMessage({ type: "pointing", ...this.pointing }, "*");
   }
