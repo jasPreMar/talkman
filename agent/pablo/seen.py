@@ -278,3 +278,54 @@ def effect(look: Look) -> Effect | None:
         parts.append(f"{others} other {noun} {'moved or resized' if only_moved else 'changed'}")
     text = "; ".join(parts) + "."
     return Effect(True, text[:1].upper() + text[1:])
+
+
+# -- saying what is on screen --------------------------------------------------------
+
+MAX_SCREEN_ELEMENTS = 40
+"""How many elements in view a model is given. The rest are counted."""
+MAX_SCREEN_CHARS = 2400
+MAX_SCREEN_TEXT = 30
+"""How much of an element's words is given: enough to tell which element it is."""
+
+
+def _element(raw: dict) -> str | None:
+    """One element in view, on a line: where it is written, what it is, its size and its place."""
+    tag, box = raw.get("tag"), raw.get("box")
+    if not isinstance(tag, str) or not tag or not isinstance(box, (list, tuple)) or len(box) != 4:
+        return None
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in box):
+        return None
+    line = raw.get("line")
+    at = f"{line}| " if isinstance(line, int) and not isinstance(line, bool) and line > 0 else ""
+    text = " ".join(str(raw.get("text") or "").split())
+    if len(text) > MAX_SCREEN_TEXT:
+        text = text[: MAX_SCREEN_TEXT - 1] + "…"
+    words = f' "{text}"' if text else ""
+    left, top, width, height = (_number(float(v)) for v in box)
+    hidden = raw.get("hidden")
+    unseen = f", cannot be seen: {hidden[:60]}" if isinstance(hidden, str) and hidden else ""
+    return f"{at}<{tag[:24].lower()}>{words} {width}x{height} at {left},{top}{unseen}"
+
+
+def screen(look: Look, *, max_elements: int = MAX_SCREEN_ELEMENTS, max_chars: int = MAX_SCREEN_CHARS) -> str:
+    """What the page drew for a state, as a model is given it: the size of the view, and each
+    element in view in the order it is drawn. Sizes and places are in CSS pixels, measured
+    from the top left of the page."""
+    layout = f' layout="{look.layout}"' if look.layout else ""
+    lines = [f'<screen state="{look.id}" view="{look.view[0]}x{look.view[1]}"{layout}>']
+    listed = [line for line in (_element(raw) for raw in look.elements) if line is not None]
+    room = max_chars
+    shown = 0
+    for line in listed[:max_elements]:
+        if len(line) + 1 > room:
+            break
+        lines.append(line)
+        room -= len(line) + 1
+        shown += 1
+    if shown < len(listed):
+        lines.append(f"and {len(listed) - shown} more in view, not listed")
+    if look.beyond:
+        lines.append(f"{look.beyond} elements further down the page were not read")
+    lines.append("</screen>")
+    return "\n".join(lines)

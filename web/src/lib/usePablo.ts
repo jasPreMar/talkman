@@ -594,7 +594,9 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
       );
     frame.onCursor = (at) => onCursor.current(at);
     frame.onSeen = (seen) => {
-      if (arrived.current.has(seen.id)) send({ t: "seen", ...seen });
+      // A state the designer went to by hand is measured too, so that Pablo knows what is on
+      // screen. It is marked: what differs from the screen before says nothing about what it did.
+      send({ t: "seen", ...seen, ...(arrived.current.has(seen.id) ? {} : { hand: true }) });
     };
     // Pablo's toolbar and other controls float over the design. A pointer on them is
     // on this page, which hears it move, and so it is not pointing at what lies under them.
@@ -640,7 +642,9 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
       const hasAgent = [...lk.remoteParticipants.values()].some((p) => p.kind === ParticipantKind.AGENT);
       if (!hasAgent || lk.state !== "connected") return;
       const t = tl.current;
-      const states = t.states.map(stateFields);
+      // With what each state was measured to do, so an agent that joins a session under way
+      // knows how the conversation went and not only what was said.
+      const states = t.states.map((s) => ({ ...stateFields(s), ...(s.effect ? { effect: s.effect } : {}) }));
       const hello: ClientMessage = {
         t: "hello",
         states,

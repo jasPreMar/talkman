@@ -133,6 +133,12 @@ def _line(e: dict) -> str | None:
         for name in ("sentence", "brief", "error", "pointed", "path"):
             if e.get(name):
                 parts.append(f"{name}: {_short(e[name])}")
+        if e.get("turns"):
+            # The end of the conversation is what the question follows.
+            turns = " / ".join(e["turns"].splitlines())
+            parts.append(f"turns: {'…' + turns[-300:] if len(turns) > 300 else turns}")
+        if e.get("screen"):
+            parts.append(f"screen: {e['screen']}")
         return "  ".join(parts)
     if kind == "reply":
         first = f', first after {e["first"]}s' if e.get("first") is not None else ""
@@ -148,7 +154,8 @@ def _line(e: dict) -> str | None:
     if kind == "seen":
         if e.get("first"):
             return f'seen     {e.get("id")} (first look, nothing to compare with)'
-        return f'seen     {e.get("id")} since {e.get("since")}: {e.get("text")}'
+        hand = ", shown by hand" if e.get("hand") else ""
+        return f'seen     {e.get("id")} since {e.get("since")}{hand}: {e.get("text")}'
     if kind == "handled":
         return f'handled  "{_short(e.get("words", ""))}" ({e.get("why")})'
     rest = {k: v for k, v in e.items() if k not in ("n", "at", "e")}

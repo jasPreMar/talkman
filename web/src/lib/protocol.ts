@@ -154,15 +154,17 @@ export type PointTarget = {
 export type ClientMessage =
   // `project` is the file's path when it belongs to a real project and was not made from nothing.
   // `fetch` says the page can hand over other files of the project when asked with `need`.
-  | { t: "hello"; states: StateFields[]; view: string | null; project?: string; fetch?: boolean }
+  // Each state comes with what it was measured to do on screen, when that is known.
+  | { t: "hello"; states: (StateFields & { effect?: Effect })[]; view: string | null; project?: string; fetch?: boolean }
   // The answer to a `need`: the file's path in the session and its text, or no path when there is no such file.
   | { t: "file"; n: number; path: string | null; code?: string }
   // What the pointer is on, and what is selected. `n` orders the messages. `hover` is null
   // when the pointer is not pointing: off the design, or hidden for not having moved.
   | { t: "point"; n: number; hover: PointTarget | null; pin: PointTarget | null }
   | { t: "result"; id: string; ok: boolean; error?: string }
-  // What was drawn for a state the agent sent, read back from the page once it had come to rest.
-  | ({ t: "seen" } & Seen)
+  // What was drawn for a state, read back from the page once it had come to rest.
+  // `hand` marks a state the designer put on screen themselves, by going through the history.
+  | ({ t: "seen"; hand?: boolean } & Seen)
   // Typed words, with what the pointer was on when they were sent.
   | { t: "text"; text: string; hover?: PointTarget | null }
   | { t: "view"; id: string }

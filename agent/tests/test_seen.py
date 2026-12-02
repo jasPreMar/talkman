@@ -213,3 +213,59 @@ async def test_going_on_from_a_state_the_designer_scrubbed_to_is_not_reported_as
     await d.on_seen(look([], id=jump["id"], since="s1"))
     assert not [m for m in sent if m["t"] == "effect"]
     assert events("seen")[-1]["id"] == jump["id"]
+
+
+# -- what is on screen, as a model is given it ----------------------------------
+
+
+def on_screen(elements, **over) -> str:
+    from pablo.seen import screen
+
+    return screen(parse(look([], elements=elements, **over)))
+
+
+def test_what_is_on_screen_is_given_as_each_element_with_its_line_size_and_place():
+    text = on_screen(
+        [
+            {"line": 2, "tag": "div", "text": "Alex Rivera Follow", "box": [440, 310, 320, 180]},
+            {"line": 3, "tag": "h2", "text": "Alex Rivera", "box": [464, 334, 110.9, 33]},
+        ]
+    )
+    assert text == (
+        '<screen state="s2" view="1200x800" layout="fit">\n'
+        '2| <div> "Alex Rivera Follow" 320x180 at 440,310\n'
+        '3| <h2> "Alex Rivera" 110.9x33 at 464,334\n'
+        "</screen>"
+    )
+
+
+def test_an_element_that_cannot_be_seen_is_given_with_the_reason():
+    text = on_screen([{"line": 5, "tag": "img", "text": "", "box": [0, 0, 40, 40], "hidden": "covered by <div>"}])
+    assert "5| <img> 40x40 at 0,0, cannot be seen: covered by <div>\n" in text
+
+
+def test_an_element_whose_line_is_not_known_is_given_without_one():
+    text = on_screen([{"line": 0, "tag": "button", "text": "Buy", "box": [10, 20, 84, 36]}], layout="")
+    assert text == '<screen state="s2" view="1200x800">\n<button> "Buy" 84x36 at 10,20\n</screen>'
+
+
+def test_long_words_are_cut_and_what_does_not_fit_is_counted():
+    elements = [{"line": n + 1, "tag": "p", "text": "word " * 40, "box": [0, n * 20, 300, 20]} for n in range(90)]
+    from pablo.seen import screen
+
+    text = screen(parse(look([], elements=elements)), max_elements=10)
+    lines = text.splitlines()
+    assert len(lines) == 13 and lines[-2] == "and 80 more in view, not listed"
+    assert all(len(line) < 80 for line in lines)
+    short = screen(parse(look([], elements=elements)), max_chars=400)
+    # The limit is on the elements listed: the lines around them come on top.
+    assert len("\n".join(short.splitlines()[1:-2])) <= 400 and "more in view, not listed" in short
+
+
+def test_what_the_page_sent_that_is_not_an_element_is_left_out():
+    text = on_screen([{"tag": 7}, {"line": 1, "tag": "p", "text": "Hi", "box": [0, 0, "wide", 2]}, {"line": 2, "tag": "p", "text": "Hi", "box": [0, 0, 20, 10]}])
+    assert text.splitlines()[1:-1] == ['2| <p> "Hi" 20x10 at 0,0']
+
+
+def test_a_very_large_page_says_how_much_of_it_was_not_read():
+    assert "\n240 elements further down the page were not read\n" in on_screen([], beyond=240)

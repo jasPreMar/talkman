@@ -136,11 +136,38 @@ The agent turns that into a sentence (`agent/pablo/seen.py`): what changed and b
 
 The same reading runs on a project's own page, through Pablo's layer (`web/frame/layer.ts`): the page is read before a file is written and again once the dev server has rebuilt it. That path has tests for its parts and has not been run against a real project yet.
 
-The reading does not yet go to the models, and nothing acts on it yet: see [docs/NEXT.md](docs/NEXT.md).
+The reading goes to the models with every question (see [What Pablo remembers](#what-pablo-remembers)). Nothing checks a change against it yet or acts when a change failed: see [docs/NEXT.md](docs/NEXT.md).
 
 What it cannot tell: a change inside a picture, a canvas or a video; a change that is only visible on hover or focus; and anything outside the part of the page in view (on a very large page only the first 1,500 elements are read, and styles only for up to 400 in view).
 
 A design made from nothing sits on the canvas at its own size, in the middle. Its container is as wide as the canvas, so a width given as a share of what holds it (`w-full`, with or without a maximum) is what it would be on a page.
+
+### What Pablo remembers
+
+Every question to a model carries the conversation so far and what is on screen now, so a question is not the first one each time.
+
+- **The turns** (`agent/pablo/turns.py`). The edit loop keeps the conversation as turns: what the designer said, what Pablo did about it, what the page then measured on screen, and what Pablo said back. What a change did is taken from the page's measurement and never from the name the model gave it, so a change that showed nothing is on record as that. A model is given the latest of them like this:
+
+  ```
+  designer: make the name bigger
+  pablo: made s8 "Bigger name". On screen: <h2> "Alex Rivera": font-size 17px → 22px, line-height 25.5px → 33px, height 25.5 → 33 and 1 more; 3 other elements moved or resized.
+  designer: give the button a tooltip
+  pablo: made s9 "Tooltip added". On screen: Nothing in view changed. Changed without showing: title on <button> "Follow".
+  designer: what does the button say
+  pablo: said "It says Follow."
+  designer: make the card wider
+  pablo: tried "Wider card" and could not apply it: line 3 does not contain 'w-72'.
+  designer: hmm let me think
+  pablo: did nothing: judged there was nothing to do yet
+  ```
+
+  Also on record: a state that did not draw and was taken away, with its repair; going back to an earlier state; an edit that left the file as it was; words let go unasked. The rest of a sentence whose beginning was already acted on is marked as going on. A question gets at most the latest 12 turns and 2,400 characters of them, whole turns only.
+- **The screen** (`screen` in `agent/pablo/seen.py`). The page's latest reading of the state on screen: the size of the view, and each element in view with the line it is written on, its words, its size and where it sits, and why it cannot be seen when it cannot. Up to 40 elements are listed and the rest counted. It is left out when the page has not yet reported on the state that is on screen. A state the designer goes to through the history is measured too, and nothing is said of it: what differs from the screen before says nothing about what that state did.
+- **Picking a session up again.** The page saves what each state was measured to do, and sends it when an agent joins a session under way. The turns that changed something come back; words nothing was done about, and what Pablo said, were not saved and do not.
+
+The prompts no longer tell the model that the file is exactly what is on screen, and they ask it to go by what was measured when the designer says something did not work or asks again.
+
+Seen working in a browser on 2026-12-02 with a scripted stand-in for the model, because the LiveKit credits were used up: the turns, the screen and the picked-up session all reached the model as above. Whether real models follow the conversation better with them has not been tested. On a project's own page a state reached through the history is not measured.
 
 ## Settings
 
@@ -273,12 +300,12 @@ cd agent && uv run python -m pablo.trace
 prints the latest session as a timeline. `--list` shows the sessions that are kept, and a path prints that one. The timeline has:
 
 - `heard`: every word as speech-to-text gave it, interim and final, and typed words.
-- `ask` and `reply`: each question to a model (which brain, which model, the words, what was pointed at) and the answer exactly as it came back, with how long it took and whether anyone was still waiting for it.
+- `ask` and `reply`: each question to a model (which brain, which model, the words, what was pointed at, the turns it was given and the reading of the screen it was given) and the answer exactly as it came back, with how long it took and whether anyone was still waiting for it.
 - `state` and `sent`: what went to the page.
 - `handled`: when words stopped being new, and why: `acted`, `nothing to do` (the model had nothing to do for a finished phrase), `answered, nothing done` (it answered, and the answer came to nothing), or `not asked again` (asked while the words were still arriving, nothing came of it, and the finished phrase was the same words).
 - `skip`, `failed`, `cut`, `revert`: an operation that changed nothing or named a state that is not there, an edit that did not fit the file, words let go unasked because more than 90 were waiting, and states undone because speech-to-text corrected the words behind them.
 - `result`, `view`, `pace`: the page saying whether a state drew, the designer scrubbing, and the edit loop slowing down for the per-minute limit.
-- `seen`: what the page drew for a state, read back once it had come to rest: every measured difference from the state before, what is in view, and the sentence the designer was shown.
+- `seen`: what the page drew for a state, read back once it had come to rest: every measured difference from the state before, what is in view, and the sentence the designer was shown. A state the designer went to through the history says "shown by hand".
 
 The file is one JSON object on each line (`agent/pablo/trace.py` says what is in it). Each file's text is written once and named by its hash after that. The record holds the designer's words and code and stays on this machine; the newest 40 sessions are kept. `PABLO_TRACE=0` keeps none. What the page drew is in the `seen` events, as measurements, not as a picture.
 

@@ -24,7 +24,8 @@ from .budget import Budget, Budgets, Following
 from .director import BrainContext
 from .ops import Op, OpParser
 from .pointing import render as render_pointed
-from .prompts import render_context, systems
+from .prompts import render_context, systems, turns_text
+from .seen import screen as render_screen
 from .trace import Trace
 from .usage import Credits
 
@@ -355,9 +356,11 @@ class InferenceBrain:
             head=ctx.head_id,
             new=ctx.new,
             sentence=ctx.sentence,
-            earlier=ctx.handled,
+            turns=turns_text(ctx),
             file=self.trace.file(ctx.code),
             system=self.trace.file(system),
+            # What was on screen is long and the same from one question to the next: named by hash.
+            **({"screen": self.trace.file(render_screen(ctx.screen))} if ctx.screen else {}),
             **({"path": ctx.project} if ctx.project else {}),
             **({"pointed": pointed} if pointed else {}),
             **about,
