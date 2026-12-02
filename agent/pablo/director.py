@@ -52,7 +52,7 @@ from .ops import (
     Sub,
     Undo,
 )
-from .patching import Numbered, PatchError, apply_edits
+from .patching import Numbered, PatchError, apply_edits, refuse_leftover
 from .pointing import Pointed, Pointing, Target, import_source, owned_from
 from .seen import Effect, Look, _number as number, effect, parse as parse_look
 
@@ -102,13 +102,15 @@ RELEASE_GRACE_S = 0.6
 RELEASE_WAIT_S = 1.5
 """How long after that a phrase speech-to-text has not finished is waited for before it is sent as it stands."""
 LET_PASS = (
-    "Nothing was done about what the designer said. They sent it on purpose, so something is wanted. Make the change,"
-    " or answer the question in one sentence, or say in one sentence why it cannot be done."
+    "Nothing was done about what the designer said. They sent it on purpose, so something is wanted. If it asks a"
+    " question about the design, answer it in one sentence and change nothing. If it asks for a change, make it. If"
+    " neither can be done, say why in one sentence."
 )
 HARDER = "The designer asked for this to be gone over with more care. Make the change they asked for, or say in one sentence why it cannot be done."
 ON_PURPOSE = (
-    "The designer sent this straight to you, to be done with care, and nothing has been done about it yet. Make the"
-    " change, or answer the question in one sentence, or say in one sentence why it cannot be done."
+    "The designer sent this straight to you, to be done with care, and nothing has been done about it yet. If it asks"
+    " a question about the design, answer it in one sentence and change nothing. If it asks for a change, make it."
+    " If neither can be done, say why in one sentence."
 )
 POINT_LOOKBACK_S = 1.0
 """How far before words were heard the pointer still counts as pointing for them.
@@ -131,6 +133,9 @@ class BrainContext:
     """The file's path in the designer's own project. Empty for a design made from nothing."""
     found: tuple[tuple[str, str], ...] = ()
     """What the slower model looked up while going over a turn: what it asked for, and what came back."""
+    sent: bool = False
+    """The designer sent `new` on purpose, typed or said with the talk key held: it is the whole
+    message, and no more words are coming."""
     turns: tuple[Turn, ...] = ()
     """The conversation so far: what was said, what was done about it, and what that did on screen."""
     screen: Look | None = None
@@ -664,6 +669,8 @@ class Director:
             id=look.id,
             **({"hand": True} if hand else {}),
             **({"edited": sorted(edited)} if edited else {}),
+            # Where what was pointed at is, so that the record can be measured against it afterwards.
+            **({"target": list(target)} if target else {}),
             since=look.since,
             first=look.first,
             changed=bool(told and told.changed),
@@ -991,7 +998,7 @@ class Director:
             return True
 
         try:
-            ctx = self._ctx(call.new, call.sentence, call.pointed)
+            ctx = replace(self._ctx(call.new, call.sentence, call.pointed), sent=call.explicit)
             produced = await self._consume(
                 self.brain.fast(ctx), call.new, escalate=True, claim=claim, shown=ctx.code, pointed=call.pointed
             )
@@ -1138,6 +1145,7 @@ class Director:
                             idle = sum(find == replace for find, replace in op.edits)
                         else:
                             code, idle = op.code, 0
+                        refuse_leftover(base, code)
                     except PatchError as err:
                         log.info("patch failed for %r: %s", op.label, err)
                         self.trace.event("failed", label=op.label, error=str(err), asked_again=retry_patch)
@@ -1307,7 +1315,9 @@ class Director:
             op = await self._first(self.brain.repair(ctx, f"The file failed to render: {error}"), (Edit, Rewrite))
             if op is None:
                 return None
-            return apply_edits(code, op.edits) if isinstance(op, Edit) else op.code
+            fixed = apply_edits(code, op.edits) if isinstance(op, Edit) else op.code
+            refuse_leftover(code, fixed)
+            return fixed
         except PatchError:
             return None
         except asyncio.CancelledError:
@@ -1875,6 +1885,7 @@ class Director:
                 label = op.label or _label_from(words)
                 try:
                     code = apply_edits(base.code, op.edits) if isinstance(op, Edit) else op.code
+                    refuse_leftover(base.code, code)
                 except PatchError as err:
                     tries.append(Try(label, f"could not be applied: {err}"))
                     self.trace.event("tried", turn=turn, label=label, ok=False, text=tries[-1].text)

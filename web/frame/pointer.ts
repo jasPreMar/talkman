@@ -227,7 +227,7 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
   const wordsUnder = (): string => {
     if (!at || !hover) return "";
     if (hover instanceof HTMLSelectElement) return textOf(hover);
-    const range = document.caretRangeFromPoint?.(at.x, at.y);
+    const range = through(() => document.caretRangeFromPoint?.(at!.x, at!.y));
     const node = range?.startContainer;
     if (!node || node.nodeType !== Node.TEXT_NODE || !hover.contains(node)) return "";
     // The caret snaps to the nearest text even from empty space, so check the pointer is really on it.
@@ -264,6 +264,46 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
   layer.setAttribute("aria-hidden", "true");
   layer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;contain:strict;";
   document.documentElement.appendChild(layer);
+
+  // While pointing is on, the pointer is Pablo's and not the design's: the design must not take
+  // it for a hover. A design that did would be read with its hover colours on whatever the
+  // pointer happened to rest on, and those would be reported as changes an edit made. So a
+  // clear sheet lies over the design and takes the pointer, and what is under it is looked up.
+  const shield = document.createElement("div");
+  shield.setAttribute("aria-hidden", "true");
+  shield.style.cssText = "position:fixed;inset:0;z-index:2147483646;background:transparent;display:none;";
+  document.documentElement.appendChild(shield);
+  /** Run `look` with the sheet out of the way of what the browser finds at a point. */
+  const through = <T,>(look: () => T): T => {
+    if (shield.style.display === "none") return look();
+    shield.style.pointerEvents = "none";
+    try {
+      return look();
+    } finally {
+      shield.style.pointerEvents = "";
+    }
+  };
+  /** What an event was on: the design's element under the sheet, when the sheet took it. */
+  const targetOf = (event: MouseEvent): EventTarget | null =>
+    event.target === shield ? through(() => document.elementFromPoint(event.clientX, event.clientY)) : event.target;
+  // The wheel still scrolls what is under the pointer, though the sheet is what it is over.
+  shield.addEventListener(
+    "wheel",
+    (event) => {
+      let scroller = through(() => document.elementFromPoint(event.clientX, event.clientY));
+      for (; scroller && scroller !== document.documentElement && scroller !== document.body; scroller = scroller.parentElement) {
+        const style = getComputedStyle(scroller);
+        const down = /(auto|scroll)/.test(style.overflowY) && scroller.scrollHeight > scroller.clientHeight;
+        const across = /(auto|scroll)/.test(style.overflowX) && scroller.scrollWidth > scroller.clientWidth;
+        if (down || across) {
+          scroller.scrollBy(across ? event.deltaX : 0, down ? event.deltaY : 0);
+          event.preventDefault();
+          return;
+        }
+      }
+    },
+    { passive: false },
+  );
 
   // While selecting, the cursor says so over every element, whatever cursor it sets itself.
   // The pointer is Pablo's own. An element that asks for a cursor of its own (a link's hand, a
@@ -334,6 +374,7 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
     place(pinBox, pin, selecting && measured === pin);
     place(hoverBox, showHover ? hover : null, true);
     document.documentElement.toggleAttribute(MODES.selecting, picking);
+    shield.style.display = picking ? "block" : "none";
     // Follow the element while it is outlined: the design can move under it.
     if (pin || showHover || measured) drawing = requestAnimationFrame(draw);
   };
@@ -372,7 +413,7 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
       at = { x: event.clientX, y: event.clientY };
       tellCursor();
       presence.moved();
-      setHover(written(event.target));
+      setHover(written(targetOf(event)));
     },
     { capture: true, passive: true },
   );
@@ -390,7 +431,7 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
   document.documentElement.addEventListener("pointerleave", leave);
   // The design scrolled or changed under a pointer that did not move.
   const recheck = () => {
-    if (at) setHover(written(document.elementFromPoint(at.x, at.y)));
+    if (at) setHover(written(through(() => document.elementFromPoint(at!.x, at!.y))));
     redraw();
   };
   window.addEventListener("scroll", recheck, { capture: true, passive: true });
@@ -398,6 +439,7 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
   const stopPicking = () => {
     if (!picking) return;
     picking = false;
+    shield.style.display = "none";
     post({ type: "picked" });
     redraw();
   };
@@ -421,7 +463,7 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
       if (!selecting()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      const element = written(event.target);
+      const element = written(targetOf(event));
       // Clicking the selection again, or empty space, clears it.
       setPin(element === pin ? null : element);
       report();
@@ -465,6 +507,8 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
     },
     configure(next: { picking?: boolean; talking?: boolean; sticky?: boolean }) {
       if (next.picking !== undefined) picking = next.picking;
+      // Straight away, not on the next frame drawn: a page that is not showing draws none.
+      shield.style.display = picking ? "block" : "none";
       if (next.sticky !== undefined) sticky = next.sticky;
       if (next.talking !== undefined) document.documentElement.toggleAttribute(MODES.talking, next.talking);
       redraw();

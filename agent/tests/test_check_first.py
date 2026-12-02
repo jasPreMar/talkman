@@ -258,3 +258,61 @@ def test_a_style_for_another_state_is_said_as_changed_without_showing():
     told = effect(parse(look(HOVER["changes"])))
     assert told.text == 'Nothing in view changed. Changed without showing: .btn:hover on <style> "for other states".'
     assert told.unseen and not told.changed
+
+
+# -- a marker of the edit format is never part of a design -----------------------------------------
+
+
+def test_a_line_that_is_a_marker_of_the_edit_format_is_found_when_an_edit_brought_it():
+    from pablo.patching import leftover
+
+    assert leftover("<a/>\n", "<a/>\n=======\n<b/>\n") == "======="
+    assert leftover("<a/>\n", "<a/>\n  <<<<<<< SEARCH\n") == "<<<<<<< SEARCH"
+    assert leftover("<a/>\n", "<a/>\n>>>>>>> REPLACE\n") == ">>>>>>> REPLACE"
+    # A line that was there before the edit is the designer's own, whatever it looks like.
+    assert leftover("<a/>\n=======\n", "<b/>\n=======\n") is None
+    assert leftover("<a/>\n", "<b a='======='/>\n") is None
+
+
+async def test_an_edit_that_leaves_a_marker_in_the_file_is_not_shown_and_is_asked_for_again(first):
+    d, brain, sent, canvas, say = first
+    brain.retry_script = [[swap("Go", "Send")]]
+    await say("make it say send", Edit("Send", [("Go", "Send\n=======\nGo")]))
+    assert [m["code"] for m in edits(sent)] == [SEND]
+    assert not any("=======" in m["code"] for m in of(sent, "try"))
+    kind, ctx, error = next(call for call in brain.calls if call[0] == "retry")
+    assert "left a line of `=======`" in error
+
+
+async def test_a_try_that_leaves_a_marker_in_the_file_is_told_to_the_slower_model_and_not_drawn(first):
+    d, brain, sent, canvas, say = first
+    brain.rethink_script = [[Edit("Send", [("Go</button>", "Send</button>\n>>>>>>> REPLACE")])], [Say("I could not write that.")]]
+    d.on_typed("make it say send", slower=True)
+    await asyncio.sleep(0.05)
+    await d.wait_looked()
+    assert not of(sent, "try") and edits(sent) == []
+    tries = [call for call in brain.calls if call[0] == "rethink"][-1][3]
+    assert tries[0].text.startswith("could not be applied: it left a line of `>>>>>>> REPLACE`")
+
+
+# -- a message sent on purpose is the whole message ------------------------------------------------
+
+
+async def test_the_fast_brain_is_told_when_words_were_sent_on_purpose(first):
+    from pablo.prompts import render_context
+
+    d, brain, sent, canvas, say = first
+    await say("should we keep it blue")
+    ctx = next(call for call in brain.calls if call[0] == "fast")[1]
+    assert ctx.sent and "<sent/>" in render_context(ctx, numbered=True)
+
+
+async def test_words_heard_with_the_microphone_left_open_are_not_told_as_sent(first):
+    from pablo.prompts import render_context
+
+    d, brain, sent, canvas, say = first
+    brain.fast_script = [[]]
+    d.on_final("should we keep it blue")
+    await d.wait_idle()
+    ctx = next(call for call in brain.calls if call[0] == "fast")[1]
+    assert not ctx.sent and "<sent/>" not in render_context(ctx, numbered=True)

@@ -11,6 +11,34 @@ class PatchError(Exception):
     pass
 
 
+_MARKERS = ("<<<<<<<", "=======", ">>>>>>>")
+
+
+def leftover(before: str, after: str) -> str | None:
+    """A line an edit brought into the file that is a marker of the edit format itself, such
+    as `=======`. It is never part of a design: a model wrote one marker too many, and the rest
+    of its edit landed in the file as text. None when there is none.
+
+    A line like it that was in the file already is left alone. That one is the designer's.
+    """
+    had = {line.strip() for line in before.splitlines()}
+    for line in after.splitlines():
+        bare = line.strip()
+        if bare.startswith(_MARKERS) and bare not in had and (bare == "=======" or bare[7:8] in ("", " ")):
+            return bare
+    return None
+
+
+def refuse_leftover(before: str, after: str) -> None:
+    """Raise when an edit left a marker of the edit format in the file."""
+    marker = leftover(before, after)
+    if marker:
+        raise PatchError(
+            f"it left a line of `{marker}` in the file, which is a marker of the edit format and not part of the design."
+            " Write the edit again with one SEARCH, one ======= and one REPLACE to a block"
+        )
+
+
 def apply_edits(code: str, edits: list[tuple[str, str]]) -> str:
     out = code
     for search, replace in edits:
