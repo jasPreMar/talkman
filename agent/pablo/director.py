@@ -60,7 +60,7 @@ designer is shown, since the model has to tell from it whether the edit is right
 from .trace import Trace
 from .transcript import Transcript
 from .turns import WAITING, Turn, Turns
-from .undo import changed_lines, take_back
+from .undo import changed_at, changed_lines, take_back
 
 log = logging.getLogger("pablo.director")
 
@@ -416,7 +416,12 @@ class Director:
         if look is None or look.id not in self.doc.states:
             return
         self.screen = look
-        told = effect(look)
+        # The lines of the file this state's change touched: the elements written there are
+        # what the change was about, and are what is said first.
+        state = self.doc.states[look.id]
+        before = self.doc.states.get(state.parent or "")
+        edited = changed_at(before.code, state.code) if before else set()
+        told = effect(look, edited=edited)
         # The designer put this state on screen by hand. What differs from the screen before
         # says nothing about what the state did, so it is measured and nothing is said of it.
         hand = isinstance(raw, dict) and bool(raw.get("hand"))
@@ -424,6 +429,7 @@ class Director:
             "seen",
             id=look.id,
             **({"hand": True} if hand else {}),
+            **({"edited": sorted(edited)} if edited else {}),
             since=look.since,
             first=look.first,
             changed=bool(told and told.changed),
@@ -440,12 +446,10 @@ class Director:
             watching.set_result(look)
         if told is None or hand or self.doc.states[look.id].kind == "start":
             return
-        detail = effect(look, MAX_TRY_NAMED, MAX_TRY_DETAILS).text
+        detail = effect(look, MAX_TRY_NAMED, MAX_TRY_DETAILS, edited).text
         if not told.changed:
             # Nothing was drawn differently. What changed in the file is then the only
             # evidence of what the state did, and it may be how the design behaves.
-            state = self.doc.states[look.id]
-            before = self.doc.states.get(state.parent or "")
             in_file = changed_lines(before.code, state.code) if before else ""
             if in_file:
                 detail += f" In the file: {in_file}."
@@ -1433,7 +1437,11 @@ class Director:
                     # The trying itself failed, which says nothing about the edit.
                     outcome = "the page could not try it"
                     break
-                told = effect(answer, MAX_TRY_NAMED, MAX_TRY_DETAILS) if isinstance(answer, Look) else None
+                told = (
+                    effect(answer, MAX_TRY_NAMED, MAX_TRY_DETAILS, changed_at(base.code, code))
+                    if isinstance(answer, Look)
+                    else None
+                )
                 if told is None:
                     text = f"did not draw: {answer if isinstance(answer, str) else 'the page could not compare it'}"
                     in_hand = None
@@ -1510,7 +1518,8 @@ class Director:
         else:
             self.turns.changed(state.id, label, to=turn)
         # The page's reading came in before the try was on record: put it with it now.
-        told = effect(answer) if isinstance(answer, Look) else None
+        was = self.doc.states.get(since)
+        told = effect(answer, edited=changed_at(was.code, code) if was else None) if isinstance(answer, Look) else None
         if told:
             self.turns.seen(state.id, told)
         return answer, state

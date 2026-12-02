@@ -16,14 +16,15 @@ from tests.test_seen import changed, look
 # -- what is in doubt about a state ---------------------------------------------------
 
 
-def test_a_doubt_about_a_state_is_kept_with_it_and_is_trouble():
+def test_a_doubt_about_a_state_is_kept_with_it_for_the_judge():
     turns = Turns()
     turns.changed("s2", "Grey price, features restored")
     n = turns.heard("grey price not features", "acted")
     turns.doubt("s2", "3 of its 4 changes changed nothing in the file")
     assert turns.trouble(n) == WAITING
     turns.seen("s2", Effect(True, '<span> "$29": color #101828 → #99a1af.'))
-    assert turns.trouble(n) == '"Grey price, features restored": 3 of its 4 changes changed nothing in the file'
+    # Something is on screen, so it is for the judge, who is shown the doubt.
+    assert turns.trouble(n) is None
     assert render(turns.recent()).endswith(
         'On screen: <span> "$29": color #101828 → #99a1af. In doubt: 3 of its 4 changes changed nothing in the file'
     )
@@ -270,3 +271,37 @@ async def test_when_the_designer_said_it_was_wrong_giving_up_is_said(judged):
     await say("no that is wrong", Rethink("The label should read Submit."))
     await d.wait_looked()
     assert [m["label"] for m in sent if m["t"] == "drop"] == ["No that is wrong"]
+
+
+# -- what is certain and what is judged -------------------------------------------------------
+
+
+def test_a_turn_that_left_something_on_screen_is_judged_whatever_else_it_tried():
+    """One edit of a reply changed nothing and the next did the job. Whether the job was
+    done is a question about what is on screen, not about the edit that did nothing."""
+    turns = Turns()
+    turns.nothing('"Button moved up" changed nothing in the file')
+    turns.failed("Other try", "line 3 does not contain x")
+    turns.changed("s2", "Button above text")
+    n = turns.heard("move the button up", "acted")
+    assert turns.trouble(n) == WAITING
+    turns.seen("s2", Effect(True, "<button> moved up 40."))
+    assert turns.trouble(n) is None and turns.measured(n)
+
+
+def test_a_turn_that_left_nothing_on_screen_is_trouble_for_certain():
+    turns = Turns()
+    turns.nothing('"Button moved up" changed nothing in the file')
+    n = turns.heard("move the button up", "answered, nothing done")
+    assert turns.trouble(n) == '"Button moved up" changed nothing in the file'
+
+
+async def test_a_reply_whose_first_edit_did_nothing_and_whose_second_did_the_job_goes_to_the_judge(judged):
+    d, brain, sent, say = judged
+    brain.judge_script = [[Ok()]]
+    await say("make it say send", swap("Go", "Go", "Label kept"), swap("Go", "Send"))
+    await d.on_seen(look(SEND))
+    await d.wait_looked()
+    assert brain.kinds() == ["fast", "judge"]
+    # The judge is shown what was tried and did not take, with the rest of the turn.
+    assert 'pablo: "Label kept" changed nothing in the file' in render(brain.calls[-1][1].turns)

@@ -80,3 +80,15 @@ def changed_lines(before: str, after: str, max_lines: int = 10, max_chars: int =
     if len(said) > max_lines:
         return "; ".join(said[:max_lines]) + f" and {len(said) - max_lines} more lines"
     return "; ".join(said)
+
+
+def changed_at(before: str, after: str) -> set[int]:
+    """The lines of `after`, counted from 1, that the change put in or rewrote. Lines that were
+    only taken out leave nothing of their own, so the lines on either side stand for them."""
+    old, new = before.split("\n"), after.split("\n")
+    lines: set[int] = set()
+    for tag, _, _, b1, b2 in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if tag == "equal":
+            continue
+        lines.update(range(b1 + 1, b2 + 1) if b2 > b1 else {b1, b1 + 1})
+    return {line for line in lines if 1 <= line <= len(new)}

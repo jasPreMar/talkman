@@ -187,3 +187,13 @@ def test_a_long_change_is_cut_and_the_rest_counted():
     after = BEFORE + "".join(f"// note {n}\n" for n in range(30))
     text = changed_lines(BEFORE, after, max_lines=4)
     assert text.count("put in") == 4 and text.endswith("and 26 more lines")
+
+
+def test_the_lines_an_edit_left_changed_are_given_by_their_numbers_in_the_new_file():
+    from pablo.undo import changed_at
+
+    after = BEFORE.replace('className="card"', 'className="card shadow"').replace("      <p className=\"price\">$29</p>\n", "      <p className=\"price\">$29</p>\n      <small>per month</small>\n")
+    assert changed_at(BEFORE, after) == {3, 6}
+    assert changed_at(BEFORE, BEFORE) == set()
+    # Lines taken out leave nothing of their own: the lines on either side of where they were stand for them.
+    assert changed_at(BEFORE, BEFORE.replace('      <p className="price">$29</p>\n', "")) == {4, 5}

@@ -211,35 +211,33 @@ class Turns:
         return bool(turn) and any(deed.path for deed in turn.deeds)
 
     def trouble(self, n: int) -> str | None:
-        """What went wrong in turn `n`, as far as can be told without judging what was meant:
-        an edit that could not be applied or changed nothing, a state that did not draw, an
-        answer that came to nothing, a step part of which did nothing.
-        None when none of that happened, and WAITING while the page has yet to measure it.
+        """What went wrong in turn `n` for certain: the words came to nothing on screen. An
+        edit could not be applied or changed nothing, a state did not draw and was not
+        repaired, an answer came to nothing, and nothing of the turn is left standing.
 
-        A turn where the model judged there was nothing to do is not trouble by this:
+        None when the turn left something on screen, however much else it tried: whether
+        that is what was asked takes judging. WAITING while the page has yet to measure it.
+        A turn where the model judged there was nothing to do is not trouble by this either:
         whether that judgment was right is not something a measurement can say.
         """
         turn = self._turn(n)
         if turn is None:
             return None
+        standing = [deed for deed in turn.deeds if deed.kind in ("changed", "showed") and not deed.gone]
+        if standing:
+            # Something of the turn is on screen. Whether it is what was asked is a question about
+            # what is on screen, whatever else was tried along the way: that is for the judge,
+            # once the page has measured it.
+            return WAITING if standing[-1].effect is None else None
         wrong: list[str] = []
-        states = [deed for deed in turn.deeds if deed.kind in ("changed", "showed")]
-        for i, deed in enumerate(turn.deeds):
+        for deed in turn.deeds:
             if deed.kind == "failed":
                 wrong.append(f'the edit "{deed.label}" could not be applied: {_short(deed.text)}')
             elif deed.kind == "nothing":
                 wrong.append(_short(deed.text))
-            elif deed.gone and not any(later.kind == "changed" for later in turn.deeds[i + 1 :]):
+            elif deed.gone:
                 wrong.append(f'"{deed.label}" did not draw: {_short(deed.gone)}')
-            elif deed.doubt and not deed.gone:
-                wrong.append(f'"{deed.label}": {_short(deed.doubt)}')
-        last = next((deed for deed in reversed(states) if not deed.gone), None)
-        if last is not None:
-            if last.effect is None:
-                return WAITING
-            # A change the page measured as drawing nothing is not trouble by that alone: it may
-            # be a tooltip, or what happens on a click, and be all that was asked. The judge says.
-        elif not turn.deeds and turn.why == "answered, nothing done":
+        if not turn.deeds and turn.why == "answered, nothing done":
             wrong.append("the answer came to nothing")
         return "; ".join(wrong) or None
 

@@ -118,6 +118,23 @@ const squeeze = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 80);
  * (not those of the elements inside it), what a field holds, which picture or icon it draws.
  * Only what is drawn counts: a name given for screen readers is not.
  */
+/**
+ * What an element is known by: what it shows, and for one that shows only icons (a round
+ * play button, a row of controls), the names of the first of them. Without this such an
+ * element has no name, and one written out again cannot be told from a new one.
+ */
+function nameOf(element: Element): string {
+  const shown = textOf(element);
+  if (shown || element instanceof SVGElement) return shown;
+  const icons: string[] = [];
+  for (const svg of element.querySelectorAll("svg")) {
+    const icon = iconOf(svg);
+    if (icon) icons.push(icon);
+    if (icons.length === 2) break;
+  }
+  return icons.join(", ");
+}
+
 function ownWords(element: Element): string {
   if (element instanceof HTMLInputElement) {
     if (element.type === "checkbox" || element.type === "radio") return element.checked ? "checked" : "not checked";
@@ -181,7 +198,7 @@ export function createReader(root: Element) {
         key,
         tag: element.tagName.toLowerCase(),
         line: Number(element.getAttribute(SOURCE_LINE)) || 0,
-        text: textOf(element),
+        text: nameOf(element),
         own: ownWords(element),
         cls: (element.getAttribute("class") ?? "").replace(/\s+/g, " ").trim().slice(0, 200),
         box,

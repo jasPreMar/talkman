@@ -26,6 +26,9 @@ MAX_DETAILS = 3
 """How many differences are given for one element. The rest are counted."""
 MAX_VALUE = 40
 SIDES = ("left", "top", "width", "height")
+MAX_TAG_LINES = 8
+"""How many lines below where an element opens an edited line may be and still be taken for
+that element's: its opening tag run over several lines, or the words inside it."""
 
 
 @dataclass(frozen=True)
@@ -50,12 +53,16 @@ class Change:
     """For something added: the tag and words of what it holds that says or shows something."""
     more: int = 0
     """For something added: how many more such things it holds than are listed."""
+    wordless: int = 0
+    """For something added: how many parts it holds that have no words: a bar, a line, a shape."""
+    was: str = ""
+    """The tag the element had before, when it was given another where it stands."""
 
     @property
     def own(self) -> bool:
         """Something about the element itself is drawn differently, not only where it sits or how
         large it is. A size or place alone is most often the result of a change to something else."""
-        return self.what != "changed" or bool(self.styles or self.words or self.hidden)
+        return self.what != "changed" or bool(self.styles or self.words or self.hidden or self.was)
 
     @property
     def visible(self) -> bool:
@@ -78,6 +85,10 @@ class Change:
             out["holds"] = [list(pair) for pair in self.holds]
         if self.more:
             out["more"] = self.more
+        if self.wordless:
+            out["wordless"] = self.wordless
+        if self.was:
+            out["was"] = self.was
         return out
 
 
@@ -164,6 +175,8 @@ def _change(raw: object) -> Change | None:
         attrs=attrs,
         holds=tuple(holds[:40]),
         more=_count(raw.get("more")),
+        wordless=_count(raw.get("wordless")),
+        was=str(raw.get("was") or "")[:24].lower(),
     )
 
 
@@ -246,6 +259,8 @@ def name(change: Change) -> str:
 
 def _details(change: Change) -> list[str]:
     out: list[str] = []
+    if change.was:
+        out.append(f"was a <{change.was}>")
     if change.words:
         out.append(f'now shows "{_value(change.words[1])}" (was "{_value(change.words[0])}")')
     if change.hidden:
@@ -266,11 +281,16 @@ def _details(change: Change) -> list[str]:
 def _describe(change: Change, max_details: int = MAX_DETAILS) -> str:
     if change.what != "changed":
         told = f"{change.what} {name(change)}"
-        if change.holds:
-            # A new thing is known by what is in it, not by its outermost element alone.
-            listed = [f'<{tag}> "{_value(text)}"' if text else f"<{tag}>" for tag, text in change.holds[:max_details]]
-            rest = len(change.holds) - len(listed) + change.more
-            told += " holding " + ", ".join(listed) + (f" and {rest} more" if rest else "")
+        # A new thing is known by what is in it, not by its outermost element alone.
+        listed = [f'<{tag}> "{_value(text)}"' if text else f"<{tag}>" for tag, text in change.holds[:max_details]]
+        rest = len(change.holds) - len(listed) + change.more
+        inside = ", ".join(listed) + (f" and {rest} more" if rest else "")
+        # A bar or a line has nothing to name it by, and is part of what was made all the same.
+        parts = f"{change.wordless} part{'' if change.wordless == 1 else 's'} without words" if change.wordless else ""
+        if inside and parts:
+            told += f" holding {inside}, and {parts}"
+        elif inside or parts:
+            told += f" holding {inside or parts}"
         return told
     details = _details(change)
     shown = ", ".join(details[:max_details])
@@ -279,10 +299,31 @@ def _describe(change: Change, max_details: int = MAX_DETAILS) -> str:
     return f"{name(change)}: {shown}"
 
 
-def effect(look: Look, max_named: int = MAX_NAMED, max_details: int = MAX_DETAILS) -> Effect | None:
+def _about(look: Look, edited: set[int]) -> set[int]:
+    """The lines of the elements an edit was made to: for each line it changed, the element
+    that opens on that line or most nearly above it."""
+    opens = sorted({change.line for change in look.changes if change.line} | {
+        item["line"] for item in look.elements if isinstance(item.get("line"), int) and item["line"] > 0
+    })
+    about: set[int] = set()
+    for line in edited:
+        above = [at for at in opens if at <= line]
+        if above and line - above[-1] <= MAX_TAG_LINES:
+            about.add(above[-1])
+    return about
+
+
+def effect(
+    look: Look, max_named: int = MAX_NAMED, max_details: int = MAX_DETAILS, edited: set[int] | None = None
+) -> Effect | None:
     """What a state did on screen, in a sentence. None when there was nothing to compare it with.
 
     `max_named` elements are spelled out, with `max_details` differences each. The rest are counted.
+
+    `edited` is the lines of the file the state's change touched, when that is known. The
+    elements written there are what the change was about, and are described first. Without
+    it, an element whose size is all that changed cannot be told from one that was only
+    pushed aside: "make the dot bigger" reads as a neighbour getting narrower.
     """
     if look.first:
         return None
@@ -293,11 +334,15 @@ def effect(look: Look, max_named: int = MAX_NAMED, max_details: int = MAX_DETAIL
         unseen = [f"{', '.join(change.attrs)} on {name(change)}" for change in look.changes if change.attrs]
         extra = f" Changed without showing: {'; '.join(unseen[:max_named])}." if unseen else ""
         return Effect(False, NOTHING + extra, unseen=bool(unseen))
-    own = [change for change in seen if change.own]
-    moved = [change for change in seen if not change.own]
-    # What changed in itself is the news. What only moved or resized is most often the result
-    # of it, and is spelled out only when there is nothing else to say.
-    named, rest = (own[:max_named], own[max_named:] + moved) if own else (moved[:1], moved[1:])
+    about = _about(look, edited) if edited else set()
+    meant = [change for change in seen if change.line in about]
+    own = [change for change in seen if change.own and change not in meant]
+    moved = [change for change in seen if not change.own and change not in meant]
+    # What the edit was made to comes first, then what else changed in itself. What only moved
+    # or resized is most often the result of those, and is spelled out only when there is
+    # nothing else to say.
+    first = meant + own
+    named, rest = (first[:max_named], first[max_named:] + moved) if first else (moved[:1], moved[1:])
     parts = [_describe(change, max_details) for change in named]
     others = len(rest) + look.more
     if others:

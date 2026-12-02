@@ -66,7 +66,8 @@ describe("what changed on screen between two looks", () => {
   it("reports something new once, by its outermost element", () => {
     const before = [el(1, "0")];
     const after = [el(1, "0"), el(2, "0/0", { tag: "button", text: "Send" }), el(3, "0/0/0", { tag: "svg" })];
-    expect(compare(before, after)).toEqual([{ what: "added", key: "0/0", tag: "button", line: 0, text: "Send" }]);
+    // The icon in it has no words: it is counted as a part.
+    expect(compare(before, after)).toEqual([{ what: "added", key: "0/0", tag: "button", line: 0, text: "Send", wordless: 1 }]);
   });
 
   it("reports something that is gone once, by its outermost element", () => {
@@ -265,5 +266,62 @@ describe("an element the framework reused for something else", () => {
     const before = [el(1, "0"), row(2, "0/0", 0), row(3, "0/1", 20)];
     const after = [el(1, "0"), row(2, "0/0", 0), row(3, "0/1", 40)];
     expect(compare(before, after).map((change) => [change.key, change.box?.top])).toEqual([["0/1", [20, 40]]]);
+  });
+});
+
+describe("an element made again that also looks a little different", () => {
+  it("is still the same thing when it has the same tag and shows the same words", () => {
+    // The controls were written out again with a smaller icon: a new node, new attributes, a new place.
+    const icon = (uid: number, key: string, size: string, left: number) =>
+      el(uid, key, { tag: "svg", text: "skip-back icon", attrs: { width: size, height: size }, box: [left, 0, Number(size), Number(size)] });
+    const before = [el(1, "0"), icon(2, "0/0", "28", 100)];
+    const after = [el(1, "0"), el(8, "0/0", { tag: "span" }), icon(9, "0/1", "26", 140)];
+    expect(compare(before, after)).toEqual([
+      { what: "added", key: "0/0", tag: "span", line: 0, text: "" },
+      {
+        what: "changed",
+        key: "0/1",
+        tag: "svg",
+        line: 0,
+        text: "skip-back icon",
+        box: { left: [100, 140], width: [28, 26], height: [28, 26] },
+        attrs: { width: ["28", "26"], height: ["28", "26"] },
+      },
+    ]);
+  });
+
+  it("is not matched by words when it has none: an unnamed box could be anything", () => {
+    const before = [el(1, "0"), el(2, "0/0", { cls: "a" })];
+    const after = [el(1, "0"), el(8, "0/0", { tag: "span" }), el(9, "0/1", { cls: "b" })];
+    expect(compare(before, after).map((change) => change.what)).toEqual(["added", "added", "removed"]);
+  });
+});
+
+describe("an element whose tag was changed where it stands", () => {
+  it("is the same element under another tag, and what it holds is not gone", () => {
+    // The page's outer <div> was made a <main>. Everything in it is still there.
+    const before = [el(1, "0", { text: "My tasks Add", attrs: {} }), el(2, "0/0", { tag: "h1", own: "My tasks", text: "My tasks" })];
+    const after = [
+      el(7, "0", { tag: "main", text: "My tasks Add", attrs: { "aria-label": "Task list" } }),
+      el(8, "0/0", { tag: "h1", own: "My tasks", text: "My tasks" }),
+    ];
+    expect(compare(before, after)).toEqual([
+      { what: "changed", key: "0", tag: "main", line: 0, text: "My tasks Add", was: "div", attrs: { "aria-label": ["", "Task list"] } },
+    ]);
+  });
+});
+
+describe("the parts of something new that have no words", () => {
+  it("are counted, since a bar or a line is part of what was made", () => {
+    const after = [
+      el(1, "0"),
+      el(2, "0/0", { text: "Midnight City" }),
+      el(3, "0/0/0", { tag: "p", own: "Midnight City", text: "Midnight City" }),
+      el(4, "0/0/1", { cls: "bar" }),
+      el(5, "0/0/1/0", { cls: "fill" }),
+    ];
+    const [added] = compare([el(1, "0")], after);
+    expect(added.holds).toEqual([{ tag: "p", text: "Midnight City" }]);
+    expect(added.wordless).toBe(2);
   });
 });

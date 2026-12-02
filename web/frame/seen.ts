@@ -61,6 +61,10 @@ export type Change = {
   holds?: { tag: string; text: string }[];
   /** For something added: how many more such things it holds than `holds` lists. */
   more?: number;
+  /** For something added: how many parts it holds that have no words: a bar, a line, a shape. */
+  wordless?: number;
+  /** The tag it had before, when the element was given another tag where it stands. */
+  was?: string;
 };
 
 /** How many of the things a new element holds are listed. The rest are counted. */
@@ -83,6 +87,10 @@ const named = (what: Change["what"], facts: Facts): Change => ({
 function differ(before: Facts, after: Facts): Change | null {
   const change = named("changed", after);
   let any = false;
+  if (before.tag !== after.tag) {
+    change.was = before.tag;
+    any = true;
+  }
 
   const box: Change["box"] = {};
   SIDES.forEach((side, i) => {
@@ -179,7 +187,26 @@ export function compare(before: Facts[], after: Facts[]): Change[] {
     }
   }
 
-  // Last, what sits in the same place with the same tag is taken for what was there, however it changed.
+  // Then, another node with the same tag that shows the same words: the same thing written out
+  // again a little differently, as when a whole block is retyped with a smaller icon in it.
+  // Only where there are words to go by: an unnamed box could be anything.
+  const worded = new Map<string, Facts[]>();
+  for (const was of before) {
+    if (taken.has(was) || !was.text) continue;
+    const same = worded.get(`${was.tag}\u0001${was.text}`);
+    if (same) same.push(was);
+    else worded.set(`${was.tag}\u0001${was.text}`, [was]);
+  }
+  for (const now of after) {
+    if (pairs.has(now) || !now.text) continue;
+    const was = worded.get(`${now.tag}\u0001${now.text}`)?.shift();
+    if (was) {
+      pairs.set(now, was);
+      taken.add(was);
+    }
+  }
+
+  // Then, what sits in the same place with the same tag is taken for what was there, however it changed.
   const spare = new Map<string, Facts>();
   for (const was of before) if (!taken.has(was)) spare.set(`${was.key} ${was.tag}`, was);
   for (const now of after) {
@@ -189,6 +216,19 @@ export function compare(before: Facts[], after: Facts[]): Change[] {
       pairs.set(now, was);
       taken.add(was);
       spare.delete(`${now.key} ${now.tag}`);
+    }
+  }
+
+  // Last, what sits in the same place and shows the same words under another tag: the element
+  // was given another tag where it stands, and what it holds is not gone.
+  const placed = new Map<string, Facts>();
+  for (const was of before) if (!taken.has(was) && was.text) placed.set(`${was.key}\u0001${was.text}`, was);
+  for (const now of after) {
+    if (pairs.has(now) || !now.text) continue;
+    const was = placed.get(`${now.key}\u0001${now.text}`);
+    if (was && !taken.has(was)) {
+      pairs.set(now, was);
+      taken.add(was);
     }
   }
 
@@ -217,7 +257,7 @@ export function compare(before: Facts[], after: Facts[]): Change[] {
     }
     // What was handed down still counts for this element's own children.
     changedAt.set(now.key, { ...change, styles: differ(was, now)?.styles });
-    if (change.box || change.styles || change.words || change.hidden || change.attrs) changes.push(change);
+    if (change.box || change.styles || change.words || change.hidden || change.attrs || change.was) changes.push(change);
   }
 
   // Something new is reported once, by its outermost element. What it holds is listed with
@@ -230,6 +270,9 @@ export function compare(before: Facts[], after: Facts[]): Change[] {
     const telling = inside.filter(
       (facts) => facts.own || (facts.text && !inside.some((other) => other.key.startsWith(`${facts.key}/`))),
     );
+    // A bar, a line, a shape: part of what was made, with nothing to name it by. It is counted.
+    const wordless = inside.filter((facts) => !facts.own && !facts.text).length;
+    if (wordless) change.wordless = wordless;
     if (!telling.length) continue;
     change.holds = telling.slice(0, MAX_HELD).map((facts) => ({ tag: facts.tag, text: facts.own || facts.text }));
     if (telling.length > MAX_HELD) change.more = telling.length - MAX_HELD;

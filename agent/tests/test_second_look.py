@@ -617,12 +617,16 @@ async def test_a_change_that_did_only_part_is_looked_at_again_even_though_it_sho
     from pablo.ops import Patch, Sub
 
     d, brain, sent, say, tried = again
+    brain.judge_script = [[Rethink("The label was not put back.")]]
     brain.rethink_script = [[Fine()]]
     await say("grey price, and put the label back", Patch("Grey price, label restored", [Sub(1, "Go", "Go!"), Sub(1, "<button>", "<button>")]))
     await d.on_seen(look([changed(text="Go!", words=["Go", "Go!"])]))
     await d.wait_looked()
+    # The judge is shown that part of the step did nothing, and says what that left undone.
+    judging = next(call for call in brain.calls if call[0] == "judge")
+    assert "In doubt: 1 of its 2 changes changed nothing in the file" in render(judging[1].turns)
     kind, _, trouble, _ = brain.calls[-1]
-    assert (kind, trouble) == ("rethink", '"Grey price, label restored": 1 of its 2 changes changed nothing in the file')
+    assert (kind, trouble) == ("rethink", "The label was not put back.")
 
 
 async def test_a_search_and_replace_that_replaces_text_with_itself_is_counted_too(again):
