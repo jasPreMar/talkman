@@ -9,6 +9,7 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { compile, evaluate, type Compiled, type Evaluated } from "./compile";
 import { forwardKeys } from "./keys";
+import { setupLook } from "./look";
 import { setupPointer } from "./pointer";
 import { setupStage, type StageLayout } from "./stage";
 
@@ -64,6 +65,13 @@ let lastGood: Committed | null = null;
 let liveFailed = false;
 
 const stage = setupStage(document.getElementById("root")!, post);
+
+// What each state looks like once it is drawn, and what changed from the one before.
+const seen = setupLook(
+  document.getElementById("root")!,
+  post,
+  () => document.documentElement.getAttribute("data-pablo-stage") ?? "fill",
+);
 
 const pointer = setupPointer({
   root: document.getElementById("root")!,
@@ -174,6 +182,7 @@ async function apply(message: ApplyMessage) {
     cache.set(message.id, compiled);
     commit(message.id, compiled, evaluated);
     post({ type: "applied", id: message.id, ok: true });
+    void seen.look(message.id);
   } catch (error) {
     post({ type: "applied", id: message.id, ok: false, error: describe(error) });
   }
@@ -187,7 +196,12 @@ window.addEventListener("message", (event) => {
   if (message?.type === "apply") queue = queue.then(() => apply(message));
   else if (message?.type === "ping") post({ type: "ready" });
   else if (message?.type === "pointing") pointer.configure(message);
-  else if (message?.type === "stage") stage.set(message.layout, message.surface);
+  else if (message?.type === "stage") {
+    const before = document.documentElement.getAttribute("data-pablo-stage");
+    stage.set(message.layout, message.surface);
+    // How the design sits in the frame changed under it: what was read a moment ago is no longer what is drawn.
+    if (current && before !== message.layout) void seen.look(current.id);
+  }
   else if (message?.type === "unpin") pointer.unpin();
   else if (message?.type === "keep") pointer.keep();
   else if (message?.type === "away") pointer.away();

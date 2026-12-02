@@ -125,6 +125,23 @@ browser                                   agent (Python, LiveKit Agents)
 
 The fast and slow brains are a stand-in for LiveKit's own fast-brain and slow-brain support, which is not released yet.
 
+### What Pablo sees
+
+Code is not what the designer looks at, so after every state the canvas reads back what it actually drew and sends it to the agent (`web/frame/look.ts` reads the page, `web/frame/seen.ts` compares two readings):
+
+- For each element: its size and place, what it shows (its own words, what a field holds, which picture or icon), whether it can be seen and if not why (not displayed, fully transparent, no size, covered by something, facing away or clipped), and every style the browser computed for it. Nothing is picked out as mattering: all computed styles are compared, with colours turned to hex.
+- What differs from the state before, element by element. A style an element hands down to what is inside it is reported once, where it starts. A change to an attribute that is not drawn (a tooltip, a link's address) is kept apart from what can be seen.
+
+The agent turns that into a sentence (`agent/pablo/seen.py`): what changed and by how much, or "Nothing in view changed." It shows under the change's name as the change lands and stays with the step in the session panel. A step's name is what the model meant to do; this is what happened. When nothing in view changed, the caption says so in place of the name.
+
+The same reading runs on a project's own page, through Pablo's layer (`web/frame/layer.ts`): the page is read before a file is written and again once the dev server has rebuilt it. That path has tests for its parts and has not been run against a real project yet.
+
+The reading does not yet go to the models, and nothing acts on it yet: see [docs/NEXT.md](docs/NEXT.md).
+
+What it cannot tell: a change inside a picture, a canvas or a video; a change that is only visible on hover or focus; and anything outside the part of the page in view (on a very large page only the first 1,500 elements are read, and styles only for up to 400 in view).
+
+A design made from nothing sits on the canvas at its own size, in the middle. Its container is as wide as the canvas, so a width given as a share of what holds it (`w-full`, with or without a maximum) is what it would be on a page.
+
 ## Settings
 
 Set these in `agent/.env.local` to change models. A model chosen from the toolbar (see [Models and usage](#models-and-usage)) comes before the `…_MODEL` setting of its kind:
@@ -261,8 +278,9 @@ prints the latest session as a timeline. `--list` shows the sessions that are ke
 - `handled`: when words stopped being new, and why: `acted`, `nothing to do` (the model had nothing to do for a finished phrase), `answered, nothing done` (it answered, and the answer came to nothing), or `not asked again` (asked while the words were still arriving, nothing came of it, and the finished phrase was the same words).
 - `skip`, `failed`, `cut`, `revert`: an operation that changed nothing or named a state that is not there, an edit that did not fit the file, words let go unasked because more than 90 were waiting, and states undone because speech-to-text corrected the words behind them.
 - `result`, `view`, `pace`: the page saying whether a state drew, the designer scrubbing, and the edit loop slowing down for the per-minute limit.
+- `seen`: what the page drew for a state, read back once it had come to rest: every measured difference from the state before, what is in view, and the sentence the designer was shown.
 
-The file is one JSON object on each line (`agent/pablo/trace.py` says what is in it). Each file's text is written once and named by its hash after that. The record holds the designer's words and code and stays on this machine; the newest 40 sessions are kept. `PABLO_TRACE=0` keeps none. It does not hold what the page actually drew, only whether drawing it failed.
+The file is one JSON object on each line (`agent/pablo/trace.py` says what is in it). Each file's text is written once and named by its hash after that. The record holds the designer's words and code and stays on this machine; the newest 40 sessions are kept. `PABLO_TRACE=0` keeps none. What the page drew is in the `seen` events, as measurements, not as a picture.
 
 ## Not built yet
 

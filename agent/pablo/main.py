@@ -257,6 +257,9 @@ async def entrypoint(ctx: JobContext) -> None:
         elif kind == "file":
             # Another file of the project, which the agent asked the page for.
             director.on_file(msg.get("n"), msg.get("path"), msg.get("code"))
+        elif kind == "seen":
+            # What the page drew for a state, and what changed on screen since the one before.
+            await director.on_seen(msg)
         elif kind == "view":
             director.on_view(str(msg.get("id")))
         elif kind == "point":

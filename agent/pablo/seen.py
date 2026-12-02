@@ -1,0 +1,280 @@
+"""What the page drew.
+
+Pablo changes code, and code is not what the designer looks at. After each
+state is put on screen the page reads back what it actually drew and what
+differs from before (see `web/frame/seen.ts`), and sends that here. A change
+is then known by what it did on screen, which can be less than what was
+meant, more than what was meant, or nothing.
+
+Nothing here knows what is being designed, or which styles matter: every
+element and every measured difference is treated alike.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+NOTHING = "Nothing in view changed."
+"""Said of a change that left everything the designer can see as it was."""
+
+MAX_CHANGES = 80
+MAX_ELEMENTS = 200
+MAX_NAMED = 2
+"""How many elements a description spells out. The rest are counted."""
+MAX_DETAILS = 3
+"""How many differences are given for one element. The rest are counted."""
+MAX_VALUE = 40
+SIDES = ("left", "top", "width", "height")
+
+
+@dataclass(frozen=True)
+class Change:
+    """One element that is drawn differently, is new, or is gone."""
+
+    what: str  # changed | added | removed
+    key: str
+    tag: str
+    line: int
+    text: str
+    box: dict[str, tuple[float, float]] = field(default_factory=dict)
+    """Size and place, before and after, where they differ."""
+    styles: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """Computed styles, before and after, where they differ."""
+    words: tuple[str, str] | None = None
+    """What the element itself shows, before and after: its own words, what a field holds, which picture."""
+    hidden: tuple[str, str] | None = None
+    attrs: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """Attributes, before and after, where they differ. Most are not drawn: a tooltip, a link's address."""
+
+    @property
+    def own(self) -> bool:
+        """Something about the element itself is drawn differently, not only where it sits or how
+        large it is. A size or place alone is most often the result of a change to something else."""
+        return self.what != "changed" or bool(self.styles or self.words or self.hidden)
+
+    @property
+    def visible(self) -> bool:
+        """Something that can be seen differs. A changed attribute alone is not that."""
+        return self.own or bool(self.box)
+
+    def to_dict(self) -> dict:
+        out: dict = {"what": self.what, "key": self.key, "tag": self.tag, "line": self.line, "text": self.text}
+        if self.box:
+            out["box"] = {side: list(pair) for side, pair in self.box.items()}
+        if self.styles:
+            out["styles"] = {name: list(pair) for name, pair in self.styles.items()}
+        if self.words:
+            out["words"] = list(self.words)
+        if self.hidden:
+            out["hidden"] = list(self.hidden)
+        if self.attrs:
+            out["attrs"] = {name: list(pair) for name, pair in self.attrs.items()}
+        return out
+
+
+@dataclass(frozen=True)
+class Look:
+    """What the page drew for one state, and what changed since the state before."""
+
+    id: str
+    since: str | None
+    """The state the changes are measured from."""
+    first: bool
+    """Nothing had been looked at before, so there is nothing to compare with."""
+    view: tuple[int, int]
+    layout: str
+    changes: tuple[Change, ...]
+    more: int
+    """Changes the page counted and did not list."""
+    beyond: int
+    """Elements of a very large page that were not read."""
+    elements: tuple[dict, ...]
+    """What is in view: line, tag, words, box, and why it cannot be seen when it cannot."""
+
+
+@dataclass(frozen=True)
+class Effect:
+    changed: bool
+    text: str
+
+
+# -- reading the page's message ---------------------------------------------------
+
+
+def _pair(raw: object, kind: type) -> tuple | None:
+    if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+        return None
+    if kind is float:
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in raw):
+            return None
+        return (float(raw[0]), float(raw[1]))
+    if not all(isinstance(v, str) for v in raw):
+        return None
+    return (raw[0], raw[1])
+
+
+def _change(raw: object) -> Change | None:
+    if not isinstance(raw, dict) or raw.get("what") not in ("changed", "added", "removed"):
+        return None
+    box_raw, styles_raw, attrs_raw = raw.get("box"), raw.get("styles"), raw.get("attrs")
+    box = {
+        side: pair
+        for side in SIDES
+        if isinstance(box_raw, dict) and (pair := _pair(box_raw.get(side), float)) is not None
+    }
+    styles = {
+        str(name)[:80]: pair
+        for name, value in (styles_raw.items() if isinstance(styles_raw, dict) else ())
+        if (pair := _pair(value, str)) is not None
+    }
+    attrs = {
+        str(name)[:80]: (pair[0][:120], pair[1][:120])
+        for name, value in (attrs_raw.items() if isinstance(attrs_raw, dict) else ())
+        if (pair := _pair(value, str)) is not None
+    }
+    line = raw.get("line")
+    return Change(
+        what=raw["what"],
+        key=str(raw.get("key") or "")[:120],
+        tag=str(raw.get("tag") or "")[:24].lower(),
+        line=line if isinstance(line, int) and not isinstance(line, bool) and line > 0 else 0,
+        text=" ".join(str(raw.get("text") or "").split())[:80],
+        box=box,
+        styles=styles,
+        words=_pair(raw.get("words"), str),
+        hidden=_pair(raw.get("hidden"), str),
+        attrs=attrs,
+    )
+
+
+def _count(raw: object) -> int:
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 0
+
+
+def parse(raw: object) -> Look | None:
+    """A look from the page's message, or None when it is not one."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("id"), str) or not raw["id"]:
+        return None
+    changes_raw = raw.get("changes") if isinstance(raw.get("changes"), list) else []
+    changes = tuple(c for c in (_change(item) for item in changes_raw[:MAX_CHANGES]) if c is not None)
+    elements_raw = raw.get("elements") if isinstance(raw.get("elements"), list) else []
+    view = _pair(raw.get("view"), float) or (0.0, 0.0)
+    since = raw.get("since")
+    return Look(
+        id=raw["id"],
+        since=since if isinstance(since, str) and since else None,
+        first=bool(raw.get("first")),
+        view=(int(view[0]), int(view[1])),
+        layout=str(raw.get("layout") or "")[:16],
+        changes=changes,
+        more=_count(raw.get("more")) + max(0, len(changes_raw) - MAX_CHANGES),
+        beyond=_count(raw.get("beyond")),
+        elements=tuple(item for item in elements_raw[:MAX_ELEMENTS] if isinstance(item, dict)),
+    )
+
+
+# -- saying what changed -----------------------------------------------------------
+
+_CORNER = re.compile(r"-(top-left|top-right|bottom-right|bottom-left)(?=-|$)")
+_SIDE = re.compile(r"-(top|right|bottom|left)(?=-|$)")
+
+
+def _whole(name: str) -> tuple[str, str]:
+    """A style's name without the side or corner it is for, and that side or corner."""
+    for pattern in (_CORNER, _SIDE):
+        found = pattern.search(name)
+        if found:
+            return name[: found.start()] + name[found.end() :], found.group(1)
+    return name, ""
+
+
+def _styles(styles: dict[str, tuple[str, str]]) -> list[tuple[str, str, str]]:
+    """Style differences in order, with the same change on all four sides or corners said once."""
+    together: dict[tuple[str, str, str], set[str]] = {}
+    for name, (was, now) in styles.items():
+        whole, part = _whole(name)
+        if part:
+            together.setdefault((whole, was, now), set()).add(part)
+    out: list[tuple[str, str, str]] = []
+    done: set[tuple[str, str, str]] = set()
+    for name, (was, now) in styles.items():
+        whole, part = _whole(name)
+        group = (whole, was, now)
+        if part and len(together[group]) == 4:
+            if group not in done:
+                done.add(group)
+                out.append(group)
+        else:
+            out.append((name, was, now))
+    return out
+
+
+def _number(value: float) -> str:
+    return f"{value:.1f}".rstrip("0").rstrip(".")
+
+
+def _value(text: str) -> str:
+    return text if len(text) <= MAX_VALUE else text[: MAX_VALUE - 1] + "…"
+
+
+def name(change: Change) -> str:
+    """How an element is referred to: by its tag and its words, or the line it is written on."""
+    if change.text:
+        return f'<{change.tag}> "{_value(change.text)}"'
+    return f"<{change.tag}> on line {change.line}" if change.line else f"<{change.tag}>"
+
+
+def _details(change: Change) -> list[str]:
+    out: list[str] = []
+    if change.words:
+        out.append(f'now shows "{_value(change.words[1])}" (was "{_value(change.words[0])}")')
+    if change.hidden:
+        was, now = change.hidden
+        out.append(f"can no longer be seen ({now})" if now else "can be seen again")
+    out += [f"{style} {_value(was)} → {_value(now)}" for style, was, now in _styles(change.styles)]
+    for side in ("width", "height"):
+        if side in change.box:
+            was, now = change.box[side]
+            out.append(f"{side} {_number(was)} → {_number(now)}")
+    for side, back, forth in (("left", "left", "right"), ("top", "up", "down")):
+        if side in change.box:
+            was, now = change.box[side]
+            out.append(f"moved {forth if now > was else back} {_number(abs(now - was))}")
+    return out
+
+
+def _describe(change: Change) -> str:
+    if change.what != "changed":
+        return f"{change.what} {name(change)}"
+    details = _details(change)
+    shown = ", ".join(details[:MAX_DETAILS])
+    if len(details) > MAX_DETAILS:
+        shown += f" and {len(details) - MAX_DETAILS} more"
+    return f"{name(change)}: {shown}"
+
+
+def effect(look: Look) -> Effect | None:
+    """What a state did on screen, in a sentence. None when there was nothing to compare it with."""
+    if look.first:
+        return None
+    seen = [change for change in look.changes if change.visible]
+    if not seen and not look.more:
+        # Something may have changed all the same: a tooltip, a link's address. It is named,
+        # so that "nothing in view" is not taken for "nothing at all".
+        unseen = [f"{', '.join(change.attrs)} on {name(change)}" for change in look.changes if change.attrs]
+        extra = f" Changed without showing: {'; '.join(unseen[:MAX_NAMED])}." if unseen else ""
+        return Effect(False, NOTHING + extra)
+    own = [change for change in seen if change.own]
+    moved = [change for change in seen if not change.own]
+    # What changed in itself is the news. What only moved or resized is most often the result
+    # of it, and is spelled out only when there is nothing else to say.
+    named, rest = (own[:MAX_NAMED], own[MAX_NAMED:] + moved) if own else (moved[:1], moved[1:])
+    parts = [_describe(change) for change in named]
+    others = len(rest) + look.more
+    if others:
+        only_moved = not look.more and all(not change.own for change in rest)
+        noun = "element" if others == 1 else "elements"
+        parts.append(f"{others} other {noun} {'moved or resized' if only_moved else 'changed'}")
+    text = "; ".join(parts) + "."
+    return Effect(True, text[:1].upper() + text[1:])

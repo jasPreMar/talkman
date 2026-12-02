@@ -14,13 +14,21 @@ export function setupStage(root: HTMLElement, post: Post) {
   style.textContent = `
     html[data-pablo-stage="fit"], html[data-pablo-stage="fit"] body { background: var(--pablo-surface, #fff); }
     html[data-pablo-stage="fit"] body {
-      display: grid; place-items: center; box-sizing: border-box;
+      display: grid; box-sizing: border-box;
       /* Grows with the design, so a large one scrolls in both directions and is never cut off. */
       width: max-content; min-width: 100vw; min-height: 100vh;
       /* Room for Pablo's own controls, which float over the top and bottom. */
       padding: 64px 32px 96px;
     }
-    html[data-pablo-stage="fit"] #root { min-height: 0; }
+    /* The design sits in the middle at its own size, in a container as wide as the stage.
+       The container must have a width of its own: a design that asks for a share of what
+       holds it ("100%", with or without a maximum) then gets what it would get on a page.
+       Were the container shrunk to fit the design, that share would be a share of the
+       design's own content, and the design would never grow. Its height is left to the
+       design, as a page's is. */
+    html[data-pablo-stage="fit"] #root {
+      display: grid; justify-items: center; align-content: center; min-width: 0; min-height: 0;
+    }
   `;
   document.head.appendChild(style);
 

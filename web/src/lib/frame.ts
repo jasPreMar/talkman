@@ -1,6 +1,6 @@
 // Talks to the sandboxed canvas frame. See frame/runtime.tsx for the other side.
 
-import type { PointTarget } from "./protocol";
+import type { PointTarget, Seen } from "./protocol";
 
 export type ApplyResult = { ok: boolean; error?: string };
 
@@ -14,6 +14,7 @@ type FrameMessage =
   | { type: "cursor"; at: { x: number; y: number } | null }
   | { type: "presence"; pointing: boolean; idle: boolean }
   | { type: "size"; width: number; height: number; page: boolean }
+  | ({ type: "seen" } & Seen)
   | { type: "shortcut"; phase: "keydown" | "keyup"; key: string; repeat: boolean };
 
 export class FrameBridge {
@@ -36,6 +37,8 @@ export class FrameBridge {
   onPresence: (state: { pointing: boolean; idle: boolean }) => void = () => {};
   /** The design's own size, and whether it asks for the whole viewport the way a page does. */
   onSize: (size: { width: number; height: number; page: boolean }) => void = () => {};
+  /** The canvas read back what it drew for a state, and what changed on screen since the one before. */
+  onSeen: (seen: Seen) => void = () => {};
   private pointing = { picking: false, talking: false };
   private stage: { layout: "fill" | "fit"; surface: string } = { layout: "fill", surface: "#ffffff" };
 
@@ -71,6 +74,10 @@ export class FrameBridge {
       this.onReady();
     } else if (message.type === "size") {
       this.onSize({ width: message.width, height: message.height, page: message.page });
+    } else if (message.type === "seen") {
+      const seen: Seen & { type?: string } = { ...message };
+      delete seen.type;
+      this.onSeen(seen);
     } else if (message.type === "cursor") {
       this.onCursor(message.at);
     } else if (message.type === "presence") {

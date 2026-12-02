@@ -10,6 +10,7 @@ import {
   type ActivityStatus,
   type AgentMessage,
   type ClientMessage,
+  type Effect,
   type ModelChange,
   type Models,
   type OpenHint,
@@ -27,7 +28,8 @@ export type Caption = { key: string; text: string; final: boolean; at: number };
 export type LogEntry =
   | { id: number; kind: "user"; text: string; typed: boolean }
   // `side` is the other file the step changed, when the change belonged to a component this file only uses.
-  | { id: number; kind: "op"; label: string; stateId: string; stateKind: DesignState["kind"]; side?: string }
+  // `effect` is what the step did on screen, once the page has measured it.
+  | { id: number; kind: "op"; label: string; stateId: string; stateKind: DesignState["kind"]; side?: string; effect?: Effect }
   // With `open`, Pablo is saying the change belongs to another component. `words` and
   // `about` are what the designer asked and pointed at, to take there.
   | { id: number; kind: "say"; text: string; open?: OpenHint; words?: string; about?: PointTarget }
@@ -128,7 +130,10 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
   const [micTrack, setMicTrack] = useState<MediaStreamTrack | null>(null);
   // When the designer last moved through history, and the newest state to arrive.
   const [scrubbedAt, setScrubbedAt] = useState(0);
-  const [landed, setLanded] = useState<{ id: string; label: string; at: number } | null>(null);
+  const [landed, setLanded] = useState<{ id: string; label: string; at: number; effect?: Effect } | null>(null);
+  // States the agent sent that were put on screen as they arrived. What the canvas reads back
+  // for one of these is the agent's to hear; what it reads while the designer scrubs is not.
+  const arrived = useRef(new Set<string>());
   const [voice, setVoiceState] = useState(false);
   const [replaying, setReplaying] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -328,6 +333,8 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
       update(next);
       const state = next.states[next.view];
       if (state) {
+        // Shown again by hand: what differs from the screen before says nothing about what this state did.
+        arrived.current.delete(state.id);
         void put(state.id, state.code, false);
         // One at a time, and always to what is on screen by then: scrubbing passes many states quickly.
         sideQueue.current = sideQueue.current.then(() => syncSides(tl.current));
@@ -419,13 +426,17 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
       if (message.kind === "jump") sideQueue.current = sideQueue.current.then(() => syncSides(tl.current));
       void saveSession({ states: next.states, view: next.view }, storageKey);
       send({ t: "result", id: message.id, ok: true });
+      if (arrived.current.size > 200) arrived.current.clear();
+      arrived.current.add(message.id);
+      // A project's page is rebuilt by its own dev server, so it is asked to look once that has happened.
+      if (targetRef.current.kind === "file") getFrameWindow()?.postMessage({ type: "look", id: message.id }, "*");
       if (message.kind !== "start") {
         const replaced = message.replaces;
         if (replaced) setLog((entries) => entries.filter((e) => !(e.kind === "op" && e.stateId === replaced)));
         addLog({ kind: "op", label: message.label, stateId: message.id, stateKind: message.kind, side: message.side?.path });
       }
     },
-    [addLog, put, putSide, send, stopReplay, storageKey, syncSides, update],
+    [addLog, getFrameWindow, put, putSide, send, stopReplay, storageKey, syncSides, update],
   );
 
   const onAgentMessage = useCallback(
@@ -482,6 +493,23 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
         case "say":
           addLog({ kind: "say", text: message.text, open: message.open, words: message.words, about: message.about });
           break;
+        case "effect": {
+          // What a step did on screen, as measured. It belongs to the step wherever the step is shown.
+          const effect: Effect = { changed: message.changed, text: message.text };
+          setLog((entries) =>
+            entries.map((entry) => (entry.kind === "op" && entry.stateId === message.id ? { ...entry, effect } : entry)),
+          );
+          setLanded((now) => (now && now.id === message.id ? { ...now, effect, at: Date.now() } : now));
+          if (tl.current.states.some((state) => state.id === message.id)) {
+            const next = {
+              ...tl.current,
+              states: tl.current.states.map((state) => (state.id === message.id ? { ...state, effect } : state)),
+            };
+            update(next);
+            void saveSession({ states: next.states, view: next.view }, storageKey);
+          }
+          break;
+        }
         case "activity":
           setActivity({ status: message.status, detail: message.detail });
           break;
@@ -511,7 +539,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
         }
       }
     },
-    [addLog, applyMic, receiveState, replay, send, sendPoint],
+    [addLog, applyMic, receiveState, replay, send, sendPoint, storageKey, update],
   );
 
   const scrubRef = useRef(scrub);
@@ -565,6 +593,9 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
         now.width === size.width && now.height === size.height && now.page === size.page ? now : size,
       );
     frame.onCursor = (at) => onCursor.current(at);
+    frame.onSeen = (seen) => {
+      if (arrived.current.has(seen.id)) send({ t: "seen", ...seen });
+    };
     // Pablo's toolbar and other controls float over the design. A pointer on them is
     // on this page, which hears it move, and so it is not pointing at what lies under them.
     let onDesign = false;
@@ -663,6 +694,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
               stateId: saved.id,
               stateKind: saved.kind,
               side: saved.side?.path,
+              effect: saved.effect,
             });
           }
           setLog(entries.slice(-400));

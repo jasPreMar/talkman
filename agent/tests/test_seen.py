@@ -1,0 +1,215 @@
+"""What the page drew, as the page reports it, and how a change is described from that."""
+
+import pytest
+
+from pablo.director import Director
+from pablo.seen import NOTHING, effect, parse
+from pablo.trace import Trace, load
+from tests.test_director import STARTER, FakeBrain, swap
+
+
+def look(changes=(), **over):
+    return {
+        "id": "s2",
+        "since": "s1",
+        "first": False,
+        "view": [1200, 800],
+        "layout": "fit",
+        "elements": [{"line": 3, "tag": "button", "text": "Send", "box": [10, 20, 84, 36]}],
+        "changes": list(changes),
+        "more": 0,
+        "beyond": 0,
+        **over,
+    }
+
+
+def changed(tag="button", text="Send", line=3, key="0", **what):
+    return {"what": "changed", "key": key, "tag": tag, "line": line, "text": text, **what}
+
+
+def said(changes, **over) -> str:
+    return effect(parse(look(changes, **over))).text
+
+
+# -- taking it in ------------------------------------------------------------
+
+
+def test_a_look_is_read_from_the_page_s_message():
+    got = parse(look([changed(box={"width": [240, 800]}, styles={"color": ["#000000", "#ffffff"]})]))
+    assert (got.id, got.since, got.first, got.view, got.layout) == ("s2", "s1", False, (1200, 800), "fit")
+    change = got.changes[0]
+    assert (change.what, change.tag, change.text, change.line) == ("changed", "button", "Send", 3)
+    assert change.box == {"width": (240.0, 800.0)}
+    assert change.styles == {"color": ("#000000", "#ffffff")}
+    assert got.elements[0]["tag"] == "button"
+
+
+@pytest.mark.parametrize("raw", [None, "seen", [], {}, {"id": ""}, {"id": 7}])
+def test_what_is_not_a_look_is_not_read(raw):
+    assert parse(raw) is None
+
+
+def test_parts_of_a_look_that_make_no_sense_are_left_out():
+    got = parse(look(["nonsense", {"what": "exploded"}, changed(box={"width": ["wide", 3]}, styles="red")]))
+    assert [(c.what, c.box, c.styles) for c in got.changes] == [("changed", {}, {})]
+
+
+# -- saying what changed -----------------------------------------------------
+
+
+def test_a_change_that_left_the_screen_as_it_was_is_said_to_have_changed_nothing():
+    result = effect(parse(look([])))
+    assert (result.changed, result.text) == (False, NOTHING)
+
+
+def test_the_first_look_has_nothing_to_compare_with_and_says_nothing():
+    assert effect(parse(look([], first=True, since=None))) is None
+
+
+def test_a_change_is_described_by_the_element_and_what_was_measured():
+    text = said([changed(styles={"font-size": ["15px", "16px"]}, box={"height": [52, 54]})])
+    assert text == '<button> "Send": font-size 15px → 16px, height 52 → 54.'
+    assert effect(parse(look([changed(box={"height": [52, 54]})]))).changed is True
+
+
+def test_the_same_change_on_all_four_sides_is_said_once():
+    sides = {f"padding-{side}": ["8px", "12px"] for side in ("top", "right", "bottom", "left")}
+    assert said([changed(styles=sides)]) == '<button> "Send": padding 8px → 12px.'
+
+
+def test_the_same_change_on_all_four_corners_is_said_once():
+    corners = {f"border-{corner}-radius": ["8px", "24px"] for corner in ("top-left", "top-right", "bottom-right", "bottom-left")}
+    assert said([changed(styles=corners)]) == '<button> "Send": border-radius 8px → 24px.'
+
+
+def test_a_change_on_one_side_keeps_its_side():
+    assert said([changed(styles={"padding-left": ["12px", "20px"]})]) == '<button> "Send": padding-left 12px → 20px.'
+
+
+def test_a_move_is_said_as_a_direction_and_a_distance():
+    assert said([changed(box={"left": [100, 88], "top": [40, 48]})]) == '<button> "Send": moved left 12, moved down 8.'
+
+
+def test_what_an_element_now_shows_is_quoted():
+    assert said([changed(text="Submit", words=["Send", "Submit"])]) == '<button> "Submit": now shows "Submit" (was "Send").'
+
+
+def test_a_change_that_is_not_drawn_is_still_nothing_in_view_and_is_named():
+    # A tooltip, a link's address, a name for screen readers: set, and nothing to see.
+    result = effect(parse(look([changed(attrs={"title": ["", "Follow Alex"]})])))
+    assert result.changed is False
+    assert result.text == f'{NOTHING} Changed without showing: title on <button> "Send".'
+
+
+def test_an_attribute_is_not_what_is_said_of_a_change_that_can_be_seen():
+    text = said([changed(styles={"color": ["#000000", "#ffffff"]}, attrs={"title": ["", "Follow"]})])
+    assert text == '<button> "Send": color #000000 → #ffffff.'
+
+
+def test_something_that_can_no_longer_be_seen_is_said_with_the_reason():
+    text = said([changed(tag="img", text="", hidden=["", "facing away or clipped"])])
+    assert text == "<img> on line 3: can no longer be seen (facing away or clipped)."
+    assert said([changed(tag="img", text="", hidden=["not displayed", ""])]) == "<img> on line 3: can be seen again."
+
+
+def test_what_was_added_and_removed_is_named():
+    text = said(
+        [
+            {"what": "added", "key": "0/1", "tag": "span", "line": 9, "text": "Talk"},
+            {"what": "removed", "key": "0/0", "tag": "svg", "line": 8, "text": "arrow-up icon"},
+        ]
+    )
+    assert text == 'Added <span> "Talk"; removed <svg> "arrow-up icon".'
+
+
+def test_what_only_moved_or_resized_because_of_something_else_is_counted():
+    text = said(
+        [
+            changed(styles={"padding-left": ["12px", "20px"]}, box={"width": [84, 92]}),
+            changed(tag="div", text="", key="1", line=5, box={"left": [100, 108]}),
+            changed(tag="p", text="", key="2", line=6, box={"left": [200, 208]}),
+        ]
+    )
+    assert text == '<button> "Send": padding-left 12px → 20px, width 84 → 92; 2 other elements moved or resized.'
+
+
+def test_when_only_sizes_and_places_changed_the_outermost_is_described():
+    text = said(
+        [
+            changed(tag="div", text="", key="0", line=2, box={"width": [240, 800]}),
+            changed(key="0/0", box={"left": [200, 760]}),
+        ]
+    )
+    assert text == "<div> on line 2: width 240 → 800; 1 other element moved or resized."
+
+
+def test_a_long_list_of_details_is_cut_and_the_rest_counted():
+    styles = {name: ["a", "b"] for name in ("color", "cursor", "display", "float", "opacity")}
+    assert said([changed(styles=styles)]) == '<button> "Send": color a → b, cursor a → b, display a → b and 2 more.'
+
+
+def test_changes_the_page_did_not_list_are_counted_too():
+    text = said([changed(styles={"color": ["#000000", "#ffffff"]})], more=4)
+    assert text == '<button> "Send": color #000000 → #ffffff; 4 other elements changed.'
+
+
+# -- the edit loop -----------------------------------------------------------
+
+
+@pytest.fixture
+async def seeing(tmp_path):
+    brain = FakeBrain()
+    sent: list[dict] = []
+    path = tmp_path / "t.jsonl"
+
+    async def send(msg):
+        sent.append(msg)
+
+    d = Director(brain, send, None, starter=STARTER, trace=Trace(path))
+    d.settle_s = 0.05
+    d.fanout = 1
+    d.start()
+    await d.on_hello([], None)
+    await d.wait_idle()
+    brain.fast_script = [[swap("Go", "Send")]]
+    d.on_final("make it say send")
+    await d.wait_idle()
+    yield d, brain, sent, lambda kind: [e for e in load(path) if e["e"] == kind]
+    await d.aclose()
+
+
+async def test_what_the_page_drew_is_recorded_and_the_designer_is_told(seeing):
+    d, brain, sent, events = seeing
+    await d.on_seen(look([changed(text="Send", words=["Go", "Send"])]))
+    told = [m for m in sent if m["t"] == "effect"]
+    assert told == [{"t": "effect", "id": "s2", "changed": True, "text": '<button> "Send": now shows "Send" (was "Go").'}]
+    seen = events("seen")
+    assert (seen[0]["id"], seen[0]["since"], seen[0]["changed"], seen[0]["text"]) == ("s2", "s1", True, told[0]["text"])
+    assert seen[0]["changes"][0]["words"] == ["Go", "Send"]
+    assert d.screen.id == "s2"
+
+
+async def test_a_change_that_did_nothing_on_screen_is_told_as_that(seeing):
+    d, brain, sent, events = seeing
+    await d.on_seen(look([]))
+    assert [m for m in sent if m["t"] == "effect"] == [{"t": "effect", "id": "s2", "changed": False, "text": NOTHING}]
+
+
+async def test_a_look_at_a_state_the_agent_does_not_know_is_ignored(seeing):
+    d, brain, sent, events = seeing
+    await d.on_seen(look([], id="s99"))
+    await d.on_seen("nonsense")
+    assert not [m for m in sent if m["t"] == "effect"] and not events("seen")
+
+
+async def test_going_on_from_a_state_the_designer_scrubbed_to_is_not_reported_as_a_change(seeing):
+    d, brain, sent, events = seeing
+    d.on_view("s1")  # the designer scrubs back
+    brain.fast_script = [[swap("Go", "Talk")]]
+    d.on_final("make it say talk")
+    await d.wait_idle()
+    jump = next(m for m in sent if m["t"] == "state" and m["kind"] == "jump")
+    # That state was already on screen when the designer spoke: nothing changing is no news.
+    await d.on_seen(look([], id=jump["id"], since="s1"))
+    assert not [m for m in sent if m["t"] == "effect"]
+    assert events("seen")[-1]["id"] == jump["id"]

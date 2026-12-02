@@ -62,7 +62,14 @@ function idOf(element: Element): number {
 
 const squeeze = (text: string, max: number) => text.replace(/\s+/g, " ").trim().slice(0, max);
 
-function textOf(element: Element): string {
+/** The name of the icon an <svg> draws, when it says: "lucide lucide-arrow-up" is the arrow-up icon. */
+export function iconOf(element: Element): string {
+  const icon = /lucide-([a-z0-9-]+)/.exec(element.getAttribute("class") ?? "");
+  return icon ? `${icon[1]} icon` : "";
+}
+
+/** What an element shows: its words, its placeholder, the name of its icon. */
+export function textOf(element: Element): string {
   const label = element.getAttribute("aria-label");
   if (label) return squeeze(label, MAX_TEXT);
   if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
@@ -71,11 +78,7 @@ function textOf(element: Element): string {
   // A closed dropdown shows one option, not all of them.
   if (element instanceof HTMLSelectElement) return squeeze(element.selectedOptions[0]?.text ?? "", MAX_TEXT);
   if (element instanceof HTMLImageElement) return squeeze(element.alt, MAX_TEXT);
-  if (element instanceof SVGElement) {
-    // Icons name themselves in their class: "lucide lucide-arrow-up".
-    const icon = /lucide-([a-z0-9-]+)/.exec(element.getAttribute("class") ?? "");
-    return icon ? `${icon[1]} icon` : "";
-  }
+  if (element instanceof SVGElement) return iconOf(element);
   return squeeze((element as HTMLElement).innerText ?? element.textContent ?? "", MAX_TEXT);
 }
 

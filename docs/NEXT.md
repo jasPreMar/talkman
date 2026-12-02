@@ -36,7 +36,29 @@ These are Jason's guesses at the direction, not decisions. The work is to find o
 - **Routing.** Something that decides which brain a request needs, so that work needing a smarter model is not attempted by a weaker one first.
 - **Showing work in progress.** A marker on the element being worked on while a slower brain is busy with it.
 - **The agent needs real tools.** Opening a project often needs an install step before it will run. The agent should be able to get an app started itself, which means something like a terminal. Today the host runs one fixed install and dev command.
-- **Seeing the result.** Not something Jason said, but it follows from the first failure above: nothing in Pablo checks what is actually drawn.
+- **Seeing the result.** Not something Jason said, but it follows from the first failure above: nothing in Pablo checked what is actually drawn. The first part of this is now built: see the next section.
+
+## What the first recorded test showed, and what is being built
+
+On 2026-12-01 Jason ran his test (84 typed instructions over three sessions) with the session record on, and described five gaps. Each was traced to a cause in the code. He does not say what the test is, and the fixes must not be fitted to it: see the standing rules.
+
+| The gap, in his words | The cause |
+| --- | --- |
+| What it says and what's on screen aren't connected | Pablo never saw what was drawn. The page answered only "drew" or "error", and the prompt told the model the file "is exactly what is on screen". Everything it reported was written before the change existed. The canvas also changed what the code meant: a lone component sat in a container shrunk to fit it, so a width of 100% was the width of its own content. |
+| Doing nothing looks the same as succeeding | Success meant "an edit was produced and the file compiled". 9 of the 84 instructions produced nothing, and others changed only things that are not drawn. With no label from the model, the caption was the designer's own last six words. |
+| It doesn't follow the conversation | Each request is a fresh one-shot question. The model gets the designer's last 600 characters run together, none of its own replies, and no record of whether anything worked. Its only memory of its own actions is its own labels, which claim success. |
+| Hard cases get no extra thought | The only route to more thought is the fast model volunteering before it tries, judged by size and not difficulty: once in 169 calls. Nothing watches for trouble. The slow model is also one shot, with no way to look at the screen. |
+| Changes aren't contained | An edit is free text, and in 12 of 70 edits the model retyped a whole element, regenerating properties nobody mentioned. History is whole-file snapshots, so going back restores a whole old file: 5 of the 6 go-backs Pablo chose undid 2 to 12 later changes. |
+
+The design that answers them together, agreed on 2026-12-02. The first change stays as fast as it is; checking happens after it is on screen.
+
+1. **The canvas reports what it drew.** Built on 2026-12-02, see "What Pablo sees" in the README. The designer is shown the measured change, or that nothing in view changed. The stage was also fixed so a share of the width means what it would on a page. Seen working in a browser on a design made from nothing; not yet run on a real project's page.
+2. **A real turn record.** Not built. Each turn keeps what was said, what Pablo did, the measured effect, and what Pablo said back, and every question to a model includes the recent turns and what is on screen now. The measurements from step 1 are stored on the Director (`screen`) and in the record, and are not yet put in front of the models.
+3. **Check after showing, and escalate.** Not built. The fast edit goes on screen as now. Then a check runs against the measurements. If the change failed, did nothing, or the designer signals trouble, a stronger model takes over with tools: measure anything on the page, try an edit out of sight, repeat until the measured result matches, then commit or say why not.
+4. **Contained changes.** Not built. Every edit's measured effect is compared with what was asked. Going back reverts only the thing in question; a whole earlier state comes back only when that is what was asked for.
+5. **Models chosen by measurement.** Not built. Once the check exists it can score any model on varied, generated requests.
+
+Still unverified from the audit of 2026-12-01, because the test was typed and none of it was spoken: words judged once mid-speech and never asked about again; words dropped when more than 90 are waiting; a correction from speech-to-text undoing a change; run-on speech treated as the tail of one sentence. The first two were confirmed with a scripted model, not in a live session.
 
 ## Small things for the interface
 
@@ -59,7 +81,7 @@ Jason was explicit that these must not creep into the work above.
 
 Everything is committed and pushed: `main` on GitHub (`jasPreMar/pablo`).
 
-**The LiveKit project is out of credits.** Both the model credits and the speech-to-text credits ran out on 2026-11-30, after one afternoon of testing. Until they reset or the plan changes, Pablo cannot hear, edit, or write previews. Asking the model on every spoken word is what spends them: any work on models and routing should treat cost as part of the problem.
+**Credits run out fast.** The first LiveKit project ran out of both model and speech-to-text credits on 2026-11-30 after one afternoon, and again on 2026-12-01. Pablo was moved that day to a second project, `pablo`, under Jason's personal account; the old keys are kept in `~/.pablo/env-backup/`. It has the same free allowance. Asking the model on every spoken word is what spends them: any work on models and routing should treat cost as part of the problem.
 
 Built that day, with tests passing but never seen working, mostly because of the credits:
 

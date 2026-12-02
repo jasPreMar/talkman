@@ -33,6 +33,7 @@ from .doc import Doc, State
 from .ops import Edit, Elsewhere, Escalate, Insert, Lines, Malformed, Op, Patch, Replay, Rewrite, Say, Show, Sub
 from .patching import Numbered, PatchError, apply_edits
 from .pointing import Pointed, Pointing, Target, import_source, owned_from
+from .seen import Look, effect, parse as parse_look
 from .trace import Trace
 from .transcript import Transcript
 
@@ -157,6 +158,10 @@ class Director:
         self._file_n = 0
         # States that changed another file and not this one.
         self._side: set[str] = set()
+        self.screen: Look | None = None
+        """What the page last said it drew: the latest state it looked at, and what changed in it."""
+        # States that were on screen already when they were recorded: the designer had scrubbed to them.
+        self._quiet: set[str] = set()
 
         self._wake = asyncio.Event()
         self._dispatching = False
@@ -298,6 +303,40 @@ class Director:
         log.info("state %s failed to render: %s", id, error)
         self._failures.append((id, error or "unknown error"))
         self._wake.set()
+
+    async def on_seen(self, raw: object) -> None:
+        """The page read back what it drew for a state, and what differs from the state before.
+
+        This is the only word Pablo has on what a change did, as against what it
+        was meant to do. It is recorded, and the designer is told: what was
+        measured, or that nothing they can see changed.
+        """
+        look = parse_look(raw)
+        if look is None or look.id not in self.doc.states:
+            return
+        self.screen = look
+        told = effect(look)
+        self.trace.event(
+            "seen",
+            id=look.id,
+            since=look.since,
+            first=look.first,
+            changed=bool(told and told.changed),
+            text=told.text if told else "",
+            view=list(look.view),
+            layout=look.layout,
+            changes=[change.to_dict() for change in look.changes],
+            more=look.more,
+            beyond=look.beyond,
+            elements=list(look.elements),
+        )
+        if told is None or self.doc.states[look.id].kind == "start":
+            return
+        if look.id in self._quiet:
+            # It was on screen before the designer spoke, so it changing nothing is no news.
+            self._quiet.discard(look.id)
+            return
+        await self.send({"t": "effect", "id": look.id, "changed": told.changed, "text": told.text})
 
     def on_view(self, id: str) -> None:
         self.trace.event("view", id=id)
@@ -661,6 +700,7 @@ class Director:
                 if isinstance(op, (Edit, Patch, Rewrite)):
                     jump = self.doc.materialize(cause)
                     if jump:
+                        self._quiet.add(jump.id)
                         await self.send(jump.to_msg())
                     base = self.doc.head.code
                     try:
@@ -845,6 +885,7 @@ class Director:
             nonlocal current, produced, last
             jump = self.doc.materialize(cause)
             if jump:
+                self._quiet.add(jump.id)
                 await self.send(jump.to_msg())
             label = label or _label_from(cause)
             before, replaces = current, None
