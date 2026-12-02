@@ -30,13 +30,37 @@ from typing import Any, Protocol
 
 from .budget import Budget, Level
 from .doc import Doc, State
-from .ops import Edit, Elsewhere, Escalate, Insert, Lines, Malformed, Op, Patch, Replay, Rewrite, Say, Show, Sub
+from .ops import (
+    Done,
+    Edit,
+    Elsewhere,
+    Escalate,
+    Fine,
+    Insert,
+    Lines,
+    Malformed,
+    Op,
+    Patch,
+    Replay,
+    Rethink,
+    Rewrite,
+    Say,
+    Show,
+    Sub,
+    Undo,
+)
 from .patching import Numbered, PatchError, apply_edits
 from .pointing import Pointed, Pointing, Target, import_source, owned_from
-from .seen import Look, effect, parse as parse_look
+from .seen import Effect, Look, effect, parse as parse_look
+
+MAX_TRY_NAMED = 6
+MAX_TRY_DETAILS = 8
+"""How much of what a tried edit would change is spelled out for the model: more than the
+designer is shown, since the model has to tell from it whether the edit is right."""
 from .trace import Trace
 from .transcript import Transcript
-from .turns import Turn, Turns
+from .turns import WAITING, Turn, Turns
+from .undo import changed_lines, take_back
 
 log = logging.getLogger("pablo.director")
 
@@ -53,6 +77,10 @@ FILE_WAIT_S = 4.0
 """How long the page has to hand over another file of the project before Pablo stops waiting for it."""
 MAX_HOPS = 1
 """How many times the file a change was taken to may pass it on to another."""
+MAX_TRIES = 3
+"""How many edits a second look may try out of sight before it stops."""
+TRY_WAIT_S = 8.0
+"""How long the page has to draw an edit out of sight and say what it measured."""
 POINT_LOOKBACK_S = 1.0
 """How far before words were heard the pointer still counts as pointing for them.
 Words are heard about half a second after they are said, and a hand tends to
@@ -78,8 +106,19 @@ class BrainContext:
     """What the page measured for the state on screen. None when it has not reported on that state."""
 
 
+@dataclass(frozen=True)
+class Try:
+    """One edit tried out of sight on a second look."""
+
+    label: str
+    text: str
+    """What the page measured it would change on screen, or why it could not be tried."""
+
+
 class Brain(Protocol):
     def fast(self, ctx: BrainContext) -> AsyncIterator[Op]: ...
+    def rethink(self, ctx: BrainContext, trouble: str, tries: list[Try]) -> AsyncIterator[Op]: ...
+    def judge(self, ctx: BrainContext, measured: list[tuple[str, str, str]]) -> AsyncIterator[Op]: ...
     def slow(self, ctx: BrainContext, brief: str) -> AsyncIterator[Op]: ...
     def retry(self, ctx: BrainContext, error: str) -> AsyncIterator[Op]: ...
     def repair(self, ctx: BrainContext, error: str) -> AsyncIterator[Op]: ...
@@ -92,14 +131,31 @@ def _label_from(cause: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-def _apply_changes(doc: Numbered, patch: Patch) -> None:
+def _apply_changes(doc: Numbered, patch: Patch) -> int:
+    """Apply a step's changes. Returns how many of them left the file as it was."""
+    idle = 0
     for change in patch.changes:
+        before = doc.text
         if isinstance(change, Sub):
             doc.sub(change.line, change.find, change.replace)
         elif isinstance(change, Lines):
             doc.replace_lines(change.start, change.end, change.text)
         elif isinstance(change, Insert):
             doc.insert_after(change.after, change.text)
+        idle += doc.text == before
+    return idle
+
+
+def _in_part(idle: int, op: Edit | Patch | Rewrite, label: str) -> str:
+    """What to keep of a step some of whose changes did nothing, or nothing to keep.
+
+    A step is named for everything it set out to do. When part of it replaced
+    text with the same text, that part did not happen, whatever the name says.
+    """
+    total = len(op.changes) if isinstance(op, Patch) else len(op.edits) if isinstance(op, Edit) else 0
+    if not idle or idle >= total:
+        return ""
+    return f"{idle} of its {total} changes changed nothing in the file"
 
 
 Send = Callable[[dict], Awaitable[None]]
@@ -169,6 +225,23 @@ class Director:
         self._quiet: set[str] = set()
         self.turns = Turns()
         """The conversation as it went. Every question to a model is given the latest of it."""
+        self.can_try = False
+        """The page can draw an edit out of sight and say what it measured, so a second look is possible."""
+        self.try_wait_s = TRY_WAIT_S
+        self._tries: dict[int, asyncio.Future] = {}
+        self._try_n = 0
+        # Turns that have had their second look, or are from before this agent joined.
+        self._checked: set[int] = set()
+        # Turns whose measured effect has been put to the judge.
+        self._judged: set[int] = set()
+        self._judging = 0
+        self._settled_upto = 0
+        self._look_task: asyncio.Task | None = None
+        # Tries put on screen on a project's page, each waiting for the page's word on it.
+        self._watch: dict[str, asyncio.Future] = {}
+        self._looking = ""
+        # What the fast brain said is wrong, when it handed the words in hand to a second look.
+        self._rethink = ""
 
         self._wake = asyncio.Event()
         self._dispatching = False
@@ -217,7 +290,9 @@ class Director:
         words = self.transcript.mark_handled(upto)
         if words:
             self.trace.event("handled", words=words, why=why)
-            self.turns.heard(words, why, goes_on=goes_on)
+            turn = self.turns.heard(words, why, goes_on=goes_on)
+            said_wrong, self._rethink = self._rethink, ""
+            self._check(turn, said_wrong)
 
     def _note_cut(self) -> None:
         """More words were waiting than a question holds, so the oldest were let go unasked."""
@@ -241,6 +316,16 @@ class Director:
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
+
+    def looked(self) -> bool:
+        """No second look is under way, and nothing is with the judge."""
+        return not self._judging and (self._look_task is None or self._look_task.done())
+
+    async def wait_looked(self) -> None:
+        """Wait until no second look is under way and nothing else is queued or running."""
+        while not self.looked():
+            await asyncio.sleep(0.001)
+        await self.wait_idle()
 
     async def wait_idle(self) -> None:
         """Wait until nothing is queued or running. Timers are not awaited."""
@@ -311,6 +396,11 @@ class Director:
         if ok:
             self._attempts.pop(id, None)
             return
+        watching = self._watch.get(id)
+        if watching and not watching.done():
+            # A try on a second look. It is told to the model, which tries something else: no repair.
+            watching.set_result(error or "unknown error")
+            return
         log.info("state %s failed to render: %s", id, error)
         self._failures.append((id, error or "unknown error"))
         self._wake.set()
@@ -345,9 +435,24 @@ class Director:
             beyond=look.beyond,
             elements=list(look.elements),
         )
+        watching = self._watch.get(look.id)
+        if watching and not watching.done():
+            watching.set_result(look)
         if told is None or hand or self.doc.states[look.id].kind == "start":
             return
-        self.turns.seen(look.id, told)
+        detail = effect(look, MAX_TRY_NAMED, MAX_TRY_DETAILS).text
+        if not told.changed:
+            # Nothing was drawn differently. What changed in the file is then the only
+            # evidence of what the state did, and it may be how the design behaves.
+            state = self.doc.states[look.id]
+            before = self.doc.states.get(state.parent or "")
+            in_file = changed_lines(before.code, state.code) if before else ""
+            if in_file:
+                detail += f" In the file: {in_file}."
+                if not told.unseen:
+                    told = Effect(False, f"{told.text} The code changed, so it may behave differently.")
+        self.turns.seen(look.id, told, detail)
+        self._check(self.turns.turn_of(look.id))
         if look.id in self._quiet:
             # It was on screen before the designer spoke, so it changing nothing is no news.
             self._quiet.discard(look.id)
@@ -371,18 +476,31 @@ class Director:
         if waiting and not waiting.done():
             waiting.set_result((path, code) if isinstance(path, str) and path and isinstance(code, str) else None)
 
-    async def on_hello(self, states: list[dict], view: str | None, project: str = "", can_fetch: bool = False) -> None:
-        self.trace.event("hello", states=len(states), view=view, project=project, fetch=can_fetch, again=self.ready)
+    def on_tried(self, msg: dict) -> None:
+        """The page's answer to a `try`: what the edit would change on screen, or why it did not draw."""
+        waiting = self._tries.pop(msg.get("n"), None) if isinstance(msg.get("n"), int) else None
+        if waiting and not waiting.done():
+            waiting.set_result(msg)
+
+    async def on_hello(
+        self, states: list[dict], view: str | None, project: str = "", can_fetch: bool = False, can_try: bool = False
+    ) -> None:
+        self.trace.event(
+            "hello", states=len(states), view=view, project=project, fetch=can_fetch, again=self.ready, **{"try": can_try}
+        )
         if self.ready:
             await self.send({"t": "ready"})
             return
         self.ready = True
         self.project = project
         self.can_fetch = can_fetch and bool(project)
+        self.can_try = can_try
         await self.send({"t": "ready"})
         if states:
             self.doc.load(states, view)
             self.turns.load(states)
+            # What was done before this agent joined is not gone over again.
+            self._settled_upto = self.turns.latest() or 0
             if not project and len(self.doc.order) == 1 and self.doc.head.kind == "start":
                 # Nothing has been designed yet. Begin from the starting file as
                 # it is now, not from one an older version saved in the browser.
@@ -692,6 +810,9 @@ class Director:
         await self.send({"t": "problem", "text": text})
 
     async def _activity(self, status: str, detail: str = "") -> None:
+        if status == "idle" and self._looking:
+            # Nothing else is going on, and a second look still is.
+            status, detail = "checking", self._looking
         if (status, detail) == self._activity_sent:
             return
         self._activity_sent = (status, detail)
@@ -735,13 +856,14 @@ class Director:
                             if numbered is None or numbered.text != base:
                                 raise PatchError("the file changed since it was shown, so the line numbers are stale")
                             trial = numbered.clone()
-                            _apply_changes(trial, op)
+                            idle = _apply_changes(trial, op)
                             code = trial.text
                             numbered = trial
                         elif isinstance(op, Edit):
                             code = apply_edits(base, op.edits)
+                            idle = sum(find == replace for find, replace in op.edits)
                         else:
-                            code = op.code
+                            code, idle = op.code, 0
                     except PatchError as err:
                         log.info("patch failed for %r: %s", op.label, err)
                         self.trace.event("failed", label=op.label, error=str(err), asked_again=retry_patch)
@@ -770,6 +892,10 @@ class Director:
                         message["replaces"] = replaces
                     await self.send(message)
                     produced = True
+                    part = _in_part(idle, op, label)
+                    if part:
+                        self.trace.event("skip", label=label, why=part)
+                        self.turns.doubt(state.id, part)
                 elif isinstance(op, Malformed):
                     # The model meant to change something and garbled it. Ask again.
                     log.info("unreadable operation %r: %s", op.label, op.reason)
@@ -796,8 +922,10 @@ class Director:
                     self.turns.showed(jump.id, jump.label)
                     await self.send(jump.to_msg())
                     produced = True
+                elif isinstance(op, Undo):
+                    produced |= await self._undo(op, cause, retry_patch, pointed)
                 elif isinstance(op, Replay):
-                    self.turns.nothing("played the session back from its first state")
+                    self.turns.note("played the session back from its first state")
                     await self.send({"t": "replay"})
                     produced = True
                 elif isinstance(op, Say):
@@ -809,7 +937,14 @@ class Director:
                 elif isinstance(op, Elsewhere):
                     log.info("elsewhere: %s", op.component)
                     produced |= await self._elsewhere(op, cause, pointed, self.project, self.doc.base.code)
-                elif isinstance(op, Escalate) and escalate:
+                elif isinstance(op, Rethink) and escalate and self.can_try:
+                    # The designer says an earlier change did not do it. It is gone over once these
+                    # words are accounted for, out of sight, with the page measuring each try.
+                    log.info("rethink: %s", op.brief)
+                    self._rethink = op.brief
+                    self.turns.note("handed to a second look")
+                    produced = True
+                elif isinstance(op, (Escalate, Rethink)) and escalate:
                     log.info("escalate: %s", op.brief)
                     await self._activity("building", op.brief)
                     produced |= await self._consume(
@@ -960,17 +1095,22 @@ class Director:
                                 if numbered is None or numbered.text != current:
                                     raise PatchError("the file changed since it was shown, so the line numbers are stale")
                                 trial = numbered.clone()
-                                _apply_changes(trial, op)
+                                idle = _apply_changes(trial, op)
                                 new, numbered = trial.text, trial
                             elif isinstance(op, Edit):
                                 new = apply_edits(current, op.edits)
+                                idle = sum(find == replace for find, replace in op.edits)
                             else:
-                                new = op.code
+                                new, idle = op.code, 0
                         except PatchError as err:
                             problem = str(err)
                         else:
                             if new != current:
                                 await land(new, op.label)
+                                part = _in_part(idle, op, op.label or _label_from(cause))
+                                if part:
+                                    self.trace.event("skip", label=op.label, why=part, path=path)
+                                    self.turns.doubt(last[1] if last else "", part)
                             else:
                                 self.trace.event("skip", label=op.label, why="changed nothing", path=path)
                                 self.turns.nothing(f'"{op.label}" changed nothing in {path}')
@@ -1017,9 +1157,59 @@ class Director:
         await run(self.brain.fast(ctx()), True)
         return produced
 
-    async def _retry_patch(self, label: str, error: str, cause: str, pointed: Pointed | None = None) -> bool:
+    async def _undo(self, op: Undo, cause: str, retry: bool, pointed: Pointed | None) -> bool:
+        """Take back what one state changed and keep everything done since.
+
+        Going back to a state shows its whole file, which undoes all that came
+        after it. This puts only that state's change into reverse, on the file
+        as it is now (see `undo.py`). When the lines it changed were changed
+        again since, the fast brain is asked to take it out by hand.
+        """
+        ref = op.id.strip()
+        # "The last one" is the change the designer is looking at.
+        target = self.doc.base.id if ref in ("last", "previous", "prev", "undo") else ref
+        state = self.doc.states.get(target)
+        if state is None:
+            self.trace.event("skip", label=f"undo {ref}", why="no such state")
+            self.turns.nothing(f"went to take back state {ref}, and there is no such state")
+            return False
+        before = self.doc.states.get(state.parent) if state.parent else None
+        if state.kind not in ("edit", "repair") or before is None or target in self._side:
+            self.trace.event("skip", label=f"undo {target}", why="not a change to this file")
+            self.turns.nothing(f"went to take back state {target}, which is not a change to this file")
+            return False
+        code = take_back(before.code, state.code, self.doc.base.code)
+        if code is None:
+            self.trace.event("failed", label=f"undo {target}", error="changed again since", asked_again=retry)
+            if retry:
+                message = (
+                    f'What state {target} "{state.label}" changed has been changed again since, so it cannot be'
+                    " taken back by itself. Make the edit that takes it out, against the current file, and leave"
+                    " everything else as it is."
+                )
+                return await self._retry_patch("", "", cause, pointed, message)
+            self.turns.failed(f"Undo {state.label}", "what it changed has been changed again since")
+            return False
+        if code == self.doc.base.code:
+            self.trace.event("skip", label=f"undo {target}", why="no longer in the file")
+            self.turns.nothing(f'went to take back state {target} "{state.label}", and what it changed is no longer in the file')
+            return False
+        jump = self.doc.materialize(cause)
+        if jump:
+            self._quiet.add(jump.id)
+            await self.send(jump.to_msg())
+        label = f"Undid: {state.label}"
+        new = self.doc.add(code, label, cause, "edit")
+        self.turns.changed(new.id, label)
+        log.info("state %s: %s", new.id, label)
+        await self.send(new.to_msg())
+        return True
+
+    async def _retry_patch(
+        self, label: str, error: str, cause: str, pointed: Pointed | None = None, message: str | None = None
+    ) -> bool:
         """An edit did not match the file. Ask the fast brain to issue it again."""
-        message = (
+        message = message or (
             f'Your edit "{label}" could not be applied: {error}. '
             "Re-issue it against the current file."
         )
@@ -1038,7 +1228,336 @@ class Director:
         finally:
             self._writing = False
         await self._activity("thinking" if self._calls else "idle")
+        self._check(self.turns.latest())
         self._wake.set()
+
+    # -- looking again ------------------------------------------------------------
+
+    def _check(self, turn: int | None, said_wrong: str = "") -> None:
+        """Did turn `turn` go wrong? If so it gets a second look, once.
+
+        What counts is what can be told without judging what was meant (see
+        `Turns.trouble`), or the fast brain reading in the designer's words
+        that an earlier change did not do it (`said_wrong`). Only the latest
+        turn is gone over: an older one has been overtaken by what was said since.
+        """
+        if turn is None or not (self.can_try or self.project) or turn in self._checked or turn <= self._settled_upto:
+            return
+        if turn != self.turns.latest() or self.turns.elsewhere(turn):
+            # Overtaken by what was said since; or made in another file, where a second look, which
+            # works on the file in hand, would put it right in the wrong place.
+            return
+        why = said_wrong or self.turns.trouble(turn)
+        if why == WAITING:
+            return
+        if why is None:
+            # Nothing went wrong that can be told without judging. Whether what was measured is
+            # what was asked takes judging, once, for a turn that put something on screen.
+            if turn not in self._judged and self.turns.measured(turn):
+                self._judged.add(turn)
+                self._judging += 1
+                self._spawn(self._judge(turn))
+            return
+        self._second_look(turn, why)
+
+    async def _judge(self, turn: int) -> None:
+        """Put what a turn was measured to do beside what was asked, and have the slower model
+        say whether they agree. It runs after the change is on screen and holds nothing up.
+        What it finds wrong is kept with the state and goes to a second look."""
+        measured = self.turns.measured(turn)
+        base = self.doc.base
+        ctx = BrainContext(
+            code=base.code,
+            head_id=base.id,
+            states=[],
+            handled="",
+            new=self.turns.words(turn),
+            project=self.project,
+            turns=self.turns.recent(),
+        )
+        try:
+            verdict = await self._first(self.brain.judge(ctx, measured))
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:
+            # No verdict is no alarm: the change stands as it is.
+            if not self.budget.learn(str(err.__cause__ or err)):
+                log.warning("the judge failed: %s", err.__cause__ or err)
+            self.trace.event("error", where="judge", error=str(err.__cause__ or err))
+            return
+        finally:
+            self._judging -= 1
+        wrong = verdict.brief if isinstance(verdict, Rethink) else ""
+        self.trace.event("judged", turn=turn, ok=not wrong, **({"why": wrong} if wrong else {}))
+        if not wrong or turn != self.turns.latest() or turn in self._checked:
+            return
+        self.turns.doubt(measured[-1][0], wrong)
+        # Should nothing come of it, nothing is said: the change is on screen, the designer has
+        # not complained of it, and the judge can be mistaken.
+        self._second_look(turn, wrong, quiet=True)
+
+    def _second_look(self, turn: int, why: str, quiet: bool = False) -> None:
+        self._checked.add(turn)
+        self.trace.event("trouble", turn=turn, words=self.turns.words(turn), why=why)
+        log.info("looking again at %r: %s", self.turns.words(turn), why)
+        if self._look_task and not self._look_task.done():
+            self._look_task.cancel()  # it was about words that have been overtaken
+        self._look_task = self._spawn(self._look_again(turn, why, quiet))
+
+    async def _try(self, base: str, code: str) -> dict | None:
+        """Have the page draw `code` out of sight and say what differs from `base` as drawn. None when it does not answer."""
+        self._try_n += 1
+        n = self._try_n
+        waiting: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._tries[n] = waiting
+        await self.send({"t": "try", "n": n, "base": base, "code": code})
+        try:
+            return await asyncio.wait_for(waiting, self.try_wait_s)
+        except TimeoutError:
+            log.info("the page did not say what a tried edit would change")
+            return None
+        finally:
+            self._tries.pop(n, None)
+
+    async def _look_again(self, turn: int, why: str, quiet: bool = False) -> None:
+        """Go over a turn that went wrong, with the stronger model.
+
+        The model is given what was asked, what was done and what the page
+        measured. It may try an edit, and is shown what the page measured of
+        it before it says anything is right.
+
+        A design made from nothing is tried out of sight: nothing reaches the
+        designer's screen until the model calls a try done, and the edit loop
+        is not held up meanwhile. If the design has moved on by the time
+        there is a fix, the fix is let go.
+
+        A project's own page cannot draw an edit out of sight, because the
+        project's dev server builds the real file. There each try is a step
+        on screen, measured from the state before the first of them, and taken
+        back if it is not called done. Nothing else writes while that goes on:
+        words that arrive wait, as they do for the builder.
+        """
+        visible = not self.can_try
+        words = self.turns.words(turn)
+        tries: list[Try] = []
+        in_hand: tuple[str, str] | None = None  # label and file of the edit last tried, if it drew
+        tried_files: dict[str, int] = {}  # each file that was tried, with the number of the try
+        drew: set[str] = set()  # the tried files that the page drew and measured
+        shown: State | None = None  # on a project: the try that is on screen now
+        since = ""  # on a project: the state that was on screen before the first try
+        held = False
+        outcome = "stopped"
+        self._looking = " ".join(why.split())[:160]
+        try:
+            await self._activity("checking", self._looking)
+            if visible:
+                while self._writing:
+                    await asyncio.sleep(0.005)
+                self._writing = held = True
+            base = self.doc.base
+            for _ in range(MAX_TRIES + 1):
+                if turn != self.turns.latest() or (not visible and self.doc.base.id != base.id):
+                    outcome = "the design moved on"
+                    break
+                ctx = BrainContext(
+                    code=base.code,
+                    head_id=base.id,
+                    states=self.doc.recent(40),
+                    handled="",
+                    new=words,
+                    project=self.project,
+                    turns=self.turns.recent(),
+                    screen=self._on_screen(self.doc.base.id),
+                )
+                op = await self._first(self.brain.rethink(ctx, why, tries))
+                if isinstance(op, Fine) or (isinstance(op, Done) and not tries):
+                    # "Done" before anything was tried can only mean that nothing needs doing.
+                    outcome = "fine as it is"
+                    self.turns.note("looked again, and what is on screen does what was asked", to=turn)
+                    break
+                if isinstance(op, Say):
+                    outcome = "said"
+                    if not tries:
+                        self.turns.note("looked again", to=turn)
+                    self.turns.said(op.text, to=turn)
+                    await self.send({"t": "say", "text": op.text})
+                    if self.speak:
+                        await self.speak(op.text)
+                    break
+                if isinstance(op, Done) and in_hand:
+                    if visible:
+                        outcome, shown = "fixed", None  # it is on screen already, and stays
+                    else:
+                        outcome = "fixed" if await self._land(turn, base.id, in_hand, words) else "the design moved on"
+                    break
+                if not isinstance(op, (Edit, Rewrite)) or len(tries) >= MAX_TRIES:
+                    outcome = "gave up" if tries else "no answer"
+                    break
+                label = op.label or _label_from(words)
+                try:
+                    code = apply_edits(base.code, op.edits) if isinstance(op, Edit) else op.code
+                except PatchError as err:
+                    tries.append(Try(label, f"could not be applied: {err}"))
+                    self.trace.event("tried", turn=turn, label=label, ok=False, text=tries[-1].text)
+                    continue
+                if code == base.code:
+                    tries.append(Try(label, "changed nothing in the file"))
+                    self.trace.event("tried", turn=turn, label=label, ok=False, text=tries[-1].text)
+                    continue
+                if code in tried_files:
+                    # Asking the page again would only say the same. What that try measured stands.
+                    tries.append(Try(label, f"is the same edit as try {tried_files[code]}, and would measure the same"))
+                    # It is in hand again only if it drew, and on a project only if it is the try on screen.
+                    again = code in drew and (not visible or (shown is not None and shown.code == code))
+                    in_hand = (label, code) if again else None
+                    continue
+                tried_files[code] = len(tries) + 1
+                if visible:
+                    if not since:
+                        # What the designer is looking at, which is what every try is measured from.
+                        jump = self.doc.materialize(words)
+                        if jump:
+                            self._quiet.add(jump.id)
+                            await self.send(jump.to_msg())
+                        since = self.doc.head.id
+                        self.turns.note("looked again", to=turn)
+                    answer, state = await self._show_try(turn, since, shown, label, code, words)
+                    shown = state or shown
+                else:
+                    answer, state = await self._try(base.code, code), None
+                    if answer is not None and not answer.get("broken"):
+                        answer = parse_look(answer) if answer.get("ok") else str(answer.get("error") or "unknown error")[:300]
+                    else:
+                        answer = None
+                if answer is None:
+                    # The trying itself failed, which says nothing about the edit.
+                    outcome = "the page could not try it"
+                    break
+                told = effect(answer, MAX_TRY_NAMED, MAX_TRY_DETAILS) if isinstance(answer, Look) else None
+                if told is None:
+                    text = f"did not draw: {answer if isinstance(answer, str) else 'the page could not compare it'}"
+                    in_hand = None
+                else:
+                    text, in_hand = told.text, (label, code)
+                    if not told.changed:
+                        # It would draw the same. What it changes in the file is what there is to go by.
+                        text += f" In the file: {changed_lines(base.code, code)}."
+                    drew.add(code)
+                tries.append(Try(label, text))
+                self.trace.event("tried", turn=turn, label=label, ok=told is not None, text=text, file=self.trace.file(code))
+            if shown is not None:
+                # A try is still on screen and was not called right.
+                await self._take_back(since, shown, words)
+            if outcome == "gave up":
+                count = f"{len(tries)} edit{'' if len(tries) == 1 else 's'}"
+                where = "" if visible else " out of sight"
+                self.turns.note(f"looked again and tried {count}{where}; none did what was asked", to=turn)
+            if outcome == "gave up" and not quiet:
+                await self.send(
+                    {"t": "drop", "id": None, "label": _label_from(words), "reason": f"Tried {count}; none did it."}
+                )
+        except asyncio.CancelledError:
+            outcome = "overtaken"
+            raise
+        except Exception as err:
+            outcome = "error"
+            if not self.budget.learn(str(err.__cause__ or err)):
+                log.exception("second look failed")
+            self.trace.event("error", where="second look", error=str(err.__cause__ or err))
+            await self._problem(err)
+        finally:
+            self._looking = ""
+            if held:
+                self._writing = False
+                self._wake.set()
+            self.trace.event("looked", turn=turn, outcome=outcome, tries=len(tries), visible=visible)
+            log.info("second look at %r: %s after %d tries", words, outcome, len(tries))
+        await self._activity("thinking" if self._calls else "idle")
+
+    async def _show_try(
+        self, turn: int, since: str, shown: State | None, label: str, code: str, words: str
+    ) -> tuple[Look | str | None, State | None]:
+        """Put a try on screen on a project's page and wait for the page's word on it.
+
+        Gives what the page measured, or why the try did not draw, or None when
+        the page said nothing; and the state the try became, when it is on
+        screen. It takes the place of the try before it, and is measured from
+        `since`, the state from before any of them.
+        """
+        state = self.doc.add(code, label, words, "edit")
+        message: dict = {**state.to_msg(), "since": since}
+        if shown is not None:
+            message["replaces"] = shown.id
+        waiting: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._watch[state.id] = waiting
+        log.info("state %s: %s (a try on a second look)", state.id, label)
+        await self.send(message)
+        try:
+            answer = await asyncio.wait_for(waiting, self.try_wait_s)
+        except TimeoutError:
+            log.info("the page did not say what a try did")
+            answer = None
+        finally:
+            self._watch.pop(state.id, None)
+        if isinstance(answer, str):
+            # It did not draw, and the page kept what it was showing.
+            self.doc.discard(state.id)
+            return answer, None
+        if shown is not None:
+            # It is on screen in place of the try before it.
+            self.doc.discard(shown.id)
+            self.turns.changed(state.id, label, replaces=shown.id)
+        else:
+            self.turns.changed(state.id, label, to=turn)
+        # The page's reading came in before the try was on record: put it with it now.
+        told = effect(answer) if isinstance(answer, Look) else None
+        if told:
+            self.turns.seen(state.id, told)
+        return answer, state
+
+    async def _take_back(self, since: str, shown: State, words: str) -> None:
+        """A try on a project's page was not right: put back what was there before it."""
+        self.turns.dropped(shown.id, "taken back, it did not do what was asked")
+        if since not in self.doc.states:
+            return
+        jump = self.doc.jump(since, words)
+        self._quiet.add(jump.id)  # the designer saw the try come; its going is no news
+        await self.send(jump.to_msg())
+
+    @staticmethod
+    async def _first(stream: AsyncIterator[Op]) -> Op | None:
+        """The first operation of a reply. A second look says one thing at a time."""
+        try:
+            async for op in stream:
+                return op
+            return None
+        finally:
+            aclose = getattr(stream, "aclose", None)
+            if aclose:
+                await aclose()
+
+    async def _land(self, turn: int, base_id: str, edit: tuple[str, str], words: str) -> bool:
+        """Put a fix on screen as a step of this history, unless the design has moved on since it was tried."""
+        while self._writing:
+            await asyncio.sleep(0.005)
+        if self.doc.base.id != base_id:
+            return False
+        label, code = edit
+        self._writing = True
+        try:
+            jump = self.doc.materialize(words)
+            if jump:
+                self._quiet.add(jump.id)
+                await self.send(jump.to_msg())
+            state = self.doc.add(code, label, words, "edit")
+            self.turns.note("looked again", to=turn)
+            self.turns.changed(state.id, label, to=turn)
+            log.info("state %s: %s (second look)", state.id, label)
+            await self.send(state.to_msg())
+        finally:
+            self._writing = False
+            self._wake.set()
+        return True
 
     async def _on_failure(self, id: str, error: str) -> None:
         """The browser could not render state `id`."""

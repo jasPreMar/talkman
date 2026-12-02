@@ -192,7 +192,8 @@ async def test_what_the_page_drew_is_recorded_and_the_designer_is_told(seeing):
 async def test_a_change_that_did_nothing_on_screen_is_told_as_that(seeing):
     d, brain, sent, events = seeing
     await d.on_seen(look([]))
-    assert [m for m in sent if m["t"] == "effect"] == [{"t": "effect", "id": "s2", "changed": False, "text": NOTHING}]
+    told = [m for m in sent if m["t"] == "effect"]
+    assert told == [{"t": "effect", "id": "s2", "changed": False, "text": f"{NOTHING} The code changed, so it may behave differently."}]
 
 
 async def test_a_look_at_a_state_the_agent_does_not_know_is_ignored(seeing):
@@ -269,3 +270,38 @@ def test_what_the_page_sent_that_is_not_an_element_is_left_out():
 
 def test_a_very_large_page_says_how_much_of_it_was_not_read():
     assert "\n240 elements further down the page were not read\n" in on_screen([], beyond=240)
+
+
+# -- something new -------------------------------------------------------------------------
+
+
+def added(**over):
+    return {
+        "what": "added",
+        "key": "0/0",
+        "tag": "div",
+        "line": 3,
+        "text": "Drop a file Browse",
+        "holds": [{"tag": "svg", "text": "upload icon"}, {"tag": "p", "text": "Drop a file"}, {"tag": "button", "text": "Browse"}],
+        **over,
+    }
+
+
+def test_something_new_is_described_with_what_it_holds():
+    assert said([added()]) == 'Added <div> "Drop a file Browse" holding <svg> "upload icon", <p> "Drop a file", <button> "Browse".'
+
+
+def test_what_a_new_thing_holds_is_cut_to_the_length_asked_for_and_the_rest_counted():
+    holds = [{"tag": "p", "text": f"Line {n}"} for n in range(6)]
+    assert said([added(holds=holds, more=4)]) == 'Added <div> "Drop a file Browse" holding <p> "Line 0", <p> "Line 1", <p> "Line 2" and 7 more.'
+    full = effect(parse(look([added(holds=holds, more=4)])), 8, 10).text
+    assert full.endswith('<p> "Line 5" and 4 more.')
+
+
+def test_what_a_new_thing_holds_survives_being_recorded():
+    change = parse(look([added(more=2)])).changes[0]
+    assert change.to_dict()["holds"] == [["svg", "upload icon"], ["p", "Drop a file"], ["button", "Browse"]]
+    assert change.to_dict()["more"] == 2
+    # And is read back from a record, where it is kept as pairs.
+    again = parse(look([{**added(), "holds": change.to_dict()["holds"]}])).changes[0]
+    assert again.holds == change.holds

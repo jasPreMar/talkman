@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compare, type Facts } from "./seen";
+import { compare, Readings, type Facts } from "./seen";
 
 const STYLES = { color: "#111827", "font-size": "15px", "padding-left": "12px" };
 
@@ -131,5 +131,139 @@ describe("what changed on screen between two looks", () => {
       ["added", "0/1"],
       ["removed", "0/0"],
     ]);
+  });
+});
+
+describe("which earlier reading a look is measured from", () => {
+  const a = [el(1, "0")];
+  const b = [el(1, "0", { box: [0, 0, 200, 40] })];
+  const c = [el(1, "0", { box: [0, 0, 300, 40] })];
+
+  it("is the latest one, unless another is asked for", () => {
+    const readings = new Readings();
+    expect(readings.before()).toBeNull();
+    readings.keep("s1", a);
+    readings.keep("s2", b);
+    expect(readings.before()).toEqual({ id: "s2", facts: b });
+  });
+
+  it("is the one kept under a state's name when that is asked for", () => {
+    const readings = new Readings();
+    readings.keep("s1", a);
+    readings.keep("s2", b);
+    readings.keep("s3", c);
+    expect(readings.before("s1")).toEqual({ id: "s1", facts: a });
+  });
+
+  it("falls back to the latest when the one asked for was never read or has been let go", () => {
+    const readings = new Readings(2);
+    readings.keep("s1", a);
+    readings.keep("s2", b);
+    readings.keep("s3", c);
+    expect(readings.before("s1")).toEqual({ id: "s3", facts: c });
+    expect(readings.before("s9")).toEqual({ id: "s3", facts: c });
+  });
+
+  it("keeps a reading that has no name only as the latest", () => {
+    const readings = new Readings();
+    readings.keep("s1", a);
+    readings.keep(null, b);
+    expect(readings.before()).toEqual({ id: null, facts: b });
+    expect(readings.before("s1")).toEqual({ id: "s1", facts: a });
+  });
+});
+
+describe("elements the framework made again somewhere else", () => {
+  const input = (uid: number, key: string, over: Partial<Facts> = {}) =>
+    el(uid, key, { tag: "input", cls: "sr-only", attrs: { type: "file" }, box: [0, 100, 1, 1], ...over });
+
+  it("are the same elements, moved: not something added and something removed", () => {
+    // A paragraph was put in before the field, so the framework made the field again one place on.
+    const before = [el(1, "0"), el(2, "0/0", { tag: "button", own: "Browse" }), input(3, "0/1")];
+    const after = [
+      el(1, "0"),
+      el(2, "0/0", { tag: "button", own: "Browse" }),
+      el(9, "0/1", { tag: "p", own: "PNG or JPG", text: "PNG or JPG" }),
+      input(10, "0/2", { box: [0, 120, 1, 1] }),
+    ];
+    expect(compare(before, after)).toEqual([
+      { what: "added", key: "0/1", tag: "p", line: 0, text: "PNG or JPG" },
+      { what: "changed", key: "0/2", tag: "input", line: 0, text: "", box: { top: [100, 120] } },
+    ]);
+  });
+
+  it("are matched in the order they are drawn when several look the same", () => {
+    const item = (uid: number, key: string, top: number) => el(uid, key, { tag: "li", cls: "row", box: [0, top, 100, 20] });
+    const before = [el(1, "0"), item(2, "0/0", 0), item(3, "0/1", 20)];
+    const after = [el(1, "0"), el(7, "0/0", { tag: "h3", own: "List" }), item(8, "0/1", 30), item(9, "0/2", 50)];
+    expect(compare(before, after).map((change) => [change.what, change.key, change.box?.top])).toEqual([
+      ["added", "0/0", undefined],
+      ["changed", "0/1", [0, 30]],
+      ["changed", "0/2", [20, 50]],
+    ]);
+  });
+
+  it("are not taken for each other when what they show or how they are written differs", () => {
+    const before = [el(1, "0"), el(2, "0/0", { tag: "button", own: "Save", cls: "primary" })];
+    const after = [el(1, "0"), el(8, "0/1", { tag: "button", own: "Cancel", cls: "primary" })];
+    expect(compare(before, after).map((change) => change.what)).toEqual(["added", "removed"]);
+  });
+});
+
+describe("what something new holds", () => {
+  it("is listed with it, so that a new thing is known by more than its outermost element", () => {
+    const before = [el(1, "0")];
+    const after = [
+      el(1, "0"),
+      el(2, "0/0", { text: "Drop a file Browse" }),
+      el(3, "0/0/0", { tag: "svg", text: "upload icon" }),
+      el(4, "0/0/1", { tag: "p", own: "Drop a file", text: "Drop a file" }),
+      el(5, "0/0/2", { tag: "button", own: "Browse", text: "Browse" }),
+    ];
+    expect(compare(before, after)).toEqual([
+      {
+        what: "added",
+        key: "0/0",
+        tag: "div",
+        line: 0,
+        text: "Drop a file Browse",
+        holds: [
+          { tag: "svg", text: "upload icon" },
+          { tag: "p", text: "Drop a file" },
+          { tag: "button", text: "Browse" },
+        ],
+      },
+    ]);
+  });
+
+  it("is cut short for something large, with the rest counted", () => {
+    const after = [el(1, "0"), el(2, "0/0"), ...Array.from({ length: 30 }, (_, i) => el(10 + i, `0/0/${i}`, { tag: "p", own: `Line ${i}` }))];
+    const [added] = compare([el(1, "0")], after);
+    expect(added.holds).toHaveLength(12);
+    expect(added.more).toBe(18);
+  });
+});
+
+describe("an element the framework reused for something else", () => {
+  it("is the new thing, and what it used to show is still the thing that shows it now", () => {
+    // A button was put in before "Today". The framework kept Today's own element for the new
+    // button and made a new element for Today. To the designer a button was added.
+    const before = [el(1, "0"), el(2, "0/0", { tag: "button", own: "Today", text: "Today", cls: "ghost", box: [200, 0, 60, 30] })];
+    const after = [
+      el(1, "0"),
+      el(2, "0/0", { tag: "button", own: "New event", text: "New event", cls: "solid", box: [200, 0, 90, 30] }),
+      el(9, "0/1", { tag: "button", own: "Today", text: "Today", cls: "ghost", box: [300, 0, 60, 30] }),
+    ];
+    expect(compare(before, after)).toEqual([
+      { what: "added", key: "0/0", tag: "button", line: 0, text: "New event" },
+      { what: "changed", key: "0/1", tag: "button", line: 0, text: "Today", box: { left: [200, 300] } },
+    ]);
+  });
+
+  it("is still the same element when it only changed where it is", () => {
+    const row = (uid: number, key: string, top: number) => el(uid, key, { tag: "li", cls: "row", own: "Row", box: [0, top, 100, 20] });
+    const before = [el(1, "0"), row(2, "0/0", 0), row(3, "0/1", 20)];
+    const after = [el(1, "0"), row(2, "0/0", 0), row(3, "0/1", 40)];
+    expect(compare(before, after).map((change) => [change.key, change.box?.top])).toEqual([["0/1", [20, 40]]]);
   });
 });

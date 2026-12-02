@@ -33,6 +33,9 @@ MAX_WORDS = 300
 MAX_TEXT = 240
 """How much is given of one measured effect, one reason, or one thing Pablo said."""
 
+WAITING = "waiting"
+"""Said of a turn that cannot be judged yet: the page has not measured what it made."""
+
 # Why nothing was done about words, as the edit loop records it, in a sentence.
 _NOTHING_DONE = {
     "nothing to do": "did nothing: judged there was nothing to do yet",
@@ -45,7 +48,7 @@ _NOTHING_DONE = {
 class Deed:
     """One thing Pablo did."""
 
-    kind: str  # changed | showed | said | failed | nothing
+    kind: str  # changed | showed | said | failed | nothing | note
     id: str = ""
     """The state it made, when it made one."""
     label: str = ""
@@ -57,6 +60,10 @@ class Deed:
     """What the page measured on screen afterwards. None until it reports."""
     gone: str = ""
     """Why the state is no longer part of the design, when it is not."""
+    detail: str = ""
+    """What the page measured, at more length than the designer is shown: what a judge goes by."""
+    doubt: str = ""
+    """In what way the state is not what its name says, when that is known."""
 
 
 @dataclass
@@ -71,22 +78,49 @@ class Turn:
     """Still under way: the words it answers are the ones now being asked about."""
 
 
+@dataclass
+class _Kept:
+    n: int
+    words: str
+    why: str
+    goes_on: bool
+    deeds: list[Deed]
+
+
 class Turns:
     def __init__(self, keep: int = KEEP) -> None:
         self.keep = keep
-        self._turns: list[tuple[str, str, bool, list[Deed]]] = []
+        self._turns: list[_Kept] = []
         self._open: list[Deed] = []
+        self._n = 0
 
     # -- what Pablo did -----------------------------------------------------
 
     def _find(self, id: str) -> tuple[list[Deed], int] | None:
-        for deeds in [self._open, *(turn[3] for turn in reversed(self._turns))]:
+        for deeds in [self._open, *(turn.deeds for turn in reversed(self._turns))]:
             for i, deed in enumerate(deeds):
                 if deed.id == id:
                     return deeds, i
         return None
 
-    def changed(self, id: str, label: str, *, replaces: str | None = None, path: str = "", after: str | None = None) -> None:
+    def _turn(self, n: int | None) -> _Kept | None:
+        return next((turn for turn in reversed(self._turns) if turn.n == n), None)
+
+    def _deeds(self, to: int | None) -> list[Deed]:
+        """Where a deed goes: with the words now in hand, or with turn `to`, which it is about."""
+        turn = self._turn(to)
+        return turn.deeds if turn else self._open
+
+    def changed(
+        self,
+        id: str,
+        label: str,
+        *,
+        replaces: str | None = None,
+        path: str = "",
+        after: str | None = None,
+        to: int | None = None,
+    ) -> None:
         """A state was made. `replaces` names the state it takes the place of (more of the
         same step), `after` the state it stands in for (a repair of one that did not draw)."""
         deed = Deed("changed", id=id, label=label, path=path)
@@ -96,14 +130,14 @@ class Turns:
         elif found:
             found[0].insert(found[1] + 1, deed)
         else:
-            self._open.append(deed)
+            self._deeds(to).append(deed)
 
     def showed(self, id: str, label: str) -> None:
         """An earlier state was put back on screen, as state `id`."""
         self._open.append(Deed("showed", id=id, label=label))
 
-    def said(self, text: str) -> None:
-        self._open.append(Deed("said", text=text))
+    def said(self, text: str, *, to: int | None = None) -> None:
+        self._deeds(to).append(Deed("said", text=text))
 
     def failed(self, label: str, reason: str) -> None:
         """An edit was written and could not be applied."""
@@ -113,36 +147,106 @@ class Turns:
         """Something was attempted and came to nothing, in a few words."""
         self._open.append(Deed("nothing", text=text))
 
+    def note(self, text: str, *, to: int | None = None) -> None:
+        """Something worth keeping that is neither a change nor a failure, in a few words."""
+        self._deeds(to).append(Deed("note", text=text))
+
     def dropped(self, id: str, reason: str) -> None:
         """A state is no longer part of the design: it did not draw, or should never have been made."""
         found = self._find(id)
         if found:
             found[0][found[1]].gone = reason
 
-    def seen(self, id: str, effect: Effect) -> None:
-        """What the page measured on screen for a state."""
+    def seen(self, id: str, effect: Effect, detail: str = "") -> None:
+        """What the page measured on screen for a state, and the same at more length."""
         found = self._find(id)
         if found:
             found[0][found[1]].effect = effect
+            found[0][found[1]].detail = detail or effect.text
+
+    def doubt(self, id: str, text: str) -> None:
+        """A state is not what its name says: part of it did nothing, or it is not what was asked."""
+        found = self._find(id)
+        if found:
+            found[0][found[1]].doubt = text
+
+    def measured(self, n: int) -> list[tuple[str, str, str]]:
+        """What turn `n` put on screen that the page has measured: each state, its name and the measurement."""
+        turn = self._turn(n)
+        states = [deed for deed in (turn.deeds if turn else []) if deed.kind in ("changed", "showed") and not deed.gone]
+        return [(deed.id, deed.label, deed.detail) for deed in states if deed.effect is not None]
 
     # -- what the designer said -----------------------------------------------
 
-    def heard(self, words: str, why: str, *, goes_on: bool = False) -> None:
-        """Words have been accounted for. What was done since the last words goes with them."""
+    def heard(self, words: str, why: str, *, goes_on: bool = False) -> int:
+        """Words have been accounted for. What was done since the last words goes with them.
+        Returns the number the turn is known by from now on."""
         deeds, self._open = self._open, []
-        if goes_on and self._turns and not self._turns[-1][3]:
+        if goes_on and self._turns and not self._turns[-1].deeds:
             # Nothing was done about the beginning of this sentence: it is one thing said.
-            before, _, was_going_on, _ = self._turns.pop()
-            words, goes_on = f"{before} {words}".strip(), was_going_on
-        self._turns.append((words, why, goes_on, deeds))
+            before = self._turns.pop()
+            words, goes_on = f"{before.words} {words}".strip(), before.goes_on
+        self._n += 1
+        self._turns.append(_Kept(self._n, words, why, goes_on, deeds))
         del self._turns[: -self.keep]
+        return self._n
 
     # -- reading ---------------------------------------------------------------
+
+    def latest(self) -> int | None:
+        """The number of the latest turn, or None before there is one."""
+        return self._turns[-1].n if self._turns else None
+
+    def words(self, n: int) -> str:
+        turn = self._turn(n)
+        return turn.words if turn else ""
+
+    def turn_of(self, id: str) -> int | None:
+        """The turn that made state `id`."""
+        return next((turn.n for turn in reversed(self._turns) if any(deed.id == id for deed in turn.deeds)), None)
+
+    def elsewhere(self, n: int) -> bool:
+        """Did turn `n` change another file of the project?"""
+        turn = self._turn(n)
+        return bool(turn) and any(deed.path for deed in turn.deeds)
+
+    def trouble(self, n: int) -> str | None:
+        """What went wrong in turn `n`, as far as can be told without judging what was meant:
+        an edit that could not be applied or changed nothing, a state that did not draw, an
+        answer that came to nothing, a step part of which did nothing.
+        None when none of that happened, and WAITING while the page has yet to measure it.
+
+        A turn where the model judged there was nothing to do is not trouble by this:
+        whether that judgment was right is not something a measurement can say.
+        """
+        turn = self._turn(n)
+        if turn is None:
+            return None
+        wrong: list[str] = []
+        states = [deed for deed in turn.deeds if deed.kind in ("changed", "showed")]
+        for i, deed in enumerate(turn.deeds):
+            if deed.kind == "failed":
+                wrong.append(f'the edit "{deed.label}" could not be applied: {_short(deed.text)}')
+            elif deed.kind == "nothing":
+                wrong.append(_short(deed.text))
+            elif deed.gone and not any(later.kind == "changed" for later in turn.deeds[i + 1 :]):
+                wrong.append(f'"{deed.label}" did not draw: {_short(deed.gone)}')
+            elif deed.doubt and not deed.gone:
+                wrong.append(f'"{deed.label}": {_short(deed.doubt)}')
+        last = next((deed for deed in reversed(states) if not deed.gone), None)
+        if last is not None:
+            if last.effect is None:
+                return WAITING
+            # A change the page measured as drawing nothing is not trouble by that alone: it may
+            # be a tooltip, or what happens on a click, and be all that was asked. The judge says.
+        elif not turn.deeds and turn.why == "answered, nothing done":
+            wrong.append("the answer came to nothing")
+        return "; ".join(wrong) or None
 
     def recent(self, n: int = MAX_TURNS) -> tuple[Turn, ...]:
         """The latest turns as they stand, oldest first, with what is under way last."""
         closed = self._turns[-n:] if n > 0 else []
-        out = [Turn(words, why, tuple(replace(deed) for deed in deeds), goes_on) for words, why, goes_on, deeds in closed]
+        out = [Turn(t.words, t.why, tuple(replace(deed) for deed in t.deeds), t.goes_on) for t in closed]
         if self._open:
             out.append(Turn(deeds=tuple(replace(deed) for deed in self._open), open=True))
         return tuple(out)
@@ -192,7 +296,8 @@ def _deed(deed: Deed) -> str:
             made += f" in {deed.path}"
         if deed.gone:
             return f"{made}, which is gone: {_short(deed.gone)}"
-        return f"{made}. On screen: {_short(deed.effect.text) if deed.effect else 'not measured.'}"
+        doubt = f" In doubt: {_short(deed.doubt)}" if deed.doubt else ""
+        return f"{made}. On screen: {_short(deed.effect.text) if deed.effect else 'not measured.'}{doubt}"
     if deed.kind == "said":
         return f'said "{_short(deed.text)}"'
     if deed.kind == "failed":
@@ -213,6 +318,21 @@ def _turn(turn: Turn) -> str:
     if turn.words and not turn.deeds:
         lines.append(f"pablo: {_NOTHING_DONE.get(turn.why, 'did nothing')}")
     return "\n".join(lines)
+
+
+def caveats(turns: tuple[Turn, ...]) -> dict[str, str]:
+    """For each state that is not what its name says, in what way. A name is what the model
+    meant to do, and it is the name that the list of states shows."""
+    out: dict[str, str] = {}
+    for turn in turns:
+        for deed in turn.deeds:
+            if not deed.id:
+                continue
+            if deed.gone:
+                out[deed.id] = "taken back"
+            elif deed.doubt:
+                out[deed.id] = f"in doubt: {_short(deed.doubt, 120)}"
+    return out
 
 
 def render(turns: tuple[Turn, ...], *, max_turns: int = MAX_TURNS, max_chars: int = MAX_CHARS) -> str:

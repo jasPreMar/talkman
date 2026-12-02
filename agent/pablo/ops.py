@@ -66,6 +66,13 @@ class Show:
 
 
 @dataclass(frozen=True)
+class Undo:
+    """Take back what one state changed, and keep everything done since."""
+
+    id: str
+
+
+@dataclass(frozen=True)
 class Replay:
     pass
 
@@ -78,6 +85,28 @@ class Say:
 @dataclass(frozen=True)
 class Escalate:
     brief: str
+
+
+@dataclass(frozen=True)
+class Rethink:
+    """A change that was already tried did not do what was asked: hand it to a second look."""
+
+    brief: str
+
+
+@dataclass(frozen=True)
+class Done:
+    """Said on a second look: the edit just tried does what was asked."""
+
+
+@dataclass(frozen=True)
+class Fine:
+    """Said on a second look: what is on screen already does what was asked."""
+
+
+@dataclass(frozen=True)
+class Ok:
+    """Said by the judge: what was measured is what was asked."""
 
 
 @dataclass(frozen=True)
@@ -97,9 +126,11 @@ class Malformed:
     reason: str
 
 
-Op = Edit | Patch | Rewrite | Show | Replay | Say | Escalate | Elsewhere | Malformed
+Op = Edit | Patch | Rewrite | Show | Undo | Replay | Say | Escalate | Rethink | Done | Fine | Ok | Elsewhere | Malformed
 
-_OPEN = re.compile(r"<(edit|rewrite|show|replay|say|escalate|elsewhere|sub|lines|insert|step)\b([^>\n]*)>")
+_OPEN = re.compile(
+    r"<(edit|rewrite|show|undo|replay|done|fine|ok|say|escalate|rethink|elsewhere|sub|lines|insert|step)\b([^>\n]*)>"
+)
 _CHANGE = re.compile(r"<(sub|lines|insert)\b([^>\n]*)>(.*?)</\1>", re.DOTALL)
 _ARROW = re.compile(r" ?==(?:>|&gt;) ?")  # models sometimes escape the arrow
 _BLOCK = re.compile(
@@ -126,10 +157,19 @@ class OpParser:
                 break
             name = m.group(1)
             attrs = dict(_ATTR.findall(m.group(2)))
-            if name in ("show", "replay"):
+            if name in ("show", "undo", "replay", "done", "fine", "ok"):
                 self._buf = self._buf[m.end() :]
-                if name == "replay":
+                if name == "undo":
+                    if attrs.get("id"):
+                        out.append(Undo(attrs["id"]))
+                elif name == "replay":
                     out.append(Replay())
+                elif name == "done":
+                    out.append(Done())
+                elif name == "fine":
+                    out.append(Fine())
+                elif name == "ok":
+                    out.append(Ok())
                 elif attrs.get("id"):
                     out.append(Show(attrs["id"]))
                 continue
@@ -206,6 +246,8 @@ class OpParser:
             return Say(body.strip()) if body.strip() else None
         if name == "escalate":
             return Escalate(body.strip()) if body.strip() else None
+        if name == "rethink":
+            return Rethink(body.strip()) if body.strip() else None
         if name == "elsewhere":
             component = attrs.get("component", "").strip()
             text = body.strip() or (f"That belongs to {component}, which has its own file." if component else "")

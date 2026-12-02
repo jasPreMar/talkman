@@ -20,6 +20,9 @@ class FakeBrain:
         self.slow_script: list[list] = []
         self.retry_script: list[list] = []
         self.repair_script: list[list] = []
+        self.rethink_script: list[list] = []
+        self.judge_script: list[list] = []
+        self.judge_gate: asyncio.Event | None = None
         self.fast_gates: list[asyncio.Event | None] = []
         self.calls: list[tuple] = []
         self.cancelled: list[str] = []
@@ -60,6 +63,17 @@ class FakeBrain:
     def repair(self, ctx, error):
         self.calls.append(("repair", ctx, error))
         return self._play(self.repair_script)
+
+    def rethink(self, ctx, trouble, tries):
+        self.calls.append(("rethink", ctx, trouble, list(tries)))
+        return self._play(self.rethink_script)
+
+    async def judge(self, ctx, measured):
+        self.calls.append(("judge", ctx, list(measured)))
+        if self.judge_gate:
+            await self.judge_gate.wait()
+        async for op in self._play(self.judge_script):
+            yield op
 
     def kinds(self):
         return [c[0] for c in self.calls]

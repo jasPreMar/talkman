@@ -157,6 +157,8 @@ function Workbench({
   const frame = useRef<HTMLIFrameElement>(null);
   // A session's project, running. Pablo's layer on that page talks to this window.
   const running = useRef<HTMLIFrameElement>(null);
+  // A second canvas, hidden behind the stage, where Pablo tries an edit before showing it.
+  const trial = useRef<HTMLIFrameElement>(null);
   const input = useRef<HTMLInputElement>(null);
   // The talk key's state: whether Space is down, held long enough to talk, and when it was last tapped.
   const space = useRef({ down: false, holding: false, tappedAt: 0, timer: null as ReturnType<typeof setTimeout> | null });
@@ -189,7 +191,11 @@ function Workbench({
           }
         : { kind: "none" },
   );
-  const pablo = usePablo(() => (currentId ? running.current : frame.current)?.contentWindow, target);
+  const pablo = usePablo(
+    () => (currentId ? running.current : frame.current)?.contentWindow,
+    target,
+    () => trial.current?.contentWindow,
+  );
   // The designer's words show beside their pointer, which over the design belongs to the design's frame.
   const canvasRect = useCallback(
     () => (currentId ? running.current : frame.current)?.getBoundingClientRect(),
@@ -533,12 +539,13 @@ function Workbench({
   const sayText = lastSay && lastSay.kind === "say" && lastSay.id !== hiddenSay && !chatOpen ? lastSay.text : null;
 
   // What the words became: the state being looked at, the work under way, or the change that just landed.
-  const longWork = pablo.activity.status === "building" || pablo.activity.status === "fixing";
+  const LONG_WORK = { building: "Building", fixing: "Fixing", checking: "Looking again" } as const;
+  const longWork = pablo.activity.status in LONG_WORK;
   let result: { text: string; working: boolean; detail?: string; effect?: Effect } | null = null;
   if (reviewing) result = state ? { text: state.label, working: false, effect: state.effect } : null;
   else if (longWork) {
     result = {
-      text: pablo.activity.status === "building" ? "Building" : "Fixing",
+      text: LONG_WORK[pablo.activity.status as keyof typeof LONG_WORK],
       working: true,
       detail: pablo.activity.detail,
     };
@@ -559,6 +566,21 @@ function Workbench({
         {/* The stage. A viewport of a chosen size sits centred on it and scrolls when it
             is larger than the window. Otherwise the canvas takes all of it. The markup
             keeps one shape so that changing the view never reloads the canvas. */}
+        {/* Where an edit is drawn and measured before it is shown. It is the same canvas at the
+            same size, so that what it measures is what the designer would see, and it sits
+            behind the stage: in the window, so the browser keeps it drawing, and never in view. */}
+        {canvas && !currentId && (
+          <iframe
+            ref={trial}
+            src={canvas.src}
+            title=""
+            aria-hidden="true"
+            tabIndex={-1}
+            sandbox={canvas.sandbox}
+            style={sized ? { width: view.width, height: view.height } : undefined}
+            className={`pointer-events-none absolute left-0 top-0 -z-10 border-0 ${sized ? "" : "size-full"}`}
+          />
+        )}
         <div ref={stage} className="absolute inset-0 overflow-auto bg-white dark:bg-neutral-950">
           <div className={sized ? "grid min-h-full w-max min-w-full place-items-center px-6 pb-24 pt-16" : "size-full"}>
             {/* The scratch design's canvas stays loaded while a project is shown, so it is
