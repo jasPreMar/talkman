@@ -222,3 +222,118 @@ def test_a_turn_whose_only_state_came_from_the_second_look_was_put_right_not_rig
     turn = Turn(words="add a label", states=[Made("s5", "Label added", second=True, changed=False, measured="x")])
     turn.referee_first, turn.referee_final = None, True
     assert grade(turn) == "put right"
+
+
+# -- pointing -------------------------------------------------------------------------------
+
+ON_SCREEN = [
+    {"line": 3, "tag": "div", "text": "Alex Rivera Follow", "box": [352, 288, 320, 152]},
+    {"line": 6, "tag": "button", "text": "Follow", "box": [377, 382, 73, 36]},
+]
+
+
+def test_what_is_on_screen_is_listed_for_the_stand_in_designer_to_point_at():
+    from pablo.measure import listed
+
+    assert listed(ON_SCREEN) == '1. <div> "Alex Rivera Follow"\n2. <button> "Follow"'
+
+
+def test_a_request_may_come_with_the_number_of_something_to_point_at():
+    from pablo.measure import spoken
+
+    assert spoken("point: 2\nmake this bigger") == ("make this bigger", 2)
+    assert spoken('Point: 7\n"make this bigger"') == ("make this bigger", 7)
+    assert spoken("make the name bigger") == ("make the name bigger", None)
+
+
+def test_the_pointer_goes_to_the_middle_of_the_element_inside_the_canvas():
+    from pablo.measure import aim
+
+    assert aim(ON_SCREEN, 2, (0.0, 0.0)) == (413.5, 400.0, '<button> "Follow"')
+    assert aim(ON_SCREEN, 2, (10.0, 20.0))[:2] == (423.5, 420.0)
+    assert aim(ON_SCREEN, 9, (0.0, 0.0)) is None and aim(ON_SCREEN, None, (0.0, 0.0)) is None
+
+
+POINTED = [
+    ev(0.0, "hello", states=1),
+    ev(1.0, "heard", how="typed", text="make this bigger", on="<button> line 6"),
+    ev(1.2, "checked", label="Bigger button", repaired=1, waited_ms=210, page_ms=120),
+    ev(1.2, "sent", t="state", id="s2", kind="edit", label="Bigger button", cause="make this bigger"),
+    ev(1.2, "handled", words="make this bigger", why="acted"),
+    seen(
+        1.4,
+        "s2",
+        "s1",
+        [{"what": "changed", "key": "0/0", "within": "0/0", "tag": "h2", "line": 4, "text": "Pro", "styles": {"font-size": ["17px", "22px"]}}],
+        target=["0/1"],
+    ),
+    ev(10.0, "heard", how="typed", text="make it wider"),
+    ev(10.2, "held", label="Wider", why="it would draw the same as what is on screen"),
+    ev(10.2, "handled", words="make it wider", why="answered, nothing done"),
+    ev(10.2, "trouble", turn=2, why="x"),
+    ev(12.0, "looked", turn=2, outcome="gave up", tries=3),
+    ev(12.0, "sent", t="cant", turn=2, text="I couldn't do that. Tried 3 edits; none did it."),
+    ev(20.0, "heard", how="typed", text="make it red"),
+    ev(21.0, "unchecked", label="Red", why="no answer", waited_ms=1000),
+    ev(21.0, "sent", t="state", id="s3", kind="edit", label="Red", cause="make it red"),
+    ev(21.0, "handled", words="make it red", why="acted"),
+    ev(30.0, "heard", how="typed", text="hmm"),
+    ev(30.5, "handled", words="hmm", why="nothing to do"),
+]
+
+
+def test_what_was_pointed_at_is_kept_with_the_turn_and_told_to_the_referee():
+    from pablo.measure import conversation
+
+    turn = score(POINTED)[0]
+    assert turn.pointed == "<button> line 6"
+    turn.aimed = '<button> "Follow"'
+    assert conversation([turn]).startswith('designer: make this bigger (pointing at <button> "Follow")\n')
+
+
+def test_a_change_measured_outside_what_was_pointed_at_is_marked():
+    turns = score(POINTED)
+    assert turns[0].outside and "Outside what was pointed at" in turns[0].states[0].measured
+    assert not turns[2].outside
+
+
+def test_what_the_harness_did_about_each_edit_is_counted():
+    turns = score(POINTED)
+    assert (turns[0].checked, turns[0].repaired, turns[0].check_ms) == (1, 1, [210])
+    assert (turns[1].held, turns[1].told) == (1, True)
+    assert (turns[2].unchecked, turns[2].check_ms) == (1, [1000])
+    assert [grade(turn) for turn in turns][1:] == ["told it could not", "not measured", "nothing done"]
+
+
+def test_the_harness_adds_up_over_a_set_of_turns():
+    turns = score(POINTED)
+    turns[0].aimed = '<button> "Follow"'
+    turns[1].aimed = '<div> "Pro"'  # the tool pointed, and the page never said the pointer was on anything
+    assert summarise(turns)["harness"] == {
+        "checked": 1,
+        "repaired_unseen": 1,
+        "held_back": 1,
+        "shown_unchecked": 1,
+        "check_ms_median": 605,
+        "told_it_could_not": 1,
+        "no_outcome": 1,
+        "pointed": 2,
+        "pointing_lost": 1,
+        "outside_what_was_pointed_at": 1,
+    }
+
+
+def test_a_run_is_compared_with_an_earlier_one_pair_by_pair():
+    from pablo.measure import compare
+
+    def run(right, wrong, turns=10):
+        return {"summary": {"turns": turns, "grades": {"right first time": right, "wrong": wrong}}}
+
+    was = {"weak + s": run(5, 3), "strong + s": run(8, 1), "gone + s": run(1, 1)}
+    assert compare(was, {"weak + s": run(7, 2), "strong + s": run(9, 0)}) == [
+        "weak + s: right 5 of 10 before, 7 of 10 now",
+        "strong + s: right 8 of 10 before, 9 of 10 now",
+        "Better for every pair measured both times.",
+    ]
+    assert compare(was, {"weak + s": run(7, 2), "strong + s": run(6, 3)})[-1] == "Better for weak + s. Worse for strong + s."
+    assert compare(was, {"new + s": run(1, 1)}) == ["No pair was measured both times."]

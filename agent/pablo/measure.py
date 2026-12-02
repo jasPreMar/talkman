@@ -88,6 +88,24 @@ class Turn:
     referee_final: bool | None = None
     """The referee's mark for what was on screen in the end."""
     referee_why: str = ""
+    aimed: str = ""
+    """What the tool put the pointer on before it typed the words, when it did."""
+    pointed: str = ""
+    """What the page said the pointer was on when the words were sent."""
+    outside: bool = False
+    """The page measured a change, in itself, outside what was pointed at."""
+    checked: int = 0
+    """Edits drawn out of sight and then shown."""
+    repaired: int = 0
+    """Repairs made to an edit that did not draw, before the designer saw anything."""
+    held: int = 0
+    """Edits drawn out of sight and not shown."""
+    unchecked: int = 0
+    """Edits shown without an answer from the hidden canvas."""
+    check_ms: list[int] = field(default_factory=list)
+    """How long the designer waited for each edit to be drawn out of sight."""
+    told: bool = False
+    """The designer was told that nothing was changed, with what could be done about it."""
 
 
 def score(events: list[dict]) -> list[Turn]:
@@ -107,7 +125,7 @@ def score(events: list[dict]) -> list[Turn]:
             codes[str(event.get("id"))] = files[event["file"]]
             parents[str(event.get("id"))] = str(event.get("parent") or "")
         if kind == "heard" and event.get("how") == "typed":
-            turn, began, second = Turn(words=str(event.get("text") or "")), at, False
+            turn, began, second = Turn(words=str(event.get("text") or ""), pointed=str(event.get("on") or "")), at, False
             turns.append(turn)
             continue
         if turn is None:
@@ -134,10 +152,12 @@ def score(events: list[dict]) -> list[Turn]:
             look = parse_look(event)
             id = str(event["id"])
             edited = changed_at(codes[parents[id]], codes[id]) if parents.get(id) in codes and id in codes else None
-            told = effect(look, 8, 10, edited) if look else None
+            target = tuple(str(key) for key in event.get("target") or ())
+            told = effect(look, 8, 10, edited, target) if look else None
             if told:
                 by_id[event["id"]].changed = told.changed
                 by_id[event["id"]].measured = told.text
+                turn.outside = turn.outside or bool(told.outside)
         elif kind == "trouble":
             turn.trouble, second = str(event.get("why") or ""), True
         elif kind == "judged":
@@ -148,6 +168,19 @@ def score(events: list[dict]) -> list[Turn]:
             turn.looked, turn.tries = str(event.get("outcome") or ""), int(event.get("tries") or 0)
         elif kind == "error":
             turn.errors.append(str(event.get("error") or ""))
+        elif kind in ("checked", "unchecked", "held") or (kind == "failed" and event.get("unseen")):
+            # What the harness did about an edit before the designer saw anything.
+            if kind == "checked":
+                turn.checked += 1
+                turn.repaired += int(event.get("repaired") or 0)
+            elif kind == "unchecked":
+                turn.unchecked += 1
+            elif kind == "held":
+                turn.held += 1
+            if kind != "failed" and isinstance(event.get("waited_ms"), (int, float)):
+                turn.check_ms.append(round(event["waited_ms"]))
+        elif kind == "sent" and event.get("t") == "cant":
+            turn.told = True
         if kind in ("sent", "seen", "judged", "looked", "handled", "tried", "error"):
             turn.settled_s = since
     return turns
@@ -158,6 +191,8 @@ def grade(turn: Turn) -> str:
     if not turn.states:
         if turn.said:
             return "answered"
+        if turn.told:
+            return "told it could not"
         return "failed" if turn.errors else "nothing done"
     if turn.referee_final is None:
         return "not measured"
@@ -176,9 +211,25 @@ def summarise(turns: list[Turn]) -> dict:
     for turn in turns:
         asks.update(turn.asks)
     both = [turn for turn in turns if turn.judged is not None and turn.referee_first is not None]
+    waits = [ms for turn in turns for ms in turn.check_ms]
+    grades = Counter(grade(turn) for turn in turns)
     return {
         "turns": len(turns),
-        "grades": dict(Counter(grade(turn) for turn in turns)),
+        "grades": dict(grades),
+        # What the harness did, whichever model was answering. A message with no outcome at all
+        # is the one thing it promises never happens to words sent on purpose.
+        "harness": {
+            "checked": sum(turn.checked for turn in turns),
+            "repaired_unseen": sum(turn.repaired for turn in turns),
+            "held_back": sum(turn.held for turn in turns),
+            "shown_unchecked": sum(turn.unchecked for turn in turns),
+            "check_ms_median": round(statistics.median(waits)) if waits else None,
+            "told_it_could_not": sum(turn.told for turn in turns),
+            "no_outcome": grades.get("nothing done", 0),
+            "pointed": sum(bool(turn.aimed) for turn in turns),
+            "pointing_lost": sum(bool(turn.aimed) and not turn.pointed for turn in turns),
+            "outside_what_was_pointed_at": sum(turn.outside for turn in turns),
+        },
         "first_s_median": round(statistics.median(firsts), 1) if firsts else None,
         "second_looks": dict(Counter(turn.looked for turn in turns if turn.looked)),
         "calls_per_turn": {brain: round(count / len(turns), 1) for brain, count in sorted(asks.items())} if turns else {},
@@ -196,7 +247,7 @@ def conversation(turns: list[Turn]) -> str:
     """The turns so far as a judge is given a conversation: what was said, made and measured."""
     lines: list[str] = []
     for turn in turns:
-        lines.append(f"designer: {turn.words}")
+        lines.append(f"designer: {turn.words}" + (f" (pointing at {turn.aimed})" if turn.aimed else ""))
         for state in turn.states:
             lines.append(f'pablo: made {state.id} "{state.label}". On screen: {state.measured or "not measured."}')
         lines += [f'pablo: said "{text}"' for text in turn.said]
@@ -262,7 +313,47 @@ DESIGNER_SYSTEM = """You play a product designer who is talking to a tool that c
 - Speak the way a designer thinks aloud: one short sentence, plain words, as it would be said out loud.
 - Name things by what they are or what they say. Never use code, class names or file terms, and give a number only where a designer would say one.
 - Do not repeat a request you have already made.
-- Reply with the sentence only: no quotes, no explanation."""
+- When you are told to point, you are holding the mouse over one thing on screen as you speak, and you call it "this" or "that" in place of naming it. Begin your reply with a line `point: N`, where N is the number of that thing in <on_screen>, and put the sentence on the next line.
+- Otherwise reply with the sentence only: no quotes, no explanation."""
+
+POINT = "Point at the thing you mean."
+"""Added to the kind of a request that is to be made with the pointer on something."""
+POINT_SHARE = 0.5
+"""How many of the requests after the first are made pointing, where there is something to point at."""
+
+
+def listed(elements: list[dict]) -> str:
+    """What is on screen, numbered, for the stand-in designer to point at."""
+    lines = []
+    for n, element in enumerate(elements, 1):
+        text = " ".join(str(element.get("text") or "").split())[:40]
+        lines.append(f"{n}. <{element.get('tag')}>" + (f' "{text}"' if text else ""))
+    return "\n".join(lines)
+
+
+def spoken(reply: str) -> tuple[str, int | None]:
+    """A stand-in designer's reply: the sentence, and the number of what it points at when it points."""
+    lines = [line.strip() for line in reply.strip().splitlines() if line.strip()]
+    at = None
+    if lines and lines[0].lower().startswith("point:"):
+        number = lines.pop(0)[6:].strip()
+        at = int(number) if number.isdigit() else None
+    return " ".join(" ".join(lines).strip().strip('"').split()), at
+
+
+def aim(elements: list[dict], n: int | None, canvas: tuple[float, float]) -> tuple[float, float, str] | None:
+    """Where on the page to put the pointer for element `n` of what is on screen, and what that
+    element is. `canvas` is where the canvas sits on the page. None when there is no such element."""
+    if n is None or not 1 <= n <= len(elements):
+        return None
+    element = elements[n - 1]
+    box = element.get("box")
+    if not isinstance(box, list) or len(box) != 4:
+        return None
+    left, top, width, height = (float(value) for value in box)
+    text = " ".join(str(element.get("text") or "").split())[:40]
+    name = f"<{element.get('tag')}>" + (f' "{text}"' if text else "")
+    return canvas[0] + left + width / 2, canvas[1] + top + height / 2, name
 
 
 def plan(rng: random.Random, turns: int) -> tuple[str, list[str]]:
@@ -281,11 +372,18 @@ async def _reply(model: str, system: str, user: str) -> str:
     return "".join([piece async for piece in texts(make_llm(model, None), system, user)]).strip()
 
 
-async def next_request(model: str, code: str, said: list[str], kind: str) -> str:
-    listed = "\n".join(f"- {words}" for words in said) or "(nothing yet)"
-    user = f"<design>\n{code.strip() or '(nothing designed yet)'}\n</design>\n<said>\n{listed}\n</said>\n<kind>{kind}</kind>"
-    words = await _reply(model, DESIGNER_SYSTEM, user)
-    return " ".join(words.strip().strip('"').split())
+async def next_request(
+    model: str, code: str, said: list[str], kind: str, on_screen: list[dict] | None = None
+) -> tuple[str, int | None]:
+    """The stand-in designer's next words, and the number of what it points at. With
+    `on_screen`, it is told to point at one of those things."""
+    so_far = "\n".join(f"- {words}" for words in said) or "(nothing yet)"
+    user = f"<design>\n{code.strip() or '(nothing designed yet)'}\n</design>\n<said>\n{so_far}\n</said>\n"
+    if on_screen:
+        user += f"<on_screen>\n{listed(on_screen)}\n</on_screen>\n<kind>{kind} {POINT}</kind>"
+    else:
+        user += f"<kind>{kind}</kind>"
+    return spoken(await _reply(model, DESIGNER_SYSTEM, user))
 
 
 async def referee(model: str, before: list[Turn], turn: Turn, states: list[Made]) -> tuple[bool | None, str]:
@@ -336,7 +434,8 @@ CHROMES = (
 )
 
 FOCUS_BOX = """(() => {
-  const box = document.querySelector('[placeholder="Type a change"]');
+  // By its name, which stays the same. Its placeholder changes when the pointer is on something.
+  const box = document.querySelector('input[aria-label="Type a change"]');
   if (box) { box.focus(); return document.activeElement === box; }
   const open = [...document.querySelectorAll('button')].find((b) =>
     ((b.getAttribute('aria-label') || '') + (b.title || '')).includes('Type instead of speaking'));
@@ -420,6 +519,20 @@ class Browser:
         await self.call("Input.dispatchKeyEvent", type="keyDown", text="\r", **key)
         await self.call("Input.dispatchKeyEvent", type="keyUp", **key)
 
+    async def point(self, x: float, y: float) -> None:
+        """Put the pointer on a place on the page and leave it there, as a hand resting on a mouse."""
+        for dx in (-3.0, 0.0):
+            await self.call("Input.dispatchMouseEvent", type="mouseMoved", x=x + dx, y=y, button="none")
+            await asyncio.sleep(0.05)
+
+    async def canvas(self) -> tuple[float, float]:
+        """Where the design's canvas sits on the page."""
+        at = await self.evaluate(
+            "(() => { const f = document.querySelector('iframe[title=\"Design canvas\"]');"
+            " if (!f) return [0, 0]; const r = f.getBoundingClientRect(); return [r.left, r.top]; })()"
+        )
+        return (float(at[0]), float(at[1])) if isinstance(at, list) and len(at) == 2 else (0.0, 0.0)
+
     async def close(self) -> None:
         if self._socket:
             await self._socket.close()
@@ -479,6 +592,28 @@ def _latest_code(events: list[dict]) -> str:
     return ""
 
 
+MAX_ON_SCREEN = 14
+"""How many things on screen the stand-in designer is given to point at."""
+
+
+def _on_screen(events: list[dict]) -> list[dict]:
+    """What the page last read as being in view: the things there are to point at."""
+    for event in reversed(events):
+        if event.get("e") == "seen" and isinstance(event.get("elements"), list):
+            drawn = [
+                element
+                for element in event["elements"]
+                if isinstance(element, dict)
+                and not element.get("hidden")
+                and isinstance(element.get("box"), list)
+                and len(element["box"]) == 4
+                and element["box"][2] >= 4
+                and element["box"][3] >= 4
+            ]
+            return drawn[:MAX_ON_SCREEN]
+    return []
+
+
 def in_use(port: int) -> bool:
     """Is something listening on this port, under either of this machine's own names?
 
@@ -524,9 +659,18 @@ async def _until(what: str, done, seconds: float) -> None:
 
 
 async def session(
-    page: str, home: Path, profile: Path, port: int, designer: str, subject: str, kinds: list[str], say=print
+    page: str,
+    home: Path,
+    profile: Path,
+    port: int,
+    designer: str,
+    subject: str,
+    kinds: list[str],
+    say=print,
+    points: list[bool] | None = None,
 ) -> list[Turn]:
-    """One scenario: open the page afresh, make each request, and read the record afterwards."""
+    """One scenario: open the page afresh, make each request, and read the record afterwards.
+    `points` says, for each request after the first, whether it is made with the pointer on something."""
     traces = home / "traces"
     before = set(traces.glob("*.jsonl")) if traces.exists() else set()
     browser = Browser(port, profile)
@@ -542,18 +686,28 @@ async def session(
         # Without a canvas that draws, nothing would be measured and every mark would be empty.
         await _until("the canvas to draw the starting state", lambda: any(e.get("e") == "result" for e in _read(record)), 30)
         said: list[str] = []
+        aimed: list[str] = []
         for i, kind in enumerate([f"ask for a first design: {subject}", *kinds]):
-            words = await next_request(designer, _latest_code(_read(record)), said, kind)
+            events = _read(record)
+            # A designer points at what is in front of them. What there is to point at is what
+            # the page last read as being in view.
+            on_screen = _on_screen(events) if i and points and i - 1 < len(points) and points[i - 1] else []
+            words, at = await next_request(designer, _latest_code(events), said, kind, on_screen)
+            where = aim(on_screen, at, await browser.canvas()) if on_screen else None
             said.append(words)
-            say(f"    {i + 1}. {words}")
+            aimed.append(where[2] if where else "")
+            say(f"    {i + 1}. {words}" + (f"  [pointing at {where[2]}]" if where else ""))
+            if where:
+                await browser.point(where[0], where[1])
+                await asyncio.sleep(0.4)  # long enough for the page to tell the agent where the pointer is
             await browser.type(words)
             try:
                 await _until("the request to be dealt with", lambda: _settled(_read(record), words), TURN_WAIT_S)
             except RuntimeError:
                 say("       (still not settled after two minutes; going on)")
         turns = score(_read(record))
-        for turn, kind in zip(turns, ["a first design", *kinds]):
-            turn.kind = kind
+        for turn, kind, where in zip(turns, ["a first design", *kinds], aimed):
+            turn.kind, turn.aimed = kind, where
         return turns
     finally:
         await browser.close()
@@ -577,6 +731,8 @@ async def measure(args: argparse.Namespace) -> None:
     web, page = ROOT / "web", f"http://localhost:{args.port}"
     rng = random.Random(args.seed)
     scenarios = [plan(rng, args.turns) for _ in range(args.scenarios)]
+    # Which requests are made pointing, drawn after the plans so that a seed gives the same subjects as before.
+    pointing = [[rng.random() < args.point for _ in kinds] for _, kinds in scenarios]
     pairs = [(fast, slow) for fast in args.fast.split(",") for slow in args.slow.split(",")]
     print(f"seed {args.seed}; results in {out}")
     for subject, kinds in scenarios:
@@ -619,7 +775,9 @@ async def measure(args: argparse.Namespace) -> None:
                 await _until("the agent to start", lambda: "registered worker" in log.read_text(errors="ignore"), 60)
                 for i, (subject, kinds) in enumerate(scenarios):
                     print(f"  {subject}")
-                    made = await session(page, home, out / f"profile-{n}-{i}", args.port + 2, args.designer, subject, kinds)
+                    made = await session(
+                        page, home, out / f"profile-{n}-{i}", args.port + 2, args.designer, subject, kinds, points=pointing[i]
+                    )
                     await mark(args.referee, made)
                     turns += made
             finally:
@@ -631,6 +789,9 @@ async def measure(args: argparse.Namespace) -> None:
         for process in running:
             _stop(process)
     report(results)
+    if args.against:
+        print("\nAgainst " + args.against + ":")
+        print("\n".join("  " + line for line in compare(_earlier(Path(args.against)), results)))
     print(f"\nEvery turn, with what was measured and what the referee said: {out / 'results.json'}")
 
 
@@ -647,6 +808,9 @@ async def remark(out: Path, referee_model: str) -> dict[str, dict]:
         for path in sorted((out / f"pair-{n}" / "traces").glob("*.jsonl")):
             made = score(_read(path))
             if made:
+                # What the tool pointed at is not in a session's record. It was kept with the run.
+                for turn, was in zip(made, pair["turns"][len(turns) :]):
+                    turn.aimed = was.get("aimed", "")
                 await mark(referee_model, made)
                 turns += made
         if len(turns) == len(pair["turns"]):
@@ -657,8 +821,49 @@ async def remark(out: Path, referee_model: str) -> dict[str, dict]:
     return results
 
 
+def _right(result: dict) -> tuple[int, int]:
+    grades = result["summary"]["grades"]
+    return grades.get("right first time", 0) + grades.get("put right", 0), result["summary"]["turns"]
+
+
+def compare(was: dict[str, dict], now: dict[str, dict]) -> list[str]:
+    """This run beside an earlier one, pair by pair. A change to the harness is worth keeping
+    when it is better for every model it was measured with, the weaker and the stronger."""
+    lines: list[str] = []
+    better: list[str] = []
+    worse: list[str] = []
+    for name in now:
+        if name not in was:
+            continue
+        (before, of_before), (after, of_after) = _right(was[name]), _right(now[name])
+        lines.append(f"{name}: right {before} of {of_before} before, {after} of {of_after} now")
+        share_before, share_after = before / max(of_before, 1), after / max(of_after, 1)
+        if share_after > share_before:
+            better.append(name)
+        elif share_after < share_before:
+            worse.append(name)
+    if not lines:
+        return ["No pair was measured both times."]
+    if better and not worse and len(better) == len(lines):
+        lines.append("Better for every pair measured both times.")
+    elif not better and not worse:
+        lines.append("The same for every pair measured both times.")
+    else:
+        parts = ([f"Better for {', '.join(better)}."] if better else []) + ([f"Worse for {', '.join(worse)}."] if worse else [])
+        lines.append(" ".join(parts))
+    return lines
+
+
+def _earlier(out: Path) -> dict[str, dict]:
+    """The pairs of an earlier run, from its folder: marked again if it was, else as it was marked then."""
+    for name in ("results-remarked.json", "results.json"):
+        if (out / name).exists():
+            return json.loads((out / name).read_text()).get("pairs", {})
+    raise SystemExit(f"There is no finished run in {out}.")
+
+
 def report(results: dict[str, dict]) -> None:
-    order = ("right first time", "put right", "wrong", "not measured", "answered", "nothing done", "failed")
+    order = ("right first time", "put right", "wrong", "not measured", "answered", "told it could not", "nothing done", "failed")
     for name, result in results.items():
         total = result["summary"]
         grades = total["grades"]
@@ -670,6 +875,20 @@ def report(results: dict[str, dict]) -> None:
             print("  second looks: " + ", ".join(f"{count} {outcome}" for outcome, count in total["second_looks"].items()))
         if judge["seen"]:
             print(f"  judge: agreed with the referee on {judge['agreed']} of {judge['seen']}, missed {judge['missed']}, false alarms {judge['false_alarms']}")
+        harness = total.get("harness") or {}
+        if harness.get("checked") or harness.get("held_back") or harness.get("shown_unchecked"):
+            wait = f" (waited {harness['check_ms_median']} ms, median)" if harness.get("check_ms_median") is not None else ""
+            print(
+                f"  drawn out of sight first: {harness['checked']} shown{wait}, {harness['repaired_unseen']} repaired unseen,"
+                f" {harness['held_back']} held back, {harness['shown_unchecked']} shown unchecked"
+            )
+        if harness:
+            print(f"  told it could not: {harness['told_it_could_not']}; left with no outcome at all: {harness['no_outcome']}")
+        if harness.get("pointed"):
+            print(
+                f"  pointing: {harness['pointed']} requests, {harness['pointing_lost']} where the page did not have the pointer,"
+                f" {harness['outside_what_was_pointed_at']} with a change outside what was pointed at"
+            )
         print("  model calls for each turn: " + ", ".join(f"{count} {brain}" for brain, count in total["calls_per_turn"].items()))
 
 
@@ -686,6 +905,8 @@ def main() -> None:
     parser.add_argument("--designer", default=DEFAULT_DESIGNER, help="the model that plays the designer")
     parser.add_argument("--port", type=int, default=3310, help="the page's port; the two after it are used too")
     parser.add_argument("--out", default="", help="where to keep the run (default ~/.pablo/measure/<time>)")
+    parser.add_argument("--point", type=float, default=POINT_SHARE, help="the share of later requests made with the pointer on something")
+    parser.add_argument("--against", default="", help="the folder of an earlier run to compare this one with, pair by pair")
     parser.add_argument("--remark", default="", help="mark a finished run again from its folder, without running anything")
     args = parser.parse_args()
     if args.remark:

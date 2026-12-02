@@ -17,11 +17,76 @@ What was agreed, in the order it is being built:
 3. **Check before showing.** Built on 2026-12-02 for a design made from nothing. Every edit is drawn on the hidden canvas first. One that does not draw is repaired there, unseen; one that would draw the same as what is on screen is held back; both then go to the second look, which starts from the held edit and what it measured. What reaches outside the target is not held back: as agreed under 2, that is evidence and not a gate. An edit that only changes what a click does or how something looks when hovered would also draw the same, so the page now reads those too (handlers, and style rules for states it is not in) and lets such an edit straight through. And when the second look finds nothing better than a held edit that drew, the edit is shown after all with "Nothing in view changed": drawing the same is not proof of being wrong, and withholding a right edit and saying it could not be done is the worse mistake. Seen in a Chrome showing the page, with a scripted stand-in: an edit that drew nothing was held and replaced by one that did, an edit that threw was repaired without ever being shown, and a tooltip went straight through. The cost, measured: the designer waits 0.15 to 0.36 seconds longer for each change, of which the page spends 0.10 to 0.14. Not seen with a real model. A project's page cannot do this and is still checked after showing. `PABLO_CHECK_FIRST=0` switches it off. Two things left: the wait could be about halved by doing the check on the page as part of showing a state; and in the first runs about one check in ten stalled for over half a second, once past the limit, which did not happen again in the 18 edits timed afterwards and was not explained.
 4. **Undo and redo take the model along.** Built on 2026-12-02. Every question is asked from where the designer is: a change they went back from is told as undone, with what it did then, and a last line says where they are. Redo puts it back. A change they went back from is not gone over again by the judge or a second look. Seen in a browser with a scripted stand-in: Command+Z, a question, Shift+Command+Z, another question, and what the model was given each time. Not seen with a real model.
 5. **A narrow slower brain.** Built on 2026-12-02: a key that sends a message there on purpose (Shift+Return, or Shift held with Command), which skips the fast brain and runs the second look's loop of tries drawn out of sight; what was pointed at now goes to every second look; when it cannot do what was asked it can offer up to two things to do instead, which go on the card and are carried out by it when taken; and it stops after three tries or 60 seconds, telling the designer. It may look up three things as it goes: what the page drew for the element on a line (size, place, and the styles a bare element of its kind does not have), and on a project another file by path or name. Seen in a browser with a scripted stand-in, the measurement included; reading a file has only been tested in its parts. Not built: searching inside files for text. Not tried with a real model or with the key held while speaking. Found on the way: taking an offer on the card was sent twice when the page runs in development, which is how it is always run, because it was sent from inside a state update. Fixed.
-6. **The measuring tool tests the harness.** It is run against a weaker and a stronger model and a change has to help both. It needs to point at things: today it only types.
+6. **The measuring tool tests the harness.** Built on 2026-12-02. It points: about half the later requests are made with the pointer on something the stand-in designer picked from what is in view, and the referee is told. It counts what the harness did apart from whether the result was right (drawn out of sight and shown, repaired unseen, held back, shown unchecked, told it could not, left with no outcome, pointer lost, changed outside what was pointed at). And `--against` compares a run with an earlier one pair by pair, which is how a change to the harness is shown to help a weaker and a stronger model both. Seen end to end with a scripted stand-in playing every model. Not yet run with real models: that spends credits and is the next thing to do, with a weaker and a stronger fast model, before and after any further change to the harness. Found on the way: the tool looked for the typing box by its placeholder, which changes when the pointer is on something, so every pointed request lost its pointer. It looks for it by name now.
 
 Building the check turned up why the hidden canvas was slow, which had gone unnoticed while only the second look used it: before putting an edit on screen the canvas waited for two animation frames, and a browser draws hardly any frames for a canvas nobody can see. A check took 1.3 seconds. The wait now ends after a moment where no frame comes (`frame` in `web/frame/look.ts`), which also made every try on a second look about a second faster.
 
 Trying the target for real turned up three faults in what the page reports, all fixed the same day and all of the kind Jason named ("it never tells me a change happened when it didn't"): a reading taken in a window of one size was compared with one taken at another, so the first change after any resize was reported as everything having moved; Pablo's own pointer cursor was reported as a style change in the design; and an edit made to an element that only changed its size was not counted as made to that element. `README.md`, "What Pablo sees", has how each is handled.
+
+### The first run of the harness as built, 2026-12-02
+
+Kept in `~/.pablo/measure/harness-20261202` (seed 2612) as what later changes are compared against with `--against`. Two fast models, each with Gemma as the slower one, 18 turns each, 9 of them pointing.
+
+| | DeepSeek Flash | GPT-6 Luna |
+| --- | --- | --- |
+| Right (first time, or put right) | 8 of 18 (7 + 1) | 14 of 18 (13 + 1) |
+| Wrong | 7 | 3 |
+| Answered in words | 1 | 0 |
+| Told it could not | 2 | 1 |
+| Left with no outcome at all | 0 | 0 |
+| Pointer placed, and the page had it | 9 of 9 | 9 of 9 |
+| A change outside what was pointed at | 2 | 3 |
+| Edits drawn out of sight and shown | 13 | 16 |
+| Wait for that check, median | 0.27 s | 0.28 s |
+| Shown unchecked (no answer in a second) | 2 | 0 |
+| Repaired unseen, held back | 0, 1 | 1, 0 |
+| First change after, median | 1.9 s | 5.1 s |
+
+Both are worse than the long runs earlier the same day (DeepSeek 39 of 48 right first time, Luna 42 of 47), and slower to a first change (1.1 to 1.2 s and 1.9 to 2.3 s then). That is not a like-for-like comparison and says nothing certain about the harness: the requests were different ones, half of them pointed, there are only 18 turns for each model, and one design went badly for DeepSeek (four of six). Of the time to a first change, the check is a quarter of a second; the rest is the model answering (1.4 s for DeepSeek, 4.0 s for Luna, median).
+
+What it did show about the harness, each seen in the record:
+
+- **A question was answered with a change, for both models.** "Should we keep the totals right aligned?" The fast brain did nothing. Because every message sent on purpose gets an outcome, it went to the slower model, which is told to "make the change, or answer the question", and it made a change. Before step 1 this was "nothing done". The slower model has to be told that a question gets an answer and no change.
+- **A marker of the edit format ended up in the design.** One DeepSeek edit left a line of `=======` in the file, where it showed as text and stayed for three states. Such a line can be refused outright, whatever the model.
+- **Stray text from broken markup** ("/>" inside four switches) was shown by a second look. The canvas accepts markup that a stricter reader would not.
+- **A change to something that was not asked about** (a button's colour, four times across both models) is what the referee objected to most. Where something was pointed at, the harness had already measured it as outside, and it was shown anyway, as agreed. This is the evidence for deciding whether that should stay evidence only.
+- **Nothing was left without an outcome**, and the pointer was never lost.
+
+The first two were fixed the same day. A line that is a marker of the edit format, brought into the file by an edit, makes the edit a failed one: it is asked for again, or told to the slower model as a try that could not be applied (`leftover` in `agent/pablo/patching.py`). And the fast brain is now told when its words were sent on purpose and are the whole message (`<sent/>`), so that it does not wait for more; both brains are told that a question about the design gets an answer in a sentence and no change, while a request worded as a question is still a request. The second is wording, so whether it holds for a given model is what the next run shows.
+
+The run after those fixes (`~/.pablo/measure/harness-20261202-b`, same seed, same models, compared with `--against`):
+
+| | DeepSeek Flash | GPT-6 Luna |
+| --- | --- | --- |
+| Right, before and after | 8, then 9 of 18 | 14, then 13 of 18 |
+| Wrong, before and after | 7, then 6 | 3, then 3 |
+| The question | answered in words, nothing changed | answered in words, nothing changed |
+| Shown unchecked | 2, then 0 | 0, then 0 |
+| First change after, median | 1.9, then 2.0 s | 5.1, then 2.6 s |
+
+One turn either way is not a difference: the wording of the requests is new each run, and there are 18 turns. What the run does show is the fault that was fixed: both fast brains answered the question in under a second and changed nothing. No edit left a marker in the file in this run, so that fix was not put to the test by it, only by its own tests. Luna's time to a first change halved with nothing in the harness to explain it, so that number is the model's and moves from run to run.
+
+**What is wrong now is mostly one thing.** Of the nine turns the referee marked wrong, eight did what was asked and changed something else as well: a button's background, a row's padding, a height along with a width, an image covered by a new layer. Pablo's own judge let most of these pass (it missed four of DeepSeek's). The page had measured every one of them, and where something was pointed at it had marked the change as outside it. So the next thing for the harness is what to do with a change that is more than was asked: today it is measured, told, and shown. That is a decision about how much the harness should hold back, and it is Jason's.
+
+**Most of those were not the models. They were the pointer.** Looked at one by one the same day: in five of the nine, the edit never touched what was reported as changed. The element had a hover style, the pointer was resting on it (the tool points, as a designer does), and the page read the hover colour as a change the edit had made. A button's background, a table row's, the play button's darker orange. The same in four of the ten turns marked wrong in the first run. So Pablo was telling the designer, its own judge and the referee about changes that had not happened. Reproduced with the stand-in (the report read "background-color #101828 → #4a5565" for an edit that only changed a heading), and fixed: while pointing is on a clear sheet lies over the design and takes the pointer, so the design is never hovered, and what is under the pointer is looked up. After the fix the same case reads "What was pointed at did not change in itself", which is the truth. Pointing, outlining, selecting and measuring were seen to work as before. The cost: hover styles do not show under the pointer while pointing is on.
+
+What is left of "more than was asked" after that is three or four turns in eighteen for the weaker model (a height changed along with a width, padding along with a text size, an image covered) and none clearly for the stronger one. That is the real size of it, and the two runs should be made again before anything is decided about holding changes back: their marks for "wrong" and for "outside what was pointed at" both counted hovers.
+
+**The run after that fix** (`~/.pablo/measure/harness-20261202-c`, same seed, models, designer and referee; the wording of the requests is new each run):
+
+| | DeepSeek Flash | GPT-6 Luna |
+| --- | --- | --- |
+| Right of 18: first run, second, third | 8, 9, 13 | 14, 13, 16 |
+| Wrong: first run, second, third | 7, 6, 1 | 3, 3, 1 |
+| Left with no outcome at all | 0 | 0 |
+| The question | answered, nothing changed | answered, nothing changed |
+| Pointer placed, and the page had it | 9 of 9 | 9 of 9 |
+| Shown unchecked | 0 | 0 |
+| Repaired unseen, held back | 1, 1 | 3, 0 |
+| First change after, median | 1.1 s | 2.7 s |
+| Pablo's judge against the referee | agreed on 12 of 13 | agreed on 16 of 17 |
+
+Better for both, which is what a change to the harness has to be. It is one run of 18 turns for each model, so the size of it is not to be leaned on; the direction is what the fix predicted, since the turns that went away are the ones where a hover had been counted. What is still marked wrong is one turn each, and both are real: "make all the text darker" also darkened an icon, and "make this a little narrower" narrowed the whole panel, which the harness had marked as outside what was pointed at. So "more than was asked" is about one turn in eighteen for either model on this evidence, and holding changes back for it does not look worth what it would cost. The judge raised one false alarm and missed one.
 
 What is being stopped: choosing default models by comparison, and the judge as a gate on every turn. What the measurements say of the judge (wrong on 14 of 131 turns, and one false alarm changed a design that was right) is why: whether a change is what was meant is Jason's to judge, and the system's part is errors that can be measured.
 
