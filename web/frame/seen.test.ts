@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compare as compareAll, Readings, type Change, type Facts } from "./seen";
+import { compare as compareAll, Readings, stylesApart, type Change, type Facts } from "./seen";
 
 /** What changed, without where in the old page it happened: that has tests of its own below. */
 const compare = (before: Facts[], after: Facts[]): Change[] =>
@@ -427,5 +427,19 @@ describe("what changed without being drawn as the page stands", () => {
   it("is nothing when the styles for other states are as they were", () => {
     const same = { ".btn:hover": "sets #1" };
     expect(compareAll([el(1, "0"), states(same)], [el(1, "0"), states({ ...same })])).toEqual([]);
+  });
+});
+
+describe("the styles that make an element look as it does", () => {
+  it("are the ones a bare element of its kind does not have", () => {
+    const styled = { display: "flex", "padding-left": "16px", color: "#ffffff", "font-size": "14px" };
+    const bare = { display: "inline-block", "padding-left": "0px", color: "#000000", "font-size": "14px" };
+    expect(stylesApart(styled, bare)).toEqual({ display: "flex", "padding-left": "16px", color: "#ffffff" });
+  });
+
+  it("leave out the colours that only follow the colour of the text", () => {
+    const styled = { color: "#ffffff", "caret-color": "#ffffff", "outline-color": "#ffffff", "background-color": "#ffffff", "border-top-color": "#ff0000" };
+    const bare = { color: "#000000", "caret-color": "#000000", "outline-color": "#000000", "background-color": "transparent", "border-top-color": "#000000" };
+    expect(stylesApart(styled, bare)).toEqual({ color: "#ffffff", "background-color": "#ffffff", "border-top-color": "#ff0000" });
   });
 });

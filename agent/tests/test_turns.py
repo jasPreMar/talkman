@@ -380,7 +380,11 @@ async def test_a_state_the_designer_went_to_by_hand_is_measured_and_nothing_is_s
     assert not [m for m in sent if m["t"] == "effect"]
     await say("hmm")
     assert brain.calls[-1][1].screen.id == "s1"
-    assert given() == 'designer: make it say send\npablo: made s2 "Send". On screen: not measured.'
+    # Nothing is said of what going there changed. That they went back from s2 is said.
+    assert given() == (
+        'designer: make it say send\n'
+        'pablo: made s2 "Send", which the designer has since undone: it is not in the file or on screen now.'
+    )
 
 
 # -- picking a session up again ---------------------------------------------------------

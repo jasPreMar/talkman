@@ -31,7 +31,10 @@ from typing import Any, Protocol
 from .budget import Budget, Level
 from .doc import Doc, State
 from .ops import (
+    Ask,
     Done,
+    Measure,
+    Read,
     Edit,
     Elsewhere,
     Escalate,
@@ -51,7 +54,7 @@ from .ops import (
 )
 from .patching import Numbered, PatchError, apply_edits
 from .pointing import Pointed, Pointing, Target, import_source, owned_from
-from .seen import Effect, Look, effect, parse as parse_look
+from .seen import Effect, Look, _number as number, effect, parse as parse_look
 
 MAX_TRY_NAMED = 6
 MAX_TRY_DETAILS = 8
@@ -79,6 +82,16 @@ MAX_HOPS = 1
 """How many times the file a change was taken to may pass it on to another."""
 MAX_TRIES = 3
 """How many edits a second look may try out of sight before it stops."""
+MAX_LOOKUPS = 3
+"""How many things the slower model may look up while it goes over one turn."""
+MAX_READ_CHARS = 6000
+"""How much of another file it is given."""
+MAX_MEASURED = 3
+"""How many elements written on one line are measured for it: a loop draws one line many times."""
+MAX_MEASURED_STYLES = 40
+LOOK_BUDGET_S = 60.0
+"""How long the slower model has, in all, to go over one turn. Past it the designer is told it
+stopped: a wait with no end is worse than an answer that it could not be done."""
 TRY_WAIT_S = 8.0
 """How long the page has to draw an edit out of sight and say what it measured."""
 CHECK_WAIT_S = 1.0
@@ -93,6 +106,10 @@ LET_PASS = (
     " or answer the question in one sentence, or say in one sentence why it cannot be done."
 )
 HARDER = "The designer asked for this to be gone over with more care. Make the change they asked for, or say in one sentence why it cannot be done."
+ON_PURPOSE = (
+    "The designer sent this straight to you, to be done with care, and nothing has been done about it yet. Make the"
+    " change, or answer the question in one sentence, or say in one sentence why it cannot be done."
+)
 POINT_LOOKBACK_S = 1.0
 """How far before words were heard the pointer still counts as pointing for them.
 Words are heard about half a second after they are said, and a hand tends to
@@ -112,6 +129,8 @@ class BrainContext:
     """What the designer was pointing at while saying or typing `new`, and what is selected."""
     project: str = ""
     """The file's path in the designer's own project. Empty for a design made from nothing."""
+    found: tuple[tuple[str, str], ...] = ()
+    """What the slower model looked up while going over a turn: what it asked for, and what came back."""
     turns: tuple[Turn, ...] = ()
     """The conversation so far: what was said, what was done about it, and what that did on screen."""
     screen: Look | None = None
@@ -203,6 +222,20 @@ def _aim(pointed: Pointed | None) -> Aim | None:
     return Aim(keys, pointed.on) if keys else None
 
 
+def _measured(raw: dict) -> str:
+    """One element as the page measured it for the slower model: what it is, its size and place,
+    and the styles that make it look as it does."""
+    box = raw.get("box") if isinstance(raw.get("box"), list) and len(raw["box"]) == 4 else [0, 0, 0, 0]
+    left, top, width, height = (number(float(v)) if isinstance(v, (int, float)) else "?" for v in box)
+    text = " ".join(str(raw.get("text") or "").split())[:60]
+    said = f"<{str(raw.get('tag') or '?')[:24]}>" + (f' "{text}"' if text else "") + f" {width}x{height} at {left},{top}"
+    if isinstance(raw.get("hidden"), str) and raw["hidden"]:
+        said += f", cannot be seen: {raw['hidden'][:60]}"
+    styles = raw.get("styles") if isinstance(raw.get("styles"), dict) else {}
+    listed = "; ".join(f"{str(name)[:40]}: {str(value)[:80]}" for name, value in list(styles.items())[:MAX_MEASURED_STYLES])
+    return f"{said}. {listed}" if listed else f"{said}."
+
+
 Send = Callable[[dict], Awaitable[None]]
 Speak = Callable[[str], Awaitable[None]]
 
@@ -277,6 +310,12 @@ class Director:
         self.try_wait_s = TRY_WAIT_S
         # Where the page has a hidden canvas, every edit is drawn there before it is shown.
         self.check_first = True
+        self.look_budget_s = LOOK_BUDGET_S
+        # What the page was asked to measure or to read for the slower model, by number.
+        self._lookups: dict[int, asyncio.Future] = {}
+        self._lookup_n = 0
+        # What the slower model offered to do instead, by the turn it offered it for.
+        self._offers: dict[int, tuple[str, ...]] = {}
         self.check_wait_s = CHECK_WAIT_S
         # Edits that were held back: of the answer under way, and of each turn since.
         self._kept_back_open: list[Held] = []
@@ -293,6 +332,7 @@ class Director:
         # Tries put on screen on a project's page, each waiting for the page's word on it.
         self._watch: dict[str, asyncio.Future] = {}
         self._looking = ""
+        self._looking_as = "checking"
         # What the fast brain said is wrong, when it handed the words in hand to a second look.
         self._rethink = ""
         # Holding the talk key: what is said is kept until the key is let go, and sent as one message.
@@ -310,6 +350,8 @@ class Director:
         # What each state, and each turn, was aimed at: where in the page the thing pointed at was.
         self._state_aim: dict[str, Aim] = {}
         self._turn_aim: dict[int, Aim] = {}
+        # And what was pointed at with each turn's words, for whoever goes over the turn later.
+        self._turn_pointed: dict[int, Pointed] = {}
 
         self._wake = asyncio.Event()
         self._dispatching = False
@@ -365,15 +407,32 @@ class Director:
             turn = self.turns.heard(words, why, goes_on=goes_on)
             if explicit:
                 self._explicit.add(turn)
-            aim = _aim(pointed)
-            if aim:
-                self._turn_aim[turn] = aim
+            self._aimed(turn, pointed)
             if self._kept_back_open:
                 self._kept_back[turn], self._kept_back_open = self._kept_back_open, []
             said_wrong, self._rethink = self._rethink, ""
             self._check(turn, said_wrong)
             if explicit and not said_wrong and why in ("nothing to do", "not asked again"):
                 self._let_pass(turn)
+
+    def _aimed(self, turn: int, pointed: Pointed | None) -> None:
+        """Keep what was pointed at with a turn's words: a second look at it is given the same."""
+        if not pointed:
+            return
+        self._turn_pointed[turn] = pointed
+        aim = _aim(pointed)
+        if aim:
+            self._turn_aim[turn] = aim
+
+    def _to_slower(self, text: str, pointed: Pointed, how: str) -> None:
+        """A message the designer sent to the slower model on purpose. The fast brain is not
+        asked first: the slower model tries its edit out of sight and is shown what the page
+        measured, as on any second look, and nothing is on screen until it calls a try right."""
+        self.trace.event("heard", how=how, text=text, to="slower")
+        turn = self.turns.heard(text, "sent to the slower model")
+        self._explicit.add(turn)
+        self._aimed(turn, replace(pointed, on=self.doc.base.id))
+        self._second_look(turn, ON_PURPOSE)
 
     def _note_cut(self) -> None:
         """More words were waiting than a question holds, so the oldest were let go unasked."""
@@ -426,7 +485,7 @@ class Director:
         """Is what is heard now part of a message being held: the talk key is down, or was let go a moment ago?"""
         return self._talking or (self._releasing is not None and not self._releasing.done())
 
-    def on_talk(self, on: bool) -> None:
+    def on_talk(self, on: bool, slower: bool = False) -> None:
         """The designer pressed the talk key, or let it go.
 
         While it is held nothing is asked: what is said is kept. Letting go
@@ -446,10 +505,11 @@ class Director:
         if not self._talking:
             return
         self._talking = False
-        self._releasing = self._spawn(self._release(self.clock()))
+        self._releasing = self._spawn(self._release(self.clock(), slower and (self.can_try or bool(self.project))))
 
-    async def _release(self, until: float) -> None:
-        """Send what was said with the key held, once speech-to-text has caught up with it."""
+    async def _release(self, until: float, slower: bool = False) -> None:
+        """Send what was said with the key held, once speech-to-text has caught up with it.
+        With `slower`, it goes to the slower model."""
         await asyncio.sleep(self.release_grace_s)
         deadline = self.clock() + self.release_wait_s
         while self._saying and self.clock() < deadline:
@@ -459,6 +519,9 @@ class Director:
         if not text:
             return
         pointed = self.pointing.pointed(self._talk_from - POINT_LOOKBACK_S, until)
+        if slower:
+            self._to_slower(text, pointed, "said")
+            return
         self._spoken_at.append((self.transcript.word_count(), pointed))
         self.trace.event("heard", how="said", text=text)
         self.transcript.add_typed(text)
@@ -472,11 +535,16 @@ class Director:
         if not words:
             return
         self.trace.event("again", turn=turn, how=how)
-        if how == "harder" and (self.can_try or self.project):
+        offered = self._offers.get(turn, ()) if isinstance(turn, int) else ()
+        if isinstance(how, str) and how.startswith("offer") and how[5:].isdigit() and int(how[5:]) < len(offered):
+            # Something the slower model offered to do instead. It is the one that does it.
+            self._to_slower(offered[int(how[5:])], self._turn_pointed.get(turn) or Pointed(), "offer")
+        elif how == "harder" and (self.can_try or self.project):
             # The same words, straight to the slower model.
             self.trace.event("heard", how="again", text=words)
             again = self.turns.heard(words, "sent to the slower model")
             self._explicit.add(again)
+            self._aimed(again, self._turn_pointed.get(turn))
             self._second_look(again, HARDER)
         else:
             self.on_typed(words)
@@ -518,12 +586,16 @@ class Director:
             self._revert_segment = self._segment
             self._wake.set()
 
-    def on_typed(self, text: str, hover: Target | None = None) -> None:
+    def on_typed(self, text: str, hover: Target | None = None, slower: bool = False) -> None:
         """Typed words, with the element the pointer was on when they were sent.
 
         The page sends that element only while the pointer is showing over the
         design. Typed words have no moment they were said, so it comes with them.
+        With `slower`, the designer sent them to the slower model.
         """
+        if slower and (self.can_try or self.project):
+            self._to_slower(text, self.pointing.pointed(None, None, (hover,) if hover else ()), "typed")
+            return
         if hover is not None:
             self._typed_at.append((self.transcript.word_count(), hover))
         self.trace.event("heard", how="typed", text=text, **({"on": f"<{hover.tag}> line {hover.line}"} if hover else {}))
@@ -634,10 +706,39 @@ class Director:
             for call in list(self._calls):
                 self._cancel(call)
             self._forget_attempt()
+            self._settle_undone()
             self._wake.set()
 
-    def on_file(self, n: object, path: object, code: object) -> None:
-        """The page's answer to a `need`: another file of the project, or no path when it found none."""
+    def _record(self) -> tuple[Turn, ...]:
+        """The conversation as a model is given it, from where the designer is now: a change
+        they have gone back from is told as undone, and as made again once they go forward."""
+        return self.turns.recent(standing=self.doc.standing() if not self.doc.empty else None)
+
+    def _settle_undone(self) -> None:
+        """The designer went back from a change. They have judged it, so it is not gone over
+        again: a fix landing on what they went back to would undo their undo."""
+        undone = self.turns.undone(self.doc.standing())
+        if undone - self._checked:
+            self.trace.event("undone", turns=sorted(undone - self._checked))
+        self._checked |= undone
+
+    def on_measured(self, msg: dict) -> None:
+        """The page's answer to a `measure`: the elements written on a line, as drawn."""
+        waiting = self._lookups.pop(msg.get("n"), None) if isinstance(msg.get("n"), int) else None
+        if waiting and not waiting.done():
+            elements = msg.get("elements")
+            waiting.set_result([e for e in elements if isinstance(e, dict)] if isinstance(elements, list) else [])
+
+    def on_file(self, n: object, path: object, code: object, near: object = None) -> None:
+        """The page's answer to a `need`: another file of the project, or no path when it found none.
+        With no path, `near` is the files whose names come closest to what was asked for."""
+        reading = self._lookups.pop(n, None) if isinstance(n, int) and n < 0 else None
+        if reading and not reading.done():
+            if isinstance(path, str) and path and isinstance(code, str):
+                reading.set_result((path, code))
+            else:
+                reading.set_result([str(name) for name in near if name][:6] if isinstance(near, list) else [])
+            return
         waiting = self._files.pop(n, None) if isinstance(n, int) else None
         if waiting and not waiting.done():
             waiting.set_result((path, code) if isinstance(path, str) and path and isinstance(code, str) else None)
@@ -957,7 +1058,7 @@ class Director:
             sentence=sentence,
             pointed=pointed or Pointed(),
             project=self.project,
-            turns=self.turns.recent(),
+            turns=self._record(),
             screen=self._on_screen(base.id),
         )
 
@@ -985,7 +1086,7 @@ class Director:
     async def _activity(self, status: str, detail: str = "") -> None:
         if status == "idle" and self._looking:
             # Nothing else is going on, and a second look still is.
-            status, detail = "checking", self._looking
+            status, detail = self._looking_as, self._looking
         if (status, detail) == self._activity_sent:
             return
         self._activity_sent = (status, detail)
@@ -1102,6 +1203,7 @@ class Director:
                     log.info("show %s", target)
                     jump = self.doc.jump(target, cause)
                     self.turns.showed(jump.id, jump.label)
+                    self._settle_undone()
                     await self.send(jump.to_msg())
                     produced = True
                 elif isinstance(op, Undo):
@@ -1199,7 +1301,7 @@ class Director:
             handled=self.transcript.handled_text(),
             new=cause,
             project=self.project,
-            turns=self.turns.recent(),
+            turns=self._record(),
         )
         try:
             op = await self._first(self.brain.repair(ctx, f"The file failed to render: {error}"), (Edit, Rewrite))
@@ -1316,7 +1418,7 @@ class Director:
                 new=cause,
                 pointed=pointed or Pointed(),
                 project=path,
-                turns=self.turns.recent(),
+                turns=self._record(),
                 screen=self._on_screen(self.doc.base.id),
             )
 
@@ -1542,7 +1644,7 @@ class Director:
             handled="",
             new=self.turns.words(turn),
             project=self.project,
-            turns=self.turns.recent(),
+            turns=self._record(),
         )
         try:
             verdict = await self._first(self.brain.judge(ctx, measured))
@@ -1573,20 +1675,67 @@ class Director:
         else:
             self._spawn(self._cant(turn, ""))
 
-    async def _cant(self, turn: int, text: str) -> None:
+    async def _cant(self, turn: int, text: str, offers: tuple[str, ...] = (), said: bool = False) -> None:
         """Nothing came of a message. Say so, and offer what can be done about it: the designer
-        is never left to work out for themselves that nothing happened."""
+        is never left to work out for themselves that nothing happened.
+
+        `offers` are things the slower model said it could do instead. The first is taken with
+        Return. With none, the offer is to try again or to have it thought about harder.
+        """
         text = text or "I didn't change anything."
-        self.turns.note("told the designer nothing was changed", to=turn)
-        await self.send(
-            {
-                "t": "cant",
-                "turn": turn,
-                "words": self.turns.words(turn),
-                "text": text,
-                "options": [{"id": "again", "label": "Try again"}, {"id": "harder", "label": "Think harder"}],
-            }
-        )
+        if not said:
+            self.turns.note("told the designer nothing was changed", to=turn)
+        self._offers[turn] = offers
+        options = [{"id": f"offer{i}", "label": offer} for i, offer in enumerate(offers)] or [
+            {"id": "again", "label": "Try again"},
+            {"id": "harder", "label": "Think harder"},
+        ]
+        await self.send({"t": "cant", "turn": turn, "words": self.turns.words(turn), "text": text, "options": options})
+
+    async def _look_up(self, op: Measure | Read, found: list[tuple[str, str]]) -> None:
+        """Get the slower model what it asked for, and add it to what it has found. It is told
+        what came back whatever that is: a page that does not answer does not stop it."""
+        if len(found) >= MAX_LOOKUPS:
+            if found[-1][0] != "no more lookups":
+                found.append(
+                    (
+                        "no more lookups",
+                        f"You have looked up {MAX_LOOKUPS} things, which is all there is. Reply with an edit, <done/>, <ask> or <say>.",
+                    )
+                )
+            return
+        waiting: asyncio.Future = asyncio.get_running_loop().create_future()
+        if isinstance(op, Measure):
+            self._lookup_n += 1
+            n, label = self._lookup_n, f"measured line {op.line}"
+            self._lookups[n] = waiting
+            await self.send({"t": "measure", "n": n, "line": op.line})
+        elif not self.project:
+            found.append((f"read {op.file}", "This design is one file, the one in <file>. There is no other to read."))
+            return
+        else:
+            # Reads are numbered below zero, apart from the files asked for to make a change in.
+            self._lookup_n += 1
+            n, label = -self._lookup_n, f"read {op.file}"
+            self._lookups[n] = waiting
+            await self.send({"t": "need", "n": n, "from": self.project, "read": op.file})
+        try:
+            answer = await asyncio.wait_for(waiting, self.file_wait_s)
+        except TimeoutError:
+            answer = None
+        finally:
+            self._lookups.pop(n, None)
+        if answer is None:
+            text = "The page did not answer."
+        elif isinstance(op, Measure):
+            text = "\n".join(_measured(raw) for raw in answer[:MAX_MEASURED]) or f"Nothing on screen is written on line {op.line}."
+        elif isinstance(answer, tuple):
+            label, code = answer
+            text = code.rstrip() if len(code) <= MAX_READ_CHARS else code[:MAX_READ_CHARS].rstrip() + "\n… (the rest is left out)"
+        else:
+            text = "There is no such file." + (f" Near it: {', '.join(answer)}" if answer else "")
+        self.trace.event("found", what=label, text=text[:400])
+        found.append((label, text))
 
     def _second_look(self, turn: int, why: str, quiet: bool = False) -> None:
         self._checked.add(turn)
@@ -1639,15 +1788,21 @@ class Director:
         since = ""  # on a project: the state that was on screen before the first try
         held = False
         kept: tuple[str, str] | None = None  # the fast brain's own edit, held back though it drew
+        found: list[tuple[str, str]] = []  # what the model looked up, and what came back
         outcome = "stopped"
-        self._looking = " ".join(why.split())[:160]
+        # Sent to the slower model on purpose, it is building what was asked. Otherwise it is
+        # looking again at something that went wrong, and says what.
+        direct = why in (ON_PURPOSE, HARDER)
+        self._looking_as = "building" if direct else "checking"
+        self._looking = " ".join((words if direct else why).split())[:160]
         try:
-            await self._activity("checking", self._looking)
+            await self._activity(self._looking_as, self._looking)
             if visible:
                 while self._writing:
                     await asyncio.sleep(0.005)
                 self._writing = held = True
             base = self.doc.base
+            deadline = asyncio.get_running_loop().time() + self.look_budget_s
             for held in self._kept_back.pop(turn, []):
                 # The edit the fast brain made was drawn out of sight already, and not shown.
                 # It is the first try: the model is told what it measured, and may call it right.
@@ -1659,7 +1814,7 @@ class Director:
                 if held.drew:
                     drew.add(held.code)
                     in_hand = kept = (held.label, held.code)
-            for _ in range(MAX_TRIES + 1):
+            for _ in range(MAX_TRIES + MAX_LOOKUPS + 2):
                 if turn != self.turns.latest() or (not visible and self.doc.base.id != base.id):
                     outcome = "the design moved on"
                     break
@@ -1669,11 +1824,31 @@ class Director:
                     states=self.doc.recent(40),
                     handled="",
                     new=words,
+                    pointed=self._turn_pointed.get(turn) or Pointed(),
+                    found=tuple(found),
                     project=self.project,
-                    turns=self.turns.recent(),
+                    turns=self._record(),
                     screen=self._on_screen(self.doc.base.id),
                 )
-                op = await self._first(self.brain.rethink(ctx, why, tries))
+                try:
+                    left = deadline - asyncio.get_running_loop().time()
+                    op = await asyncio.wait_for(self._first(self.brain.rethink(ctx, why, tries)), max(left, 0.001))
+                except TimeoutError:
+                    outcome = "took too long"
+                    break
+                if isinstance(op, (Measure, Read)):
+                    # It wants to know something before it tries. That is not a try.
+                    await self._look_up(op, found)
+                    continue
+                if isinstance(op, Ask):
+                    # It cannot be done as asked, or it is not clear what is meant. The designer
+                    # is told why, with what could be done instead to choose from.
+                    outcome = "asked"
+                    if not tries:
+                        self.turns.note("looked again", to=turn)
+                    self.turns.said(op.text, to=turn)
+                    await self._cant(turn, op.text, op.options, said=True)
+                    break
                 if isinstance(op, Fine) or (isinstance(op, Done) and not tries):
                     # "Done" before anything was tried can only mean that nothing needs doing.
                     outcome = "fine as it is"
@@ -1759,10 +1934,12 @@ class Director:
                     drew.add(code)
                 tries.append(Try(label, text))
                 self.trace.event("tried", turn=turn, label=label, ok=told is not None, text=text, file=self.trace.file(code))
+            else:
+                outcome = "gave up" if tries else "no answer"
             if shown is not None:
                 # A try is still on screen and was not called right.
                 await self._take_back(since, shown, words)
-            if kept and outcome in ("gave up", "no answer", "the page could not try it") and self.turns.silent(turn):
+            if kept and outcome in ("gave up", "no answer", "the page could not try it", "took too long") and self.turns.silent(turn):
                 # Nothing better was found for an edit that was held back for drawing the same.
                 # That is not proof that it is wrong: the page cannot measure everything an edit
                 # does. So it is not thrown away. The designer gets it, with what was measured,
@@ -1778,6 +1955,7 @@ class Director:
                 said = {
                     "gave up": f"I couldn't do that. Tried {count}; none did it.",
                     "fine as it is": "I didn't change anything: it looks to be that way already.",
+                    "took too long": "That took too long, so I stopped. Nothing was changed.",
                 }
                 await self._cant(turn, said.get(outcome, ""))
             elif outcome == "gave up" and not quiet:
@@ -1921,7 +2099,7 @@ class Director:
             handled=self.transcript.handled_text(),
             new=state.cause,
             project=self.project,
-            turns=self.turns.recent(),
+            turns=self._record(),
         )
         stream = self.brain.repair(ctx, f"The file failed to render: {error}")
         repaired: State | None = None

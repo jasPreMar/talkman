@@ -88,6 +88,34 @@ class Escalate:
 
 
 @dataclass(frozen=True)
+class Measure:
+    """Ask the page what it drew for the element written on a line of the file: its size, its
+    place, and how it is styled."""
+
+    line: int
+
+
+@dataclass(frozen=True)
+class Read:
+    """Ask for another file of the project, by its path or by a name in it."""
+
+    file: str
+
+
+@dataclass(frozen=True)
+class Ask:
+    """What was asked cannot be done as asked, or it is not clear which of several things is
+    meant: why, in a sentence, and up to two things the designer could choose instead."""
+
+    text: str
+    options: tuple[str, ...] = ()
+
+
+MAX_OFFERS = 2
+"""How many things are offered at once: one to take with Return, and one other."""
+
+
+@dataclass(frozen=True)
 class Rethink:
     """A change that was already tried did not do what was asked: hand it to a second look."""
 
@@ -126,10 +154,10 @@ class Malformed:
     reason: str
 
 
-Op = Edit | Patch | Rewrite | Show | Undo | Replay | Say | Escalate | Rethink | Done | Fine | Ok | Elsewhere | Malformed
+Op = Edit | Patch | Rewrite | Show | Undo | Replay | Say | Ask | Measure | Read | Escalate | Rethink | Done | Fine | Ok | Elsewhere | Malformed
 
 _OPEN = re.compile(
-    r"<(edit|rewrite|show|undo|replay|done|fine|ok|say|escalate|rethink|elsewhere|sub|lines|insert|step)\b([^>\n]*)>"
+    r"<(edit|rewrite|show|undo|replay|done|fine|ok|measure|read|say|ask|escalate|rethink|elsewhere|sub|lines|insert|step)\b([^>\n]*)>"
 )
 _CHANGE = re.compile(r"<(sub|lines|insert)\b([^>\n]*)>(.*?)</\1>", re.DOTALL)
 _ARROW = re.compile(r" ?==(?:>|&gt;) ?")  # models sometimes escape the arrow
@@ -157,9 +185,15 @@ class OpParser:
                 break
             name = m.group(1)
             attrs = dict(_ATTR.findall(m.group(2)))
-            if name in ("show", "undo", "replay", "done", "fine", "ok"):
+            if name in ("show", "undo", "replay", "done", "fine", "ok", "measure", "read"):
                 self._buf = self._buf[m.end() :]
-                if name == "undo":
+                if name == "measure":
+                    if attrs.get("line", "").strip().isdigit():
+                        out.append(Measure(int(attrs["line"])))
+                elif name == "read":
+                    if attrs.get("file", "").strip():
+                        out.append(Read(attrs["file"].strip()[:200]))
+                elif name == "undo":
                     if attrs.get("id"):
                         out.append(Undo(attrs["id"]))
                 elif name == "replay":
@@ -244,6 +278,12 @@ class OpParser:
             return Rewrite(label, code + "\n") if code.strip() else None
         if name == "say":
             return Say(body.strip()) if body.strip() else None
+        if name == "ask":
+            # The lines that start with a dash are what is offered. The rest is why.
+            lines = [line.strip() for line in body.splitlines() if line.strip()]
+            offers = tuple(line.lstrip("-•* ").strip()[:60] for line in lines if line[0] in "-•*")
+            why = " ".join(line for line in lines if line[0] not in "-•*")
+            return Ask(why, tuple(offer for offer in offers if offer)[:MAX_OFFERS]) if why else None
         if name == "escalate":
             return Escalate(body.strip()) if body.strip() else None
         if name == "rethink":

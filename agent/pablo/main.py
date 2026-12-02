@@ -259,13 +259,16 @@ async def entrypoint(ctx: JobContext) -> None:
             text = str(msg.get("text", "")).strip()
             if text:
                 # With typed words comes what the pointer was on when they were sent.
-                director.on_typed(text, parse_target(msg.get("hover")))
+                director.on_typed(text, parse_target(msg.get("hover")), slower=bool(msg.get("slower")))
         elif kind == "file":
             # Another file of the project, which the agent asked the page for.
-            director.on_file(msg.get("n"), msg.get("path"), msg.get("code"))
+            director.on_file(msg.get("n"), msg.get("path"), msg.get("code"), msg.get("near"))
+        elif kind == "measured":
+            # What the page drew for the element on a line, which the slower model asked to know.
+            director.on_measured(msg)
         elif kind == "talk":
             # The talk key went down or came up. What is said while it is held is one message.
-            director.on_talk(bool(msg.get("on")))
+            director.on_talk(bool(msg.get("on")), slower=bool(msg.get("slower")))
         elif kind == "again":
             # The designer took up an offer made when nothing came of a message.
             director.on_again(msg.get("turn"), msg.get("how"))

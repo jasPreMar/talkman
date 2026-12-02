@@ -81,6 +81,8 @@ export type DesignTarget =
 export type OtherFiles = {
   /** The file a component is written in, with its text. `from` is the file whose import it is. Null when there is none. */
   find: (from: string, open: OpenHint) => Promise<{ path: string; code: string } | null>;
+  /** The file meant by a path or by part of a name, with its text, or the nearest names when there is no one such file. */
+  lookup: (asked: string) => Promise<{ path: string; code: string } | { near: string[] }>;
   read: (path: string) => Promise<string>;
   write: (path: string, code: string) => Promise<void>;
 };
@@ -111,6 +113,27 @@ export function askForError(page: Window | null | undefined): Promise<string | n
     // No answer means the page is reloading, which is not an error.
     const timer = setTimeout(() => finish(null), 400);
     page.postMessage({ type: "check", n }, "*");
+  });
+}
+
+/** Ask the page what it drew for the elements written on a line of the file. None when it does not say. */
+export function askToMeasure(page: Window | null | undefined, line: number): Promise<unknown[]> {
+  if (!page) return Promise.resolve([]);
+  const n = ++asked;
+  return new Promise((resolve) => {
+    const finish = (elements: unknown[]) => {
+      window.removeEventListener("message", onMessage);
+      clearTimeout(timer);
+      resolve(elements);
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.source === page && event.data?.type === "measured" && event.data.n === n) {
+        finish(Array.isArray(event.data.elements) ? event.data.elements : []);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    const timer = setTimeout(() => finish([]), 1500);
+    page.postMessage({ type: "measure", n, line }, "*");
   });
 }
 
@@ -506,6 +529,13 @@ export function usePablo(
           const where = targetRef.current;
           const none = () => send({ t: "file", n: message.n, path: null });
           if (where.kind !== "file" || !where.others) none();
+          else if (message.read !== undefined) {
+            // The slower model wants to read a file, named by its path or part of its name.
+            where.others.lookup(message.read).then(
+              (found) => send({ t: "file", n: message.n, ...("path" in found ? found : { path: null, near: found.near }) }),
+              none,
+            );
+          } else if (!message.open) none();
           else {
             where.others.find(message.from, message.open).then(
               (found) => (found ? send({ t: "file", n: message.n, ...found }) : none()),
@@ -514,6 +544,12 @@ export function usePablo(
           }
           break;
         }
+        case "measure":
+          // The slower model wants to know what the page drew for the element on a line.
+          void askToMeasure(getFrameWindow(), message.line).then((elements) =>
+            send({ t: "measured", n: message.n, elements }),
+          );
+          break;
         case "replay":
           stateQueue.current = stateQueue.current.then(() => replay());
           break;
@@ -578,6 +614,8 @@ export function usePablo(
         }
       }
     },
+    // The frame window getter is stable for the life of the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [addLog, applyMic, receiveState, replay, send, sendPoint, storageKey, update],
   );
 
@@ -821,10 +859,10 @@ export function usePablo(
    * `about` stands in for it when the words were first said somewhere else.
    */
   const sendText = useCallback(
-    (text: string, about?: PointTarget | null) => {
+    (text: string, about?: PointTarget | null, slower = false) => {
       const trimmed = text.trim();
       if (!trimmed) return;
-      const typed = { text: trimmed, hover: about === undefined ? point.current.hover : about };
+      const typed = { text: trimmed, hover: about === undefined ? point.current.hover : about, ...(slower ? { slower } : {}) };
       setCant(null);
       // Typed before the agent is ready: keep it and send it the moment it is.
       if (readyRef.current) send({ t: "text", ...typed });
@@ -837,12 +875,13 @@ export function usePablo(
   );
 
   const setMic = useCallback(
-    async (on: boolean, remember = true) => {
+    async (on: boolean, remember = true, slower = false) => {
       // Continuous listening comes back after a dropped connection. A momentary
       // hold does not: by then the key has been let go.
       if (remember) wanted.current.mic = on;
       // A hold is one message: the agent keeps what is said until the key is let go.
-      else send({ t: "talk", on });
+      // Let go with Shift held as well, it is for the slower model.
+      else send({ t: "talk", on, ...(slower && !on ? { slower } : {}) });
       if (on) setCant(null);
       // Before the agent is there, nobody is listening. Do not pretend to: the
       // talk button says it is still connecting.
@@ -905,14 +944,17 @@ export function usePablo(
   }, []);
 
   /** Take up what Pablo offered when nothing came of a message: the option's id. */
+  // An offer is taken once. The answer is sent from here and not from inside the state update,
+  // which React may run twice: every offer taken was then sent twice over.
+  const answered = useRef<number | null>(null);
   const again = useCallback(
     (how: string) => {
-      setCant((now) => {
-        if (now) send({ t: "again", turn: now.turn, how });
-        return null;
-      });
+      if (!cant || answered.current === cant.turn) return;
+      answered.current = cant.turn;
+      send({ t: "again", turn: cant.turn, how });
+      setCant(null);
     },
-    [send],
+    [cant, send],
   );
   const dismissCant = useCallback(() => setCant(null), []);
 

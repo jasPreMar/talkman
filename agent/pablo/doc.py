@@ -55,6 +55,17 @@ class Doc:
     def last_id(self) -> str:
         return self.order[-1]
 
+    def standing(self) -> set[str]:
+        """The states that are part of the design as the designer sees it: the one on screen
+        and every state it was built on. A state the designer went back from is not among
+        them, and is again when they go forward to it."""
+        out: set[str] = set()
+        at = self.base.id if self.order else None
+        while at and at in self.states and at not in out:
+            out.add(at)
+            at = self.states[at].parent
+        return out
+
     def recent(self, n: int = 40) -> list[State]:
         return [self.states[i] for i in self.order[-n:]]
 

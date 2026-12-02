@@ -64,6 +64,9 @@ class Deed:
     """What the page measured, at more length than the designer is shown: what a judge goes by."""
     doubt: str = ""
     """In what way the state is not what its name says, when that is known."""
+    undone: bool = False
+    """The designer has gone back from this state: it is not in the file or on screen as things
+    stand. Set when the record is handed out, from where the designer is then."""
 
 
 @dataclass
@@ -249,13 +252,31 @@ class Turns:
             wrong.append("the answer came to nothing")
         return "; ".join(wrong) or None
 
-    def recent(self, n: int = MAX_TURNS) -> tuple[Turn, ...]:
-        """The latest turns as they stand, oldest first, with what is under way last."""
+    def recent(self, n: int = MAX_TURNS, *, standing: set[str] | None = None) -> tuple[Turn, ...]:
+        """The latest turns as they stand, oldest first, with what is under way last.
+
+        `standing` is the states that are part of the design as the designer sees it now. A
+        state that is not among them was gone back from, and is told as undone.
+        """
+
+        def copy(deed: Deed) -> Deed:
+            undone = standing is not None and bool(deed.id) and not deed.gone and deed.id not in standing
+            return replace(deed, undone=undone)
+
         closed = self._turns[-n:] if n > 0 else []
-        out = [Turn(t.words, t.why, tuple(replace(deed) for deed in t.deeds), t.goes_on) for t in closed]
+        out = [Turn(t.words, t.why, tuple(copy(deed) for deed in t.deeds), t.goes_on) for t in closed]
         if self._open:
-            out.append(Turn(deeds=tuple(replace(deed) for deed in self._open), open=True))
+            out.append(Turn(deeds=tuple(copy(deed) for deed in self._open), open=True))
         return tuple(out)
+
+    def undone(self, standing: set[str]) -> set[int]:
+        """The turns whose changes the designer has gone back from, every one of them."""
+        out: set[int] = set()
+        for turn in self._turns:
+            made = [deed.id for deed in turn.deeds if deed.kind in ("changed", "showed") and not deed.gone]
+            if made and not any(id in standing for id in made):
+                out.add(turn.n)
+        return out
 
     def load(self, states: list[dict]) -> None:
         """Make the record again from saved states, when a session is picked up.
@@ -302,6 +323,9 @@ def _deed(deed: Deed) -> str:
             made += f" in {deed.path}"
         if deed.gone:
             return f"{made}, which is gone: {_short(deed.gone)}"
+        if deed.undone:
+            then = f" On screen then: {_short(deed.effect.text)}" if deed.effect else ""
+            return f"{made}, which the designer has since undone: it is not in the file or on screen now.{then}"
         doubt = f" In doubt: {_short(deed.doubt)}" if deed.doubt else ""
         return f"{made}. On screen: {_short(deed.effect.text) if deed.effect else 'not measured.'}{doubt}"
     if deed.kind == "said":
@@ -336,6 +360,8 @@ def caveats(turns: tuple[Turn, ...]) -> dict[str, str]:
                 continue
             if deed.gone:
                 out[deed.id] = "taken back"
+            elif deed.undone:
+                out[deed.id] = "undone"
             elif deed.doubt:
                 out[deed.id] = f"in doubt: {_short(deed.doubt, 120)}"
     return out

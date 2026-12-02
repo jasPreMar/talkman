@@ -16,6 +16,7 @@ import { NewComponentDialog } from "@/components/NewComponentDialog";
 import { CursorWords } from "@/components/CursorWords";
 import { CURSORS } from "../../frame/cursors";
 import { changedElsewhere, enterOpens, offerIn, resolveComponent } from "@/lib/elsewhere";
+import { pickPath } from "@/lib/search";
 import { useHost, useWhere, type Host } from "@/lib/host";
 import type { Effect, PointTarget } from "@/lib/protocol";
 import { createZen } from "@/lib/zen";
@@ -168,7 +169,14 @@ function Workbench({
   const trial = useRef<HTMLIFrameElement>(null);
   const input = useRef<HTMLInputElement>(null);
   // The talk key's state: whether Command is down, held long enough to talk, and when it was last tapped.
-  const space = useRef({ down: false, holding: false, tappedAt: 0, timer: null as ReturnType<typeof setTimeout> | null });
+  const space = useRef({
+    down: false,
+    holding: false,
+    /** Shift was held with the talk key at some point: what is said is for the slower model. */
+    slower: false,
+    tappedAt: 0,
+    timer: null as ReturnType<typeof setTimeout> | null,
+  });
   const { readFile, writeFile, files: listFiles, defines: findDefines, check: checkFile } = host;
   // What this workbench designs. Fixed for its whole life: the page gives a new one to anything else.
   const [target] = useState<DesignTarget>(() =>
@@ -191,6 +199,10 @@ function Workbench({
                 ]);
                 const path = resolveComponent(files, from, open, defines);
                 return path ? { path, code: await readFile(currentId, path) } : null;
+              },
+              lookup: async (asked) => {
+                const found = pickPath(await listFiles(currentId), asked);
+                return "path" in found ? { path: found.path, code: await readFile(currentId, found.path) } : found;
               },
               read: (path) => readFile(currentId, path),
               write: (path, code) => writeFile(currentId, path, code),
@@ -525,12 +537,18 @@ function Workbench({
     // Held with another key it is a shortcut, of the browser's or the design's, and not talk.
     const onTalkKey = (event: KeyboardEvent) => {
       const talk = space.current;
+      if (event.key === "Shift") {
+        // Shift held with it does not make a shortcut. It sends what is said to the slower model.
+        if (talk.down) talk.slower = true;
+        return;
+      }
       if (event.key !== "Meta") {
         if ((event.metaKey || event.key === "MetaChord") && talk.down) endTalk(true);
         return;
       }
       if (event.repeat || talk.down) return;
       talk.down = true;
+      talk.slower = event.shiftKey;
       talk.timer = setTimeout(() => {
         talk.timer = null;
         // Already listening continuously: holding adds nothing.
@@ -546,7 +564,8 @@ function Workbench({
       talk.down = false;
       if (talk.holding) {
         talk.holding = false;
-        setTimeout(() => void setMic(false, false), RELEASE_TAIL_MS);
+        const slower = talk.slower && !chord;
+        setTimeout(() => void setMic(false, false, slower), RELEASE_TAIL_MS);
         return;
       }
       if (!talk.timer) return;
@@ -890,9 +909,10 @@ function Workbench({
           {cant && !pablo.problem && (
             <div
               role="alert"
-              className="pointer-events-auto flex max-w-lg items-center gap-2 rounded-2xl bg-neutral-900 py-1.5 pl-4 pr-1.5 text-sm text-white shadow-lg dark:bg-white dark:text-neutral-900"
+              className="pointer-events-auto flex max-w-lg flex-wrap items-center justify-end gap-x-2 gap-y-1 rounded-2xl bg-neutral-900 py-1.5 pl-4 pr-1.5 text-sm text-white shadow-lg dark:bg-white dark:text-neutral-900"
             >
-              <span className="min-w-0 pr-1">{cant.text}</span>
+              {/* What Pablo offers may be its own words for something to do instead, and longer than "Try again". */}
+              <span className="min-w-40 flex-1 pr-1">{cant.text}</span>
               {cant.options.map((option, index) => (
                 <button
                   key={option.id}
@@ -981,7 +1001,7 @@ function Workbench({
                 connecting={pablo.connection !== "ready" && pablo.connection !== "error"}
                 textMode={textMode}
                 onTextMode={setTextMode}
-                onSend={pablo.sendText}
+                onSend={(text, slower) => pablo.sendText(text, undefined, slower)}
                 onMic={pablo.setMic}
                 onVoice={pablo.setVoice}
                 onPick={togglePointing}

@@ -315,6 +315,21 @@ export function compare(before: Facts[], after: Facts[]): Change[] {
  * measured from the state before both, so the readings of the last few states
  * are kept under their names.
  */
+/**
+ * The styles that make an element look as it does: the ones a bare element of its kind, put
+ * on the same page, does not have. Colours that only follow the colour of the text (the
+ * caret's, the outline's, an underline's) are left out, since the text's colour says them.
+ */
+export function stylesApart(styles: Record<string, string>, bare: Record<string, string>): Record<string, string> {
+  const apart: Record<string, string> = {};
+  for (const [name, value] of Object.entries(styles)) {
+    if (bare[name] === value) continue;
+    const follows = name !== "color" && name !== "background-color" && name.endsWith("color") && value === styles.color;
+    if (!follows) apart[name] = value;
+  }
+  return apart;
+}
+
 export class Readings {
   private kept = new Map<string, { facts: Facts[]; view: string }>();
   private last: { id: string | null; facts: Facts[]; view: string } | null = null;

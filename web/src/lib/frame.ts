@@ -15,7 +15,7 @@ type FrameMessage =
   | { type: "presence"; pointing: boolean; idle: boolean }
   | { type: "size"; width: number; height: number; page: boolean }
   | ({ type: "seen" } & Seen)
-  | { type: "shortcut"; phase: "keydown" | "keyup"; key: string; repeat: boolean };
+  | { type: "shortcut"; phase: "keydown" | "keyup"; key: string; repeat: boolean; shift?: boolean };
 
 export class FrameBridge {
   private ready = false;
@@ -88,7 +88,13 @@ export class FrameBridge {
       // One of Pablo's keys, pressed while the focus was inside the design. Replay
       // it here so the page's own handlers deal with it as if it were pressed here.
       window.dispatchEvent(
-        new KeyboardEvent(message.phase, { key: message.key, repeat: message.repeat, bubbles: true, cancelable: true }),
+        new KeyboardEvent(message.phase, {
+          key: message.key,
+          repeat: message.repeat,
+          shiftKey: !!message.shift,
+          bubbles: true,
+          cancelable: true,
+        }),
       );
     } else if (message.type === "picked") {
       this.pointing.picking = false;

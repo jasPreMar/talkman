@@ -26,7 +26,8 @@ type Props = {
   /** Text mode shows a composer. Speak mode, the default, shows the talk button. */
   textMode: boolean;
   onTextMode: (on: boolean) => void;
-  onSend: (text: string) => void;
+  /** With `slower`, the words go to the slower model on purpose. */
+  onSend: (text: string, slower?: boolean) => void;
   /** `remember` is false for a momentary hold, which is not kept for the next visit. */
   onMic: (on: boolean, remember?: boolean) => void;
   onVoice: (on: boolean) => void;
@@ -86,9 +87,9 @@ export function Dock({ inputRef, history, ...props }: Props) {
     return () => onPointed(() => {});
   }, [textMode, onPointed]);
 
-  const submit = () => {
+  const submit = (slower = false) => {
     if (!text.trim()) return;
-    props.onSend(text);
+    props.onSend(text, slower);
     setText("");
   };
 
@@ -217,7 +218,14 @@ export function Dock({ inputRef, history, ...props }: Props) {
                   setText(event.target.value);
                   props.onTyping();
                 }}
+                onKeyDown={(event) => {
+                  // Shift with Return sends it to the slower model, which takes longer and checks its own work.
+                  if (event.key !== "Enter" || !event.shiftKey) return;
+                  event.preventDefault();
+                  submit(true);
+                }}
                 disabled={props.disabled}
+                title="Return sends it. Shift+Return sends it to the slower model."
                 placeholder={props.selection || pointing ? "Type a change to it" : "Type a change"}
                 aria-label="Type a change"
                 className="h-full min-w-0 flex-1 bg-transparent text-sm text-neutral-900 dark:text-neutral-100 outline-none placeholder:text-neutral-500 dark:placeholder:text-neutral-400"
@@ -246,7 +254,7 @@ export function Dock({ inputRef, history, ...props }: Props) {
               }}
               aria-pressed={props.mic}
               aria-label={props.mic ? "Stop listening" : "Hold to talk, or click to keep listening"}
-              title={props.mic ? "Listening. Click, or tap ⌘ twice, to stop" : "Hold ⌘ and talk, then let go to send. Tap it twice to keep listening"}
+              title={props.mic ? "Listening. Click, or tap ⌘ twice, to stop" : "Hold ⌘ and talk, then let go to send. Hold Shift as well to send it to the slower model. Tap it twice to keep listening"}
               className="relative flex h-full min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full text-sm text-neutral-500 dark:text-neutral-400 outline-none hover:text-neutral-700 dark:hover:text-neutral-200 disabled:opacity-40"
             >
               {props.connecting ? (
