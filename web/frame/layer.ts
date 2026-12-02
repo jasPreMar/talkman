@@ -7,6 +7,7 @@
 // about the framework the page was built with: it only looks at the DOM.
 import { createErrorWatch } from "./errors";
 import { forwardKeys } from "./keys";
+import { setupLook } from "./look";
 import { setupPointer } from "./pointer";
 import { setupSolo } from "./solo";
 
@@ -43,6 +44,8 @@ function overlayError(): string | null {
 function start() {
   const pointer = setupPointer({ root: document.body, post, sourceLine: () => "", tagged: false });
   const solo = setupSolo(post);
+  // What the page looks like before and after a change, so the change is known by what it did here.
+  const seen = setupLook(document.body, post);
   forwardKeys(post);
 
   // The page changes under the pointer whenever the project hot-reloads an edit.
@@ -68,7 +71,7 @@ function start() {
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent) return;
     const message = event.data as
-      | { type?: string; n?: number; picking?: boolean; talking?: boolean; names?: string[]; file?: string; surface?: string }
+      | { type?: string; n?: number; id?: string; picking?: boolean; talking?: boolean; names?: string[]; file?: string; surface?: string }
       | undefined;
     if (message?.type === "ping") post({ type: "ready" });
     else if (message?.type === "pointing") pointer.configure(message);
@@ -79,7 +82,12 @@ function start() {
     else if (message?.type === "solo") solo.show(message.names ?? [], message.file ?? "", message.surface ?? "#fff");
     else if (message?.type === "unsolo") solo.clear();
     // Before an edit, note what the page shows and throws already. After it, say whether there is an error it did not have.
-    else if (message?.type === "mark") watch.mark(overlayError());
+    else if (message?.type === "mark") {
+      watch.mark(overlayError());
+      seen.mark();
+    }
+    // The change has been written and the page has had time to rebuild: say what it did here.
+    else if (message?.type === "look" && typeof message.id === "string") void seen.look(message.id);
     else if (message?.type === "check") post({ type: "checked", n: message.n, error: watch.check(overlayError()) });
   });
   post({ type: "ready" });

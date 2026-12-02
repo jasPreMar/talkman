@@ -17,7 +17,7 @@ import { CursorWords } from "@/components/CursorWords";
 import { CURSORS } from "../../frame/cursors";
 import { changedElsewhere, enterOpens, offerIn, resolveComponent } from "@/lib/elsewhere";
 import { useHost, useWhere, type Host } from "@/lib/host";
-import type { PointTarget } from "@/lib/protocol";
+import type { Effect, PointTarget } from "@/lib/protocol";
 import { usePablo, type Caption, type Connection, type DesignTarget } from "@/lib/usePablo";
 import type { View } from "@/lib/view";
 
@@ -40,6 +40,10 @@ const RELEASE_TAIL_MS = 250;
 const SLOW_WORK_MS = 700;
 /** How long the name of a change stays up after it lands. */
 const LANDED_MS = 1800;
+/** How long a change's name stays once what it did on screen has been measured and shows with it. */
+const MEASURED_MS = 4500;
+/** How long it stays when the change did nothing that can be seen. */
+const NOTHING_MS = 7000;
 
 // The design runs model-written code, so it lives on a different origin from
 // the tool. Locally that is the other loopback name; anywhere else it falls
@@ -510,7 +514,9 @@ function Workbench({
   useEffect(() => {
     if (!landed) return;
     const show = setTimeout(() => setFlash(landed.id), 0);
-    const hide = setTimeout(() => setFlash(null), LANDED_MS);
+    // A measurement takes longer to read than a name, and a change that did nothing must not be missed.
+    const stay = !landed.effect ? LANDED_MS : landed.effect.changed ? MEASURED_MS : NOTHING_MS;
+    const hide = setTimeout(() => setFlash(null), stay);
     return () => {
       clearTimeout(show);
       clearTimeout(hide);
@@ -528,15 +534,15 @@ function Workbench({
 
   // What the words became: the state being looked at, the work under way, or the change that just landed.
   const longWork = pablo.activity.status === "building" || pablo.activity.status === "fixing";
-  let result: { text: string; working: boolean; detail?: string } | null = null;
-  if (reviewing) result = state ? { text: state.label, working: false } : null;
+  let result: { text: string; working: boolean; detail?: string; effect?: Effect } | null = null;
+  if (reviewing) result = state ? { text: state.label, working: false, effect: state.effect } : null;
   else if (longWork) {
     result = {
       text: pablo.activity.status === "building" ? "Building" : "Fixing",
       working: true,
       detail: pablo.activity.detail,
     };
-  } else if (landed && flash === landed.id) result = { text: landed.label, working: false };
+  } else if (landed && flash === landed.id) result = { text: landed.label, working: false, effect: landed.effect };
 
   const status = CONNECTION_TEXT[pablo.connection];
   const showHint = count <= 1 && pablo.captions.length === 0 && pablo.connection !== "error";

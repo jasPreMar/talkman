@@ -663,7 +663,19 @@ function SessionLog({ log, timeline, onJump }: Pick<Props, "log" | "timeline" | 
             ) : (
               <span className="size-1.5 shrink-0 rounded-full bg-current" />
             )}
-            <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{entry.label}</span>
+              {/* What the page measured once the step was drawn: the step's name only says what it was meant to do. */}
+              {entry.effect && (
+                <span
+                  className={`block line-clamp-3 text-xs ${
+                    entry.effect.changed ? "text-neutral-500 dark:text-neutral-400" : "text-amber-700 dark:text-amber-400"
+                  }`}
+                >
+                  {entry.effect.text}
+                </span>
+              )}
+            </span>
             <span className="shrink-0 text-xs tabular-nums text-neutral-400 dark:text-neutral-500">{index + 1}</span>
           </button>
         );

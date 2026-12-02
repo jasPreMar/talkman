@@ -145,6 +145,10 @@ def _line(e: dict) -> str | None:
             return f'state    {e.get("id")} [{e.get("kind")}] "{e.get("label")}"{side}{extra}  from "{_short(e.get("cause", ""), 80)}"'
         rest = {k: v for k, v in e.items() if k not in ("n", "at", "e", "t")}
         return f'sent     {e.get("t")} {_short(json.dumps(rest, ensure_ascii=False), 240)}'
+    if kind == "seen":
+        if e.get("first"):
+            return f'seen     {e.get("id")} (first look, nothing to compare with)'
+        return f'seen     {e.get("id")} since {e.get("since")}: {e.get("text")}'
     if kind == "handled":
         return f'handled  "{_short(e.get("words", ""))}" ({e.get("why")})'
     rest = {k: v for k, v in e.items() if k not in ("n", "at", "e")}

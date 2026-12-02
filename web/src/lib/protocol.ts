@@ -22,6 +22,28 @@ export type StateFields = {
 
 export type ActivityStatus = "idle" | "thinking" | "building" | "fixing";
 
+/** What a state did on screen, as measured: a sentence, and whether anything in view changed at all. */
+export type Effect = { changed: boolean; text: string };
+
+/**
+ * What the page drew for a state, and what differs from the state before: see frame/seen.ts.
+ * The page passes it on as it comes from the canvas.
+ */
+export type Seen = {
+  id: string;
+  /** The state the changes are measured from. Null on the first look. */
+  since: string | null;
+  first: boolean;
+  view: [number, number];
+  layout: string;
+  elements: unknown[];
+  changes: unknown[];
+  /** Changes that were counted and not listed. */
+  more: number;
+  /** Elements of a very large page that were not read. */
+  beyond: number;
+};
+
 export type AgentMessage =
   | ({ t: "state"; replaces?: string } & StateFields)
   | { t: "ready" }
@@ -34,6 +56,8 @@ export type AgentMessage =
   | { t: "say"; text: string; open?: OpenHint; words?: string; about?: PointTarget }
   | { t: "activity"; status: ActivityStatus; detail: string }
   | { t: "drop"; id: string | null; label?: string; reason: string }
+  // What state `id` did on screen, from what the page measured after drawing it.
+  | ({ t: "effect"; id: string } & Effect)
   | { t: "problem"; text: string }
   // The answer to a `preview` request: the file's text, or why it could not be written.
   | { t: "preview"; n: number; code?: string; error?: string }
@@ -137,6 +161,8 @@ export type ClientMessage =
   // when the pointer is not pointing: off the design, or hidden for not having moved.
   | { t: "point"; n: number; hover: PointTarget | null; pin: PointTarget | null }
   | { t: "result"; id: string; ok: boolean; error?: string }
+  // What was drawn for a state the agent sent, read back from the page once it had come to rest.
+  | ({ t: "seen" } & Seen)
   // Typed words, with what the pointer was on when they were sent.
   | { t: "text"; text: string; hover?: PointTarget | null }
   | { t: "view"; id: string }

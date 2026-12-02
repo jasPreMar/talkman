@@ -1,8 +1,9 @@
 // The recording of a session: every state that reached the screen, in order.
 // These functions are pure so scrubbing and replay are easy to reason about.
-import type { StateFields } from "./protocol";
+import type { Effect, StateFields } from "./protocol";
 
-export type DesignState = StateFields & { at: number };
+/** `effect` is what the state did on screen, once the page has measured it. */
+export type DesignState = StateFields & { at: number; effect?: Effect };
 
 export type Timeline = {
   states: DesignState[];
