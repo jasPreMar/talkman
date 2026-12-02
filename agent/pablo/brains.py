@@ -23,7 +23,9 @@ from livekit.agents.inference._utils import extract_quota_usage
 from .budget import Budget, Budgets, Following
 from .director import BrainContext
 from .ops import Op, OpParser
+from .pointing import render as render_pointed
 from .prompts import render_context, systems
+from .trace import Trace
 from .usage import Credits
 
 log = logging.getLogger("pablo.brains")
@@ -179,20 +181,52 @@ async def texts(
 
 
 async def stream_ops(
-    model: Model, system: str, user: str, tag: str = "", budget: Budget | None = None, credits: Credits | None = None
+    model: Model,
+    system: str,
+    user: str,
+    tag: str = "",
+    budget: Budget | None = None,
+    credits: Credits | None = None,
+    trace: Trace | None = None,
+    ask: int = 0,
 ) -> AsyncIterator[Op]:
+    """The model's reply as operations, each the moment it is complete.
+
+    With a `trace`, the reply is recorded exactly as it came, however it ended:
+    `ask` is the number of the event that recorded the question.
+    """
     parser = OpParser()
     started = time.monotonic()
     first: float | None = None
     count = 0
     said = ""
-    async for text in texts(model, system, user, budget, credits):
-        said += text
-        for op in parser.feed(text):
-            if first is None:
-                first = time.monotonic() - started
-            count += 1
-            yield op
+    end, error = "done", ""
+    try:
+        async for text in texts(model, system, user, budget, credits):
+            said += text
+            for op in parser.feed(text):
+                if first is None:
+                    first = time.monotonic() - started
+                count += 1
+                yield op
+    except (GeneratorExit, asyncio.CancelledError):
+        end = "stopped"  # whoever asked stopped listening: a newer question, or another answer came first
+        raise
+    except Exception as err:
+        end, error = "error", str(err.__cause__ or err)
+        raise
+    finally:
+        if trace:
+            trace.event(
+                "reply",
+                ask=ask,
+                end=end,
+                ops=count,
+                took=round(time.monotonic() - started, 2),
+                first=None if first is None else round(first, 2),
+                text=said,
+                **({"error": error} if error else {}),
+            )
     log.info(
         "%s: %d ops, first after %s, done in %.2fs",
         tag,
@@ -220,6 +254,7 @@ class InferenceBrain:
         budget: Budget | None = None,
         budgets: Budgets | None = None,
         credits: Credits | None = None,
+        trace: Trace | None = None,
     ) -> None:
         """With `budgets`, each model is charged to its own count, as the service
         counts them. With one `budget`, everything is charged to it."""
@@ -234,6 +269,8 @@ class InferenceBrain:
         self._one = budget
         self._budgets = budgets
         self.credits = credits
+        self.trace = trace or Trace(None)
+        """The session's record: every question to a model, and its answer."""
         self._models: dict[str, Model] = {}
         self._retired: set[asyncio.Task] = set()
         for brain in BRAINS:
@@ -305,23 +342,46 @@ class InferenceBrain:
         log.info("write by %s: %d characters in %.2fs", self.slow_model, len(text), time.monotonic() - started)
         return text
 
-    def _ops(self, brain: str, system: str, user: str, tag: str) -> AsyncIterator[Op]:
+    def _ops(
+        self, brain: str, system: str, user: str, tag: str, ctx: BrainContext, **about: str
+    ) -> AsyncIterator[Op]:
+        # What the model was asked, in the parts it was made from. The file and the
+        # instructions are named by hash, since most questions share them.
+        pointed = "\n".join(render_pointed(ctx.pointed, ctx.code, ctx.project))
+        ask = self.trace.event(
+            "ask",
+            brain=tag,
+            model=self._ids[brain],
+            head=ctx.head_id,
+            new=ctx.new,
+            sentence=ctx.sentence,
+            earlier=ctx.handled,
+            file=self.trace.file(ctx.code),
+            system=self.trace.file(system),
+            **({"path": ctx.project} if ctx.project else {}),
+            **({"pointed": pointed} if pointed else {}),
+            **about,
+        )
         # The tag names the model, so the log shows where each request went.
         tag = f"{tag} by {self._ids[brain]}"
-        return stream_ops(self._models[brain], system, user, tag, self._budget(brain), self.credits)
+        return stream_ops(
+            self._models[brain], system, user, tag, self._budget(brain), self.credits, self.trace, ask
+        )
 
     def fast(self, ctx: BrainContext) -> AsyncIterator[Op]:
-        return self._ops("fast", systems(ctx).fast, render_context(ctx, numbered=True), "fast")
+        return self._ops("fast", systems(ctx).fast, render_context(ctx, numbered=True), "fast", ctx)
 
     def slow(self, ctx: BrainContext, brief: str) -> AsyncIterator[Op]:
-        return self._ops("slow", systems(ctx).slow, render_context(ctx, brief=brief), "slow")
+        return self._ops("slow", systems(ctx).slow, render_context(ctx, brief=brief), "slow", ctx, brief=brief)
 
     def retry(self, ctx: BrainContext, error: str) -> AsyncIterator[Op]:
         """Re-issue an edit that did not match the file. Stays on the fast model."""
-        return self._ops("fast", systems(ctx).fast, render_context(ctx, error=error, numbered=True), "retry")
+        return self._ops(
+            "fast", systems(ctx).fast, render_context(ctx, error=error, numbered=True), "retry", ctx, error=error
+        )
 
     def repair(self, ctx: BrainContext, error: str) -> AsyncIterator[Op]:
-        return self._ops("slow", systems(ctx).repair, render_context(ctx, error=error), "repair")
+        return self._ops("slow", systems(ctx).repair, render_context(ctx, error=error), "repair", ctx, error=error)
 
 
 RETIRE_AFTER_S = 120.0

@@ -30,6 +30,7 @@ from .pointing import parse_target
 from .preview import answer as answer_preview
 from .speech import hearing, limit_hit, speech_problem
 from .prompts import STARTER_CODE
+from .trace import open_trace
 from .usage import Credits, Reporter, Rooms, Usage
 
 load_dotenv(".env.local")
@@ -71,6 +72,11 @@ async def entrypoint(ctx: JobContext) -> None:
     choices = Choices(chosen_path())
     using = choices.all()
 
+    # What is heard, asked, answered and done in this room, kept for finding out why something went wrong.
+    trace = open_trace(home(), room.name)
+    if trace.path:
+        log.info("recording this session in %s", trace.path)
+
     session = AgentSession(stt=inference.STT(**hearing(using["stt"])), tts=using["tts"])
     agent = Agent(instructions="You transcribe a designer who is thinking out loud.")
 
@@ -103,8 +109,9 @@ async def entrypoint(ctx: JobContext) -> None:
         slow_reasoning=effort["slow"],
         budgets=budgets,
         credits=credits,
+        trace=trace,
     )
-    director = Director(brain, send, speak, starter=STARTER_CODE, budget=brain.budget)
+    director = Director(brain, send, speak, starter=STARTER_CODE, budget=brain.budget, trace=trace)
     # Fast mode asks the fast brain twice over and takes whichever answers first.
     director.fanout = choices.fanout()
     log.info(
@@ -112,6 +119,7 @@ async def entrypoint(ctx: JobContext) -> None:
         " ".join(f"{kind}={model}{f':{effort[kind]}' if effort.get(kind) else ''}" for kind, model in using.items()),
         director.fanout,
     )
+    trace.event("start", room=room.name, models=dict(using), effort=dict(effort), fanout=director.fanout)
     warm_task = asyncio.create_task(brain.warm(), name="pablo-warm")
 
     # The speech session stops for good when the service will not have it, and then holds nothing.
@@ -149,8 +157,10 @@ async def entrypoint(ctx: JobContext) -> None:
             else:
                 log.info("%s now uses %s (was %s)", kind, model, using[kind])
             using[kind] = model
+            trace.event("models", kind=kind, model=model, effort=effort.get(kind))
         if director.fanout != choices.fanout():
             director.fanout = choices.fanout()
+            trace.event("models", fanout=director.fanout)
             log.info("the fast brain is now asked %d times over", director.fanout)
         connections()
 
@@ -212,6 +222,7 @@ async def entrypoint(ctx: JobContext) -> None:
         if text == heard_problem["text"] and now - heard_problem["at"] < 30:
             return
         heard_problem.update(text=text, at=now)
+        trace.event("problem", what="speech", text=text, detail=detail[:300])
         outbox.put_nowait({"t": "problem", "text": text, "at": time.time()})
 
     def on_speech_closed(ev) -> None:
@@ -299,6 +310,8 @@ async def entrypoint(ctx: JobContext) -> None:
         rooms.leave()
         pump_task.cancel()
         warm_task.cancel()
+        trace.event("end")
+        trace.close()
 
     ctx.add_shutdown_callback(shutdown)
 

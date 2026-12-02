@@ -33,6 +33,7 @@ from .doc import Doc, State
 from .ops import Edit, Elsewhere, Escalate, Insert, Lines, Malformed, Op, Patch, Replay, Rewrite, Say, Show, Sub
 from .patching import Numbered, PatchError, apply_edits
 from .pointing import Pointed, Pointing, Target, import_source, owned_from
+from .trace import Trace
 from .transcript import Transcript
 
 log = logging.getLogger("pablo.director")
@@ -126,14 +127,17 @@ class Director:
         doc: Doc | None = None,
         clock: Callable[[], float] = time.monotonic,
         budget: Budget | None = None,
+        trace: Trace | None = None,
     ) -> None:
         self.brain = brain
+        self.trace = trace or Trace(None)
+        """The record of this session: what was heard, and what was done or not done about it."""
         self.budget = budget or Budget()
         """What the brain's calls have cost in the last minute. The brain charges it."""
         self.hold_check_s = HOLD_CHECK_S
         self._level = Level.OPEN
         self._holding = False
-        self.send = send
+        self._send = send
         self.speak = speak
         self.starter = starter
         self.doc = doc or Doc()
@@ -170,11 +174,42 @@ class Director:
         self._segment = 0
         self._unsettled: list[tuple[str, int]] = []
         self._revert_segment: int | None = None
+        self._misheard = ""
         # What the pointer was on when typed words were sent, by the word they start at.
         self._typed_at: list[tuple[int, Target]] = []
         self._task: asyncio.Task | None = None
         self._tasks: set[asyncio.Task] = set()
         self._timer: asyncio.TimerHandle | None = None
+
+    # -- the record ---------------------------------------------------------
+
+    async def send(self, msg: dict) -> None:
+        """Send a message to the page, and note it in the session's record."""
+        noted = {("req" if key == "n" else key): value for key, value in msg.items() if key not in ("at", "e")}
+        if "code" in noted:
+            noted["file"] = self.trace.file(noted.pop("code"))
+        side = noted.get("side")
+        if isinstance(side, dict):
+            noted["side"] = {
+                "path": side.get("path"),
+                "before": self.trace.file(side.get("before") or ""),
+                "file": self.trace.file(side.get("code") or ""),
+            }
+        self.trace.event("sent", **noted)
+        await self._send(msg)
+
+    def _handled(self, why: str, upto: int | None = None) -> None:
+        """Words stop being new. The record says which, and whether anything was done about them."""
+        words = self.transcript.mark_handled(upto)
+        if words:
+            self.trace.event("handled", words=words, why=why)
+
+    def _note_cut(self) -> None:
+        """More words were waiting than a question holds, so the oldest were let go unasked."""
+        cut = self.transcript.take_cut()
+        if cut:
+            log.info("%d words were let go unasked: more were waiting than a question holds", len(cut.split()))
+            self.trace.event("cut", words=cut)
 
     # -- lifecycle --------------------------------------------------------
 
@@ -207,14 +242,18 @@ class Director:
 
     def on_interim(self, text: str) -> None:
         before = self.transcript.new_text()
+        self.trace.event("heard", how="interim", text=text)
         self.transcript.on_interim(text, self.clock())
+        self._note_cut()
         self._note_revision()
         if self.transcript.new_text() != before:
             self._interim_changed_at = self.clock()
             self._wake.set()
 
     def on_final(self, text: str) -> None:
+        self.trace.event("heard", how="final", text=text)
         self.transcript.on_final(text, self.clock())
+        self._note_cut()
         self._note_revision()
         self._segment += 1
         self._final_pending = True
@@ -225,6 +264,7 @@ class Director:
         misheard = self.transcript.take_revision()
         if misheard is not None:
             log.info("misheard %r, looking again", misheard)
+            self._misheard = misheard
             self._revert_segment = self._segment
             self._wake.set()
 
@@ -236,7 +276,9 @@ class Director:
         """
         if hover is not None:
             self._typed_at.append((self.transcript.word_count(), hover))
+        self.trace.event("heard", how="typed", text=text, **({"on": f"<{hover.tag}> line {hover.line}"} if hover else {}))
         self.transcript.add_typed(text)
+        self._note_cut()
         self._final_pending = True
         self._wake.set()
 
@@ -249,6 +291,7 @@ class Director:
         self.pointing.update(hover, selected, seq)
 
     def on_result(self, id: str, ok: bool, error: str | None = None) -> None:
+        self.trace.event("result", id=id, ok=ok, **({"error": error} if error else {}))
         if ok:
             self._attempts.pop(id, None)
             return
@@ -257,6 +300,7 @@ class Director:
         self._wake.set()
 
     def on_view(self, id: str) -> None:
+        self.trace.event("view", id=id)
         before = self.doc.base.id if not self.doc.empty else None
         self.doc.set_view(id)
         if not self.doc.empty and self.doc.base.id != before:
@@ -273,6 +317,7 @@ class Director:
             waiting.set_result((path, code) if isinstance(path, str) and path and isinstance(code, str) else None)
 
     async def on_hello(self, states: list[dict], view: str | None, project: str = "", can_fetch: bool = False) -> None:
+        self.trace.event("hello", states=len(states), view=view, project=project, fetch=can_fetch, again=self.ready)
         if self.ready:
             await self.send({"t": "ready"})
             return
@@ -324,13 +369,17 @@ class Director:
         words are then put to the fast brain as new.
         """
         segment, self._revert_segment = self._revert_segment, None
+        misheard, self._misheard = self._misheard, ""
         for call in list(self._calls):
             self._cancel(call)  # they were asked about the wrong words
         self._forget_attempt()
         ids = [id for id, seg in self._unsettled if seg == segment and id in self.doc.states]
         self._unsettled = [(id, seg) for id, seg in self._unsettled if seg != segment]
         if not ids or self.doc.order[-len(ids) :] != ids:
-            return  # nothing was done on them, or the design has moved on since
+            # Nothing was done on them, or the design has moved on since.
+            self.trace.event("revert", misheard=misheard, states=[], made=ids)
+            return
+        self.trace.event("revert", misheard=misheard, states=ids)
         before = self.doc.states[ids[0]].parent
         if before and before in self.doc.states:
             log.info("reverting %s, made from misheard words", ", ".join(ids))
@@ -363,7 +412,8 @@ class Director:
                 for call in same:
                     call.only_final = call.only_final or finished
             elif finished:
-                t.mark_handled()
+                # They were asked about while still arriving and nothing came of it.
+                self._handled("not asked again")
                 self._forget_attempt()
             self._final_pending = False
             return
@@ -430,6 +480,14 @@ class Director:
         level = self.budget.level()
         if level != self._level:
             self._level = level
+            self.trace.event(
+                "pace",
+                level=level.name.lower(),
+                tokens=self.budget.used(),
+                token_limit=self.budget.limit,
+                requests=self.budget.requests(),
+                request_limit=self.budget.request_limit,
+            )
             log.info(
                 "budget %s: %d of %d tokens, %d of %d requests in the last minute",
                 level.name.lower(),
@@ -465,6 +523,7 @@ class Director:
         claimed = False
         lost = False
         refused = False
+        produced = False
 
         def claim() -> bool:
             """Called before this call's first operation is applied."""
@@ -484,7 +543,7 @@ class Director:
 
         try:
             ctx = self._ctx(call.new, call.sentence, call.pointed)
-            await self._consume(
+            produced = await self._consume(
                 self.brain.fast(ctx), call.new, escalate=True, claim=claim, shown=ctx.code, pointed=call.pointed
             )
         except asyncio.CancelledError:
@@ -498,6 +557,7 @@ class Director:
                 refused = not claimed or len(self.doc.order) == call.first_state
             else:
                 log.exception("fast call failed")
+            self.trace.event("error", where="fast call", error=str(err.__cause__ or err), refused=refused)
             if not refused:
                 await self._problem(err)
 
@@ -510,7 +570,8 @@ class Director:
             # The end of the phrase already came and went: it still counts when these are asked again.
             self._final_pending = self._final_pending or call.only_final
         elif claimed:
-            t.mark_handled(call.upto)
+            # An answer can come to nothing: an edit that changes nothing or does not fit, a state that is not there.
+            self._handled("acted" if produced or len(self.doc.order) > call.first_state else "answered, nothing done", call.upto)
             self._forget_attempt()
             self._writing = False
             if call.interim and call.segment == self._segment:
@@ -530,7 +591,7 @@ class Director:
                     self._cancel(other)
             twins = any(other.new == call.new for other in self._calls)
             if not twins and call.only_final and t.new_text() == call.new:
-                t.mark_handled(call.upto)
+                self._handled("nothing to do", call.upto)
                 self._forget_attempt()
         if not self._calls and not self._writing:
             await self._activity("idle")
@@ -618,12 +679,14 @@ class Director:
                             code = op.code
                     except PatchError as err:
                         log.info("patch failed for %r: %s", op.label, err)
+                        self.trace.event("failed", label=op.label, error=str(err), asked_again=retry_patch)
                         if retry_patch:
                             produced |= await self._retry_patch(op.label, str(err), cause, pointed)
                         else:
                             await self.send({"t": "drop", "id": None, "label": op.label, "reason": str(err)})
                         break
                     if code == base:
+                        self.trace.event("skip", label=op.label, why="changed nothing")
                         continue
                     label = op.label or _label_from(cause)
                     replaces = None
@@ -642,6 +705,7 @@ class Director:
                 elif isinstance(op, Malformed):
                     # The model meant to change something and garbled it. Ask again.
                     log.info("unreadable operation %r: %s", op.label, op.reason)
+                    self.trace.event("failed", label=op.label, error=op.reason, unreadable=True, asked_again=retry_patch)
                     if retry_patch:
                         produced |= await self._retry_patch(op.label, op.reason, cause, pointed)
                     else:
@@ -651,8 +715,10 @@ class Director:
                     try:
                         target = self.doc.resolve(op.id)
                     except (KeyError, IndexError):
+                        self.trace.event("skip", label=f"show {op.id}", why="no such state")
                         continue
                     if target == self.doc.base.id:
+                        self.trace.event("skip", label=f"show {op.id}", why="already on screen")
                         continue
                     log.info("show %s", target)
                     await self.send(self.doc.jump(target, cause).to_msg())
@@ -830,6 +896,7 @@ class Director:
                         problem = op.reason
                     if problem:
                         log.info("patch failed for %r in %s: %s", op.label, path, problem)
+                        self.trace.event("failed", label=op.label, error=problem, path=path, asked_again=first)
                         if first:
                             again = f'Your edit "{op.label}" could not be applied: {problem}. Re-issue it against the current file.'
                             await run(self.brain.retry(ctx(), again), False)
