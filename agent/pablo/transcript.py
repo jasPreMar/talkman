@@ -30,6 +30,8 @@ class Transcript:
         # Interim words that were acted on before speech-to-text had settled them.
         self._acted: list[str] = []
         self._revision: str | None = None
+        # New words that were let go unasked because too many were waiting.
+        self._cut: list[str] = []
         # When each word was first heard, alongside the word lists. None for typed words.
         self._final_at: list[float | None] = []
         self._interim_at: list[float | None] = []
@@ -46,6 +48,11 @@ class Transcript:
         """The misheard words, if words already acted on have since been corrected."""
         revision, self._revision = self._revision, None
         return revision
+
+    def take_cut(self) -> str | None:
+        """The words that stopped being new unasked, for being more than a question holds."""
+        cut, self._cut = self._cut, []
+        return " ".join(cut) or None
 
     def on_interim(self, text: str, at: float | None = None) -> None:
         words = text.split()
@@ -165,6 +172,7 @@ class Transcript:
         # Old unhandled musing stops being "new" so prompts stay small.
         overflow = self.new_word_count() - MAX_NEW_WORDS
         if overflow > 0:
+            self._cut += self._words()[self._handled : self._handled + overflow]
             self._handled += overflow
         drop = len(self._final) - MAX_WORDS
         if drop > 0:

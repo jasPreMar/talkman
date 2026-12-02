@@ -245,6 +245,25 @@ Measurement tools, all run from `agent/`:
 - `uv run python tools/voice_probe.py --standard --runs 3` speaks a fixed script of synthesized audio into a real room and reports, per phrase, the time from the end of the phrase to the change on screen. This is the latency benchmark. Add `--verbose` for the full timeline, or pass your own script: `--seed "a text box with a send button" "!make it blue |0.5| !now make it red"`. Add `--point Save` to rest the pointer on the element showing "Save" while it speaks; it then prints the lines that changed.
 - `uv run python -m pablo.point_eval` checks that the fast brain changes the right element when the designer points: a plain "make this red", a request worded as a question, an element drawn by a loop, two things pointed at in one sentence, and words that name their own target while the pointer rests elsewhere. Each case runs several times and is scored as a pass rate.
 
+### The session record
+
+Every room writes a record of itself as it runs, in `~/.pablo/traces/` (under `PABLO_HOME` if that is set), one file for each room. It is for finding out why Pablo did the wrong thing, or nothing: what the designer saw does not say.
+
+```bash
+cd agent && uv run python -m pablo.trace
+```
+
+prints the latest session as a timeline. `--list` shows the sessions that are kept, and a path prints that one. The timeline has:
+
+- `heard`: every word as speech-to-text gave it, interim and final, and typed words.
+- `ask` and `reply`: each question to a model (which brain, which model, the words, what was pointed at) and the answer exactly as it came back, with how long it took and whether anyone was still waiting for it.
+- `state` and `sent`: what went to the page.
+- `handled`: when words stopped being new, and why: `acted`, `nothing to do` (the model had nothing to do for a finished phrase), `answered, nothing done` (it answered, and the answer came to nothing), or `not asked again` (asked while the words were still arriving, nothing came of it, and the finished phrase was the same words).
+- `skip`, `failed`, `cut`, `revert`: an operation that changed nothing or named a state that is not there, an edit that did not fit the file, words let go unasked because more than 90 were waiting, and states undone because speech-to-text corrected the words behind them.
+- `result`, `view`, `pace`: the page saying whether a state drew, the designer scrubbing, and the edit loop slowing down for the per-minute limit.
+
+The file is one JSON object on each line (`agent/pablo/trace.py` says what is in it). Each file's text is written once and named by its hash after that. The record holds the designer's words and code and stays on this machine; the newest 40 sessions are kept. `PABLO_TRACE=0` keeps none. It does not hold what the page actually drew, only whether drawing it failed.
+
 ## Not built yet
 
 Connecting a repository on GitHub, with pull requests and CI; changes that need several files edited together (a change can go to another component's file, but each change is made in one file); a properties panel; accounts and sharing. Smaller gaps are listed where each feature is described above, and [docs/NEXT.md](docs/NEXT.md) has what matters next.
