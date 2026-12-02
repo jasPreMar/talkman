@@ -2,7 +2,7 @@
 
 A design tool that keeps you in the flow. You speak or type, and one live design changes in front of you. Every state is recorded, so you can scrub back through the session like a video.
 
-The design is real code: a single React file styled with Tailwind, compiled and updated in place in the browser.
+The design is real code, in one of two places. A design made from nothing is a single React file styled with Tailwind, compiled and updated in place in the browser. Or Pablo opens a project already on your machine, runs it with the project's own dev server, and changes its files, in a copy of the code of its own until you merge.
 
 Picking this up? Read [docs/NEXT.md](docs/NEXT.md) first: it says what matters next and where the code stands.
 
@@ -247,4 +247,4 @@ Measurement tools, all run from `agent/`:
 
 ## Not built yet
 
-Connecting a repository, multiple files or pages, point-and-speak, viewport sizes, a properties panel, accounts and sharing. See `docs/superpowers/specs/2026-11-29-pablo-mvp-design.md`.
+Connecting a repository on GitHub, with pull requests and CI; changes that need several files edited together (a change can go to another component's file, but each change is made in one file); a properties panel; accounts and sharing. Smaller gaps are listed where each feature is described above, and [docs/NEXT.md](docs/NEXT.md) has what matters next.
