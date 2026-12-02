@@ -28,7 +28,12 @@ export function forwardKeys(post: Post) {
       // Command is the talk key, held by itself. Pressed with another key it is a shortcut of
       // the browser's or the design's, and Pablo's page is told so it stops listening.
       if (event.key === "Meta") {
-        post({ type: "shortcut", phase, key: "Meta", repeat: event.repeat });
+        post({ type: "shortcut", phase, key: "Meta", repeat: event.repeat, shift: event.shiftKey });
+        return;
+      }
+      // Shift held with Command is not a shortcut: it sends what is said to the slower model.
+      if (event.key === "Shift" && event.metaKey) {
+        if (phase === "keydown") post({ type: "shortcut", phase, key: "Shift", repeat: false });
         return;
       }
       if (event.metaKey && phase === "keydown") post({ type: "shortcut", phase, key: "MetaChord", repeat: false });

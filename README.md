@@ -39,6 +39,7 @@ Pablo's own interface is a small floating toolbar over the design. It follows yo
 - **View.** The switcher in the top left chooses how the design is looked at: at its own size, centred on a plain surface (100%); filling the window; or in a tablet or phone viewport. The size beside it opens a panel for any other size. Until you choose, a page fills the window and anything smaller is shown at 100%. A component is written as just the component, with no page around it, so a button is a button.
 - **Speak.** Hold Command (⌘) by itself, say what you want, and let go. What you said is sent as one message when you let go, so nothing changes in the middle of a sentence. The button in the middle of the toolbar reads "Hold ⌘" and does the same when held. Pressed with another key, Command is that shortcut as usual and Pablo does not listen. Tapping it twice, or clicking the button, keeps the microphone open instead: Pablo then acts on what it hears as you say it, and may let pass what does not sound like a request. The button says "Connecting…" for the few seconds after a page load before the agent has joined, and shows your voice as a waveform while it listens.
 - **Type.** Press T, or the T button, to swap the talk button for a text box. Escape goes back to speaking. A typed message and one said with Command held are the same thing: sent on purpose, asked about once, whole.
+- **Send it to the slower model on purpose.** Shift+Return in the text box, or Shift held with Command while you talk, sends the message straight to the slower model. It takes longer, tries its edit out of sight, is shown what the page measured, and puts nothing on screen until it calls a try right. "Building" shows meanwhile. Use it for something that needs thought: a rework, or a change the fast brain keeps getting wrong.
 - **Every message gets an outcome.** A change, an answer in words, or a plain statement that nothing was changed, with what can be done about it: "Try again" on Return and "Think harder", which sends the same words straight to the slower model. Escape dismisses it. Pablo never lets a message pass in silence: when the fast brain does nothing about one, the slower model goes over it (`_let_pass` in `agent/pablo/director.py`).
 - List options ("should it say send, submit, create?") and each one appears in turn. Choosing one that was already shown ("send, I guess") goes back to it instantly.
 - **Point while you talk or type.** With the pointer on something in the design, "this", "that" and "here" mean that thing: "make this bigger", "can you change this icon?", "remove this". No click is needed, spoken or typed: what the pointer is on goes along with the words. In text mode the text box shows it, in a dashed chip, so you can see what "this" will mean before you send. Your spoken words show in a bubble beside the pointer as you say them.
@@ -60,6 +61,7 @@ Pablo's own interface is a small floating toolbar over the design. It follows yo
 | T | Type instead of speaking. Escape goes back. |
 | S | Pointing on or off. |
 | Command+Period | Hide or show Pablo's own controls. |
+| Shift+Return, or Shift held with Command | Send the message to the slower model. |
 | Return | Take the first thing Pablo offers when nothing came of a message. |
 | Escape | Dismiss what Pablo offers, leave text mode, or clear the selection. |
 | Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z | Undo and redo: one step back or forward in history. |
@@ -184,6 +186,24 @@ The prompts no longer tell the model that the file is exactly what is on screen,
 
 Seen working in a browser on 2026-12-02 with a scripted stand-in for the model, because the LiveKit credits were used up: the turns, the screen and the picked-up session all reached the model as above. Whether real models follow the conversation better with them has not been tested. On a project's own page a state reached through the history is not measured.
 
+### Undo and redo
+
+Going back never deleted anything: the file and the screen go back, and every state stays in the history. What was missing is that the models were still told the undone changes as done, so a model believed something was on screen that the designer had just taken off it.
+
+Now every question is asked from where the designer is (`standing` in `agent/pablo/doc.py`, `_record` in `agent/pablo/director.py`). The states that are part of the design are the one on screen and every state it was built on. A change that is not among them is told as undone, with what it did then, and a last line says where the designer has gone back to:
+
+```
+designer: make the name bigger
+pablo: made s44 "Bigger name", which the designer has since undone: it is not in the file or on screen now. On screen then: <h2> "Alex Rivera": font-size 17px → 22px, ...
+now: the designer has gone back to s43 "Profile card". That is what is in <file> and on screen. What was made after it is undone, and comes back if they go forward again.
+```
+
+The list of states marks it "(undone)" too. Redo puts all of that back as it was, with nothing to remember: it is worked out each time from where the designer is. Going on from an earlier state leaves what was gone back from marked undone for good, and so does going back by asking ("go back to before it got wider").
+
+A change the designer went back from is not gone over again. They have judged it, and a fix from the judge or a second look landing on what they went back to would undo their undo.
+
+Seen working in a browser on 2026-12-02 with a scripted stand-in: two changes, Command+Z, a question (the model was given the earlier file, the change marked undone and the `now:` line), Shift+Command+Z, another question (the later file, and no marks). Not tried with a real model, so how well a model uses this is not known.
+
 ### Checking before showing
 
 On a design made from nothing, no edit reaches the screen before the page has drawn it out of sight (`_draw_first` in `agent/pablo/director.py`, on the hidden canvas described under [Looking again](#looking-again)). Two things are certain enough to hold an edit back, and neither takes judging:
@@ -218,6 +238,23 @@ While it runs the caption reads "Looking again" with what went wrong.
 Seen working in a browser on 2026-12-02 with a scripted stand-in for the model. On a design made from nothing: a change that showed nothing was noticed, an edit was tried out of sight and measured (the hidden canvas measured exactly what the visible one then showed), and it landed 0.4 seconds after the trouble was noticed. On a small Next.js project: a first try that showed nothing was replaced by a second that was measured from the state before both and kept; and three tries that did nothing ended with Pablo saying so and the file put back. With real models, later that day, on a design made from nothing: a tooltip the fast brain twice failed to write was tried out of sight by the slower model, measured as changed without showing, called done and put on screen, 2.6 seconds after the failure. The other cases have not been seen with real models.
 
 Not built: asking the page to measure a chosen element in full, so the model works from the screen reading and from what its tries measured. A fix starts from the file as the failed change left it, and a try that is taken back leaves that failed change in place. The hidden canvas shows the design in its starting state: a menu the designer has opened on screen is closed there. A change made in another component's file is not gone over.
+
+### The slower model, sent to on purpose
+
+A message sent with Shift (`_to_slower` in `agent/pablo/director.py`) is not asked of the fast brain. It goes to the same loop as a second look: one operation at a time, each edit drawn out of sight and measured before the model may call it done, at most three tries. What was pointed at goes with it, as it now does on every second look.
+
+- **What it offers.** When something cannot be done as asked, or it is not clear which of several things is meant, the slower model can reply with `<ask>`: one sentence saying why, and up to two things it could do instead, in the designer's own kind of words. They go on the card in place of "Try again" and "Think harder". The first is taken with Return. Taking one sends it back to the slower model, with what was pointed at.
+- **When it stops.** After three tries, when it says a try is right, when it says why it cannot be done, or after 60 seconds in all (`LOOK_BUDGET_S`), whichever comes first. Out of time, the designer is told it stopped and that nothing was changed.
+
+Seen working in a browser on 2026-12-02 with a scripted stand-in: a message sent with Shift+Return, the card with two offers, Return, and the offer carried out. Not tried: Shift held with Command and a real voice, and a real model, so whether models make good offers is not known.
+
+- **What it may look up**, three things at most, before or between its tries (`_look_up`). Looking up is not trying, and does not use up a try.
+  - `<measure line="N"/>`: what the page drew for the element written on that line: its size, its place, and the styles that make it look as it does, which are the ones a bare element of the same kind on the same page does not have (`measureLine` in `web/frame/look.ts`). For the button of a small card that is about 470 characters: its background, corner radius, text colour, font size, line height, margin and padding. It works on a project's page too, wherever the page knows the line an element is written on.
+  - `<read file="path or name"/>`, on a project: another file, by its path or by part of its name (`pickPath` in `web/src/lib/search.ts`). When several files fit as well as each other, or none does, it is given the nearest names in place of a file. At most 6,000 characters of a file are given.
+
+Seen working in a browser on 2026-12-02 with a scripted stand-in: the measurement of a button, asked for by the model and given back to it. Reading a file has only been tested in its parts: the question from the agent, choosing the file, and what the model is then given. It has not been seen on a real project.
+
+Not built: searching inside files for a piece of text. A file is found by its name. Where Pablo sits on top of a coding agent, work across a repository is that agent's.
 
 ### Contained changes
 
@@ -370,6 +407,9 @@ prints the latest session as a timeline. `--list` shows the sessions that are ke
 - `state` and `sent`: what went to the page.
 - `handled`: when words stopped being new, and why: `acted`, `nothing to do` (the model had nothing to do for a finished phrase), `answered, nothing done` (it answered, and the answer came to nothing), or `not asked again` (asked while the words were still arriving, nothing came of it, and the finished phrase was the same words).
 - `skip`, `failed`, `cut`, `revert`: an operation that changed nothing or named a state that is not there, an edit that did not fit the file, words let go unasked because more than 90 were waiting, and states undone because speech-to-text corrected the words behind them.
+- `found`: something the slower model looked up, a measurement or a file, and what came back.
+- `again`: an offer on the card that the designer took, and which one. A `heard` line with `to: slower` is a message sent to the slower model on purpose, typed, said, or taken from an offer.
+- `undone`: the turns whose changes the designer went back from, which are then not gone over again.
 - `result`, `view`, `pace`: the page saying whether a state drew, the designer scrubbing, and the edit loop slowing down for the per-minute limit.
 - `checked`, `held`, `unchecked`: an edit drawn out of sight before it was shown. `checked` went on screen, with what the hidden canvas measured, how many repairs it took, how long the designer waited (`waited_ms`) and how much of that the page spent (`page_ms`). `held` was not shown, and why. `unchecked` was shown without an answer from the hidden canvas, and why there was none. A `failed` line with `unseen` is an edit that did not draw there.
 - `judged`: the judge's verdict on a turn, and what it found wrong when it found something.

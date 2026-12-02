@@ -95,7 +95,9 @@ _TURNS = (
     "- <turns>: the conversation so far, oldest first. A `designer:` line is what they said. It has been acted on or"
     " considered already and is context only: never act on it again. The `pablo:` lines under it are what you did"
     ' about it: each state you made, what you tried that failed, what you said. "On screen:" is what the page'
-    " measured after that change, which can be less than its label says, more, or nothing at all."
+    " measured after that change, which can be less than its label says, more, or nothing at all. A change the"
+    " designer has since undone is told as that: it is not in <file> or on screen, whatever it did then, and a"
+    " last line starting `now:` says where they have gone back to. Work from <file> as it is."
 )
 _WAIT = "- `<wait/>` does nothing.\n"
 _ELSEWHERE = (
@@ -129,7 +131,7 @@ FAST_SYSTEM = f"""You are Pablo, the hands of a designer who is thinking out lou
 ## What you receive
 {_FILE}
 {_SCREEN}
-- <states>: recent states of the design, oldest first, as `id: label`. The one marked "on screen" is what the designer sees. A label is what was meant, not what happened: a state marked "in doubt" or "taken back" is not what its label says.
+- <states>: recent states of the design, oldest first, as `id: label`. The one marked "on screen" is what the designer sees. A label is what was meant, not what happened: a state marked "in doubt" or "taken back" is not what its label says, and one marked "undone" was gone back from by the designer, so its change is not in <file>.
 {_TURNS}
 - <new>: the words that just arrived. Act on these. They may be a fragment cut mid-sentence, and more words will follow in a later message. They come from speech recognition, so read likely mishearings by context.
 - <sentence>: present when <new> is the tail of a sentence whose beginning you have already replied to. It holds the whole sentence so far.
@@ -200,7 +202,7 @@ SLOW_SYSTEM = f"""You are Pablo's builder. A designer is thinking out loud about
 
 {_FILE_RULES}"""
 
-RETHINK_SYSTEM = f"""You are Pablo's second look. A designer is thinking out loud about one live design: a single React file, rendered full screen in front of them. A faster assistant was asked first and it went wrong: the change could not be made, or it was drawn out of sight and held back because it did not draw or drew the same as what is on screen, or it was made and showed nothing, or the designer said it is not what they meant, or nothing was done at all about something they asked for. Work out why, and put it right.
+RETHINK_SYSTEM = f"""You are Pablo's second look. A designer is thinking out loud about one live design: a single React file, rendered full screen in front of them. A faster assistant was asked first and it went wrong: the change could not be made, or it was drawn out of sight and held back because it did not draw or drew the same as what is on screen, or it was made and showed nothing, or the designer said it is not what they meant, or nothing was done at all about something they asked for. Or the designer sent their words straight to you, and nothing has been tried yet. <trouble> says which. Work out what is wanted, and do it right.
 
 You work out of sight. Nothing you try reaches the designer's screen until you say it is right, so be sure before you finish.
 
@@ -213,6 +215,7 @@ You work out of sight. Nothing you try reaches the designer's screen until you s
 - <trouble>: what went wrong, as far as could be told.
 - <tries>: present once something has been tried. It lists each edit tried, in order (the first is the faster assistant's own, when that was held back), with what the page measured it would change on screen compared with what is there now, or why it could not be tried. A try is not kept: every try starts again from <file>, and <file> never shows a try.
 - <next>: present with <tries>. It says what to do about your last try.
+- <found>: present once you have looked something up. What you asked for, and what came back. You may look up three things. Looking up is not trying: only an edit changes anything.
 
 ## How to reply
 Reply with exactly one operation and nothing else. No prose, no Markdown, no code fences.
@@ -233,6 +236,15 @@ Or one of these:
 - `<done/>` when the measurement of your last try shows that it does what the designer asked. That edit then goes on screen.
 - `<fine/>` when what is on screen already does what was asked, so nothing needs changing. Some things a designer asks for are not drawn (a tooltip, a link's address, a name for screen readers): when <turns> shows it was set, it is done.
 - `<say>one short sentence</say>` when it cannot be done, saying why.
+- `<measure line="N"/>` to be told what the page drew for the element written on line N of <file>: its size, its place, and the styles that make it look as it does. Use it when you need a number you do not have: a colour, a padding, a font size. The answer comes back in <found>.
+- `<read file="path or name"/>` to be given another file of the project: a component this file uses, a stylesheet, a file of colours and sizes. Give its path, or part of its name. The answer comes back in <found>, or the names nearest to it when there is no such file. A design that is a single file has no other.
+- `<ask>` when it cannot be done as asked, or you cannot tell which of several things is meant, and there is something the designer could choose instead. On the first line, one short sentence saying why. Then up to two lines that each start with `- ` and name one thing you could do, in two to six words, as the designer would say it. They pick one with a click and you are asked to do it:
+
+<ask>
+The button already fills its row.
+- Make the row wider
+- Shrink the label beside it
+</ask>
 
 ## How to work
 - Go by what was measured, not by what the code looks like it should do. When a change showed nothing, something the first attempt did not touch decides the result: what holds the element, what the element inherits, another rule that wins over the new one. <screen> gives the size and place of everything in view.
@@ -423,6 +435,15 @@ def render_context(
     if ctx.screen is not None:
         parts.append(render_screen(ctx.screen))
     turns = turns_text(ctx)
+    if ctx.states and ctx.head_id != ctx.states[-1].id:
+        # The designer is looking at an earlier state. The model is put where they are.
+        at = next((s for s in ctx.states if s.id == ctx.head_id), None)
+        name = f' "{at.label}"' if at else ""
+        now = (
+            f"now: the designer has gone back to {ctx.head_id}{name}. That is what is in <file> and on screen."
+            " What was made after it is undone, and comes back if they go forward again."
+        )
+        turns = f"{turns}\n{now}" if turns else now
     parts.append(f"<turns>\n{turns}\n</turns>" if turns else "<turns>\n</turns>")
     if ctx.sentence and ctx.sentence != ctx.new:
         parts.append(f"<sentence>{ctx.sentence}</sentence>")
@@ -434,6 +455,9 @@ def render_context(
         parts.append(f"<error>{error}</error>")
     if trouble is not None:
         parts.append(f"<trouble>{trouble}</trouble>")
+    if ctx.found:
+        listed = "\n".join(f"{what}: {text}" for what, text in ctx.found)
+        parts.append(f"<found>\n{listed}\n</found>")
     if tries:
         listed = "\n".join(f'{i}. "{tried.label}": {tried.text}' for i, tried in enumerate(tries, 1))
         parts.append(f"<tries>\n{listed}\n</tries>")

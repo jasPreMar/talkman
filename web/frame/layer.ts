@@ -7,7 +7,7 @@
 // about the framework the page was built with: it only looks at the DOM.
 import { createErrorWatch } from "./errors";
 import { forwardKeys } from "./keys";
-import { setupLook } from "./look";
+import { measureLine, setupLook } from "./look";
 import { setupPointer } from "./pointer";
 import { ON as ALONE, setupSolo } from "./solo";
 
@@ -72,7 +72,7 @@ function start() {
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent) return;
     const message = event.data as
-      | { type?: string; n?: number; id?: string; since?: string; picking?: boolean; talking?: boolean; names?: string[]; file?: string; surface?: string }
+      | { type?: string; n?: number; line?: number; id?: string; since?: string; picking?: boolean; talking?: boolean; names?: string[]; file?: string; surface?: string }
       | undefined;
     if (message?.type === "ping") post({ type: "ready" });
     else if (message?.type === "pointing") pointer.configure(message);
@@ -96,6 +96,9 @@ function start() {
     // The change has been written and the page has had time to rebuild: say what it did here.
     else if (message?.type === "look" && typeof message.id === "string") {
       void seen.look(message.id, typeof message.since === "string" ? message.since : null);
+    }
+    else if (message?.type === "measure" && typeof message.line === "number") {
+      post({ type: "measured", n: message.n, elements: measureLine(document.body, message.line) });
     }
     else if (message?.type === "check") post({ type: "checked", n: message.n, error: watch.check(overlayError()) });
   });

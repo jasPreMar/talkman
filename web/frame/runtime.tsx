@@ -9,7 +9,7 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { compile, evaluate, type Compiled, type Evaluated } from "./compile";
 import { forwardKeys } from "./keys";
-import { frame, setupLook } from "./look";
+import { frame, measureLine, setupLook } from "./look";
 import { setupPointer } from "./pointer";
 import { setupStage, type StageLayout } from "./stage";
 
@@ -17,6 +17,7 @@ type ApplyMessage = { type: "apply"; id: string; code: string; validate: boolean
 type ParentMessage =
   | ApplyMessage
   | { type: "ping" }
+  | { type: "measure"; n: number; line: number }
   | { type: "pointing"; picking?: boolean; talking?: boolean }
   | { type: "stage"; layout: StageLayout; surface: string }
   | { type: "unpin" }
@@ -195,6 +196,10 @@ window.addEventListener("message", (event) => {
   const message = event.data as ParentMessage | undefined;
   if (message?.type === "apply") queue = queue.then(() => apply(message));
   else if (message?.type === "ping") post({ type: "ready" });
+  // What the page drew for the element on a line, asked for by the slower model.
+  else if (message?.type === "measure") {
+    post({ type: "measured", n: message.n, elements: measureLine(document.getElementById("root")!, message.line) });
+  }
   else if (message?.type === "pointing") pointer.configure(message);
   else if (message?.type === "stage") {
     const before = document.documentElement.getAttribute("data-pablo-stage");

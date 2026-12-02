@@ -6,7 +6,7 @@
 import { withoutModes } from "./modes";
 import { handlersOf, idleRules } from "./unseen";
 import { iconOf, textOf } from "./pointer";
-import { compare, Readings, type Box, type Change, type Facts } from "./seen";
+import { compare, Readings, stylesApart, type Box, type Change, type Facts } from "./seen";
 import { SOURCE_LINE } from "./source";
 
 type Post = (message: Record<string, unknown>) => void;
@@ -37,7 +37,9 @@ const round = (value: number) => Math.round(value * 10) / 10;
 // are only other names for the same thing: vendor spellings, the direction-relative twins of
 // left, top and the rest, and sizes that are already in the element's box.
 const IN_THE_BOX = new Set(["width", "height", "perspective-origin", "transform-origin"]);
-const twin = (name: string) => name.startsWith("-") || /(^|-)(inline|block)(-|$)/.test(name) || IN_THE_BOX.has(name);
+// A corner named by the direction of writing ("start-end") is the twin of one named by its side.
+const twin = (name: string) =>
+  name.startsWith("-") || /(^|-)(inline|block)(-|$)/.test(name) || /-(start|end)-(start|end)-/.test(name) || IN_THE_BOX.has(name);
 
 let names: string[] | null = null;
 function styleNames(computed: CSSStyleDeclaration): string[] {
@@ -210,6 +212,47 @@ function otherStates(): Facts {
     hidden: "",
     attrs: idle,
   };
+}
+
+/** How many elements written on one line are measured: a loop draws one line many times. */
+const MAX_MEASURED = 3;
+
+/**
+ * What the page drew for the elements written on one line of the source, for a model that
+ * wants to know before it changes anything: what each is, its size and place, and the styles
+ * that make it look as it does.
+ */
+export function measureLine(root: Element, line: number) {
+  // A bare element of the same kind, on this page and out of the way, is what each is compared
+  // with. It is hidden by where it sits and not by a style, since a style would be handed down.
+  const holder = document.createElement("div");
+  holder.setAttribute("aria-hidden", "true");
+  holder.style.cssText = "position:fixed;left:-99999px;top:0;width:0;height:0;overflow:hidden;contain:strict;";
+  document.documentElement.appendChild(holder);
+  try {
+    return withoutModes(document.documentElement, () =>
+      [...root.querySelectorAll(`[${SOURCE_LINE}="${line}"]`)].slice(0, MAX_MEASURED).map((element) => {
+        const rect = element.getBoundingClientRect();
+        const computed = getComputedStyle(element);
+        const bare = element.cloneNode(false) as Element;
+        for (const attr of [...bare.attributes]) bare.removeAttribute(attr.name);
+        holder.appendChild(bare);
+        const styles = stylesApart(stylesOf(computed), stylesOf(getComputedStyle(bare)));
+        bare.remove();
+        const hidden = hiddenWhy(element, rect, computed, parseFloat(computed.opacity) || 0, root);
+        return {
+          tag: element.tagName.toLowerCase(),
+          line,
+          text: nameOf(element),
+          box: [round(rect.left + window.scrollX), round(rect.top + window.scrollY), round(rect.width), round(rect.height)],
+          ...(hidden ? { hidden } : {}),
+          styles,
+        };
+      }),
+    );
+  } finally {
+    holder.remove();
+  }
 }
 
 export function createReader(root: Element) {

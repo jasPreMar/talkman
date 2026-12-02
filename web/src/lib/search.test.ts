@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { searchPaths } from "./search";
+import { pickPath, searchPaths } from "./search";
 
 const FILES = [
   "apps/cloud/app/accept-terms/layout.tsx",
@@ -50,5 +50,29 @@ describe("searchPaths", () => {
     const branches = ["main", "origin/try-builder/4-hero", "origin/try-builder/1-fix", "hero-redesign"];
     expect(searchPaths(branches, "hero")).toEqual(["hero-redesign", "origin/try-builder/4-hero"]);
     expect(searchPaths(branches, "try-builder 4")).toEqual(["origin/try-builder/4-hero"]);
+  });
+});
+
+describe("the one file that was asked for by path or by name", () => {
+  const files = ["app/page.jsx", "components/Button.jsx", "components/ButtonGroup.jsx", "components/PriceCard.jsx", "lib/button.css"];
+
+  it("is the file at that path", () => {
+    expect(pickPath(files, "components/Button.jsx")).toEqual({ path: "components/Button.jsx" });
+  });
+
+  it("is the only file whose name holds what was asked for", () => {
+    expect(pickPath(files, "PriceCard")).toEqual({ path: "components/PriceCard.jsx" });
+  });
+
+  it("is the file named exactly that when others only contain it", () => {
+    expect(pickPath(["components/ButtonGroup.jsx", "components/Button.jsx"], "Button")).toEqual({ path: "components/Button.jsx" });
+  });
+
+  it("is none of them when several fit as well, and they are given to choose from", () => {
+    expect(pickPath(files, "button")).toEqual({ near: ["components/Button.jsx", "lib/button.css", "components/ButtonGroup.jsx"] });
+  });
+
+  it("is none when nothing fits", () => {
+    expect(pickPath(files, "Sidebar")).toEqual({ near: [] });
   });
 });

@@ -54,7 +54,10 @@ export type AgentMessage =
   | ({ t: "state"; replaces?: string; since?: string } & StateFields)
   | { t: "ready" }
   // The agent asks for the file a component is written in, to make a change there. `from` is the file whose import it is.
-  | { t: "need"; n: number; from: string; open: OpenHint }
+  // With `read` in place of `open`, a file is asked for by its path or by part of its name, to be read only.
+  | { t: "need"; n: number; from: string; open?: OpenHint; read?: string }
+  // What did the page draw for the element written on this line of the file?
+  | { t: "measure"; n: number; line: number }
   // Draw `code` out of sight and say what it would change on screen, compared with `base` as drawn.
   | { t: "try"; n: number; base: string; code: string }
   | { t: "replay" }
@@ -185,7 +188,10 @@ export type ClientMessage =
   | ({ t: "tried"; n: number; took?: number; ok: true } & Seen)
   | { t: "tried"; n: number; took?: number; ok: false; error: string; broken?: boolean }
   // The answer to a `need`: the file's path in the session and its text, or no path when there is no such file.
-  | { t: "file"; n: number; path: string | null; code?: string }
+  // With no path, `near` is the files whose names come closest to one asked for by name.
+  | { t: "file"; n: number; path: string | null; code?: string; near?: string[] }
+  // The answer to a `measure`: each element written on that line, as drawn.
+  | { t: "measured"; n: number; elements: unknown[] }
   // What the pointer is on, and what is selected. `n` orders the messages. `hover` is null
   // when the pointer is not pointing: off the design, or hidden for not having moved.
   | { t: "point"; n: number; hover: PointTarget | null; pin: PointTarget | null }
@@ -194,10 +200,11 @@ export type ClientMessage =
   // `hand` marks a state the designer put on screen themselves, by going through the history.
   | ({ t: "seen"; hand?: boolean } & Seen)
   // Typed words, with what the pointer was on when they were sent.
-  | { t: "text"; text: string; hover?: PointTarget | null }
+  // With `slower`, the designer sent them to the slower model on purpose.
+  | { t: "text"; text: string; hover?: PointTarget | null; slower?: boolean }
   | { t: "view"; id: string }
   // The talk key went down or came up. What is said while it is held is sent as one message.
-  | { t: "talk"; on: boolean }
+  | { t: "talk"; on: boolean; slower?: boolean }
   // An offer taken up after nothing came of a message: `how` is the option's id.
   | { t: "again"; turn: number; how: string }
   | { t: "config"; voice: boolean }
