@@ -36,6 +36,7 @@ from .pointing import Pointed, Pointing, Target, import_source, owned_from
 from .seen import Look, effect, parse as parse_look
 from .trace import Trace
 from .transcript import Transcript
+from .turns import Turn, Turns
 
 log = logging.getLogger("pablo.director")
 
@@ -71,6 +72,10 @@ class BrainContext:
     """What the designer was pointing at while saying or typing `new`, and what is selected."""
     project: str = ""
     """The file's path in the designer's own project. Empty for a design made from nothing."""
+    turns: tuple[Turn, ...] = ()
+    """The conversation so far: what was said, what was done about it, and what that did on screen."""
+    screen: Look | None = None
+    """What the page measured for the state on screen. None when it has not reported on that state."""
 
 
 class Brain(Protocol):
@@ -162,6 +167,8 @@ class Director:
         """What the page last said it drew: the latest state it looked at, and what changed in it."""
         # States that were on screen already when they were recorded: the designer had scrubbed to them.
         self._quiet: set[str] = set()
+        self.turns = Turns()
+        """The conversation as it went. Every question to a model is given the latest of it."""
 
         self._wake = asyncio.Event()
         self._dispatching = False
@@ -205,9 +212,12 @@ class Director:
 
     def _handled(self, why: str, upto: int | None = None) -> None:
         """Words stop being new. The record says which, and whether anything was done about them."""
+        # Are these the rest of a sentence whose beginning was already accounted for?
+        goes_on = bool(self.transcript.sentence_text())
         words = self.transcript.mark_handled(upto)
         if words:
             self.trace.event("handled", words=words, why=why)
+            self.turns.heard(words, why, goes_on=goes_on)
 
     def _note_cut(self) -> None:
         """More words were waiting than a question holds, so the oldest were let go unasked."""
@@ -215,6 +225,7 @@ class Director:
         if cut:
             log.info("%d words were let go unasked: more were waiting than a question holds", len(cut.split()))
             self.trace.event("cut", words=cut)
+            self.turns.heard(cut, "cut")
 
     # -- lifecycle --------------------------------------------------------
 
@@ -316,9 +327,13 @@ class Director:
             return
         self.screen = look
         told = effect(look)
+        # The designer put this state on screen by hand. What differs from the screen before
+        # says nothing about what the state did, so it is measured and nothing is said of it.
+        hand = isinstance(raw, dict) and bool(raw.get("hand"))
         self.trace.event(
             "seen",
             id=look.id,
+            **({"hand": True} if hand else {}),
             since=look.since,
             first=look.first,
             changed=bool(told and told.changed),
@@ -330,8 +345,9 @@ class Director:
             beyond=look.beyond,
             elements=list(look.elements),
         )
-        if told is None or self.doc.states[look.id].kind == "start":
+        if told is None or hand or self.doc.states[look.id].kind == "start":
             return
+        self.turns.seen(look.id, told)
         if look.id in self._quiet:
             # It was on screen before the designer spoke, so it changing nothing is no news.
             self._quiet.discard(look.id)
@@ -366,6 +382,7 @@ class Director:
         await self.send({"t": "ready"})
         if states:
             self.doc.load(states, view)
+            self.turns.load(states)
             if not project and len(self.doc.order) == 1 and self.doc.head.kind == "start":
                 # Nothing has been designed yet. Begin from the starting file as
                 # it is now, not from one an older version saved in the browser.
@@ -419,6 +436,8 @@ class Director:
             self.trace.event("revert", misheard=misheard, states=[], made=ids)
             return
         self.trace.event("revert", misheard=misheard, states=ids)
+        for id in ids:
+            self.turns.dropped(id, "undone, the words it was made from were misheard")
         before = self.doc.states[ids[0]].parent
         if before and before in self.doc.states:
             log.info("reverting %s, made from misheard words", ", ".join(ids))
@@ -647,7 +666,13 @@ class Director:
             sentence=sentence,
             pointed=pointed or Pointed(),
             project=self.project,
+            turns=self.turns.recent(),
+            screen=self._on_screen(base.id),
         )
+
+    def _on_screen(self, id: str) -> Look | None:
+        """What the page measured for state `id`, when that is the state it last reported on."""
+        return self.screen if self.screen and self.screen.id == id else None
 
     async def _problem(self, err: BaseException) -> None:
         """Tell the designer when the model service fails, instead of going quiet."""
@@ -723,10 +748,12 @@ class Director:
                         if retry_patch:
                             produced |= await self._retry_patch(op.label, str(err), cause, pointed)
                         else:
+                            self.turns.failed(op.label, str(err))
                             await self.send({"t": "drop", "id": None, "label": op.label, "reason": str(err)})
                         break
                     if code == base:
                         self.trace.event("skip", label=op.label, why="changed nothing")
+                        self.turns.nothing(f'"{op.label}" changed nothing in the file')
                         continue
                     label = op.label or _label_from(cause)
                     replaces = None
@@ -735,6 +762,7 @@ class Director:
                         self.doc.discard(last[1])
                         replaces = last[1]
                     state = self.doc.add(code, label, cause, "edit")
+                    self.turns.changed(state.id, label, replaces=replaces)
                     last = (label, state.id)
                     log.info("state %s: %s%s", state.id, state.label, " (amends)" if replaces else "")
                     message = state.to_msg()
@@ -749,6 +777,7 @@ class Director:
                     if retry_patch:
                         produced |= await self._retry_patch(op.label, op.reason, cause, pointed)
                     else:
+                        self.turns.failed(op.label, op.reason)
                         await self.send({"t": "drop", "id": None, "label": op.label, "reason": op.reason})
                     break
                 elif isinstance(op, Show):
@@ -756,17 +785,23 @@ class Director:
                         target = self.doc.resolve(op.id)
                     except (KeyError, IndexError):
                         self.trace.event("skip", label=f"show {op.id}", why="no such state")
+                        self.turns.nothing(f"went to show state {op.id}, and there is no such state")
                         continue
                     if target == self.doc.base.id:
                         self.trace.event("skip", label=f"show {op.id}", why="already on screen")
+                        self.turns.nothing(f"went to show state {target}, which was on screen already")
                         continue
                     log.info("show %s", target)
-                    await self.send(self.doc.jump(target, cause).to_msg())
+                    jump = self.doc.jump(target, cause)
+                    self.turns.showed(jump.id, jump.label)
+                    await self.send(jump.to_msg())
                     produced = True
                 elif isinstance(op, Replay):
+                    self.turns.nothing("played the session back from its first state")
                     await self.send({"t": "replay"})
                     produced = True
                 elif isinstance(op, Say):
+                    self.turns.said(op.text)
                     await self.send({"t": "say", "text": op.text})
                     if self.speak:
                         await self.speak(op.text)
@@ -856,6 +891,7 @@ class Director:
             message: dict = {"t": "say", "text": op.text, "open": hint, "words": cause}
             if about:
                 message["about"] = about
+            self.turns.said(op.text)
             await self.send(message)
             if self.speak:
                 await self.speak(op.text)
@@ -876,6 +912,8 @@ class Director:
                 new=cause,
                 pointed=pointed or Pointed(),
                 project=path,
+                turns=self.turns.recent(),
+                screen=self._on_screen(self.doc.base.id),
             )
 
         last: tuple[str, str, str] | None = None  # label, id and starting text of the previous step here
@@ -895,6 +933,7 @@ class Director:
                 self._side.discard(last[1])
                 before, replaces = last[2], last[1]
             state = self.doc.add(self.doc.head.code, label, cause, "edit")
+            self.turns.changed(state.id, label, replaces=replaces, path=path)
             self._side.add(state.id)
             last = (label, state.id, before)
             log.info("state %s: %s (in %s)%s", state.id, state.label, path, " (amends)" if replaces else "")
@@ -932,6 +971,9 @@ class Director:
                         else:
                             if new != current:
                                 await land(new, op.label)
+                            else:
+                                self.trace.event("skip", label=op.label, why="changed nothing", path=path)
+                                self.turns.nothing(f'"{op.label}" changed nothing in {path}')
                             continue
                     elif isinstance(op, Malformed):
                         problem = op.reason
@@ -942,9 +984,11 @@ class Director:
                             again = f'Your edit "{op.label}" could not be applied: {problem}. Re-issue it against the current file.'
                             await run(self.brain.retry(ctx(), again), False)
                         else:
+                            self.turns.failed(op.label, problem)
                             await self.send({"t": "drop", "id": None, "label": op.label, "reason": problem})
                         break
                     if isinstance(op, Say):
+                        self.turns.said(op.text)
                         await self.send({"t": "say", "text": op.text})
                         if self.speak:
                             await self.speak(op.text)
@@ -961,6 +1005,7 @@ class Director:
                             produced |= await self._elsewhere(op, cause, pointed, path, current, hops + 1)
                         else:
                             hint, about = self._open_hint(op, pointed, path, current)
+                            self.turns.said(op.text)
                             await self.send({"t": "say", "text": op.text, "open": hint, "words": cause, **({"about": about} if about else {})})
                             produced = True
                         break
@@ -1002,6 +1047,7 @@ class Director:
             return
         was_head = self.doc.last_id == id
         self.doc.discard(id)
+        self.turns.dropped(id, error)
         if id in self._side:
             # It changed another file, which the page has put back. Nothing of this file's broke.
             self._side.discard(id)
@@ -1022,6 +1068,7 @@ class Director:
             handled=self.transcript.handled_text(),
             new=state.cause,
             project=self.project,
+            turns=self.turns.recent(),
         )
         stream = self.brain.repair(ctx, f"The file failed to render: {error}")
         repaired: State | None = None
@@ -1034,6 +1081,7 @@ class Director:
                 except PatchError:
                     break
                 repaired = self.doc.add(code, state.label, state.cause, "repair")
+                self.turns.changed(repaired.id, state.label, after=id)
                 self._attempts[repaired.id] = attempts + 1
                 await self.send(repaired.to_msg())
                 break

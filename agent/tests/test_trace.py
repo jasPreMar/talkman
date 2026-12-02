@@ -213,15 +213,16 @@ async def test_a_question_and_the_model_s_answer_are_recorded(server, monkeypatc
     [_ async for _ in brain.fast(_ctx())]
     events = load(tmp_path / "t.jsonl")
     ask = next(e for e in events if e["e"] == "ask")
-    assert (ask["brain"], ask["model"], ask["new"], ask["earlier"], ask["head"]) == (
+    assert (ask["brain"], ask["model"], ask["new"], ask["turns"], ask["head"]) == (
         "fast",
         "local:m",
         "make it say send",
-        "hello",
+        "designer: hello",
         "s1",
     )
     codes = {e["hash"]: e["code"] for e in events if e["e"] == "file"}
     assert codes[ask["file"]] == "<button>Go</button>\n"
+    assert "screen" not in ask
     reply = next(e for e in events if e["e"] == "reply")
     assert (reply["ask"], reply["text"], reply["ops"], reply["end"]) == (
         ask["n"],
@@ -229,6 +230,28 @@ async def test_a_question_and_the_model_s_answer_are_recorded(server, monkeypatc
         1,
         "done",
     )
+
+
+async def test_a_question_is_recorded_with_the_turns_and_the_screen_it_was_given(server, monkeypatch, tmp_path):  # noqa: F811
+    from pablo.seen import parse
+    from pablo.turns import Turns
+
+    url, _ = server
+    monkeypatch.setenv("PABLO_LOCAL_URL", url)
+    trace = Trace(tmp_path / "t.jsonl")
+    brain = InferenceBrain(fast_model="local:m", slow_model="local:m", trace=trace)
+    turns = Turns()
+    turns.changed("s2", "Send")
+    turns.heard("make it say send", "acted")
+    seen = parse({"id": "s2", "view": [1200, 800], "elements": [{"line": 1, "tag": "button", "text": "Send", "box": [0, 0, 84, 36]}]})
+    ctx = BrainContext(code="<button>Send</button>\n", head_id="s2", states=[], handled="", new="hmm", turns=turns.recent(), screen=seen)
+    [_ async for _ in brain.fast(ctx)]
+    events = load(tmp_path / "t.jsonl")
+    ask = next(e for e in events if e["e"] == "ask")
+    assert ask["turns"] == 'designer: make it say send\npablo: made s2 "Send". On screen: not measured.'
+    codes = {e["hash"]: e["code"] for e in events if e["e"] == "file"}
+    assert '1| <button> "Send" 84x36 at 0,0' in codes[ask["screen"]]
+    assert any("turns:" in line for line in render(events))
 
 
 async def test_an_answer_nobody_waited_for_is_recorded_as_stopped(server, monkeypatch, tmp_path):  # noqa: F811
@@ -255,3 +278,8 @@ def test_a_record_reads_as_a_timeline():
     )
     assert "0.00" in lines[0] and "make it blue" in lines[0]
     assert "0.50" in lines[1] and "s2" in lines[1] and "Blue" in lines[1]
+
+
+def test_a_look_at_a_state_shown_by_hand_reads_as_that():
+    lines = render([{"n": 1, "at": 1.0, "e": "seen", "id": "s3", "since": "s5", "text": "Nothing in view changed.", "hand": True}])
+    assert "s3 since s5, shown by hand: Nothing in view changed." in lines[0]
