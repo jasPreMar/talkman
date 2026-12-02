@@ -11,7 +11,8 @@ from aiohttp import web
 from livekit.agents import APIError, inference
 
 from pablo.brains import InferenceBrain, LocalLLM, make_llm, texts
-from pablo.budget import Budget, QuotaLog
+from pablo.budget import Budget, Budgets, QuotaLog
+from pablo.usage import Credits
 from pablo.director import BrainContext
 from pablo.ops import Patch, Sub
 
@@ -207,3 +208,152 @@ async def test_the_slower_model_can_be_asked_for_a_whole_reply(server, monkeypat
     assert await brain.write("instructions", "the request") == '<sub line="1" label="Send">Go ==> Send</sub>'
     assert seen[0]["model"] == "slow"
     assert [m["content"] for m in seen[0]["messages"]] == ["instructions", "the request"]
+
+
+# -- one count for each model, and changing model while a room is open -----------
+
+# What the SDK says the service stamps on a reply. Not yet seen on one that went
+# through: the project had no credits when this was written.
+STAMPED_REPLY = {
+    "X-LiveKit-Inference-TPM-Limit": "600000",
+    "X-LiveKit-Inference-TPM-Used": "41200",
+    "X-LiveKit-Inference-RPM-Limit": "100",
+    "X-LiveKit-Inference-RPM-Used": "12",
+    "X-LiveKit-Inference-Credits-Limit": "2500000",
+    "X-LiveKit-Inference-Credits-Used": "625000",
+}
+# What LiveKit Inference sent on 2026-12-01 to a project with no credits left, identifiers masked.
+NO_CREDITS = (
+    '{"type":"inference_quota_exceeded","error":"LLM token credit quota exceeded, category: MaxGatewayCredits, '
+    'remaining_limit: 0, current_usage: 0, session_id: masked, project_id: p_masked, status: QuotaStatusExceeded"}'
+)
+
+
+class Asked(list):
+    """The model each request was for, with the effort each asked for beside it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.efforts: list[str | None] = []
+
+
+@pytest.fixture
+async def service(unused_tcp_port_factory, monkeypatch):
+    """A stand-in for LiveKit Inference that notes which model each request was for.
+    `plan` says how to answer the next ones: "broke" (no credits), "stamped" (a reply
+    with the service's own figures on it), otherwise a plain reply."""
+    plan: list[str] = []
+    asked = Asked()
+    unused_tcp_port = unused_tcp_port_factory()
+
+    async def chat(request: web.Request) -> web.StreamResponse:
+        body = await request.json()
+        asked.append(body["model"])
+        asked.efforts.append(body.get("reasoning_effort"))
+        mood = plan.pop(0) if plan else "ok"
+        if mood == "broke":
+            return web.Response(status=429, text=NO_CREDITS, headers={"X-Should-Retry": "false"})
+        stamps = STAMPED_REPLY if mood == "stamped" else {}
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream", **stamps})
+        await response.prepare(request)
+        await response.write(_chunk(choices=[{"index": 0, "delta": {"content": "<wait/>"}, "finish_reason": None}]))
+        await response.write(_chunk(usage={"prompt_tokens": 900, "completion_tokens": 30, "total_tokens": 930}))
+        await response.write(b"data: [DONE]\n\n")
+        return response
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", chat)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", unused_tcp_port).start()
+    monkeypatch.setenv("LIVEKIT_INFERENCE_URL", f"http://127.0.0.1:{unused_tcp_port}/v1")
+    monkeypatch.setenv("LIVEKIT_API_KEY", "key")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "s" * 32)
+    yield asked, plan
+    await runner.cleanup()
+
+
+async def test_each_brain_is_charged_to_its_own_model(service, tmp_path):
+    budgets = Budgets(tmp_path)
+    brain = InferenceBrain(fast_model="a/quick", slow_model="b/thinker", budgets=budgets)
+    [op async for op in brain.fast(CTX)]
+    assert (budgets.of("a/quick").requests(), budgets.of("b/thinker").requests()) == (1, 0)
+    await brain.write("system", "user")
+    assert budgets.of("b/thinker").requests() == 1
+    # The edit loop paces itself by the fast brain's model.
+    assert brain.budget.requests() == 1
+
+
+async def test_a_brain_moved_to_another_model_asks_that_model_next(service, tmp_path):
+    asked, _ = service
+    budgets = Budgets(tmp_path)
+    brain = InferenceBrain(fast_model="a/quick", slow_model="b/thinker", budgets=budgets)
+    pace = brain.budget
+    [op async for op in brain.fast(CTX)]
+    assert brain.use("fast", "c/quicker") is True
+    [op async for op in brain.fast(CTX)]
+    [op async for op in brain.retry(CTX, "no match")]
+    assert asked == ["a/quick", "c/quicker", "c/quicker"]
+    assert (brain.fast_model, brain.slow_model) == ("c/quicker", "b/thinker")
+    # The new model has a minute of its own, and the edit loop now goes by it.
+    assert (budgets.of("a/quick").requests(), budgets.of("c/quicker").requests()) == (1, 2)
+    assert pace.requests() == 2
+    assert brain.use("fast", "c/quicker") is False  # already there
+
+
+async def test_the_slow_brain_can_be_moved_to_a_model_on_this_machine(service, server, monkeypatch, tmp_path):
+    asked, _ = service
+    url, seen = server
+    monkeypatch.setenv("PABLO_LOCAL_URL", url)
+    brain = InferenceBrain(fast_model="a/quick", slow_model="b/thinker", budgets=Budgets(tmp_path))
+    brain.use("slow", "local:inkling-2-mini")
+    await brain.write("system", "user")
+    assert asked == [] and seen[0]["model"] == "inkling-2-mini"
+
+
+async def test_figures_the_service_stamps_on_a_reply_reach_the_budget_and_the_credits(service, tmp_path):
+    _, plan = service
+    plan += ["stamped", "stamped"]
+    budgets = Budgets(tmp_path)
+    credits = Credits(tmp_path / "credits.json")
+    brain = InferenceBrain(fast_model="a/quick", slow_model="b/thinker", budgets=budgets, credits=credits)
+    [op async for op in brain.fast(CTX)]
+    budget = budgets.of("a/quick")
+    assert (budget.limit, budget.request_limit, budget.confirmed) == (600_000, 100, True)
+    # Its count already had this request in it, so only what came back is added to it.
+    assert (budget.used(), budget.requests(), budget.heard()) == (41_200 + 30, 12, True)
+    assert budgets.of("b/thinker").confirmed is False
+    assert credits.used() == 25
+    # A model changed to later is listened to as well.
+    brain.use("slow", "c/deeper")
+    await brain.write("system", "user")
+    assert budgets.of("c/deeper").limit == 600_000
+
+
+async def test_used_up_credits_are_noted_and_forgotten_once_a_request_goes_through(service, tmp_path):
+    _, plan = service
+    plan += ["broke"]
+    credits = Credits(tmp_path / "credits.json")
+    brain = InferenceBrain(fast_model="a/quick", slow_model="b/thinker", budgets=Budgets(tmp_path), credits=credits)
+    with pytest.raises(APIError):
+        [op async for op in brain.fast(CTX)]
+    assert credits.out() is True
+    [op async for op in brain.fast(CTX)]
+    assert credits.out() is False
+
+
+async def test_a_brain_can_be_asked_to_think_harder_or_left_to_itself_while_a_room_is_open(service, tmp_path):
+    asked, _ = service
+    brain = InferenceBrain(fast_model="a/quick", slow_model="openai/gpt-6.1-sol", budgets=Budgets(tmp_path))
+    await brain.write("system", "user")
+    assert brain.use("slow", "openai/gpt-6.1-sol", reasoning="high") is True
+    await brain.write("system", "user")
+    assert brain.use("slow", "openai/gpt-6.1-sol", reasoning="high") is False  # nothing to change
+    assert brain.use("slow", "openai/gpt-6.1-sol", reasoning=None) is True
+    await brain.write("system", "user")
+    assert asked.efforts == [None, "high", None]
+    # Moving to another model keeps the effort unless one is given.
+    brain.use("slow", "openai/gpt-6.1-sol", reasoning="low")
+    brain.use("slow", "openai/gpt-6-sol")
+    await brain.write("system", "user")
+    assert (asked[-1], asked.efforts[-1]) == ("openai/gpt-6-sol", "low")

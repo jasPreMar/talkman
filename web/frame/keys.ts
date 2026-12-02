@@ -8,7 +8,8 @@ type Post = (message: Record<string, unknown>) => void;
 
 const FIELDS = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 const USING_KEYS = `${FIELDS}, button, a[href], summary, [tabindex]:not([tabindex="-1"])`;
-const SHORTCUTS = new Set([" ", "t", "s", "m", "/", "Escape"]);
+// Enter takes Pablo's offer to open another component, when one is standing.
+const SHORTCUTS = new Set([" ", "t", "s", "m", "/", "Escape", "Enter"]);
 
 export function forwardKeys(post: Post) {
   // Undo and redo belong to Pablo's history, wherever the keyboard focus is. The

@@ -1,7 +1,8 @@
 import { RoomAgentDispatch, RoomConfiguration } from "@livekit/protocol";
 import { AccessToken } from "livekit-server-sdk";
 
-const AGENT_NAME = "pablo";
+// A second copy of Pablo can run beside the designer's own, with an agent of another name.
+const AGENT_NAME = process.env.PABLO_AGENT_NAME ?? "pablo";
 
 // Every page load gets its own room, and the token dispatches the Pablo agent into it.
 export async function POST() {

@@ -81,6 +81,14 @@ class Escalate:
 
 
 @dataclass(frozen=True)
+class Elsewhere:
+    """The change belongs to a component this file only uses: it is made in that component's file."""
+
+    component: str
+    text: str
+
+
+@dataclass(frozen=True)
 class Malformed:
     """A complete operation that could not be read. It is retried, not dropped:
     the designer asked for something and must not be met with silence."""
@@ -89,9 +97,9 @@ class Malformed:
     reason: str
 
 
-Op = Edit | Patch | Rewrite | Show | Replay | Say | Escalate | Malformed
+Op = Edit | Patch | Rewrite | Show | Replay | Say | Escalate | Elsewhere | Malformed
 
-_OPEN = re.compile(r"<(edit|rewrite|show|replay|say|escalate|sub|lines|insert|step)\b([^>\n]*)>")
+_OPEN = re.compile(r"<(edit|rewrite|show|replay|say|escalate|elsewhere|sub|lines|insert|step)\b([^>\n]*)>")
 _CHANGE = re.compile(r"<(sub|lines|insert)\b([^>\n]*)>(.*?)</\1>", re.DOTALL)
 _ARROW = re.compile(r" ?==(?:>|&gt;) ?")  # models sometimes escape the arrow
 _BLOCK = re.compile(
@@ -149,7 +157,12 @@ class OpParser:
             if name == "sub":
                 parts = _ARROW.split(body.strip("\n"), maxsplit=1)
                 if len(parts) != 2 or not parts[0]:
-                    return 'a <sub> needs " ==> " between the text to replace and its replacement'
+                    wrote = " ".join(body.split())[:160]
+                    return (
+                        'a <sub> needs " ==> " between the text to replace and its replacement.'
+                        f" You wrote: `{wrote}`. To replace a whole line or several, or to move lines,"
+                        ' use <lines from="N" to="M"> with the new lines inside'
+                    )
                 return Sub(int(attrs["line"]), parts[0], parts[1])
             text = body[1:] if body.startswith("\n") else body
             text = text[:-1] if text.endswith("\n") else text
@@ -193,4 +206,11 @@ class OpParser:
             return Say(body.strip()) if body.strip() else None
         if name == "escalate":
             return Escalate(body.strip()) if body.strip() else None
+        if name == "elsewhere":
+            component = attrs.get("component", "").strip()
+            text = body.strip() or (f"That belongs to {component}, which has its own file." if component else "")
+            if component:
+                return Elsewhere(component, text)
+            # With no component named there is nothing to open: it is only something said.
+            return Say(text) if text else None
         return None

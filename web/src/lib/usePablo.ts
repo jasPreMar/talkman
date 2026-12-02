@@ -10,11 +10,15 @@ import {
   type ActivityStatus,
   type AgentMessage,
   type ClientMessage,
+  type ModelChange,
+  type Models,
+  type OpenHint,
   type PointTarget,
   type StateFields,
+  type Usage,
 } from "./protocol";
 import { SCRATCH_KEY, clearSession, loadSession, saveSession } from "./storage";
-import { EMPTY, amend, append, replayDuration, replayFrames, scrubTo, type DesignState, type Timeline } from "./timeline";
+import { EMPTY, amend, append, replayDuration, replayFrames, scrubTo, sideFiles, type DesignState, type Timeline } from "./timeline";
 
 export type Connection = "connecting" | "waiting" | "ready" | "offline" | "error";
 
@@ -22,8 +26,11 @@ export type Caption = { key: string; text: string; final: boolean; at: number };
 
 export type LogEntry =
   | { id: number; kind: "user"; text: string; typed: boolean }
-  | { id: number; kind: "op"; label: string; stateId: string; stateKind: DesignState["kind"] }
-  | { id: number; kind: "say"; text: string }
+  // `side` is the other file the step changed, when the change belonged to a component this file only uses.
+  | { id: number; kind: "op"; label: string; stateId: string; stateKind: DesignState["kind"]; side?: string }
+  // With `open`, Pablo is saying the change belongs to another component. `words` and
+  // `about` are what the designer asked and pointed at, to take there.
+  | { id: number; kind: "say"; text: string; open?: OpenHint; words?: string; about?: PointTarget }
   | { id: number; kind: "note"; text: string };
 
 export type Activity = { status: ActivityStatus; detail: string };
@@ -43,6 +50,7 @@ const stateFields = (s: StateFields): StateFields => ({
   label: s.label,
   cause: s.cause,
   kind: s.kind,
+  ...(s.side ? { side: s.side } : {}),
 });
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -52,11 +60,29 @@ export type DesignTarget =
   /** A design made from nothing, compiled in Pablo's own canvas and kept in the browser. */
   | { kind: "scratch" }
   /** A file of a real project, in a session's worktree. The project's own dev server shows it. */
-  | { kind: "file"; key: string; path: string; read: () => Promise<string>; write: (code: string) => Promise<void> }
+  | {
+      kind: "file";
+      key: string;
+      path: string;
+      read: () => Promise<string>;
+      write: (code: string) => Promise<void>;
+      /** What is wrong with this text as code, were it written to a file of the project. Null when nothing is. */
+      check?: (path: string, code: string) => Promise<string | null>;
+      /** The project's other files, for a change that belongs to a component this file only uses. */
+      others?: OtherFiles;
+    }
   /** A session with no file picked: the project is running, and there is nothing to change yet. */
   | { kind: "none" };
 
+export type OtherFiles = {
+  /** The file a component is written in, with its text. `from` is the file whose import it is. Null when there is none. */
+  find: (from: string, open: OpenHint) => Promise<{ path: string; code: string } | null>;
+  read: (path: string) => Promise<string>;
+  write: (path: string, code: string) => Promise<void>;
+};
+
 const SCRATCH: DesignTarget = { kind: "scratch" };
+const UNREADABLE = "The change would leave the file unreadable as code, so it was not written:";
 
 /** What the agent is sent in order to write a preview of a component. */
 export type PreviewRequest = Omit<Extract<ClientMessage, { t: "preview" }>, "t" | "n">;
@@ -106,9 +132,14 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
   const [voice, setVoiceState] = useState(false);
   const [replaying, setReplaying] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // How close Pablo is to the model service's limits, and which model does what, as the agent last said.
+  const [usage, setUsage] = useState<Usage | null>(null);
+  const [models, setModels] = useState<Models | null>(null);
   // The element the designer selected, and whether the next click selects one.
   const [selection, setSelection] = useState<PointTarget | null>(null);
   const [picking, setPickingState] = useState(false);
+  // The pointer over the design has been put away for not moving.
+  const [pointerIdle, setPointerIdle] = useState(false);
   // The design's own size as the canvas measures it, and whether it is a page.
   const [content, setContent] = useState({ width: 0, height: 0, page: false });
   const stage = useRef<{ layout: "fill" | "fit"; surface: string }>({ layout: "fill", surface: "#ffffff" });
@@ -129,14 +160,19 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
   // Previews the agent is writing, by the number of the request.
   const previewAsks = useRef(new Map<number, (result: { code?: string; error?: string }) => void>());
   const previewSeq = useRef(0);
-  const queued = useRef<string[]>([]);
+  const queued = useRef<{ text: string; hover: PointTarget | null }[]>([]);
   const autoRetries = useRef(0);
+  // What this page last wrote: the file being worked on, and each other file a step changed.
+  const written = useRef<{ main: string | null; others: Map<string, string> }>({ main: null, others: new Map() });
+  const sideQueue = useRef<Promise<void>>(Promise.resolve());
   const point = useRef<{ hover: PointTarget | null; pin: PointTarget | null }>({ hover: null, pin: null });
   const pointSeq = useRef(0);
   const pointTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // For drawing spoken words leaving the pointer: where it is, how many words of
   // each stretch of speech have been seen, and who wants to hear about new ones.
   const onCursor = useRef<(at: { x: number; y: number } | null) => void>(() => {});
+  // Who wants to know what the pointer is on, as it changes.
+  const onPointed = useRef<(hover: PointTarget | null) => void>(() => {});
 
   const update = useCallback((next: Timeline) => {
     tl.current = next;
@@ -203,8 +239,17 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
     if (where.kind !== "file") {
       return bridge.current ? bridge.current.apply(id, code, validate) : { ok: false, error: "The canvas is not ready." };
     }
+    // Going through history, a step that changed another file leaves this one as it was:
+    // writing the same text again would only make the project rebuild for nothing.
+    if (!validate && written.current.main === code) return { ok: true };
+    if (validate) {
+      // A change that does not read as code is never written: the project would show it, broken, at once.
+      const problem = await where.check?.(where.path, code);
+      if (problem) return { ok: false, error: `${UNREADABLE} ${problem}` };
+    }
     getFrameWindow()?.postMessage({ type: "mark" }, "*");
     await where.write(code);
+    written.current.main = code;
     if (!validate) return { ok: true };
     // Give the dev server time to rebuild, looking twice for an error.
     for (const wait of [350, 500]) {
@@ -212,7 +257,10 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
       const error = await askForError(getFrameWindow());
       if (error) {
         const working = tl.current.states[tl.current.view];
-        if (working) await where.write(working.code);
+        if (working) {
+          await where.write(working.code);
+          written.current.main = working.code;
+        }
         return { ok: false, error };
       }
     }
@@ -221,15 +269,72 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /**
+   * A step that changed another file of the project: write that file, and put it
+   * back if the page then shows an error.
+   */
+  const putSide = useCallback(async (side: NonNullable<StateFields["side"]>): Promise<ApplyResult> => {
+    const where = targetRef.current;
+    if (where.kind !== "file" || !where.others) return { ok: false, error: "This page cannot change other files." };
+    const problem = await where.check?.(side.path, side.code);
+    if (problem) return { ok: false, error: `${UNREADABLE} ${problem}` };
+    getFrameWindow()?.postMessage({ type: "mark" }, "*");
+    await where.others.write(side.path, side.code);
+    written.current.others.set(side.path, side.code);
+    for (const wait of [350, 500]) {
+      await sleep(wait);
+      const error = await askForError(getFrameWindow());
+      if (error) {
+        await where.others.write(side.path, side.before);
+        written.current.others.set(side.path, side.before);
+        return { ok: false, error };
+      }
+    }
+    return { ok: true };
+    // The frame window getter is stable for the life of the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /**
+   * Make the project's other files what the state on screen says they are. A file
+   * this history changed is only touched while it still holds something this
+   * history put there: if it was changed since (by diving into it, or by hand),
+   * it is left alone.
+   */
+  const syncSides = useCallback(async (t: Timeline) => {
+    const where = targetRef.current;
+    if (where.kind !== "file" || !where.others) return;
+    for (const [path, code] of Object.entries(sideFiles(t))) {
+      const known = written.current.others;
+      try {
+        if (!known.has(path)) {
+          const now = await where.others.read(path);
+          const ours = t.states.some((s) => s.side?.path === path && (s.side.before === now || s.side.code === now));
+          if (!ours) continue;
+          known.set(path, now);
+        }
+        if (known.get(path) === code) continue;
+        await where.others.write(path, code);
+        known.set(path, code);
+      } catch (error) {
+        console.warn("[pablo] could not restore", path, error);
+      }
+    }
+  }, []);
+
   const show = useCallback(
     (index: number) => {
       const next = scrubTo(tl.current, index);
       update(next);
       const state = next.states[next.view];
-      if (state) void put(state.id, state.code, false);
+      if (state) {
+        void put(state.id, state.code, false);
+        // One at a time, and always to what is on screen by then: scrubbing passes many states quickly.
+        sideQueue.current = sideQueue.current.then(() => syncSides(tl.current));
+      }
       return state ?? null;
     },
-    [put, update],
+    [put, syncSides, update],
   );
 
   const stopReplay = useCallback(() => {
@@ -298,7 +403,8 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
         if (wait > 0) await sleep(wait);
       }
       const validate = message.kind !== "jump";
-      const result = await put(message.id, message.code, validate);
+      // A change that belonged to another component is made in that component's file.
+      const result = message.side ? await putSide(message.side) : await put(message.id, message.code, validate);
       if (!result.ok) {
         send({ t: "result", id: message.id, ok: false, error: result.error });
         return;
@@ -309,15 +415,17 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
       const state = { ...stateFields(message), at: Date.now() };
       const next = message.replaces ? amend(tl.current, state, message.replaces) : append(tl.current, state);
       update(next);
+      // Going back in words ("undo that") takes the other files back too.
+      if (message.kind === "jump") sideQueue.current = sideQueue.current.then(() => syncSides(tl.current));
       void saveSession({ states: next.states, view: next.view }, storageKey);
       send({ t: "result", id: message.id, ok: true });
       if (message.kind !== "start") {
         const replaced = message.replaces;
         if (replaced) setLog((entries) => entries.filter((e) => !(e.kind === "op" && e.stateId === replaced)));
-        addLog({ kind: "op", label: message.label, stateId: message.id, stateKind: message.kind });
+        addLog({ kind: "op", label: message.label, stateId: message.id, stateKind: message.kind, side: message.side?.path });
       }
     },
-    [addLog, put, send, stopReplay, storageKey, update],
+    [addLog, put, putSide, send, stopReplay, storageKey, syncSides, update],
   );
 
   const onAgentMessage = useCallback(
@@ -330,7 +438,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
           autoRetries.current = 0;
           // A new agent does not know what is selected or pointed at.
           sendPoint();
-          for (const text of queued.current.splice(0)) send({ t: "text", text });
+          for (const typed of queued.current.splice(0)) send({ t: "text", ...typed });
           // Restore what the designer had switched on before a reconnect.
           if (wanted.current.voice) send({ t: "config", voice: true });
           if (wanted.current.mic) {
@@ -343,6 +451,19 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
         case "state":
           stateQueue.current = stateQueue.current.then(() => receiveState(message)).catch(console.error);
           break;
+        case "need": {
+          // The agent wants the file a component is written in, to make a change there.
+          const where = targetRef.current;
+          const none = () => send({ t: "file", n: message.n, path: null });
+          if (where.kind !== "file" || !where.others) none();
+          else {
+            where.others.find(message.from, message.open).then(
+              (found) => (found ? send({ t: "file", n: message.n, ...found }) : none()),
+              none,
+            );
+          }
+          break;
+        }
         case "replay":
           stateQueue.current = stateQueue.current.then(() => replay());
           break;
@@ -354,10 +475,12 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
             return [...rest, caption].slice(-4);
           });
           if (message.final) addLog({ kind: "user", text: message.text, typed: false });
+          // While words are being heard, a pointer that is showing stays showing.
+          bridge.current?.keepPointer();
           break;
         }
         case "say":
-          addLog({ kind: "say", text: message.text });
+          addLog({ kind: "say", text: message.text, open: message.open, words: message.words, about: message.about });
           break;
         case "activity":
           setActivity({ status: message.status, detail: message.detail });
@@ -370,9 +493,22 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
           previewAsks.current.get(message.n)?.(message);
           previewAsks.current.delete(message.n);
           break;
-        case "drop":
-          addLog({ kind: "note", text: `Could not apply${message.label ? ` "${message.label}"` : " a change"}.` });
+        case "usage":
+          // An agent started before the limits had gauges sends something else under this name.
+          if (Array.isArray(message.gauges)) setUsage({ gauges: message.gauges, credits: message.credits, link: message.link });
           break;
+        case "models":
+          setModels({ lead: message.lead, kinds: message.kinds });
+          break;
+        case "drop": {
+          // A change that was taken back must not just vanish: say so where the designer is looking.
+          const what = message.label ? `"${message.label}"` : "That change";
+          // With no state it never reached the project. With one, it did, and broke it.
+          const text = message.id ? `${what} did not work, so it was taken back.` : `${what} could not be made. Try saying it again.`;
+          setProblem(text);
+          addLog({ kind: "note", text: message.reason ? `${text} ${message.reason.slice(0, 200)}` : text });
+          break;
+        }
       }
     },
     [addLog, applyMic, receiveState, replay, send, sendPoint],
@@ -429,8 +565,22 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
         now.width === size.width && now.height === size.height && now.page === size.page ? now : size,
       );
     frame.onCursor = (at) => onCursor.current(at);
+    // Pablo's toolbar and other controls float over the design. A pointer on them is
+    // on this page, which hears it move, and so it is not pointing at what lies under them.
+    let onDesign = false;
+    frame.onPresence = (state) => {
+      onDesign = state.pointing || state.idle;
+      setPointerIdle(state.idle);
+    };
+    const onOwnControls = () => {
+      if (!onDesign) return;
+      onDesign = false;
+      frame.pointerAway();
+    };
+    window.addEventListener("pointermove", onOwnControls, { capture: true, passive: true });
     frame.onPoint = (hover, pin) => {
       const pinChanged = JSON.stringify(pin) !== JSON.stringify(point.current.pin);
+      if (JSON.stringify(hover) !== JSON.stringify(point.current.hover)) onPointed.current(hover);
       point.current = { hover, pin };
       if (pinChanged) {
         setSelection(pin);
@@ -464,7 +614,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
         t: "hello",
         states,
         view: t.states[t.view]?.id ?? null,
-        ...(where.kind === "file" ? { project: where.path } : {}),
+        ...(where.kind === "file" ? { project: where.path, fetch: !!where.others } : {}),
       };
       lk.localParticipant.sendText(JSON.stringify(hello), { topic: TOPIC_TO_AGENT }).catch(() => {});
     };
@@ -475,6 +625,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
         let onDisk: string;
         try {
           onDisk = await where.read();
+          written.current.main = onDisk;
         } catch (error) {
           if (cancelled) return;
           setErrorText(error instanceof Error ? error.message : String(error));
@@ -511,6 +662,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
               label: saved.label,
               stateId: saved.id,
               stateKind: saved.kind,
+              side: saved.side?.path,
             });
           }
           setLog(entries.slice(-400));
@@ -568,6 +720,7 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
       cancelled = true;
       stopHello();
       if (retryTimer) clearTimeout(retryTimer);
+      window.removeEventListener("pointermove", onOwnControls, { capture: true });
       frame.dispose();
       void lk.disconnect();
       if (room.current === lk) room.current = null;
@@ -576,13 +729,20 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt]);
 
+  /**
+   * Send typed words. What the pointer is on goes with them, so "this" needs no
+   * click: the frame reports an element only while the pointer is showing over
+   * the design, and nothing once it is hidden or over Pablo's own controls.
+   * `about` stands in for it when the words were first said somewhere else.
+   */
   const sendText = useCallback(
-    (text: string) => {
+    (text: string, about?: PointTarget | null) => {
       const trimmed = text.trim();
       if (!trimmed) return;
+      const typed = { text: trimmed, hover: about === undefined ? point.current.hover : about };
       // Typed before the agent is ready: keep it and send it the moment it is.
-      if (readyRef.current) send({ t: "text", text: trimmed });
-      else queued.current.push(trimmed);
+      if (readyRef.current) send({ t: "text", ...typed });
+      else queued.current.push(typed);
       const key = `t${++typedCount.current}`;
       setCaptions((list) => [...list, { key, text: trimmed, final: true, at: Date.now() }].slice(-4));
       addLog({ kind: "user", text: trimmed, typed: true });
@@ -625,6 +785,15 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
     onCursor.current = handler;
   }, []);
 
+  /** Called with the element the pointer is on, as it changes. Null when it is not pointing at one. */
+  const setPointedHandler = useCallback((handler: (hover: PointTarget | null) => void) => {
+    onPointed.current = handler;
+    handler(point.current.hover);
+  }, []);
+
+  /** Words are being typed: a pointer that is showing over the design stays showing for them. */
+  const keepPointer = useCallback(() => bridge.current?.keepPointer(), []);
+
   /** How the design sits in the canvas: filling it, or centred at its natural size. */
   const setStage = useCallback((layout: "fill" | "fit", surface: string) => {
     stage.current = { layout, surface };
@@ -642,6 +811,9 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
   }, []);
 
   const clearSelection = useCallback(() => bridge.current?.unpin(), []);
+
+  // The agent answers with the models as they now are.
+  const setModel = useCallback((change: ModelChange) => send({ t: "model", ...change }), [send]);
 
   const reconnect = useCallback(() => {
     autoRetries.current = 0;
@@ -665,13 +837,19 @@ export function usePablo(getFrameWindow: () => Window | null | undefined, target
     voice,
     replaying,
     problem,
+    usage,
+    models,
+    setModel,
     scrubbedAt,
     landed,
     selection,
     picking,
+    pointerIdle,
     content,
     setStage,
     setCursorHandler,
+    setPointedHandler,
+    keepPointer,
     setPicking,
     clearSelection,
     scrub,

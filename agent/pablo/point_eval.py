@@ -180,8 +180,8 @@ def both_colours(changed: set[int], after: str) -> str | None:
     return None if changed == {line_of(">Cancel<"), line_of(">Save<")} else f"changed lines {sorted(changed)}"
 
 
-def here(t: Target, parked: bool = False, seconds: float = 0.6) -> Rest:
-    return Rest(t, here=True, parked=parked, seconds=seconds)
+def here(t: Target) -> Rest:
+    return Rest(t, here=True)
 
 
 @dataclass
@@ -220,7 +220,7 @@ CASES = [
     Case(
         "words name the target",
         "make the heading bigger",
-        Pointed((here(CANCEL, parked=True, seconds=14),)),
+        Pointed((here(CANCEL),)),
         any_of("<h1 ", "<h2 "),
     ),
     Case("no instruction", "Hmm, I kind of like this.", Pointed((here(SAVE),)), nothing),

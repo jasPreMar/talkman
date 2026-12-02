@@ -4,7 +4,7 @@ import logging
 
 import pytest
 
-from pablo.budget import Budget, Level, QuotaLog, shared_path
+from pablo.budget import Budget, Budgets, Level, QuotaLog, shared_path
 
 # What the SDK raises when the service turns a request away, as logged on 2026-11-30.
 REFUSAL = (
@@ -254,3 +254,119 @@ def test_the_shared_count_lives_in_pablos_own_folder(tmp_path, monkeypatch):
     assert shared_path() == tmp_path / "tokens.log"
     monkeypatch.delenv("PABLO_HOME")
     assert shared_path().parent.name == ".pablo"
+
+
+# -- one count for each model ---------------------------------------------------
+# LiveKit Inference keeps its per-minute limits for each model by itself: what is
+# sent to one model takes nothing from another's minute.
+
+
+def test_each_model_is_counted_by_itself(tmp_path):
+    clock = Clock()
+    path = tmp_path / "tokens.log"
+    fast = Budget(1_000, clock=clock, chars_per_token=1.0, path=path, model="a/fast")
+    slow = Budget(1_000, clock=clock, chars_per_token=1.0, path=path, model="b/slow")
+    fast.spend(300)
+    slow.spend(50)
+    assert (fast.used(), slow.used()) == (300, 50)
+    assert (fast.requests(), slow.requests()) == (1, 1)
+    # Another room's count for the same model sees it too.
+    assert Budget(1_000, clock=clock, path=path, model="a/fast").used() == 300
+
+
+def test_a_count_with_no_model_still_sees_everything(tmp_path):
+    clock = Clock()
+    path = tmp_path / "tokens.log"
+    Budget(1_000, clock=clock, chars_per_token=1.0, path=path, model="a/fast").spend(300)
+    Budget(1_000, clock=clock, chars_per_token=1.0, path=path).spend(20)
+    assert Budget(1_000, clock=clock, path=path).used() == 320
+    # A line with no model on it cannot be put down to one.
+    assert Budget(1_000, clock=clock, path=path, model="a/fast").used() == 300
+
+
+def test_budgets_hands_out_one_budget_for_each_model(tmp_path):
+    clock = Clock()
+    budgets = Budgets(tmp_path, clock=clock)
+    assert budgets.of("a/fast") is budgets.of("a/fast")
+    budgets.of("a/fast").spend(350)
+    assert budgets.of("b/slow").used() == 0
+    assert Budgets(tmp_path, clock=clock).of("a/fast").requests() == 1
+
+
+def test_a_limit_the_service_gave_is_kept_for_the_next_room(tmp_path):
+    clock = Clock()
+    budget = Budgets(tmp_path, clock=clock).of("a/fast")
+    assert budget.confirmed is False
+    budget.told(token_limit=600_000, request_limit=250)
+    later = Budgets(tmp_path, clock=clock)
+    assert (later.of("a/fast").limit, later.of("a/fast").request_limit, later.of("a/fast").confirmed) == (600_000, 250, True)
+    # It was said of that model, and of no other.
+    assert later.of("b/slow").confirmed is False
+
+
+def test_a_count_from_the_service_is_known_as_the_services_for_a_minute():
+    budget, clock = make()
+    assert budget.heard() is False
+    budget.told(token_limit=1_000, tokens=400)
+    assert budget.heard() is True
+    clock.tick(61)
+    assert budget.heard() is False
+
+
+def test_anything_that_changes_the_count_is_announced(tmp_path):
+    changes: list[int] = []
+    budgets = Budgets(tmp_path, clock=Clock(), changed=lambda: changes.append(1))
+    budget = budgets.of("a/fast")
+    spent = budget.spend(100)
+    budget.settle(spent, total_tokens=140)
+    budget.told(token_limit=5_000)
+    assert len(changes) == 3
+
+
+def test_the_sdks_log_line_is_put_down_to_the_model_it_names(tmp_path):
+    budgets = Budgets(tmp_path, clock=Clock())
+    logger = logging.getLogger("pablo.tests.quota.models")
+    logger.addHandler(QuotaLog(budgets.of))
+    logger.warning(
+        "LLM request rate limited by inference gateway",
+        extra={"model": "a/fast", "request_id": None, "tpm_limit": "200000", "tpm_used": "218232"},
+    )
+    assert (budgets.of("a/fast").limit, budgets.of("a/fast").used()) == (200_000, 218_232)
+    assert budgets.of("b/slow").used() == 0
+
+
+def test_a_reply_that_came_with_the_services_count_adds_only_what_came_back():
+    budget, _ = make(100_000)
+    spent = budget.spend(3_000)
+    # The service counted the request when it arrived, and said so on the reply.
+    budget.told(tokens=41_200)
+    budget.settle(spent, prompt_tokens=2_500, total_tokens=2_530)
+    assert budget.used() == 41_230
+
+
+# -- where a limit comes from ------------------------------------------------------
+
+
+def test_with_no_setting_and_nothing_stated_the_limits_are_the_ones_livekit_documents(monkeypatch):
+    # Its free plan's figures for each LLM, from its quotas page: the service's own
+    # statement, a setting, or a kept statement comes before them.
+    monkeypatch.delenv("PABLO_TPM_LIMIT", raising=False)
+    monkeypatch.delenv("PABLO_RPM_LIMIT", raising=False)
+    budget = Budget()
+    assert (budget.limit, budget.request_limit, budget.confirmed) == (600_000, 100, False)
+
+
+def test_a_limit_the_service_stated_stands_in_for_the_default_for_a_day_then_must_be_stated_again(tmp_path, monkeypatch):
+    # A lower limit is only ever learnt from a refusal, and a limit that has since been
+    # raised brings no refusal to say so. So what was stated is not believed for ever.
+    monkeypatch.setenv("PABLO_TPM_LIMIT", "600000")
+    clock = Clock()
+    Budgets(tmp_path, clock=clock).of("a/fast").told(token_limit=200_000)
+    clock.tick(23 * 3600)
+    assert Budgets(tmp_path, clock=clock).of("a/fast").limit == 200_000
+    clock.tick(2 * 3600)
+    late = Budgets(tmp_path, clock=clock).of("a/fast")
+    assert (late.limit, late.confirmed) == (600_000, False)
+    # Stated again, it is kept again.
+    late.told(token_limit=200_000)
+    assert Budgets(tmp_path, clock=clock).of("a/fast").limit == 200_000

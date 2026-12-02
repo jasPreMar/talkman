@@ -12,23 +12,29 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { appFor, startingApp } from "./apps.mjs";
 import {
   addWorktree,
   branchExists,
+  branches,
   commitAll,
-  currentBranch,
   git,
   mergeInto,
   repoRoot,
   run,
+  startingPoint,
   status,
+  trackedFiles,
   untrackedEnvFiles,
 } from "./git.mjs";
 import { componentFileFor } from "./components.mjs";
 import { pickName, slug } from "./names.mjs";
 import { PREVIEW_DIR, describePreview, untilServed, writePreview } from "./preview.mjs";
+import { findDefinitions } from "./defines.mjs";
+import { syntaxProblem } from "./syntax.mjs";
 import { createProxy } from "./proxy.mjs";
-import { findApp, freePort, logTail, startDevServer, staticServer, stopTree } from "./runner.mjs";
+import { routeFor } from "./routes.mjs";
+import { freePort, logTail, startDevServer, staticServer, stopTree } from "./runner.mjs";
 
 const HOME = process.env.PABLO_HOME ?? path.join(os.homedir(), ".pablo");
 const PORT = Number(process.env.PABLO_HOST_PORT ?? 3210);
@@ -128,7 +134,11 @@ async function pickFolder() {
 
 // -- sessions: a branch in its own worktree ------------------------------------------------
 
-async function createSession(workspace) {
+/**
+ * A new session. In a git repository it starts from `base`, a branch the
+ * designer chose, or from whatever is checked out when none was chosen.
+ */
+async function createSession(workspace, base = null) {
   const names = state.sessions.filter((s) => s.workspaceId === workspace.id).map((s) => s.name);
   const name = pickName(names);
   const session = {
@@ -138,21 +148,33 @@ async function createSession(workspace) {
     createdAt: new Date().toISOString(),
     archived: false,
     branch: null,
+    // The branch it started from, and the branch its work merges back into. They begin the same.
+    base: null,
     target: null,
     worktree: workspace.path,
     skipped: 0,
   };
   if (workspace.repo) {
-    session.target = await currentBranch(workspace.repo);
+    let start;
+    try {
+      start = await startingPoint(workspace.repo, base);
+    } catch (error) {
+      throw new Problem(error.message);
+    }
+    session.target = start.target;
+    session.base = start.target;
     let branch = `pablo/${slug(name)}`;
     for (let n = 2; await branchExists(workspace.repo, branch); n++) branch = `pablo/${slug(name)}-${n}`;
     session.branch = branch;
     session.worktree = path.join(HOME, "worktrees", `${slug(workspace.name)}-${workspace.id}`, slug(branch.slice(6)));
     fs.mkdirSync(path.dirname(session.worktree), { recursive: true });
-    await addWorktree(workspace.repo, session.worktree, branch, "HEAD");
-    // A worktree starts from the last commit. Work not yet committed stays behind: say how much.
-    const dirty = await git(workspace.repo, "status", "--porcelain");
-    session.skipped = dirty ? dirty.split("\n").length : 0;
+    await addWorktree(workspace.repo, session.worktree, branch, start.from);
+    // A worktree starts from the last commit. Work not yet committed in the checkout stays
+    // behind: say how much, when the session starts from the branch that work is on.
+    if (start.from === "HEAD" || start.target === (await branches(workspace.repo)).current) {
+      const dirty = await git(workspace.repo, "status", "--porcelain");
+      session.skipped = dirty ? dirty.split("\n").length : 0;
+    }
     // Files git ignores but the project needs in order to run.
     for (const file of await untrackedEnvFiles(workspace.repo)) {
       const to = path.join(session.worktree, file);
@@ -172,18 +194,33 @@ const NOT_SOURCE = /\.(test|spec|stories|d)\.[a-z]+$/;
 // Pablo's own previews of single components are not the project's files.
 const SKIP_DIRS = new Set(["node_modules", "dist", "build", "out", "coverage", "public", PREVIEW_DIR]);
 
-/** The files in a session that hold interface: components and pages, whatever the framework. */
-function listFiles(session) {
+/** How many files are listed at most. */
+const MAX_FILES = 20_000;
+
+/**
+ * The files in a session that hold interface: components and pages, whatever
+ * the framework, however deep. In a git repository these are the files git
+ * tracks or would track, so nothing a project ignores is listed.
+ */
+async function listFiles(session) {
+  const wanted = (file) => {
+    const parts = file.split("/");
+    const name = parts.pop();
+    return SOURCE.test(name) && !NOT_SOURCE.test(name) && !parts.some((part) => part.startsWith(".") || SKIP_DIRS.has(part));
+  };
+  const tracked = await trackedFiles(session.worktree);
+  if (tracked) return tracked.filter(wanted).sort().slice(0, MAX_FILES);
   const files = [];
   const walk = (folder, depth) => {
-    if (depth > 8 || files.length >= 3000) return;
+    if (depth > 12 || files.length >= MAX_FILES) return;
     for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
       if (entry.name.startsWith(".")) continue;
       const full = path.join(folder, entry.name);
       if (entry.isDirectory()) {
         if (!SKIP_DIRS.has(entry.name)) walk(full, depth + 1);
-      } else if (SOURCE.test(entry.name) && !NOT_SOURCE.test(entry.name)) {
-        files.push(path.relative(session.worktree, full));
+      } else {
+        const file = path.relative(session.worktree, full).split(path.sep).join("/");
+        if (wanted(file)) files.push(file);
       }
     }
   };
@@ -200,11 +237,43 @@ function insideSession(session, file) {
   return full;
 }
 
-/** The folder of the app a session runs, or null when it has none with a dev server. */
-function appDirOf(session) {
+// -- which app: a project may hold several ----------------------------------------------------
+
+/** The folder the designer opened, as a path inside the session's copy of the repository. */
+const openedIn = (session) => {
   const workspace = workspaceOf(session);
-  const app = findApp(session.worktree, workspace?.repo ? workspace.subdir : "");
+  return workspace?.repo ? workspace.subdir : "";
+};
+
+/** The app a session is running or starting, if any. */
+const runningApp = (session) => {
+  const preview = previews.get(session.id);
+  return preview && preview.status !== "failed" ? preview.app : null;
+};
+
+/**
+ * The app to run for a file: the one that owns it (see apps.mjs). With no file
+ * it is the app already running, or the project's only app. Null when the
+ * project has several and nothing yet says which.
+ */
+function chooseApp(session, file) {
+  const running = runningApp(session);
+  if (file) return appFor(session.worktree, { file, hint: openedIn(session), running: running?.dir });
+  return running ?? startingApp(session.worktree, openedIn(session));
+}
+
+/** The folder of the app that owns a file, or null when it has none with a dev server. */
+function appDirOf(session, file = null) {
+  const app = chooseApp(session, file);
   return app?.kind === "dev" ? app.dir : null;
+}
+
+/** A session's files, those of one app first: where a component is used is looked for in its own app first. */
+async function filesFrom(session, appDir) {
+  const files = await listFiles(session);
+  if (!appDir || appDir === session.worktree) return files;
+  const prefix = path.relative(session.worktree, appDir).split(path.sep).join("/") + "/";
+  return [...files.filter((file) => file.startsWith(prefix)), ...files.filter((file) => !file.startsWith(prefix))];
 }
 
 // -- previews: the project's own dev server, behind the proxy ---------------------------------
@@ -215,6 +284,8 @@ const previews = new Map();
 function stopPreview(id) {
   const preview = previews.get(id);
   if (!preview) return;
+  // One still starting sees this and stops itself.
+  preview.stopped = true;
   stopTree(preview.child);
   preview.proxy?.close();
   preview.files?.close();
@@ -227,16 +298,51 @@ const listen = (server, port) =>
     server.listen(port, "127.0.0.1", resolve);
   });
 
-async function startPreview(session) {
+/** Point a running app at the file being worked on: the page it belongs to, when its path says. */
+function aim(preview, session, file) {
+  const route = file ? routeFor(preview.app, path.join(session.worktree, file)) : null;
+  preview.file = file;
+  preview.route = route?.path ?? null;
+  preview.pattern = route?.pattern ?? null;
+  // The file is a page itself, not a part of one: it is shown as the app shows it.
+  preview.whole = !!route?.whole;
+}
+
+/**
+ * Run the app that owns `file`, the file the designer picked, or keep what is
+ * running when that is already it. Choosing is done at once. Starting takes a
+ * while, and the web app watches /state for its progress.
+ */
+function startPreview(session, file = null) {
   const running = previews.get(session.id);
-  if (running && running.status !== "failed") return;
+  const live = running && running.status !== "failed" ? running : null;
+  const app = chooseApp(session, file);
+  if (live && (!app || app.dir === live.app.dir)) return aim(live, session, file);
+  if (!app) {
+    // A picked file with nothing to run it is a failure to show. With no file, there is simply nothing to run yet.
+    if (file) {
+      previews.set(session.id, {
+        status: "failed",
+        step: "",
+        url: null,
+        error: "Found no dev script and no HTML file to show.",
+        tail: logTail(),
+        app: null,
+      });
+    }
+    return;
+  }
+  stopPreview(session.id);
   const tail = logTail();
-  const preview = { status: "starting", step: "Looking for how to run it", url: null, error: null, tail };
+  const preview = { status: "starting", step: "Looking for how to run it", url: null, error: null, tail, app, stopped: false };
+  aim(preview, session, file);
   previews.set(session.id, preview);
+  void launch(session, preview);
+}
+
+async function launch(session, preview) {
+  const { app, tail } = preview;
   try {
-    const workspace = workspaceOf(session);
-    const app = findApp(session.worktree, workspace.repo ? workspace.subdir : "");
-    if (!app) throw new Problem("Found no dev script and no HTML file to show.");
     let upstream;
     if (app.kind === "static") {
       preview.step = "Serving the files";
@@ -245,12 +351,15 @@ async function startPreview(session) {
       await listen(preview.files, port);
       upstream = { host: "127.0.0.1", port };
     } else {
-      preview.step = "Starting the dev server";
+      const name = path.relative(session.worktree, app.dir);
+      preview.step = name ? `Starting ${name}` : "Starting the dev server";
       const started = await startDevServer({
         app,
         root: session.worktree,
         port: await freePort(),
         log: tail.log,
+        stopped: () => preview.stopped,
+        onStart: (child) => (preview.child = child),
         onExit: () => {
           // It stopped by itself after being ready: the preview is gone.
           if (previews.get(session.id) === preview && preview.status === "ready") {
@@ -259,16 +368,18 @@ async function startPreview(session) {
           }
         },
       });
-      preview.child = started.child;
       upstream = { host: started.host, port: started.port };
     }
+    if (preview.stopped) return;
     preview.proxy = createProxy(upstream, layer);
     const port = await freePort();
     await listen(preview.proxy, port);
+    if (preview.stopped) return void preview.proxy.close();
     preview.url = `http://127.0.0.1:${port}/`;
     preview.status = "ready";
     preview.step = "";
   } catch (error) {
+    if (preview.stopped) return;
     preview.status = "failed";
     preview.error = error.message;
     stopTree(preview.child);
@@ -293,8 +404,15 @@ async function describe(session) {
           url: preview.url,
           error: preview.error,
           log: preview.status === "failed" ? preview.tail.lines.slice(-12) : [],
+          // Which app of the project is running, as a folder inside it. Empty for the project's own folder.
+          app: preview.app ? path.relative(session.worktree, preview.app.dir).split(path.sep).join("/") : null,
+          // The file it was started for, and its page's address: one to open, or a pattern that cannot be.
+          file: preview.file ?? null,
+          route: preview.route ?? null,
+          pattern: preview.pattern ?? null,
+          whole: !!preview.whole,
         }
-      : { status: "stopped", step: "", url: null, error: null, log: [] },
+      : { status: "stopped", step: "", url: null, error: null, log: [], app: null, file: null, route: null, pattern: null, whole: false },
   };
 }
 
@@ -319,7 +437,17 @@ const routes = [
   [
     "POST",
     /^\/workspaces\/(\w+)\/sessions$/,
-    async ([, id]) => describe(await createSession(find(state.workspaces, id, "workspace"))),
+    async ([, id], body) =>
+      describe(await createSession(find(state.workspaces, id, "workspace"), typeof body.base === "string" ? body.base : null)),
+  ],
+  // The branches a session in this workspace can start from, or merge into.
+  [
+    "GET",
+    /^\/workspaces\/(\w+)\/branches$/,
+    async ([, id]) => {
+      const workspace = find(state.workspaces, id, "workspace");
+      return workspace.repo ? branches(workspace.repo) : { current: null, branches: [] };
+    },
   ],
   [
     "PATCH",
@@ -332,6 +460,14 @@ const routes = [
         // An archived session keeps its branch and files, but stops running.
         if (body.archived) stopPreview(id);
       }
+      // Where the session's work goes when it is merged. Its own branch stays as it is.
+      if (typeof body.target === "string" && session.branch) {
+        try {
+          session.target = (await startingPoint(workspaceOf(session).repo, body.target)).target;
+        } catch (error) {
+          throw new Problem(error.message);
+        }
+      }
       save();
       return describe(session);
     },
@@ -339,10 +475,12 @@ const routes = [
   [
     "POST",
     /^\/sessions\/(\w+)\/start$/,
-    async ([, id]) => {
+    async ([, id], body) => {
       const session = find(state.sessions, id, "session");
-      // Starting can take a while. The web app watches /state for progress.
-      void startPreview(session);
+      // `file` is the one the designer picked, which decides the app and the page.
+      const file = typeof body.file === "string" && body.file ? body.file : null;
+      if (file) insideSession(session, file);
+      startPreview(session, file);
       return describe(session);
     },
   ],
@@ -354,7 +492,17 @@ const routes = [
       return describe(find(state.sessions, id, "session"));
     },
   ],
-  ["GET", /^\/sessions\/(\w+)\/files$/, ([, id]) => ({ files: listFiles(find(state.sessions, id, "session")) })],
+  ["GET", /^\/sessions\/(\w+)\/files$/, async ([, id]) => ({ files: await listFiles(find(state.sessions, id, "session")) })],
+  // Which files define these components, for opening one that a change belongs to.
+  [
+    "GET",
+    /^\/sessions\/(\w+)\/defines$/,
+    async ([, id], _body, url) => {
+      const session = find(state.sessions, id, "session");
+      const names = (url.searchParams.get("names") ?? "").split(",").filter(Boolean);
+      return { defines: findDefinitions(session.worktree, await listFiles(session), names) };
+    },
+  ],
   [
     "GET",
     /^\/sessions\/(\w+)\/file$/,
@@ -362,6 +510,17 @@ const routes = [
       const full = insideSession(find(state.sessions, id, "session"), url.searchParams.get("path"));
       if (!fs.existsSync(full)) throw new Problem("No such file.", 404);
       return { content: fs.readFileSync(full, "utf8") };
+    },
+  ],
+  // Whether a change would leave a file unreadable as code, asked before it is written.
+  [
+    "POST",
+    /^\/sessions\/(\w+)\/check$/,
+    ([, id], body) => {
+      const full = insideSession(find(state.sessions, id, "session"), body.path);
+      if (typeof body.content !== "string") throw new Problem("Nothing to check.");
+      const before = fs.existsSync(full) ? fs.readFileSync(full, "utf8") : "";
+      return { problem: syntaxProblem(body.path, before, body.content) };
     },
   ],
   [
@@ -378,12 +537,12 @@ const routes = [
   [
     "POST",
     /^\/sessions\/(\w+)\/components$/,
-    ([, id], body) => {
+    async ([, id], body) => {
       const session = find(state.sessions, id, "session");
       const app = appDirOf(session);
       let file;
       try {
-        file = componentFileFor(listFiles(session), body.name, app ? path.relative(session.worktree, app) : "");
+        file = componentFileFor(await listFiles(session), body.name, app ? path.relative(session.worktree, app) : "");
       } catch (error) {
         throw new Problem(error.message);
       }
@@ -398,12 +557,14 @@ const routes = [
   [
     "GET",
     /^\/sessions\/(\w+)\/preview$/,
-    ([, id], _body, url) => {
+    async ([, id], _body, url) => {
       const session = find(state.sessions, id, "session");
       const file = url.searchParams.get("path");
       insideSession(session, file);
       const names = (url.searchParams.get("names") ?? "").split(",").filter(Boolean);
-      return describePreview({ root: session.worktree, appDir: appDirOf(session), file, names, files: listFiles(session) });
+      // The page goes into the app that owns the file: that app's dev server is the one that serves it.
+      const appDir = appDirOf(session, file);
+      return describePreview({ root: session.worktree, appDir, file, names, files: await filesFrom(session, appDir) });
     },
   ],
   [
@@ -415,7 +576,7 @@ const routes = [
       if (typeof body.code !== "string" || !body.code.trim()) throw new Problem("Nothing to write.");
       let written;
       try {
-        written = await writePreview({ root: session.worktree, appDir: appDirOf(session), file: body.path, code: body.code });
+        written = await writePreview({ root: session.worktree, appDir: appDirOf(session, body.path), file: body.path, code: body.code });
       } catch (error) {
         throw new Problem(error.message);
       }

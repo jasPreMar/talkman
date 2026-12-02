@@ -8,6 +8,8 @@
 import { CURSORS } from "./cursors";
 import { SOURCE_LINE } from "./source";
 import { createMeasurer, show as showSize } from "./measure";
+import { ownersOf } from "./owners";
+import { createPresence } from "./presence";
 
 export type PointTarget = {
   /** Stable for as long as the same DOM element is on screen. */
@@ -27,6 +29,8 @@ export type PointTarget = {
   /** Its position among the elements rendered from the same line, when a loop repeats it. */
   nth?: number;
   of?: number;
+  /** The components that draw it, nearest first, when the framework's development build says. */
+  by?: { name?: string; file?: string }[];
 };
 
 type Options = {
@@ -92,7 +96,11 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
 
   const written = (node: EventTarget | null): Element | null => {
     if (!(node instanceof Element)) return null;
-    if (!tagged) return node !== root && root.contains(node) ? node : null;
+    if (!tagged) {
+      if (node === root || !root.contains(node)) return null;
+      // The shapes inside a drawing are not things a designer points at: the drawing is.
+      return node instanceof SVGElement ? (node.ownerSVGElement?.closest("svg:not(svg svg)") ?? node.ownerSVGElement ?? node) : node;
+    }
     const element = node.closest(selector);
     return element && root.contains(element) ? element : null;
   };
@@ -115,6 +123,9 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
       target.nth = alike.indexOf(element) + 1;
       target.of = alike.length;
     }
+    // Whether the file being worked on writes this element, or only uses what does.
+    const by = ownersOf(element);
+    if (by.length) target.by = by;
     return target;
   };
 
@@ -192,8 +203,16 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
   };
   let under = "";
 
+  // What the pointer is on only counts while it is showing over the design. Left
+  // still it is hidden, and then, as over Pablo's own toolbar, it points at nothing.
+  const presence = createPresence((state) => {
+    document.documentElement.toggleAttribute("data-pablo-idle", state.idle);
+    post({ type: "presence", ...state });
+    report();
+  });
+
   const report = () => {
-    const pointed = describe(hover);
+    const pointed = presence.pointing() ? describe(hover) : null;
     if (pointed && under && under !== pointed.text) pointed.under = under;
     const message = { type: "point", hover: pointed, pin: describe(pin) };
     const key = JSON.stringify(message);
@@ -216,6 +235,8 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
   cursor.textContent =
     `html { cursor: ${CURSORS.arrow}; }` +
     `html[data-pablo-talking], html[data-pablo-talking] * { cursor: ${CURSORS.talk} !important; }` +
+    // Put away for not moving. It comes back the moment it moves.
+    `html[data-pablo-idle], html[data-pablo-idle] * { cursor: none !important; }` +
     `html[data-pablo-selecting], html[data-pablo-selecting] * { cursor: ${CURSORS.measure} !important; }`;
   document.head.appendChild(cursor);
 
@@ -317,15 +338,23 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
         alt = event.altKey;
         redraw();
       }
+      presence.moved();
       setHover(written(event.target));
     },
     { capture: true, passive: true },
   );
-  document.documentElement.addEventListener("pointerleave", () => {
+  // Clicking and scrolling with the wheel are the designer's hand at work too.
+  for (const type of ["pointerdown", "wheel"]) {
+    window.addEventListener(type, () => at && presence.moved(), { capture: true, passive: true });
+  }
+  // The pointer went off the design: out of the window, or onto Pablo's own controls.
+  const leave = () => {
     at = null;
     post({ type: "cursor", at: null });
     setHover(null);
-  });
+    presence.left();
+  };
+  document.documentElement.addEventListener("pointerleave", leave);
   // The design scrolled or changed under a pointer that did not move.
   const recheck = () => {
     if (at) setHover(written(document.elementFromPoint(at.x, at.y)));
@@ -422,6 +451,17 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
       setPin(null);
       report();
       redraw();
+    },
+    /** Words are being said or typed: a pointer that is showing stays for them. */
+    keep() {
+      presence.keep();
+    },
+    /**
+     * The pointer is over Pablo's own controls, which float above the design. A frame
+     * is not always told when the pointer leaves it for something drawn over it.
+     */
+    away() {
+      if (at) leave();
     },
   };
 }

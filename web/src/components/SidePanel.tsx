@@ -17,6 +17,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { BranchPicker } from "@/components/BranchPicker";
 import { gitSummary, type Host, type Session, type Workspace } from "@/lib/host";
 import type { LogEntry } from "@/lib/usePablo";
 import type { Timeline } from "@/lib/timeline";
@@ -90,6 +91,8 @@ function SessionList({ host, current, onSelect, onOpen }: Pick<Props, "host" | "
   const [error, setError] = useState<string | null>(null);
   const [typing, setTyping] = useState(false);
   const [typed, setTyped] = useState("");
+  /** The workspace a new session is being started in, while its starting branch is chosen. */
+  const [starting, setStarting] = useState<string | null>(null);
 
   const attempt = async (key: string, action: () => Promise<unknown>) => {
     setBusy(key);
@@ -145,19 +148,65 @@ function SessionList({ host, current, onSelect, onOpen }: Pick<Props, "host" | "
                 <button
                   type="button"
                   disabled={busy !== null}
-                  onClick={() =>
-                    attempt(workspace.id, async () => {
+                  onClick={() => {
+                    // A repository's session starts from a branch, which is chosen first.
+                    if (workspace.repo) return setStarting(starting === workspace.id ? null : workspace.id);
+                    void attempt(workspace.id, async () => {
                       const session = await host.newSession(workspace.id);
                       select(session.id);
-                    })
-                  }
+                    });
+                  }}
                   aria-label={`New session in ${workspace.name}`}
-                  title={workspace.repo ? "New session: a new branch in its own copy of the code" : "New session"}
+                  aria-expanded={workspace.repo ? starting === workspace.id : undefined}
+                  title={workspace.repo ? "New session: a new branch in its own copy of the code, from a branch you choose" : "New session"}
                   className={`${iconButton} disabled:opacity-40`}
                 >
                   <Plus size={15} />
                 </button>
               </div>
+
+              {starting === workspace.id && (
+                <div
+                  role="group"
+                  aria-label={`New session in ${workspace.name}`}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") setStarting(null);
+                  }}
+                  className="ml-5 mt-1 rounded-lg border border-black/10 bg-white p-2 dark:border-white/15 dark:bg-neutral-900"
+                >
+                  <div className="flex items-center justify-between pb-1.5 pl-1">
+                    <p className="text-xs font-medium text-neutral-900 dark:text-neutral-100">Start a new session from</p>
+                    <button type="button" onClick={() => setStarting(null)} aria-label="Cancel" className={`${iconButton} size-6`}>
+                      <X size={13} />
+                    </button>
+                  </div>
+                  <BranchPicker
+                    host={host}
+                    workspaceId={workspace.id}
+                    label="Branch to start the new session from"
+                    busy={busy === workspace.id}
+                    onPick={(branch) =>
+                      attempt(workspace.id, async () => {
+                        const session = await host.newSession(workspace.id, branch);
+                        setStarting(null);
+                        select(session.id);
+                      })
+                    }
+                    fallback={{
+                      label: "Start from what is checked out",
+                      run: () =>
+                        void attempt(workspace.id, async () => {
+                          const session = await host.newSession(workspace.id);
+                          setStarting(null);
+                          select(session.id);
+                        }),
+                    }}
+                  />
+                  <p className="px-1 pt-1.5 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+                    The session is a new branch made from the one you choose, and merges back into it.
+                  </p>
+                </div>
+              )}
 
               {!isClosed && (
                 <ul className="mt-0.5 space-y-0.5 pl-5">
@@ -336,10 +385,16 @@ function SessionHeader({
   const [details, setDetails] = useState(false);
   const [actions, setActions] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
+  /** The branch popover: where the session came from, where its work goes, and changing that. */
+  const [branching, setBranching] = useState(false);
+  const [retargeting, setRetargeting] = useState(false);
+  const [retargetError, setRetargetError] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
   const bar = useRef<HTMLElement>(null);
-  useDismiss(details || actions, () => {
+  useDismiss(details || actions || branching, () => {
     setDetails(false);
     setActions(false);
+    setBranching(false);
   }, bar);
 
   const name = session ? session.name : "Scratch design";
@@ -377,6 +432,7 @@ function SessionHeader({
           onClick={() => {
             setDetails(!details);
             setActions(false);
+            setBranching(false);
           }}
           aria-expanded={details}
           title="Details"
@@ -390,11 +446,23 @@ function SessionHeader({
 
       <span className="flex-1" />
       {session?.branch && (
-        <span title={gitSummary(session).text} className="relative grid size-8 shrink-0 place-items-center text-neutral-500 dark:text-neutral-400">
+        <button
+          type="button"
+          onClick={() => {
+            setBranching(!branching);
+            setRetargeting(false);
+            setRetargetError(null);
+            setDetails(false);
+            setActions(false);
+          }}
+          aria-expanded={branching}
+          aria-label={`Branch: ${gitSummary(session).text}`}
+          title={`Branch ${session.branch}, merges into ${session.target}. ${gitSummary(session).text}`}
+          className={`${iconButton} relative size-8`}
+        >
           <GitBranch size={15} />
           <span className={`absolute right-1 top-1 size-2 rounded-full ring-2 ring-white dark:ring-neutral-900 ${TONE[gitSummary(session).tone]}`} />
-          <span className="sr-only">{gitSummary(session).text}</span>
-        </span>
+        </button>
       )}
       {session && (
         <button
@@ -402,6 +470,7 @@ function SessionHeader({
           onClick={() => {
             setActions(!actions);
             setDetails(false);
+            setBranching(false);
           }}
           aria-expanded={actions}
           aria-label="Session actions"
@@ -423,6 +492,7 @@ function SessionHeader({
               {session.branch ? (
                 <>
                   <Detail label="Branch">{session.branch}</Detail>
+                  <Detail label="Started from">{session.base ?? session.target}</Detail>
                   <Detail label="Merges into">{session.target}</Detail>
                 </>
               ) : (
@@ -442,6 +512,65 @@ function SessionHeader({
             <Detail label="About">A design made from nothing, kept in this browser. It belongs to no project.</Detail>
           )}
         </dl>
+      )}
+
+      {branching && session?.branch && workspace && (
+        <div className={`${menu} left-2 right-2 top-full mt-1 px-3 py-2`} role="group" aria-label="Branch">
+          <dl>
+            <Detail label="Branch">{session.branch}</Detail>
+            <Detail label="Started from">{session.base ?? session.target}</Detail>
+            <Detail label="Merges into">
+              <span className="flex items-start gap-2">
+                <span className="min-w-0 flex-1 break-words">{session.target}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRetargeting(!retargeting);
+                    setRetargetError(null);
+                  }}
+                  aria-expanded={retargeting}
+                  className={`-my-0.5 h-6 shrink-0 rounded-md bg-black/5 px-2 font-medium text-neutral-900 hover:bg-black/10 dark:bg-white/10 dark:text-neutral-100 dark:hover:bg-white/15 ${focusRing}`}
+                >
+                  {retargeting ? "Cancel" : "Change"}
+                </button>
+              </span>
+            </Detail>
+            <Detail label="State">{gitSummary(session).text}</Detail>
+          </dl>
+          {retargeting && (
+            <div className="mt-1.5 border-t border-black/5 pt-2 dark:border-white/10">
+              <BranchPicker
+                host={host}
+                workspaceId={workspace.id}
+                label="Branch to merge this session into"
+                chosen={session.target}
+                localOnly
+                busy={moving}
+                onPick={async (branch) => {
+                  setMoving(true);
+                  setRetargetError(null);
+                  try {
+                    await host.setTarget(session.id, branch);
+                    setRetargeting(false);
+                  } catch (failure) {
+                    setRetargetError(failure instanceof Error ? failure.message : String(failure));
+                  } finally {
+                    setMoving(false);
+                  }
+                }}
+              />
+              {retargetError && (
+                <p role="alert" className="px-1 pt-1.5 text-xs leading-5 text-red-600 dark:text-red-400">
+                  {retargetError}
+                </p>
+              )}
+            </div>
+          )}
+          <p className="mt-1.5 border-t border-black/5 pt-2 text-xs leading-5 text-neutral-500 dark:border-white/10 dark:text-neutral-400">
+            A session keeps the branch it started from. To work from another one, start a new session with the plus beside the
+            project and choose the branch there.
+          </p>
+        </div>
       )}
 
       {actions && session && (

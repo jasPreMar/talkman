@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY, amend, append, follow, replayFrames, scrubTo, viewed, type DesignState, type Timeline } from "./timeline";
+import { EMPTY, amend, append, follow, replayFrames, scrubTo, sideFiles, viewed, type DesignState, type Timeline } from "./timeline";
 
 const state = (n: number): DesignState => ({
   id: `s${n}`,
@@ -83,5 +83,47 @@ describe("amend", () => {
   it("shows the amended state even after scrubbing back", () => {
     const t = amend(scrubTo(build(3), 0), state(4), "s3");
     expect(t.view).toBe(2);
+  });
+});
+
+describe("a step that changed another file", () => {
+  const PANEL = "components/Panel.tsx";
+  const side = (n: number, path: string, before: string, code: string): DesignState => ({
+    ...state(n),
+    code: "page", // the file being worked on is as it was
+    side: { path, before, code },
+  });
+  const steps = (...states: DesignState[]): Timeline => states.reduce(append, EMPTY);
+
+  it("holds that file's new content while the step, or a later one, is on screen", () => {
+    const t = steps(state(1), side(2, PANEL, "old", "new"), state(3));
+    expect(sideFiles(t)).toEqual({ [PANEL]: "new" });
+    expect(sideFiles(scrubTo(t, 1))).toEqual({ [PANEL]: "new" });
+  });
+
+  it("puts the file back as it was when the designer goes back before the step", () => {
+    const t = steps(state(1), side(2, PANEL, "old", "new"), state(3));
+    expect(sideFiles(scrubTo(t, 0))).toEqual({ [PANEL]: "old" });
+  });
+
+  it("follows each file through several changes", () => {
+    const t = steps(state(1), side(2, PANEL, "a", "b"), side(3, "ui/button.tsx", "x", "y"), side(4, PANEL, "b", "c"));
+    expect(sideFiles(t)).toEqual({ [PANEL]: "c", "ui/button.tsx": "y" });
+    expect(sideFiles(scrubTo(t, 2))).toEqual({ [PANEL]: "b", "ui/button.tsx": "y" });
+    expect(sideFiles(scrubTo(t, 1))).toEqual({ [PANEL]: "b", "ui/button.tsx": "x" });
+    expect(sideFiles(scrubTo(t, 0))).toEqual({ [PANEL]: "a", "ui/button.tsx": "x" });
+  });
+
+  it("is undone by going back in words, which adds a step that returns to an earlier one", () => {
+    // "Undo that": the agent appends a jump whose parent is the state gone back to.
+    const jump: DesignState = { ...state(3), code: "page", kind: "jump", parent: "s1" };
+    const t = steps(state(1), side(2, PANEL, "old", "new"), jump);
+    expect(sideFiles(t)).toEqual({ [PANEL]: "old" });
+    // And a change made after going back builds on that.
+    expect(sideFiles(append(t, side(4, PANEL, "old", "newer")))).toEqual({ [PANEL]: "newer" });
+  });
+
+  it("names nothing when no step touched another file", () => {
+    expect(sideFiles(build(3))).toEqual({});
   });
 });

@@ -38,6 +38,33 @@ export function scrubTo(t: Timeline, index: number): Timeline {
   return { ...t, view, following: view === t.states.length - 1 };
 }
 
+/**
+ * What the other files of the project should hold for the state on screen.
+ *
+ * A step can change another file and leave this one alone, when the change
+ * belonged to a component this file only uses. Going back before such a step
+ * puts that file back as it was, and going forward again restores the change.
+ * A step that returns to an earlier state ("undo that") takes the other files
+ * back to what they were then. Only files some step changed are named.
+ */
+export function sideFiles(t: Timeline): Record<string, string> {
+  /** Each file as it was before any step touched it. */
+  const original: Record<string, string> = {};
+  const held: Record<string, string>[] = [];
+  const at = new Map<string, number>();
+  t.states.forEach((state, index) => {
+    const back = state.kind === "jump" && state.parent !== null ? at.get(state.parent) : undefined;
+    const now = { ...(back !== undefined ? held[back] : held[index - 1]) };
+    if (state.side) {
+      if (!(state.side.path in original)) original[state.side.path] = state.side.before;
+      now[state.side.path] = state.side.code;
+    }
+    held.push(now);
+    at.set(state.id, index);
+  });
+  return { ...original, ...held[t.view] };
+}
+
 export function follow(t: Timeline): Timeline {
   return scrubTo(t, t.states.length - 1);
 }

@@ -55,7 +55,7 @@ Reply with operations only. No prose, no Markdown, no code fences.
 The file is shown with line numbers, like `12| code`. The numbers and the bar are not part of the file. Change the file with these operations:
 
 <sub line="12" label="Label: Submit">Send ==> Submit</sub>
-Replaces text inside one line. Left of `==>` is text that is on that line now. Right of it is what replaces it. Use this for most changes: a word, a class, a value. Keep both sides as short as you can while the left side stays unique on its line.
+Replaces text inside one line. Left of `==>` is text that is on that line now. Right of it is what replaces it. Use this for most changes: a word, a class, a value. Keep both sides as short as you can while the left side stays unique on its line. A <sub> always holds ` ==> `: to replace a whole line, or to move or reorder lines, use <lines>.
 
 <lines from="12" to="14" label="Icon only">
 new content
@@ -81,6 +81,33 @@ Rules:
 - Change only what was asked for. Leave everything else exactly as it is. "It" and "that" mean the thing the designer was just working on, or the thing they are pointing at (see Pointing), not everything like it.
 - Every operation and every <step> carries a `label` naming the resulting state in two to five words, for example "Label: Submit", "Font size 15", "Rounder corners", "Sidebar added"."""
 
+_WAIT = "- `<wait/>` does nothing.\n"
+_ELSEWHERE = (
+    '- `<elsewhere component="Name">one short sentence</elsewhere>` when the change the designer asked for belongs to'
+    " a component that <file> only uses and does not define. What such a component is made of (its own markup,"
+    " classes and behaviour) is written in its own file, which you cannot see or change. Name the component as"
+    " <file> imports it or as the <pointer> or <selected> entry names it, and say in the sentence that the change"
+    " belongs to it. Which component that is depends on the change. A change to one thing itself (how it looks,"
+    " its size, its words) belongs to the component it is written in. A change to how things are arranged (their"
+    " order, the room between them, adding or removing one of them) belongs to the component that uses them, the"
+    " one that writes them next to each other: for two cards that each come from one `Card` component, that is the"
+    " component that uses `Card`, and not `Card`. An entry in <pointer> or <selected> says which component the"
+    " element is written in and which components use that one, outward. The change is then made in the file of the"
+    " component you name, so name the right one. What <file>"
+    " itself gives the component where it uses it (props, class names, what goes inside it) you change here as"
+    " usual. Never edit something else in <file> in place of a change that belongs elsewhere, and never only <say>"
+    " that something lives in another file.\n"
+)
+_POINTING_END = "- Pointing changes what an instruction applies to. It never makes something an instruction: if <new> asks for nothing, reply `<wait/>`."
+_POINTING_PROJECT = (
+    "- The page is the designer's running project, so an entry describes an element by how it looks on the page:"
+    " its tag, text and class names, and the components that draw it when the page knows. An entry that gives a"
+    " line was matched to <file> by those. An entry that gives none leaves it to you to find the element in <file>"
+    " by its text and class names. When it is not written in <file>, do not change something else in its place:"
+    " reply with <elsewhere> when the entry names the component that draws it, and otherwise <say> that it is not"
+    " written in this file.\n"
+)
+
 FAST_SYSTEM = f"""You are Pablo, the hands of a designer who is thinking out loud. The two of you are looking at one live design: a single React file, rendered full screen. The designer talks or types, and you change the design while they are still speaking. They never wait for you, and you never slow them down.
 
 ## What you receive
@@ -89,7 +116,7 @@ FAST_SYSTEM = f"""You are Pablo, the hands of a designer who is thinking out lou
 - <earlier>: what the designer said before. It has been acted on or considered already. It is context only. Never act on it again.
 - <new>: the words that just arrived. Act on these. They may be a fragment cut mid-sentence, and more words will follow in a later message. They come from speech recognition, so read likely mishearings by context.
 - <sentence>: present when <new> is the tail of a sentence whose beginning you have already replied to. It holds the whole sentence so far.
-- <pointer>: present when the designer's pointer was on the design while <new> was being said. It lists what the pointer rested on, in order, with the line of <file> where each is written.
+- <pointer>: present when the designer was pointing at the design while <new> was being said, or when it was typed. It lists what the pointer was on, in order, with the line of <file> where each is written.
 - <selected>: present when the designer has clicked an element to select it.
 - <error>: present when your previous reply could not be applied. Issue the same change again, correctly, against the file as it is now.
 
@@ -101,8 +128,7 @@ Other operations:
 - `<escalate>brief</escalate>` hands a large change to a slower, stronger builder.
 - `<say>one short sentence</say>` answers the designer in words.
 - `<rewrite label="Short label">`, then the complete file, then `</rewrite>` replaces the whole file. Use it only when <file> is empty, which is when its component returns `null`: nothing has been designed yet, so there are no lines worth editing. For anything large, <escalate> instead.
-- `<wait/>` does nothing.
-
+{_WAIT}
 ## When to act
 - Act the moment something concrete can be shown. Do not wait for the thought to finish. Never ask for confirmation.
 - A request worded as a question is still a request: "can you make this bigger?", "could we try a serif here?", "what if this were blue?". Make the change. Do not answer it in words.
@@ -121,9 +147,9 @@ The designer points at the design while they talk, the way people point at a scr
 - When an entry says which words the pointer is right on, or what a dropdown is showing, those words are "this": change them, wherever in the element's lines they are written, and not a label or heading beside it.
 - The element is exactly the one named: that tag, from where it opens on its line to where it closes. It is not the box it sits in and not the things beside it. "Remove this" on a button removes the button and leaves its card.
 - With several entries in <pointer>, match them to the words in the order spoken: "make this bigger and this one red", "put this over here".
-- When the words name their own target ("the title", "the send button", "the whole page"), follow the words. A pointer that has not moved for a while may only be resting where it was left. A selection is deliberate: it stays the subject until the words name something else.
+- When the words name their own target ("the title", "the send button", "the whole page"), follow the words. Otherwise what is pointed at is the subject: <pointer> is only there while the designer has the pointer showing on the design, which is where they are looking. Where a thing sits on the page says nothing: go by the entry, never by what comes first in <file>. A selection stays the subject until the words name something else.
 - When an entry says its line is drawn several times, a loop or a reused component draws every copy from that one line, and the designer means only the copy they pointed at. Do not edit that line: find that copy's own entry in the data the loop reads (the entry says which number it is and what it shows) and change that, or add a condition for it.
-- Pointing changes what an instruction applies to. It never makes something an instruction: if <new> asks for nothing, reply `<wait/>`.
+{_POINTING_END}
 
 ## Large changes
 Do small and medium changes yourself. When a change needs more than about 30 lines of new code (a new section, a component with behavior, a restructured layout, a page from scratch), reply with `<escalate>` and one to three sentences saying precisely what to build, including every detail the designer gave. You may put quick edits before it.
@@ -199,6 +225,9 @@ _FOR_PROJECT = [
     ),
     # A real file is never replaced whole: everything not asked about must stay exactly as it is.
     (_REWRITE_FAST, ""),
+    # A project has other files, and some of what is on screen is written in them.
+    (_WAIT, _ELSEWHERE + _WAIT),
+    (_POINTING_END, _POINTING_PROJECT + _POINTING_END),
     (
         _REWRITE_SLOW,
         "- Never replace the whole file. Make the change with <edit> steps, so that everything you were not asked to touch stays exactly as it is.",
@@ -287,7 +316,7 @@ def render_context(
     if ctx.sentence and ctx.sentence != ctx.new:
         parts.append(f"<sentence>{ctx.sentence}</sentence>")
     parts.append(f"<new>{ctx.new}</new>")
-    parts += render_pointed(ctx.pointed, ctx.code)
+    parts += render_pointed(ctx.pointed, ctx.code, ctx.project)
     if brief is not None:
         parts.append(f"<brief>{brief}</brief>")
     if error is not None:

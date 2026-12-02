@@ -184,3 +184,17 @@ def test_new_since_is_none_for_typed_words():
     t.mark_handled()
     t.on_interim("and round", 20.0)
     assert t.new_since() == 20.0
+
+
+def test_new_heard_is_when_the_new_spoken_words_began_and_ended():
+    t = Transcript()
+    assert t.new_heard() is None
+    t.add_typed("make it blue")
+    assert t.new_heard() is None  # typed words have no moment they were said
+    t.on_interim("and", 10.0)
+    t.on_interim("and round", 10.6)
+    assert t.new_heard() == (10.0, 10.6)
+    t.on_final("and round.", 11.4)  # the same words, settled: they keep when they were first heard
+    assert t.new_heard() == (10.0, 10.6)
+    t.mark_handled()
+    assert t.new_heard() is None

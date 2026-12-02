@@ -30,9 +30,9 @@ from typing import Any, Protocol
 
 from .budget import Budget, Level
 from .doc import Doc, State
-from .ops import Edit, Escalate, Insert, Lines, Malformed, Op, Patch, Replay, Rewrite, Say, Show, Sub
+from .ops import Edit, Elsewhere, Escalate, Insert, Lines, Malformed, Op, Patch, Replay, Rewrite, Say, Show, Sub
 from .patching import Numbered, PatchError, apply_edits
-from .pointing import Pointed, Pointing, Target
+from .pointing import Pointed, Pointing, Target, import_source, owned_from
 from .transcript import Transcript
 
 log = logging.getLogger("pablo.director")
@@ -46,6 +46,10 @@ MAX_TEXTS = 2
 """Different sets of words that may be in flight at once."""
 HOLD_CHECK_S = 1.0
 """While waiting for room under the per-minute limit, how often to look again."""
+FILE_WAIT_S = 4.0
+"""How long the page has to hand over another file of the project before Pablo stops waiting for it."""
+MAX_HOPS = 1
+"""How many times the file a change was taken to may pass it on to another."""
 POINT_LOOKBACK_S = 1.0
 """How far before words were heard the pointer still counts as pointing for them.
 Words are heard about half a second after they are said, and a hand tends to
@@ -62,7 +66,7 @@ class BrainContext:
     sentence: str = ""
     """The sentence `new` belongs to, including any part already acted on."""
     pointed: Pointed = field(default_factory=Pointed)
-    """What the designer was pointing at while saying `new`, and what is selected."""
+    """What the designer was pointing at while saying or typing `new`, and what is selected."""
     project: str = ""
     """The file's path in the designer's own project. Empty for a design made from nothing."""
 
@@ -142,6 +146,13 @@ class Director:
         self.max_texts = MAX_TEXTS
         self.ready = False
         self.project = ""
+        self.can_fetch = False
+        """The page can hand over other files of the project, so a change that belongs to one can be made there."""
+        self.file_wait_s = FILE_WAIT_S
+        self._files: dict[int, asyncio.Future] = {}
+        self._file_n = 0
+        # States that changed another file and not this one.
+        self._side: set[str] = set()
 
         self._wake = asyncio.Event()
         self._dispatching = False
@@ -159,6 +170,8 @@ class Director:
         self._segment = 0
         self._unsettled: list[tuple[str, int]] = []
         self._revert_segment: int | None = None
+        # What the pointer was on when typed words were sent, by the word they start at.
+        self._typed_at: list[tuple[int, Target]] = []
         self._task: asyncio.Task | None = None
         self._tasks: set[asyncio.Task] = set()
         self._timer: asyncio.TimerHandle | None = None
@@ -215,13 +228,24 @@ class Director:
             self._revert_segment = self._segment
             self._wake.set()
 
-    def on_typed(self, text: str) -> None:
+    def on_typed(self, text: str, hover: Target | None = None) -> None:
+        """Typed words, with the element the pointer was on when they were sent.
+
+        The page sends that element only while the pointer is showing over the
+        design. Typed words have no moment they were said, so it comes with them.
+        """
+        if hover is not None:
+            self._typed_at.append((self.transcript.word_count(), hover))
         self.transcript.add_typed(text)
         self._final_pending = True
         self._wake.set()
 
     def on_point(self, hover: Target | None, selected: Target | None, seq: int | None = None) -> None:
-        """The pointer moved to another element, or the selection changed."""
+        """The pointer moved to another element, or the selection changed.
+
+        No element means the pointer is not pointing: it left the design, is over
+        Pablo's own controls, or was hidden after not moving for a while.
+        """
         self.pointing.update(hover, selected, seq)
 
     def on_result(self, id: str, ok: bool, error: str | None = None) -> None:
@@ -242,12 +266,19 @@ class Director:
             self._forget_attempt()
             self._wake.set()
 
-    async def on_hello(self, states: list[dict], view: str | None, project: str = "") -> None:
+    def on_file(self, n: object, path: object, code: object) -> None:
+        """The page's answer to a `need`: another file of the project, or no path when it found none."""
+        waiting = self._files.pop(n, None) if isinstance(n, int) else None
+        if waiting and not waiting.done():
+            waiting.set_result((path, code) if isinstance(path, str) and path and isinstance(code, str) else None)
+
+    async def on_hello(self, states: list[dict], view: str | None, project: str = "", can_fetch: bool = False) -> None:
         if self.ready:
             await self.send({"t": "ready"})
             return
         self.ready = True
         self.project = project
+        self.can_fetch = can_fetch and bool(project)
         await self.send({"t": "ready"})
         if states:
             self.doc.load(states, view)
@@ -321,6 +352,7 @@ class Director:
         if not t.has_new():
             self._final_pending = False
             self._holding = False
+            self._typed_at.clear()
             return
         new = t.new_text()
         if new == self._attempted:
@@ -360,9 +392,16 @@ class Director:
             for call in [c for c in self._calls if c.new == oldest]:
                 self._cancel(call)
         sentence = t.sentence_text()
-        # Typed words have no moment they were said, so only a selection applies to them.
-        heard = t.new_since()
-        pointed = self.pointing.pointed(None if heard is None else heard - POINT_LOOKBACK_S)
+        # What was pointed at while the words were being said, however long ago that
+        # was by now. Typed words bring what the pointer was on along with them.
+        heard = t.new_heard()
+        handled = t.word_count() - t.new_word_count()
+        self._typed_at = [(at, target) for at, target in self._typed_at if at >= handled]
+        pointed = self.pointing.pointed(
+            None if heard is None else heard[0] - POINT_LOOKBACK_S,
+            None if heard is None else heard[1],
+            tuple(target for _, target in self._typed_at),
+        )
         if pointed:
             log.info(
                 "%r with pointer on %s, selected %s",
@@ -626,6 +665,9 @@ class Director:
                     if self.speak:
                         await self.speak(op.text)
                     produced = True
+                elif isinstance(op, Elsewhere):
+                    log.info("elsewhere: %s", op.component)
+                    produced |= await self._elsewhere(op, cause, pointed, self.project, self.doc.base.code)
                 elif isinstance(op, Escalate) and escalate:
                     log.info("escalate: %s", op.brief)
                     await self._activity("building", op.brief)
@@ -637,6 +679,189 @@ class Director:
             aclose = getattr(stream, "aclose", None)
             if aclose:
                 await aclose()
+        return produced
+
+    def _open_hint(self, op: Elsewhere, pointed: Pointed | None, path: str, code: str) -> tuple[dict, dict | None]:
+        """What the page needs to find a component's file: where the file at `path` imports
+        it from, the file the page saw it come from, and what uses it. With it, the element
+        the designer pointed at, to take along."""
+        about = pointed and (pointed.selected or (pointed.rests[-1].target if pointed.rests else None))
+        by = about.by if about else ()
+        # Should the component named not be a file of the project, what uses it is the next
+        # best place: never a piece it is made of. Inside what this file uses, that stops at
+        # this file. Named from further out (whoever arranges this file's own component),
+        # it goes on outward.
+        names = [name for name, _ in by]
+        mine = owned_from(by, code, path)
+        at = names.index(op.component) if op.component in names else None
+        if at is None:
+            outward: list[str] = []
+        elif mine is not None and at < mine:
+            outward = names[at + 1 : mine]
+        else:
+            outward = names[at + 1 :]
+        hint = {
+            "component": op.component,
+            "source": import_source(op.component, code),
+            "file": next((file for name, file in by if name == op.component and file), ""),
+            "others": [name for name in outward if name and name != op.component][:4],
+        }
+        if not about:
+            return hint, None
+        return hint, {
+            "id": 0,
+            "line": 0,
+            "tag": about.tag,
+            "text": about.text,
+            "cls": about.cls,
+            "under": about.under,
+            "by": [{"name": name, "file": file} for name, file in by],
+        }
+
+    async def _fetch(self, path: str, hint: dict) -> tuple[str, str] | None:
+        """Ask the page for the file a component is written in. None when it has none to give."""
+        self._file_n += 1
+        n = self._file_n
+        waiting: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._files[n] = waiting
+        await self.send({"t": "need", "n": n, "from": path, "open": hint})
+        try:
+            return await asyncio.wait_for(waiting, self.file_wait_s)
+        except TimeoutError:
+            log.info("the page did not hand over the file of %s", hint["component"])
+            return None
+        finally:
+            self._files.pop(n, None)
+
+    async def _elsewhere(
+        self, op: Elsewhere, cause: str, pointed: Pointed | None, path: str, code: str, hops: int = 0
+    ) -> bool:
+        """A change belongs to a component the file at `path` only uses.
+
+        It is made there: the page hands over that component's file and the same
+        words are put to it. The designer stays where they are, and the change
+        is one step of this history. When there is no such file to be had (it
+        comes from a package, or the page cannot say), Pablo says where the
+        change belongs and the page offers that component to open.
+        """
+        hint, about = self._open_hint(op, pointed, path, code)
+        found = await self._fetch(path, hint) if self.can_fetch else None
+        if found is None:
+            message: dict = {"t": "say", "text": op.text, "open": hint, "words": cause}
+            if about:
+                message["about"] = about
+            await self.send(message)
+            if self.speak:
+                await self.speak(op.text)
+            return True
+        return await self._change_file(found[0], found[1], cause, pointed, hops)
+
+    async def _change_file(self, path: str, code: str, cause: str, pointed: Pointed | None, hops: int) -> bool:
+        """Put the designer's words to another file of the project and apply what comes back."""
+        current = code
+        produced = False
+
+        def ctx() -> BrainContext:
+            return BrainContext(
+                code=current,
+                head_id="",
+                states=[],
+                handled=self.transcript.handled_text(),
+                new=cause,
+                pointed=pointed or Pointed(),
+                project=path,
+            )
+
+        last: tuple[str, str, str] | None = None  # label, id and starting text of the previous step here
+
+        async def land(new: str, label: str) -> None:
+            """One step of this history: this file as it is, and the other file changed."""
+            nonlocal current, produced, last
+            jump = self.doc.materialize(cause)
+            if jump:
+                await self.send(jump.to_msg())
+            label = label or _label_from(cause)
+            before, replaces = current, None
+            if last and last[0] == label and self.doc.last_id == last[1]:
+                # Same step, more of it: one instruction is one state, from the file as it first was.
+                self.doc.discard(last[1])
+                self._side.discard(last[1])
+                before, replaces = last[2], last[1]
+            state = self.doc.add(self.doc.head.code, label, cause, "edit")
+            self._side.add(state.id)
+            last = (label, state.id, before)
+            log.info("state %s: %s (in %s)%s", state.id, state.label, path, " (amends)" if replaces else "")
+            message = {**state.to_msg(), "side": {"path": path, "before": before, "code": new}}
+            if replaces:
+                message["replaces"] = replaces
+            await self.send(message)
+            current = new
+            produced = True
+
+        async def run(stream: AsyncIterator[Op], first: bool) -> None:
+            """Apply a reply. Only the first reply may be asked again, built larger, or passed on."""
+            nonlocal produced
+            shown = current
+            numbered: Numbered | None = None
+            try:
+                async for op in stream:
+                    problem = ""
+                    if isinstance(op, (Edit, Patch, Rewrite)):
+                        try:
+                            if isinstance(op, Patch):
+                                if numbered is None and shown == current:
+                                    numbered = Numbered(current)
+                                if numbered is None or numbered.text != current:
+                                    raise PatchError("the file changed since it was shown, so the line numbers are stale")
+                                trial = numbered.clone()
+                                _apply_changes(trial, op)
+                                new, numbered = trial.text, trial
+                            elif isinstance(op, Edit):
+                                new = apply_edits(current, op.edits)
+                            else:
+                                new = op.code
+                        except PatchError as err:
+                            problem = str(err)
+                        else:
+                            if new != current:
+                                await land(new, op.label)
+                            continue
+                    elif isinstance(op, Malformed):
+                        problem = op.reason
+                    if problem:
+                        log.info("patch failed for %r in %s: %s", op.label, path, problem)
+                        if first:
+                            again = f'Your edit "{op.label}" could not be applied: {problem}. Re-issue it against the current file.'
+                            await run(self.brain.retry(ctx(), again), False)
+                        else:
+                            await self.send({"t": "drop", "id": None, "label": op.label, "reason": problem})
+                        break
+                    if isinstance(op, Say):
+                        await self.send({"t": "say", "text": op.text})
+                        if self.speak:
+                            await self.speak(op.text)
+                        produced = True
+                    elif isinstance(op, Escalate) and first:
+                        await self._activity("building", op.brief)
+                        await run(self.brain.slow(ctx(), op.brief), False)
+                        break
+                    elif isinstance(op, Elsewhere):
+                        # Asked in the file it named, the model says the change belongs one further
+                        # on. Follow it once; after that the component is only offered.
+                        log.info("elsewhere again, from %s: %s", path, op.component)
+                        if first and hops < MAX_HOPS:
+                            produced |= await self._elsewhere(op, cause, pointed, path, current, hops + 1)
+                        else:
+                            hint, about = self._open_hint(op, pointed, path, current)
+                            await self.send({"t": "say", "text": op.text, "open": hint, "words": cause, **({"about": about} if about else {})})
+                            produced = True
+                        break
+            finally:
+                aclose = getattr(stream, "aclose", None)
+                if aclose:
+                    await aclose()
+
+        await run(self.brain.fast(ctx()), True)
         return produced
 
     async def _retry_patch(self, label: str, error: str, cause: str, pointed: Pointed | None = None) -> bool:
@@ -669,6 +894,11 @@ class Director:
             return
         was_head = self.doc.last_id == id
         self.doc.discard(id)
+        if id in self._side:
+            # It changed another file, which the page has put back. Nothing of this file's broke.
+            self._side.discard(id)
+            await self.send({"t": "drop", "id": id, "label": state.label, "reason": error})
+            return
         if not was_head:
             return  # a later state replaced it; that one gets its own result
         attempts = self._attempts.pop(id, 0)

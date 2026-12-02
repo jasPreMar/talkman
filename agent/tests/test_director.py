@@ -654,13 +654,64 @@ async def test_spoken_words_carry_what_the_pointer_was_on(rig):
     assert pointed.selected is None
 
 
-async def test_typed_words_carry_only_the_selection(rig):
+async def test_typed_words_carry_what_the_pointer_was_on_when_they_were_sent(rig):
+    """No click needed: the page sends what the pointer is on along with the typed words."""
+    d, brain, sent, _ = rig
+    d.on_typed("make this tighter", _target(5, 1, "footer", "Made in Oslo"))
+    await d.wait_idle()
+    pointed = brain.calls[0][1].pointed
+    assert [(r.target.tag, r.here, r.typed) for r in pointed.rests] == [("footer", True, True)]
+
+
+async def test_typed_words_with_the_pointer_away_carry_no_pointer(rig):
+    """Hidden for not moving, or over Pablo's toolbar: the page sends nothing with the words."""
     d, brain, sent, _ = rig
     d.on_point(_target(1, 1, "button", "Go"), _target(2, 1, "span"), 1)
     d.on_typed("make this bigger")
     await d.wait_idle()
     pointed = brain.calls[0][1].pointed
     assert pointed.rests == () and pointed.selected.tag == "span"
+
+
+async def test_what_came_with_typed_words_does_not_stay_for_the_next_ones(rig):
+    d, brain, sent, _ = rig
+    d.on_typed("make this tighter", _target(5, 1, "footer"))
+    await d.wait_idle()
+    d.on_typed("make the page darker")
+    await d.wait_idle()
+    assert not brain.calls[-1][1].pointed
+
+
+async def test_spoken_words_asked_late_keep_what_was_pointed_at_when_they_were_said():
+    """Pablo is busy building when the words come, and the pointer moves on before it can ask."""
+    now = [100.0]
+    brain = FakeBrain()
+    sent: list[dict] = []
+
+    async def send(msg):
+        sent.append(msg)
+
+    d = Director(brain, send, starter=STARTER, clock=lambda: now[0])
+    d.fanout = 1
+    d.start()
+    await d.on_hello([], None)
+    brain.slow_gate = asyncio.Event()
+    brain.fast_script = [[Escalate("A pricing table")]]
+    brain.slow_script = [[swap("Go", "Table")]]
+    d.on_final("add a pricing table")
+    await asyncio.sleep(0.01)  # the builder is at work
+    d.on_point(_target(1, 1, "footer", "Made in Oslo"), None, 1)
+    now[0] += 2.0
+    d.on_final("make this tighter")
+    now[0] += 1.0
+    d.on_point(_target(2, 1, "header", "Pablo"), None, 2)  # on to something else
+    now[0] += 4.0
+    brain.slow_gate.set()
+    await d.wait_idle()
+    pointed = brain.calls[-1][1].pointed
+    assert brain.calls[-1][1].new == "make this tighter"
+    assert [(r.target.tag, r.here) for r in pointed.rests] == [("footer", True)]
+    await d.aclose()
 
 
 async def test_nothing_pointed_at_leaves_the_context_empty(rig):
@@ -889,3 +940,243 @@ async def test_the_log_says_when_the_level_changes(rig, caplog):
     d.on_final("make it say send")
     await d.wait_idle()
     assert any("eased" in r.getMessage() and "500 of 1000" in r.getMessage() for r in caplog.records)
+
+
+# -- a change that belongs to another component ------------------------------------------------
+
+USES_BUTTON = 'import { Button } from "@/components/ui/button";\n\nexport function Card() {\n  return <Button>Buy</Button>;\n}\n'
+
+
+async def test_a_change_that_belongs_elsewhere_names_the_component_and_its_import(rig):
+    from pablo.ops import Elsewhere
+
+    d, brain, sent, spoken = rig
+    d.doc.head.code = USES_BUTTON
+    brain.fast_script = [[Elsewhere("Button", "That is part of Button, which has its own file.")]]
+    pointed_at = _target(7, 0, "button", "Buy")
+    d.on_typed("make this tighter", pointed_at)
+    await d.wait_idle()
+    (say,) = [m for m in sent if m["t"] == "say"]
+    assert say["text"] == "That is part of Button, which has its own file."
+    assert say["open"] == {"component": "Button", "source": "@/components/ui/button", "file": "", "others": []}
+    # What the page needs to carry the request into that component.
+    assert say["words"] == "make this tighter"
+    assert say["about"]["tag"] == "button" and say["about"]["text"] == "Buy"
+    assert spoken == ["That is part of Button, which has its own file."]
+    assert not [m for m in sent if m["t"] == "state" and m["kind"] == "edit"]
+
+
+async def test_elsewhere_uses_the_file_the_page_saw_the_component_come_from(rig):
+    from pablo.ops import Elsewhere
+    from pablo.pointing import Target
+
+    d, brain, sent, _ = rig
+    brain.fast_script = [[Elsewhere("Footer", "That is the footer.")]]
+    seen = Target(id=3, line=0, tag="p", by=(("Slot", ""), ("Footer", "/repo/src/Footer.vue"), ("Layout", "")))
+    d.on_typed("make this tighter", seen)
+    await d.wait_idle()
+    (say,) = [m for m in sent if m["t"] == "say"]
+    # What uses it goes along, for when the one named is not a file of the project. What it
+    # is made of does not: a piece of it is never where a change to it belongs.
+    assert say["open"] == {"component": "Footer", "source": "", "file": "/repo/src/Footer.vue", "others": ["Layout"]}
+    assert say["about"]["by"] == [{"name": "Slot", "file": ""}, {"name": "Footer", "file": "/repo/src/Footer.vue"}, {"name": "Layout", "file": ""}]
+
+
+async def test_elsewhere_never_offers_what_is_drawn_around_the_file_being_worked_on(rig):
+    """`Card` is defined here. What is inside it may be opened: what it sits in is not where the change belongs."""
+    from pablo.ops import Elsewhere
+    from pablo.pointing import Target
+
+    d, brain, sent, _ = rig
+    d.doc.head.code = USES_BUTTON
+    brain.fast_script = [[Elsewhere("Slot", "That is drawn by Slot.")]]
+    seen = Target(id=3, line=0, tag="button", by=(("Slot", ""), ("Button", ""), ("Card", ""), ("Page", ""), ("RootLayout", "")))
+    d.on_typed("make this tighter", seen)
+    await d.wait_idle()
+    (say,) = [m for m in sent if m["t"] == "say"]
+    assert say["open"]["others"] == ["Button"]
+
+
+async def test_elsewhere_may_name_what_uses_the_component_being_worked_on(rig):
+    """Swapping two things belongs to whoever writes them side by side, which may be further out."""
+    from pablo.ops import Elsewhere
+    from pablo.pointing import Target
+
+    d, brain, sent, _ = rig
+    d.doc.head.code = USES_BUTTON
+    brain.fast_script = [[Elsewhere("Pricing", "Their order belongs to Pricing.")]]
+    seen = Target(id=3, line=0, tag="button", by=(("Button", ""), ("Card", ""), ("Pricing", ""), ("Page", "")))
+    d.on_typed("swap these two", seen)
+    await d.wait_idle()
+    (say,) = [m for m in sent if m["t"] == "say"]
+    assert say["open"]["component"] == "Pricing" and say["open"]["others"] == ["Page"]
+
+
+# -- changing the other component's file, without leaving this one ---------------------------------
+
+PANEL = 'import { ProviderButton } from "./ProviderButton";\n\nexport function Panel() {\n  return (\n    <div>\n      <ProviderButton provider="Google" />\n      <ProviderButton provider="GitHub" />\n    </div>\n  );\n}\n'
+SWAPPED = PANEL.replace('"Google"', '"X"').replace('"GitHub"', '"Google"').replace('"X"', '"GitHub"')
+
+
+async def _until(sent, kind):
+    """Wait for the director to send a message of this kind."""
+    for _ in range(500):
+        found = [m for m in sent if m["t"] == kind]
+        if found:
+            return found[-1]
+        await asyncio.sleep(0.001)
+    raise AssertionError(f"no {kind} message was sent")
+
+
+@pytest.fixture
+async def fetching(rig):
+    """A page that can hand over other files of the project."""
+    d, brain, sent, spoken = rig
+    d.can_fetch = True
+    d.project = "app/page.tsx"
+    d.doc.head.code = USES_BUTTON
+    return d, brain, sent, spoken
+
+
+async def test_a_change_that_belongs_elsewhere_is_made_there(fetching):
+    """Pablo does not stop at saying so: it asks the page for that file and changes it."""
+    from pablo.ops import Elsewhere
+
+    d, brain, sent, spoken = fetching
+    brain.fast_script = [
+        [Elsewhere("Panel", "Their order belongs to Panel.")],
+        [Edit("Google and GitHub swapped", [(PANEL, SWAPPED)])],
+    ]
+    pointed_at = _target(7, 0, "button", "Continue with GitHub")
+    d.on_typed("swap the GitHub and Google buttons", pointed_at)
+    need = await _until(sent, "need")
+    assert need["from"] == "app/page.tsx" and need["open"]["component"] == "Panel"
+    d.on_file(need["n"], "components/Panel.tsx", PANEL)
+    await d.wait_idle()
+    # The second question is about that file, with the same words and the same pointing.
+    kind, ctx = brain.calls[1]
+    assert (kind, ctx.project, ctx.code, ctx.new) == ("fast", "components/Panel.tsx", PANEL, "swap the GitHub and Google buttons")
+    assert ctx.pointed.rests[0].target.text == "Continue with GitHub"
+    # It lands as one step of this history: this file as it was, and the other file's change.
+    (state,) = [m for m in states(sent) if m["kind"] == "edit"]
+    assert state["code"] == USES_BUTTON and state["label"] == "Google and GitHub swapped"
+    assert state["side"] == {"path": "components/Panel.tsx", "before": PANEL, "code": SWAPPED}
+    # Nothing is left to ask the designer, and nothing is said.
+    assert not [m for m in sent if m["t"] == "say"] and spoken == []
+
+
+async def test_when_the_page_cannot_find_the_file_the_component_is_only_offered(fetching):
+    from pablo.ops import Elsewhere
+
+    d, brain, sent, spoken = fetching
+    brain.fast_script = [[Elsewhere("Link", "That is drawn by Link.")]]
+    d.on_typed("make this tighter")
+    need = await _until(sent, "need")
+    d.on_file(need["n"], None, None)
+    await d.wait_idle()
+    (say,) = [m for m in sent if m["t"] == "say"]
+    assert say["text"] == "That is drawn by Link." and say["open"]["component"] == "Link"
+    assert brain.kinds() == ["fast"] and spoken == ["That is drawn by Link."]
+
+
+async def test_a_page_that_never_answers_does_not_hold_the_change_up_for_ever(fetching):
+    from pablo.ops import Elsewhere
+
+    d, brain, sent, _ = fetching
+    d.file_wait_s = 0.01
+    brain.fast_script = [[Elsewhere("Panel", "Their order belongs to Panel.")]]
+    d.on_typed("swap them")
+    await d.wait_idle()
+    assert [m["open"]["component"] for m in sent if m["t"] == "say"] == ["Panel"]
+
+
+async def test_a_page_that_cannot_hand_over_files_is_not_asked(rig):
+    from pablo.ops import Elsewhere
+
+    d, brain, sent, _ = rig
+    brain.fast_script = [[Elsewhere("Panel", "Their order belongs to Panel.")]]
+    d.on_typed("swap them")
+    await d.wait_idle()
+    assert not [m for m in sent if m["t"] == "need"]
+    assert [m["open"]["component"] for m in sent if m["t"] == "say"] == ["Panel"]
+
+
+async def test_an_edit_to_the_other_file_that_does_not_match_is_asked_for_again(fetching):
+    from pablo.ops import Elsewhere
+
+    d, brain, sent, _ = fetching
+    brain.fast_script = [[Elsewhere("Panel", "x")], [swap("Not there", "y")]]
+    brain.retry_script = [[Edit("Swapped", [(PANEL, SWAPPED)])]]
+    d.on_typed("swap them")
+    need = await _until(sent, "need")
+    d.on_file(need["n"], "components/Panel.tsx", PANEL)
+    await d.wait_idle()
+    assert brain.kinds() == ["fast", "fast", "retry"]
+    assert brain.calls[2][1].project == "components/Panel.tsx"
+    assert [m["side"]["code"] for m in states(sent) if m.get("side")] == [SWAPPED]
+
+
+async def test_the_other_file_may_point_on_to_a_third(fetching):
+    """Asked in the file it named, the model may find the change belongs one further on. Once."""
+    from pablo.ops import Elsewhere
+
+    d, brain, sent, _ = fetching
+    brain.fast_script = [
+        [Elsewhere("Panel", "x")],
+        [Elsewhere("ProviderButton", "y")],
+        [swap("provider", "name", "Renamed")],
+    ]
+    d.on_typed("rename this")
+    need = await _until(sent, "need")
+    d.on_file(need["n"], "components/Panel.tsx", PANEL)
+    for _ in range(500):
+        if len([m for m in sent if m["t"] == "need"]) == 2:
+            break
+        await asyncio.sleep(0.001)
+    second = [m for m in sent if m["t"] == "need"][1]
+    # The second file is looked for from the first, whose imports say where it is.
+    assert second["from"] == "components/Panel.tsx" and second["open"]["source"] == "./ProviderButton"
+    d.on_file(second["n"], "components/ProviderButton.tsx", "export function ProviderButton({ provider }) {}\n")
+    await d.wait_idle()
+    (state,) = [m for m in states(sent) if m.get("side")]
+    assert state["side"]["path"] == "components/ProviderButton.tsx" and "name" in state["side"]["code"]
+
+
+async def test_a_change_to_the_other_file_that_breaks_the_page_is_dropped(fetching):
+    """The page puts that file back itself. There is nothing of this file's to repair."""
+    from pablo.ops import Elsewhere
+
+    d, brain, sent, _ = fetching
+    brain.fast_script = [[Elsewhere("Panel", "x")], [Edit("Swapped", [(PANEL, SWAPPED)])]]
+    d.on_typed("swap them")
+    need = await _until(sent, "need")
+    d.on_file(need["n"], "components/Panel.tsx", PANEL)
+    await d.wait_idle()
+    (state,) = [m for m in states(sent) if m.get("side")]
+    d.on_result(state["id"], False, "Build failed")
+    await d.wait_idle()
+    assert "repair" not in brain.kinds()
+    assert [m for m in sent if m["t"] == "drop"][-1]["id"] == state["id"]
+    assert state["id"] not in d.doc.states
+
+
+async def test_one_instruction_to_the_other_file_is_one_step_however_many_parts_it_came_in(fetching):
+    """The model may make a swap as two edits under one label. Undo should take it back in one."""
+    from pablo.ops import Elsewhere
+
+    d, brain, sent, _ = fetching
+    half = PANEL.replace('"Google"', '"GitHub"', 1)
+    brain.fast_script = [
+        [Elsewhere("Panel", "x")],
+        [Edit("Swapped", [('provider="Google"', 'provider="GitHub"')]), Edit("Swapped", [('<ProviderButton provider="GitHub" />\n    </div>', '<ProviderButton provider="Google" />\n    </div>')])],
+    ]
+    d.on_typed("swap them")
+    need = await _until(sent, "need")
+    d.on_file(need["n"], "components/Panel.tsx", PANEL)
+    await d.wait_idle()
+    first, second = [m for m in states(sent) if m.get("side")]
+    assert first["side"]["code"] == half
+    # The second part takes the first one's place, and still knows the file as it was before either.
+    assert second["replaces"] == first["id"] and second["side"]["before"] == PANEL
+    assert second["side"]["code"] == SWAPPED
+    assert first["id"] not in d.doc.states and second["id"] in d.doc.states

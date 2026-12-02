@@ -12,6 +12,7 @@ type FrameMessage =
   | { type: "point"; hover: PointTarget | null; pin: PointTarget | null }
   | { type: "picked" }
   | { type: "cursor"; at: { x: number; y: number } | null }
+  | { type: "presence"; pointing: boolean; idle: boolean }
   | { type: "size"; width: number; height: number; page: boolean }
   | { type: "shortcut"; phase: "keydown" | "keyup"; key: string; repeat: boolean };
 
@@ -31,6 +32,8 @@ export class FrameBridge {
   onPicked: () => void = () => {};
   /** Where the pointer is over the design, in the frame's own coordinates. Null when it is not over it. */
   onCursor: (at: { x: number; y: number } | null) => void = () => {};
+  /** The pointer over the design was put away for not moving (`idle`), or is showing again. */
+  onPresence: (state: { pointing: boolean; idle: boolean }) => void = () => {};
   /** The design's own size, and whether it asks for the whole viewport the way a page does. */
   onSize: (size: { width: number; height: number; page: boolean }) => void = () => {};
   private pointing = { picking: false, talking: false };
@@ -70,6 +73,8 @@ export class FrameBridge {
       this.onSize({ width: message.width, height: message.height, page: message.page });
     } else if (message.type === "cursor") {
       this.onCursor(message.at);
+    } else if (message.type === "presence") {
+      this.onPresence({ pointing: message.pointing, idle: message.idle });
     } else if (message.type === "point") {
       this.onPoint(message.hover, message.pin);
     } else if (message.type === "shortcut") {
@@ -111,6 +116,16 @@ export class FrameBridge {
   setStage(layout: "fill" | "fit", surface: string) {
     this.stage = { layout, surface };
     this.getWindow()?.postMessage({ type: "stage", ...this.stage }, "*");
+  }
+
+  /** Words are being said or typed: a pointer that is showing over the design stays showing for them. */
+  keepPointer() {
+    this.getWindow()?.postMessage({ type: "keep" }, "*");
+  }
+
+  /** The pointer is over Pablo's own controls, so it is not on the design under them. */
+  pointerAway() {
+    this.getWindow()?.postMessage({ type: "away" }, "*");
   }
 
   /** Clear the selected element. */
