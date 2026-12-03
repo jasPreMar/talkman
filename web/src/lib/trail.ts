@@ -12,6 +12,8 @@ export type Where = {
   file: string | null;
   /** The components this one was reached from, oldest first. */
   trail: string[];
+  /** The story the file is being looked at through, by Storybook's id for it. */
+  story?: string;
 };
 
 const MAX_TRAIL = 20;
@@ -21,17 +23,19 @@ export function readWhere(search: string): Where {
   const session = params.get("s");
   if (!session) return { session: null, file: null, trail: [] };
   const file = params.get("f");
-  return { session, file, trail: file ? params.getAll("b") : [] };
+  const story = file ? params.get("y") : null;
+  return { session, file, trail: file ? params.getAll("b") : [], ...(story ? { story } : {}) };
 }
 
 export function writeWhere(url: URL, where: Where) {
   const params = url.searchParams;
-  for (const name of ["s", "f", "b"]) params.delete(name);
+  for (const name of ["s", "f", "b", "y"]) params.delete(name);
   if (!where.session) return;
   params.set("s", where.session);
   if (!where.file) return;
   params.set("f", where.file);
   for (const step of where.trail) params.append("b", step);
+  if (where.story) params.set("y", where.story);
 }
 
 /** Open a component from the one being worked on, remembering where from. */

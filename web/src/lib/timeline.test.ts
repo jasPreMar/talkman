@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY, amend, append, follow, replayFrames, scrubTo, sideFiles, viewed, type DesignState, type Timeline } from "./timeline";
+import { EMPTY, amend, append, dataOnly, follow, replayFrames, scrubTo, sideFiles, viewed, type DesignState, type Timeline } from "./timeline";
 
 const state = (n: number): DesignState => ({
   id: `s${n}`,
@@ -125,5 +125,50 @@ describe("a step that changed another file", () => {
 
   it("names nothing when no step touched another file", () => {
     expect(sideFiles(build(3))).toEqual({});
+  });
+});
+
+describe("dataOnly", () => {
+  const STORY = "stories/Card.stories.tsx";
+  const step = (n: number, turn: number, path?: string): DesignState => ({
+    ...state(n),
+    turn,
+    ...(path ? { side: { path, before: `before${n}`, code: `after${n}` } } : {}),
+  });
+
+  it("is a step that changed a story's data, when its message changed nothing else", () => {
+    const states = [state(1), step(2, 1, STORY)];
+    expect(dataOnly(states, "s2")).toBe(true);
+  });
+
+  it("is not a step that changed the design, in this file or another", () => {
+    const states = [state(1), step(2, 1), step(3, 2, "src/Button.tsx")];
+    expect(dataOnly(states, "s2")).toBe(false);
+    expect(dataOnly(states, "s3")).toBe(false);
+  });
+
+  it("is not a change to a story made with a change to the design: that keeps the story working", () => {
+    const states = [state(1), step(2, 1), step(3, 1, STORY), step(4, 2, STORY)];
+    expect(dataOnly(states, "s3")).toBe(false);
+    expect(dataOnly(states, "s4")).toBe(true);
+  });
+
+  it("does not become one when the change to the design is gone back from", () => {
+    const back: DesignState = { ...state(5), kind: "jump", parent: "s1", turn: 3 };
+    const states = [state(1), step(2, 1), step(3, 1, STORY), back];
+    expect(dataOnly(states, "s3")).toBe(false);
+  });
+
+  it("is every change to the file itself, when that file is a story: a story about no one component", () => {
+    const states = [state(1), step(2, 1), step(3, 2, "src/Button.tsx")];
+    expect(dataOnly(states, "s2", STORY)).toBe(true);
+    expect(dataOnly(states, "s3", STORY)).toBe(false);
+    expect(dataOnly(states, "s1", STORY)).toBe(false);
+    expect(dataOnly(states, "s2", "src/Card.tsx")).toBe(false);
+  });
+
+  it("goes by the step alone when a saved session does not say which message made it", () => {
+    const old = { ...step(2, 0, STORY), turn: undefined };
+    expect(dataOnly([state(1), { ...step(3, 0), turn: undefined }, old], "s2")).toBe(true);
   });
 });

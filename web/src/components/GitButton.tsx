@@ -93,6 +93,26 @@ export function GitButton({ session, host }: { session: Session; host: Host }) {
               placeholder={fallback}
               className="h-9 w-full rounded-md bg-black/5 dark:bg-white/10 px-2.5 text-sm text-neutral-900 dark:text-neutral-100 outline-none placeholder:text-neutral-500 focus:ring-2 focus:ring-neutral-900 dark:focus:ring-white"
             />
+            {/* What the commit will take. Changes to the data stories are shown with are not in it. */}
+            {session.git.files && session.git.files.length > 0 && (
+              <ul className="max-h-32 overflow-y-auto px-1 pt-2 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+                {session.git.files.map((file) => {
+                  // The name first: it is what tells one file from another, and a long folder would push it out of sight.
+                  const cut = file.lastIndexOf("/") + 1;
+                  return (
+                    <li key={file} className="truncate" title={file}>
+                      <span className="text-neutral-900 dark:text-neutral-100">{file.slice(cut)}</span>
+                      {cut > 0 && <span> in {file.slice(0, cut - 1)}</span>}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {session.git.unprepared && session.git.unprepared.length > 0 && (
+              <p className="px-1 pt-2 text-xs leading-5 text-amber-700 dark:text-amber-400">
+                Left out, its change could not be separated from the story&apos;s data: {session.git.unprepared.join(", ")}
+              </p>
+            )}
             {error && (
               <p role="alert" className="px-1 pt-2 text-xs leading-5 text-red-600 dark:text-red-400">
                 {error}

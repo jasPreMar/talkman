@@ -220,6 +220,11 @@ class Turns:
 
     # -- reading ---------------------------------------------------------------
 
+    @property
+    def upcoming(self) -> int:
+        """The number the words now in hand will be known by, once they are accounted for."""
+        return self._n + 1
+
     def latest(self) -> int | None:
         """The number of the latest turn, or None before there is one."""
         return self._turns[-1].n if self._turns else None
@@ -330,6 +335,8 @@ class Turns:
                 self.seen(id, Effect(bool(told.get("changed")), told["text"]))
         if self._open:
             self.heard(cause, "acted")
+        stamps = [raw["turn"] for raw in states if isinstance(raw.get("turn"), int)]
+        self._n = max([self._n, *stamps])
 
 
 # -- telling it ------------------------------------------------------------------

@@ -17,7 +17,8 @@ import {
   addWorktree,
   branchExists,
   branches,
-  commitAll,
+  commitHeld,
+  headText,
   git,
   mergeInto,
   repoRoot,
@@ -27,10 +28,13 @@ import {
   trackedFiles,
   untrackedEnvFiles,
 } from "./git.mjs";
+import { commitPlan, pending } from "./held.mjs";
 import { componentFileFor } from "./components.mjs";
 import { pickName, slug } from "./names.mjs";
 import { PREVIEW_DIR, describePreview, untilServed, writePreview } from "./preview.mjs";
 import { findDefinitions } from "./defines.mjs";
+import { componentOf, findStorybooks, storyList, storyPath } from "./storybook.mjs";
+import { findText, importsOf } from "./findtext.mjs";
 import { syntaxProblem } from "./syntax.mjs";
 import { createProxy } from "./proxy.mjs";
 import { routeFor } from "./routes.mjs";
@@ -359,6 +363,7 @@ async function launch(session, preview) {
         port: await freePort(),
         log: tail.log,
         stopped: () => preview.stopped,
+        waitMs: START_WAIT_MS,
         onStart: (child) => (preview.child = child),
         onExit: () => {
           // It stopped by itself after being ready: the preview is gone.
@@ -371,6 +376,7 @@ async function launch(session, preview) {
       upstream = { host: started.host, port: started.port };
     }
     if (preview.stopped) return;
+    preview.upstream = upstream;
     preview.proxy = createProxy(upstream, layer);
     const port = await freePort();
     await listen(preview.proxy, port);
@@ -386,16 +392,127 @@ async function launch(session, preview) {
   }
 }
 
+// -- stories ------------------------------------------------------------------------------------
+
+/** How long a project's dev server or Storybook has to answer. */
+const START_WAIT_MS = Number(process.env.PABLO_START_WAIT_MS) || 180_000;
+
+const inProject = (session, dir) => path.relative(session.worktree, dir).split(path.sep).join("/");
+
+/**
+ * Show a session's project through its Storybook: start the one that is meant, and
+ * point it at `story` when one is named. With several Storybooks equally near and none
+ * chosen, nothing is started and the choice is handed back.
+ */
+function startStorybook(session, { storybook = null, story = null } = {}) {
+  const all = findStorybooks(path.join(session.worktree, openedIn(session)), session.worktree);
+  const blank = { step: "", url: null, tail: logTail(), app: null, kind: "storybook", story: null };
+  if (!all.length) {
+    stopPreview(session.id);
+    previews.set(session.id, { ...blank, status: "unsupported", error: "This project has no Storybook." });
+    return;
+  }
+  const nearest = all.filter((found) => found.depth === all[0].depth);
+  const chosen = storybook !== null ? all.find((found) => inProject(session, found.dir) === storybook) : nearest.length === 1 ? nearest[0] : null;
+  const running = previews.get(session.id);
+  if (!chosen) {
+    // One already running was chosen before: asking for a story does not unchoose it.
+    if (running?.kind === "storybook" && running.app && running.status !== "failed") return void (running.story = story);
+    stopPreview(session.id);
+    previews.set(session.id, { ...blank, status: "choose", error: null, storybooks: all.map((found) => inProject(session, found.dir)) });
+    return;
+  }
+  if (running?.kind === "storybook" && running.app?.dir === chosen.dir && running.status !== "failed") return void (running.story = story);
+  stopPreview(session.id);
+  const app = { kind: "dev", storybook: true, dir: chosen.dir, script: "storybook dev" };
+  const preview = { ...blank, status: "starting", step: "Starting Storybook", error: null, app, stopped: false, story };
+  previews.set(session.id, preview);
+  void launch(session, preview);
+}
+
+/** The stories of a session's running Storybook, with their files by their path in the project. */
+async function stories(session) {
+  const preview = previews.get(session.id);
+  if (preview?.kind !== "storybook" || preview.status !== "ready") return { stories: [], error: "Storybook is not running yet." };
+  try {
+    const response = await fetch(`http://${preview.upstream.host}:${preview.upstream.port}/index.json`);
+    const prefix = inProject(session, preview.app.dir);
+    const here = (file) => (file === null ? null : path.posix.join(prefix, file));
+    // Where Storybook does not say which component a story is about, the story's own file does.
+    const read = new Map();
+    const fromStory = (file) => {
+      if (!read.has(file)) {
+        const story = readLoose(session, file);
+        const named = story ? componentOf(story.text, story.path) : null;
+        read.set(file, named ? (readLoose(session, named)?.path ?? null) : null);
+      }
+      return read.get(file);
+    };
+    preview.stories = storyList(await response.json()).map((story) => {
+      const file = here(story.file);
+      return { ...story, file, component: here(story.component) ?? fromStory(file) };
+    });
+    return { stories: preview.stories };
+  } catch (error) {
+    return { stories: [], error: `Storybook did not give its list of stories: ${error.message}` };
+  }
+}
+
+const EXTENSIONS = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".json", "/index.ts", "/index.tsx", "/index.js"];
+
+/** A file of the session by a path that may lack its extension: its path as it is on disk, with its text. */
+function readLoose(session, file) {
+  for (const ending of EXTENSIONS) {
+    const full = path.resolve(session.worktree, file + ending);
+    if (full.startsWith(session.worktree + path.sep) && fs.existsSync(full) && fs.statSync(full).isFile()) {
+      return { path: file + ending, text: fs.readFileSync(full, "utf8") };
+    }
+  }
+  return null;
+}
+
+/** Where a text is written, among the open story's file, what that file brings in from beside it, and its component. */
+function whereWritten(session, text) {
+  const preview = previews.get(session.id);
+  const open = preview?.kind === "storybook" ? storyView(preview).files : null;
+  if (!open) return [];
+  const story = readLoose(session, open.story);
+  const beside = story ? importsOf(story.text, story.path).map((file) => readLoose(session, file)) : [];
+  const component = open.component ? readLoose(session, open.component) : null;
+  const files = new Map();
+  for (const file of [story, ...beside, component]) if (file && !files.has(file.path)) files.set(file.path, file);
+  return findText([...files.values()], text);
+}
+
+// -- what a session commits ----------------------------------------------------------------------
+
+/** The changes to a file of mock data that went with the design and still stand, from every history of the session, oldest first. */
+function coupledSteps(session) {
+  const files = {};
+  for (const history of Object.values(session.coupled ?? {})) {
+    for (const [file, steps] of Object.entries(history)) (files[file] ??= []).push(...steps);
+  }
+  for (const steps of Object.values(files)) steps.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  return files;
+}
+
+/** What committing the session would take: see held.mjs. */
+const planned = (session) => commitPlan(session.worktree, coupledSteps(session), { prepared: session.prepared ?? {}, done: session.taken ?? {} });
+
 // -- what the web app sees ----------------------------------------------------------------------
 
 async function describe(session) {
   const preview = previews.get(session.id);
   let gitStatus = null;
   if (session.branch && !session.archived) {
-    gitStatus = await status(session.worktree, session.target).catch(() => null);
+    gitStatus = await planned(session)
+      .then(async (plan) => ({ ...(await status(session.worktree, session.target, plan.commit)), files: plan.commit, unprepared: plan.unprepared }))
+      .catch(() => null);
   }
+  // What the session keeps of its stories' changes is the host's own business.
+  const { coupled: _coupled, taken: _taken, prepared: _prepared, ...told } = session;
   return {
-    ...session,
+    ...told,
     git: gitStatus,
     preview: preview
       ? {
@@ -411,8 +528,23 @@ async function describe(session) {
           route: preview.route ?? null,
           pattern: preview.pattern ?? null,
           whole: !!preview.whole,
+          ...(preview.kind === "storybook" ? storyView(preview) : {}),
         }
       : { status: "stopped", step: "", url: null, error: null, log: [], app: null, file: null, route: null, pattern: null, whole: false },
+  };
+}
+
+/** What the web app is told of a session shown through Storybook. */
+function storyView(preview) {
+  const open = preview.story ? (preview.stories ?? []).find((story) => story.id === preview.story) : null;
+  return {
+    kind: "storybook",
+    story: preview.story ?? null,
+    // The story's own page, with none of Storybook's interface.
+    path: preview.story ? storyPath(preview.story) : null,
+    files: open ? { story: open.file, component: open.component, name: open.name } : null,
+    // More than one Storybook is equally near: which is meant has to be said.
+    storybooks: preview.storybooks ?? [],
   };
 }
 
@@ -492,6 +624,25 @@ const routes = [
       return describe(find(state.sessions, id, "session"));
     },
   ],
+  // Show the project through its Storybook, and open a story of it.
+  [
+    "POST",
+    /^\/sessions\/(\w+)\/storybook$/,
+    async ([, id], body) => {
+      const session = find(state.sessions, id, "session");
+      startStorybook(session, {
+        storybook: typeof body.storybook === "string" ? body.storybook : null,
+        story: typeof body.story === "string" && body.story ? body.story : null,
+      });
+      return describe(session);
+    },
+  ],
+  [
+    "GET",
+    /^\/sessions\/(\w+)\/find$/,
+    ([, id], _body, url) => ({ found: whereWritten(find(state.sessions, id, "session"), url.searchParams.get("text") ?? "") }),
+  ],
+  ["GET", /^\/sessions\/(\w+)\/stories$/, async ([, id]) => stories(find(state.sessions, id, "session"))],
   ["GET", /^\/sessions\/(\w+)\/files$/, async ([, id]) => ({ files: await listFiles(find(state.sessions, id, "session")) })],
   // Which files define these components, for opening one that a change belongs to.
   [
@@ -586,6 +737,55 @@ const routes = [
       return written;
     },
   ],
+  // Which changes to mock data went with a change to the design and still stand, in one history
+  // of the session. The page says so whenever that history changes; the rest of such a file is data.
+  [
+    "PUT",
+    /^\/sessions\/(\w+)\/coupled$/,
+    async ([, id], body) => {
+      const session = find(state.sessions, id, "session");
+      if (typeof body.key !== "string" || typeof body.files !== "object" || body.files === null) throw new Problem("Nothing to keep.");
+      const files = {};
+      for (const [file, steps] of Object.entries(body.files)) {
+        insideSession(session, file);
+        if (!Array.isArray(steps)) continue;
+        const kept = steps
+          .filter((step) => typeof step?.before === "string" && typeof step?.code === "string")
+          .map((step) => ({ before: step.before, code: step.code, at: Number(step.at) || 0 }));
+        if (kept.length) files[file] = kept;
+      }
+      session.coupled ??= {};
+      if (Object.keys(files).length) session.coupled[body.key] = files;
+      else delete session.coupled[body.key];
+      save();
+      return describe(session);
+    },
+  ],
+  // What is needed to write the version to commit of a file whose changes could not be merged:
+  // the file as it was committed, and the changes to make on it. `standing` goes back with the answer.
+  [
+    "GET",
+    /^\/sessions\/(\w+)\/unprepared$/,
+    async ([, id], _body, url) => {
+      const session = find(state.sessions, id, "session");
+      const file = url.searchParams.get("path") ?? "";
+      insideSession(session, file);
+      const standing = (coupledSteps(session)[file] ?? []).map(({ before, code }) => ({ before, code }));
+      return { original: (await headText(session.worktree, file)) ?? "", steps: pending(standing, session.taken?.[file] ?? []), standing };
+    },
+  ],
+  [
+    "POST",
+    /^\/sessions\/(\w+)\/prepared$/,
+    async ([, id], body) => {
+      const session = find(state.sessions, id, "session");
+      insideSession(session, body.path);
+      if (typeof body.text !== "string" || !Array.isArray(body.standing)) throw new Problem("Nothing to keep.");
+      (session.prepared ??= {})[body.path] = { text: body.text, steps: body.standing };
+      save();
+      return describe(session);
+    },
+  ],
   [
     "POST",
     /^\/sessions\/(\w+)\/commit$/,
@@ -593,7 +793,20 @@ const routes = [
       const session = find(state.sessions, id, "session");
       if (!session.branch) throw new Problem("This folder is not a git repository, so there is nothing to commit to.");
       const message = (typeof body.message === "string" && body.message.trim()) || `Changes from ${session.name}`;
-      await commitAll(session.worktree, message);
+      const plan = await planned(session);
+      try {
+        await commitHeld(session.worktree, message, plan.files);
+      } catch (error) {
+        throw new Problem(error.message);
+      }
+      // The stories' changes this commit took are not to be made on it again.
+      const standing = coupledSteps(session);
+      for (const file of Object.keys({ ...standing, ...session.taken })) {
+        if (plan.unprepared.includes(file)) continue;
+        (session.taken ??= {})[file] = (standing[file] ?? []).map(({ before, code }) => ({ before, code }));
+        if (session.prepared) delete session.prepared[file];
+      }
+      save();
       return describe(session);
     },
   ],

@@ -32,6 +32,7 @@ from .budget import Budget, Level
 from .doc import Doc, State
 from .ops import (
     Ask,
+    Data,
     Done,
     Measure,
     Read,
@@ -133,6 +134,13 @@ class BrainContext:
     """The file's path in the designer's own project. Empty for a design made from nothing."""
     found: tuple[tuple[str, str], ...] = ()
     """What the slower model looked up while going over a turn: what it asked for, and what came back."""
+    story: tuple[str, str] | None = None
+    """The story the component is being shown through: its file's path and text. It holds the
+    data the component is drawn with, and whatever the story wraps it in."""
+    story_name: str = ""
+    """Which story of that file is open, by its name, when the page said."""
+    written: tuple[tuple[str, int], ...] = ()
+    """Where the text of what was pointed at is written: file and line. A hint, when it was found."""
     sent: bool = False
     """The designer sent `new` on purpose, typed or said with the talk key held: it is the whole
     message, and no more words are coming."""
@@ -364,6 +372,11 @@ class Director:
         self._turn_aim: dict[int, Aim] = {}
         # And what was pointed at with each turn's words, for whoever goes over the turn later.
         self._turn_pointed: dict[int, Pointed] = {}
+        # The story the design is shown through, as the page last sent it with a message, and
+        # where the text pointed at with that message is written.
+        self.story: tuple[str, str] | None = None
+        self._story_name = ""
+        self._written: tuple[tuple[str, int], ...] = ()
 
         self._wake = asyncio.Event()
         self._dispatching = False
@@ -392,6 +405,9 @@ class Director:
 
     async def send(self, msg: dict) -> None:
         """Send a message to the page, and note it in the session's record."""
+        if msg.get("t") == "state" and "turn" not in msg:
+            # Which message a step came of: the one whose words are in hand, unless it says otherwise.
+            msg = {**msg, "turn": self.turns.upcoming}
         noted = {("req" if key == "n" else key): value for key, value in msg.items() if key not in ("at", "e")}
         if "code" in noted:
             noted["file"] = self.trace.file(noted.pop("code"))
@@ -601,13 +617,36 @@ class Director:
             self._revert_segment = self._segment
             self._wake.set()
 
-    def on_typed(self, text: str, hover: Target | None = None, slower: bool = False) -> None:
+    def on_story(self, story: object, written: object = ()) -> None:
+        """The page sends the story's file as it stands with each message, since going through
+        the history changes it, and where the text of what was pointed at is written."""
+        ok = isinstance(story, (tuple, list)) and len(story) in (2, 3) and isinstance(story[0], str) and isinstance(story[1], str)
+        if ok and story[0]:
+            self.story = (story[0], story[1])
+            self._story_name = story[2] if len(story) == 3 and isinstance(story[2], str) else ""
+        # A message that comes without the story (words said with the microphone left open, a
+        # message tried again) is about the same one: it stays as the last change here left it.
+        self._written = tuple(
+            (str(place[0]), int(place[1]))
+            for place in (written if isinstance(written, (tuple, list)) else ())
+            if isinstance(place, (tuple, list)) and len(place) == 2 and isinstance(place[1], int)
+        )[:5]
+
+    def on_typed(
+        self,
+        text: str,
+        hover: Target | None = None,
+        slower: bool = False,
+        story: object = None,
+        written: object = (),
+    ) -> None:
         """Typed words, with the element the pointer was on when they were sent.
 
         The page sends that element only while the pointer is showing over the
         design. Typed words have no moment they were said, so it comes with them.
         With `slower`, the designer sent them to the slower model.
         """
+        self.on_story(story, written)
         if slower and (self.can_try or self.project):
             self._to_slower(text, self.pointing.pointed(None, None, (hover,) if hover else ()), "typed")
             return
@@ -777,6 +816,7 @@ class Director:
             return
         self.ready = True
         self.project = project
+        self.story, self._story_name, self._written = None, "", ()
         self.can_fetch = can_fetch and bool(project)
         self.can_try = can_try
         await self.send({"t": "ready"})
@@ -1075,6 +1115,9 @@ class Director:
             sentence=sentence,
             pointed=pointed or Pointed(),
             project=self.project,
+            story=self.story,
+            story_name=self._story_name,
+            written=self._written if self.story else (),
             turns=self._record(),
             screen=self._on_screen(base.id),
         )
@@ -1236,6 +1279,15 @@ class Director:
                     if self.speak:
                         await self.speak(op.text)
                     produced = True
+                elif isinstance(op, Data):
+                    # The change is to what the story shows the component with. It is made in the
+                    # story's file, as a step of this history, by putting the same words to that file.
+                    if self.story is None:
+                        self.trace.event("skip", label="data", why="there is no story")
+                        self.turns.nothing("went to change the story's data, and there is no story here")
+                        continue
+                    log.info("data: %s", op.text)
+                    produced |= await self._change_file(self.story[0], self.story[1], cause, pointed, MAX_HOPS)
                 elif isinstance(op, Elsewhere):
                     log.info("elsewhere: %s", op.component)
                     produced |= await self._elsewhere(op, cause, pointed, self.project, self.doc.base.code)
@@ -1424,8 +1476,11 @@ class Director:
             return True
         return await self._change_file(found[0], found[1], cause, pointed, hops)
 
-    async def _change_file(self, path: str, code: str, cause: str, pointed: Pointed | None, hops: int) -> bool:
-        """Put the designer's words to another file of the project and apply what comes back."""
+    async def _change_file(
+        self, path: str, code: str, cause: str, pointed: Pointed | None, hops: int, turn: int | None = None
+    ) -> bool:
+        """Put the designer's words to another file of the project and apply what comes back.
+        `turn` is the message it is done for, when that is not the one whose words are in hand."""
         current = code
         produced = False
 
@@ -1459,16 +1514,21 @@ class Director:
                 self._side.discard(last[1])
                 before, replaces = last[2], last[1]
             state = self.doc.add(self.doc.head.code, label, cause, "edit")
-            self.turns.changed(state.id, label, replaces=replaces, path=path)
+            self.turns.changed(state.id, label, replaces=replaces, path=path, to=turn)
             self._side.add(state.id)
             last = (label, state.id, before)
             log.info("state %s: %s (in %s)%s", state.id, state.label, path, " (amends)" if replaces else "")
             message = {**state.to_msg(), "side": {"path": path, "before": before, "code": new}}
             if replaces:
                 message["replaces"] = replaces
+            if turn is not None:
+                message["turn"] = turn
             await self.send(message)
             current = new
             produced = True
+            if self.story and path == self.story[0]:
+                # The story as this change left it: the next change to it starts from here.
+                self.story = (path, new)
 
         async def run(stream: AsyncIterator[Op], first: bool) -> None:
             """Apply a reply. Only the first reply may be asked again, built larger, or passed on."""
@@ -1861,6 +1921,8 @@ class Director:
                     pointed=self._turn_pointed.get(turn) or Pointed(),
                     found=tuple(found),
                     project=self.project,
+                    story=self.story,
+                    story_name=self._story_name,
                     turns=self._record(),
                     screen=self._on_screen(self.doc.base.id),
                 )
@@ -1896,6 +1958,15 @@ class Director:
                     await self.send({"t": "say", "text": op.text})
                     if self.speak:
                         await self.speak(op.text)
+                    break
+                if isinstance(op, Data) and self.story:
+                    # What was asked for is in the story's data. A try in hand is the part of it
+                    # that belongs to the design, and goes with it.
+                    if in_hand and not visible:
+                        await self._land(turn, base.id, in_hand, words)
+                    pointed = self._turn_pointed.get(turn) or Pointed()
+                    made = await self._change_file(self.story[0], self.story[1], words, pointed, MAX_HOPS, turn=turn)
+                    outcome, shown = ("fixed", None) if made or in_hand else ("no answer", shown)
                     break
                 if isinstance(op, Done) and in_hand:
                     if visible:
@@ -2031,7 +2102,7 @@ class Director:
         state = self.doc.add(code, label, words, "edit")
         if turn in self._turn_aim:
             self._state_aim[state.id] = self._turn_aim[turn]
-        message: dict = {**state.to_msg(), "since": since}
+        message: dict = {**state.to_msg(), "since": since, "turn": turn}
         if shown is not None:
             message["replaces"] = shown.id
         waiting: asyncio.Future = asyncio.get_running_loop().create_future()
@@ -2103,7 +2174,7 @@ class Director:
             self.turns.note(note, to=turn)
             self.turns.changed(state.id, label, to=turn)
             log.info("state %s: %s (second look)", state.id, label)
-            await self.send(state.to_msg())
+            await self.send({**state.to_msg(), "turn": turn})
         finally:
             self._writing = False
             self._wake.set()
@@ -2152,7 +2223,7 @@ class Director:
                 repaired = self.doc.add(code, state.label, state.cause, "repair")
                 self.turns.changed(repaired.id, state.label, after=id)
                 self._attempts[repaired.id] = attempts + 1
-                await self.send(repaired.to_msg())
+                await self.send({**repaired.to_msg(), "turn": self.turns.turn_of(id) or self.turns.upcoming})
                 break
         finally:
             aclose = getattr(stream, "aclose", None)
