@@ -88,7 +88,23 @@ What is left of "more than was asked" after that is three or four turns in eight
 
 Better for both, which is what a change to the harness has to be. It is one run of 18 turns for each model, so the size of it is not to be leaned on; the direction is what the fix predicted, since the turns that went away are the ones where a hover had been counted. What is still marked wrong is one turn each, and both are real: "make all the text darker" also darkened an icon, and "make this a little narrower" narrowed the whole panel, which the harness had marked as outside what was pointed at. So "more than was asked" is about one turn in eighteen for either model on this evidence, and holding changes back for it does not look worth what it would cost. The judge raised one false alarm and missed one.
 
-What is being stopped: choosing default models by comparison, and the judge as a gate on every turn. What the measurements say of the judge (wrong on 14 of 131 turns, and one false alarm changed a design that was right) is why: whether a change is what was meant is Jason's to judge, and the system's part is errors that can be measured.
+**The judge was narrowed on 2026-12-03**, which was the last thing agreed and not done. It is asked only where something measured speaks against a change: part of the edit left the file as it was, the page measured a change outside what was pointed at, or the change drew nothing at all. In the run above it had been asked 30 times in 36 turns; on the 25 with nothing measured against the change it caught nothing and raised a false alarm, and on the 5 with a reason it caught one and raised none. The run made with it (`~/.pablo/measure/harness-20261203-d`, same seed and models, against the third run):
+
+| | DeepSeek Flash | GPT-6 Luna |
+| --- | --- | --- |
+| Right of 18, third run then this one | 13, then 12 | 16, then 15 |
+| Wrong | 1, then 2 | 1, then 2 |
+| Questions to the judge for each turn | 0.7, then 0.1 | 0.9, then 0.1 |
+| The judge: asked, caught, missed, false alarms | 2, 0, 1, 0 | 1, 1, 0, 0 |
+| Left with no outcome at all | 0, then 1 | 0, then 0 |
+
+One turn fewer right for each, which the tool calls worse for both and which one run of 18 turns cannot tell from chance: the requests are worded anew each time. What the run does show is that the judge is asked a seventh as often and raised no false alarm. It does not show that narrowing costs nothing. One of DeepSeek's wrong turns (a switch that was asked to be bigger and only had its knob shifted) had nothing measured against it and so was not put to the judge; whether the judge would have caught it is not known.
+
+DeepSeek's turn with no outcome was the tool's doing and showed a gap in the harness. The stand-in designer said the same sentence twice; the tool, looking in the record for those words, found the earlier request, took this one for dealt with, and typed the next request 0.8 seconds later, while a second look at this one had just begun. The tool is fixed: it counts requests and no longer goes by their words. The gap is real all the same: **a message sent on purpose that is still being looked at again when the next one arrives is dropped without a word.** The second look is stopped as overtaken and nothing is said. A designer who types quickly can meet this. Jason chose to be told. Since 2026-12-03 the earlier message gets a card, 'I stopped on "..." when you went on', with Return to try it again and what was pointed at kept. The card stays when the next message's own change arrives. It is said for messages sent on purpose only; words heard with the microphone left open are let go quietly, as before. Seen in a browser with a scripted stand-in made to be slow.
+
+One of Luna's wrong turns was an edit that drew the same, was held back, and was shown after all when the second look found nothing better. The referee marked it wrong because nothing changed in view. That is the cost of showing a held edit and not saying it could not be done, seen once.
+
+What was stopped: choosing default models by comparison, and the judge as a gate on every turn (done on 2026-12-03, see below). What the measurements say of the judge (wrong on 14 of 131 turns, and one false alarm changed a design that was right) is why: whether a change is what was meant is Jason's to judge, and the system's part is errors that can be measured.
 
 Ideas of his that were taken up or set down, so they are not argued again:
 

@@ -337,3 +337,17 @@ def test_a_run_is_compared_with_an_earlier_one_pair_by_pair():
     ]
     assert compare(was, {"weak + s": run(7, 2), "strong + s": run(6, 3)})[-1] == "Better for weak + s. Worse for strong + s."
     assert compare(was, {"new + s": run(1, 1)}) == ["No pair was measured both times."]
+
+
+def test_a_request_said_in_the_same_words_as_an_earlier_one_is_not_taken_for_it(monkeypatch):
+    # The record is written a moment after the words are typed. Until this request is in it,
+    # the earlier one with the same words must not be read as this one having been dealt with.
+    import pablo.measure as measure
+
+    monkeypatch.setattr(measure.time, "time", lambda: 1100.0)
+    first = [ev(1.0, "heard", how="typed", text="bigger"), ev(2.0, "handled", words="bigger", why="acted")]
+    assert measure._settled(first, "bigger", count=1)
+    assert not measure._settled(first, "bigger", count=2)
+    second = [*first, ev(10.0, "heard", how="typed", text="bigger"), ev(10.5, "trouble", why="x")]
+    assert not measure._settled(second, "bigger", count=2)
+    assert measure._settled([*second, ev(12.0, "looked", outcome="fixed"), ev(12.0, "handled", words="bigger", why="acted")], "bigger", count=2)

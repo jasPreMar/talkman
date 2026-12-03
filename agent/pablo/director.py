@@ -227,6 +227,12 @@ def _aim(pointed: Pointed | None) -> Aim | None:
     return Aim(keys, pointed.on) if keys else None
 
 
+def _stopped(words: str) -> str:
+    """What the designer is told about a message that was still being worked on when they went on."""
+    said = " ".join(words.split())
+    return f'I stopped on "{said if len(said) <= 60 else said[:59] + "…"}" when you went on.'
+
+
 def _measured(raw: dict) -> str:
     """One element as the page measured it for the slower model: what it is, its size and place,
     and the styles that make it look as it does."""
@@ -334,6 +340,7 @@ class Director:
         self._judging = 0
         self._settled_upto = 0
         self._look_task: asyncio.Task | None = None
+        self._look_turn: int | None = None
         # Tries put on screen on a project's page, each waiting for the page's word on it.
         self._watch: dict[str, asyncio.Future] = {}
         self._looking = ""
@@ -552,7 +559,10 @@ class Director:
             self._aimed(again, self._turn_pointed.get(turn))
             self._second_look(again, HARDER)
         else:
-            self.on_typed(words)
+            # The same words again, with what was pointed at when they were first sent.
+            pointed = self._turn_pointed.get(turn) if isinstance(turn, int) else None
+            on = pointed and (pointed.selected or (pointed.rests[-1].target if pointed.rests else None))
+            self.on_typed(words, on or None)
 
     def on_interim(self, text: str) -> None:
         if self._held():
@@ -1632,11 +1642,14 @@ class Director:
         if why == WAITING:
             return
         if why is None:
-            # Nothing went wrong that can be told without judging. Whether what was measured is
-            # what was asked takes judging, once, for a turn that put something on screen.
-            if turn not in self._judged and self.turns.measured(turn):
+            # Nothing went wrong for certain. Whether what is on screen is what was meant is
+            # the designer's to say. The slower model is asked for its view once, and only
+            # where the page measured something that speaks against the change.
+            reason = self.turns.reason_to_judge(turn)
+            if reason and turn not in self._judged and self.turns.measured(turn):
                 self._judged.add(turn)
                 self._judging += 1
+                self.trace.event("judging", turn=turn, why=reason)
                 self._spawn(self._judge(turn))
             return
         self._second_look(turn, why)
@@ -1685,7 +1698,7 @@ class Director:
         else:
             self._spawn(self._cant(turn, ""))
 
-    async def _cant(self, turn: int, text: str, offers: tuple[str, ...] = (), said: bool = False) -> None:
+    async def _cant(self, turn: int, text: str, offers: tuple[str, ...] = (), said: bool = False, keep: bool = False) -> None:
         """Nothing came of a message. Say so, and offer what can be done about it: the designer
         is never left to work out for themselves that nothing happened.
 
@@ -1700,7 +1713,12 @@ class Director:
             {"id": "again", "label": "Try again"},
             {"id": "harder", "label": "Think harder"},
         ]
-        await self.send({"t": "cant", "turn": turn, "words": self.turns.words(turn), "text": text, "options": options})
+        message = {"t": "cant", "turn": turn, "words": self.turns.words(turn), "text": text, "options": options}
+        if keep:
+            # It is about an earlier message than the one now being answered: what that one puts
+            # on screen must not take this away before the designer has read it.
+            message["keep"] = True
+        await self.send(message)
 
     async def _look_up(self, op: Measure | Read, found: list[tuple[str, str]]) -> None:
         """Get the slower model what it asked for, and add it to what it has found. It is told
@@ -1753,6 +1771,12 @@ class Director:
         log.info("looking again at %r: %s", self.turns.words(turn), why)
         if self._look_task and not self._look_task.done():
             self._look_task.cancel()  # it was about words that have been overtaken
+            was = self._look_turn
+            if was is not None and was != turn and was in self._explicit and self.turns.silent(was):
+                # A message sent on purpose is never dropped without a word. The designer went
+                # on before anything came of it, so they are told, and can have it tried again.
+                self._spawn(self._cant(was, _stopped(self.turns.words(was)), keep=True))
+        self._look_turn = turn
         self._look_task = self._spawn(self._look_again(turn, why, quiet))
 
     async def _try(self, base: str, code: str, wait: float | None = None) -> dict | None:
@@ -1969,6 +1993,9 @@ class Director:
                     "took too long": "That took too long, so I stopped. Nothing was changed.",
                 }
                 await self._cant(turn, said.get(outcome, ""))
+            elif turn in self._explicit and outcome == "the design moved on" and self.turns.silent(turn):
+                # The designer went on, or went back, before anything came of it. That is said too.
+                await self._cant(turn, _stopped(words), keep=True)
             elif outcome == "gave up" and not quiet:
                 await self.send(
                     {"t": "drop", "id": None, "label": _label_from(words), "reason": f"Tried {count}; none did it."}

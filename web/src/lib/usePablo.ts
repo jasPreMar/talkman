@@ -501,7 +501,9 @@ export function usePablo(
           }
           break;
         case "state":
-          setCant(null);
+          // A change has arrived, so what was said about nothing having come of a message is
+          // over, unless it was said of an earlier message than the one this change answers.
+          setCant((now) => (now?.keep ? now : null));
           stateQueue.current = stateQueue.current.then(() => receiveState(message)).catch(console.error);
           break;
         case "try": {
@@ -521,7 +523,7 @@ export function usePablo(
           break;
         }
         case "cant":
-          setCant({ turn: message.turn, words: message.words, text: message.text, options: message.options });
+          setCant({ turn: message.turn, words: message.words, text: message.text, options: message.options, keep: message.keep });
           addLog({ kind: "note", text: message.text });
           break;
         case "need": {

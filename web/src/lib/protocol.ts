@@ -22,7 +22,14 @@ export type StateFields = {
 
 // "checking": a change went wrong and is being gone over again, out of sight.
 /** Nothing came of a message: what it was, what Pablo says of it, and what is offered. */
-export type Cant = { turn: number; words: string; text: string; options: { id: string; label: string }[] };
+export type Cant = {
+  turn: number;
+  words: string;
+  text: string;
+  options: { id: string; label: string }[];
+  /** It is about an earlier message than the one being answered now, and stays when that one's change arrives. */
+  keep?: boolean;
+};
 
 export type ActivityStatus = "idle" | "thinking" | "building" | "fixing" | "checking";
 
