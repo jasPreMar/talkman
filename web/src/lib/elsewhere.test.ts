@@ -139,6 +139,11 @@ describe("the offer to open a component that was just changed from here", () => 
     expect(changedElsewhere([{ id: 4, kind: "user", text: "swap them", typed: true }, changed])).toBe("components/Panel.tsx");
   });
 
+  it("is not made for a change to the data a story is shown with: there is no component there to open", () => {
+    const data = { id: 5, kind: "op" as const, label: "Title reads Welcome", stateId: "s3", stateKind: "edit" as const, side: "stories/Card.stories.tsx" };
+    expect(changedElsewhere([data])).toBeNull();
+  });
+
   it("is gone once anything else happens, and is not made for a change to the file itself", () => {
     expect(changedElsewhere([changed, { id: 6, kind: "user", text: "and bigger", typed: true }])).toBeNull();
     expect(changedElsewhere([{ id: 5, kind: "op", label: "Bigger", stateId: "s3", stateKind: "edit" }])).toBeNull();
