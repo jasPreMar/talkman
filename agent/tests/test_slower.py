@@ -295,3 +295,87 @@ async def test_a_design_made_from_nothing_has_no_other_file_to_read(first):  # n
     assert not of(sent, "need")
     ctx = [call for call in brain.calls if call[0] == "rethink"][-1][1]
     assert ctx.found == (("read Button", "This design is one file, the one in <file>. There is no other to read."),)
+
+
+# -- a message that was still being worked on when the next one came -------------------------------
+
+
+def slow_first(brain, then):
+    """Make the slower model take its time over the first thing it is asked, until `gate` is set."""
+    gate = asyncio.Event()
+    n = 0
+
+    async def rethink(ctx, trouble, tries):
+        nonlocal n
+        n += 1
+        mine = n
+        brain.calls.append(("rethink", ctx, trouble, list(tries)))
+        if mine == 1:
+            await gate.wait()
+        for op in then(mine):
+            yield op
+
+    brain.rethink = rethink
+    return gate
+
+
+async def test_a_message_overtaken_by_the_next_while_it_was_looked_at_again_is_told(first):  # noqa: F811
+    d, brain, sent, canvas, say = first
+    gate = slow_first(brain, lambda n: [Say("Done thinking.")])
+    brain.fast_script = [[], []]
+    d.on_typed("make the switch a little bigger", BUTTON)
+    await asyncio.sleep(0.1)  # the fast brain did nothing, and the slower model is on it
+    d.on_typed("and make it blue")  # nothing done about this one either: its own second look takes over
+    await asyncio.sleep(0.1)
+    gate.set()
+    await settled(d)
+    cards = of(sent, "cant")
+    assert cards and cards[0]["text"] == 'I stopped on "make the switch a little bigger" when you went on.'
+    assert cards[0]["words"] == "make the switch a little bigger"
+    # It stays on screen when the next message's own change arrives.
+    assert cards[0]["keep"] is True
+    assert [o["id"] for o in cards[0]["options"]] == ["again", "harder"]
+
+
+async def test_a_message_whose_fix_arrived_after_the_design_moved_on_is_told(first):  # noqa: F811
+    d, brain, sent, canvas, say = first
+    gate = slow_first(brain, lambda n: [Edit("Bigger", [("<button>", "<button class='big'>")])])
+    brain.fast_script = [[], [swap("Go", "Send")]]
+    d.on_typed("make the switch a little bigger")
+    await asyncio.sleep(0.1)
+    d.on_typed("make it say send")  # this one is done at once, and the design is another by now
+    await asyncio.sleep(0.2)
+    gate.set()
+    await settled(d)
+    assert [m["text"] for m in of(sent, "cant")] == ['I stopped on "make the switch a little bigger" when you went on.']
+    assert [m["code"] for m in edits(sent)] == [SEND]
+
+
+async def test_trying_a_stopped_message_again_brings_what_was_pointed_at(first):  # noqa: F811
+    d, brain, sent, canvas, say = first
+    gate = slow_first(brain, lambda n: [Say("Done thinking.")])
+    brain.fast_script = [[], [], [swap("Go", "Send")]]
+    d.on_typed("make this say send", BUTTON)
+    await asyncio.sleep(0.1)
+    d.on_typed("and blue")
+    await asyncio.sleep(0.1)
+    gate.set()
+    await settled(d)
+    d.on_again(of(sent, "cant")[0]["turn"], "again")
+    await d.wait_idle()
+    ctx = [call for call in brain.calls if call[0] == "fast"][-1][1]
+    assert ctx.new == "make this say send" and [rest.target.line for rest in ctx.pointed.rests] == [1]
+
+
+async def test_words_heard_with_the_microphone_open_that_were_overtaken_are_let_go_quietly(first):  # noqa: F811
+    d, brain, sent, canvas, say = first
+    canvas.append({"ok": True, **look([], id="try", since="base")})
+    gate = slow_first(brain, lambda n: [Say("Done thinking.")])
+    brain.fast_script = [[swap("<button>", "<button class='w'>", "Wide")], [swap("Go", "Send")]]
+    d.on_final("make it wide")  # not sent on purpose: held back, and looked at again
+    await asyncio.sleep(0.2)
+    d.on_final("make it say send")
+    await asyncio.sleep(0.2)
+    gate.set()
+    await settled(d)
+    assert not of(sent, "cant")

@@ -8,6 +8,7 @@ from pablo.director import BrainContext, Director
 from pablo.doc import State
 from pablo.ops import Done, Edit, Fine, Ok, OpParser, Rethink
 from pablo.prompts import JUDGE_SYSTEM, render_context, render_judging
+from pablo.pointing import Target
 from pablo.seen import NOTHING, Effect
 from pablo.turns import WAITING, Turns, caveats, render
 from tests.test_director import STARTER, FakeBrain, swap
@@ -110,9 +111,13 @@ async def judged():
     await d.on_hello([], None, can_try=True)
     await d.wait_idle()
 
-    async def say(words, *script):
+    async def say(words, *script, on=None):
+        """The designer says something, or types it with the pointer on `on`."""
         brain.fast_script = [list(script)]
-        d.on_final(words)
+        if on is None:
+            d.on_final(words)
+        else:
+            d.on_typed(words, on)
         await d.wait_idle()
 
     yield d, brain, sent, say
@@ -120,17 +125,63 @@ async def judged():
 
 
 SEND = [changed(text="Send", words=["Go", "Send"])]
+# The designer pointed at the button, and the page measured a change to the heading beside it
+# as well. That is a reason to ask whether the change is what was meant.
+BUTTON = Target(id=4, line=1, tag="button", text="Go", src="<button>Go</button>", key="0/1", box=(10.0, 20.0, 84.0, 36.0))
+BESIDE = [
+    changed(text="Send", key="0/1", within="0/1", words=["Go", "Send"]),
+    changed(tag="h2", text="Pro", key="0/0", within="0/0", line=0, styles={"color": ["#000000", "#ff0000"]}),
+]
+MEASURED = '<button> "Send": now shows "Send" (was "Go"). Outside what was pointed at: <h2> "Pro": color #000000 → #ff0000.'
+
+
+async def test_a_change_with_nothing_measured_against_it_is_not_put_to_the_judge(judged):
+    # Whether it is what was meant is the designer's to say. They are looking at it.
+    d, brain, sent, say = judged
+    await say("make it say send", swap("Go", "Send"))
+    await d.on_seen(look(SEND))
+    await d.wait_looked()
+    assert brain.kinds() == ["fast"]
+
+
+async def test_a_change_measured_outside_what_was_pointed_at_is_put_to_the_judge(judged):
+    d, brain, sent, say = judged
+    brain.judge_script = [[Ok()]]
+    await say("make this say send", swap("Go", "Send"), on=BUTTON)
+    await d.on_seen(look(BESIDE))
+    await d.wait_looked()
+    assert brain.kinds() == ["fast", "judge"]
+
+
+def test_a_reason_to_ask_the_judge_is_something_the_page_measured():
+    turns = Turns()
+    turns.changed("s2", "Send")
+    n = turns.heard("make it say send", "acted")
+    assert turns.reason_to_judge(n) is None  # not measured yet
+    turns.seen("s2", Effect(True, 'Now shows "Send".'))
+    assert turns.reason_to_judge(n) is None
+    turns.seen("s2", Effect(True, "x", outside='<h2> "Pro": color'))
+    assert turns.reason_to_judge(n) == "it changed something outside what was pointed at"
+    turns.seen("s2", Effect(False, NOTHING))
+    assert turns.reason_to_judge(n) == "it drew nothing"
+    turns.seen("s2", Effect(True, 'Now shows "Send".'))
+    turns.doubt("s2", "1 of its 2 changes changed nothing in the file")
+    assert turns.reason_to_judge(n) == "part of the edit changed nothing in the file"
+    turns.doubt("s2", "")
+    # Something that is not drawn was set, and the page could tell: there is nothing against it.
+    turns.seen("s2", Effect(False, NOTHING + " Changed without showing: title.", unseen=True))
+    assert turns.reason_to_judge(n) is None
 
 
 async def test_a_turn_that_measured_a_change_is_put_to_the_judge(judged):
     d, brain, sent, say = judged
     brain.judge_script = [[Ok()]]
-    await say("make it say send", swap("Go", "Send"))
-    await d.on_seen(look(SEND))
+    await say("make it say send", swap("Go", "Send"), on=BUTTON)
+    await d.on_seen(look(BESIDE))
     await d.wait_looked()
     kind, ctx, measured = brain.calls[-1]
     assert kind == "judge" and ctx.new == "make it say send"
-    assert measured == [("s2", "Send", '<button> "Send": now shows "Send" (was "Go").')]
+    assert measured == [("s2", "Send", MEASURED)]
     assert "rethink" not in brain.kinds()
 
 
@@ -138,8 +189,8 @@ async def test_what_the_judge_finds_wrong_goes_to_a_second_look_and_is_kept_with
     d, brain, sent, say = judged
     brain.judge_script = [[Rethink("The label was asked to read Submit, and it reads Send.")]]
     brain.rethink_script = [[Fine()]]
-    await say("make it say submit", swap("Go", "Send"))
-    await d.on_seen(look(SEND))
+    await say("make it say submit", swap("Go", "Send"), on=BUTTON)
+    await d.on_seen(look(BESIDE))
     await d.wait_looked()
     kind, _, trouble, _ = brain.calls[-1]
     assert (kind, trouble) == ("rethink", "The label was asked to read Submit, and it reads Send.")
@@ -150,8 +201,8 @@ async def test_a_turn_is_judged_once_and_a_fix_is_not_judged(judged):
     d, brain, sent, say = judged
     brain.judge_script = [[Rethink("It reads Send, not Submit.")], [Rethink("Still wrong.")]]
     brain.rethink_script = [[Edit("Submit", [("Send", "Submit")])], [Done()]]
-    await say("make it say submit", swap("Go", "Send"))
-    await d.on_seen(look(SEND))
+    await say("make it say submit", swap("Go", "Send"), on=BUTTON)
+    await d.on_seen(look(BESIDE))
     for _ in range(500):
         asked = [m for m in sent if m["t"] == "try"]
         if asked:
@@ -194,8 +245,8 @@ async def test_a_verdict_on_a_turn_that_has_been_overtaken_is_let_go(judged):
     gate = asyncio.Event()
     brain.judge_gate = gate
     brain.judge_script = [[Rethink("Wrong.")]]
-    await say("make it say submit", swap("Go", "Send"))
-    await d.on_seen(look(SEND))
+    await say("make it say submit", swap("Go", "Send"), on=BUTTON)
+    await d.on_seen(look(BESIDE))
     await say("and now something else")
     gate.set()
     await d.wait_looked()
@@ -205,8 +256,8 @@ async def test_a_verdict_on_a_turn_that_has_been_overtaken_is_let_go(judged):
 async def test_nothing_is_judged_where_nothing_could_be_done_about_it(judged):
     d, brain, sent, say = judged
     d.can_try = False
-    await say("make it say send", swap("Go", "Send"))
-    await d.on_seen(look(SEND))
+    await say("make it say send", swap("Go", "Send"), on=BUTTON)
+    await d.on_seen(look(BESIDE))
     await d.wait_looked()
     assert "judge" not in brain.kinds()
 
@@ -214,28 +265,21 @@ async def test_nothing_is_judged_where_nothing_could_be_done_about_it(judged):
 async def test_a_judge_that_fails_does_not_disturb_the_design(judged):
     d, brain, sent, say = judged
     brain.judge_script = [[RuntimeError("the model service is down")]]
-    await say("make it say send", swap("Go", "Send"))
-    await d.on_seen(look(SEND))
+    await say("make it say send", swap("Go", "Send"), on=BUTTON)
+    await d.on_seen(look(BESIDE))
     await d.wait_looked()
     assert len([m for m in sent if m["t"] == "state"]) == 2 and "rethink" not in brain.kinds()
 
 
-async def test_a_change_to_something_not_drawn_goes_to_the_judge_and_not_straight_to_a_second_look(judged):
-    """Nothing in view changed, and something did change: whether that is what was asked takes judging."""
+async def test_a_change_to_something_not_drawn_is_neither_judged_nor_looked_at_again(judged):
+    """Nothing in view changed, and the page could tell that something did: a tooltip was set.
+    Nothing is measured against it, so it stands, and the designer is told what was set."""
     d, brain, sent, say = judged
-    brain.judge_script = [[Ok()]]
     await say("give it a tooltip", swap("<button>", '<button title="Go">', "Tooltip"))
     await d.on_seen(look([changed(attrs={"title": ["", "Go"]})]))
     await d.wait_looked()
-    assert brain.kinds() == ["fast", "judge"]
-    assert brain.calls[-1][2] == [
-        (
-            "s2",
-            "Tooltip",
-            f'{NOTHING} Changed without showing: title on <button> "Send". '
-            'In the file: took out `<button>Go</button>`; put in `<button title="Go">Go</button>`.',
-        )
-    ]
+    assert brain.kinds() == ["fast"]
+    assert [m for m in sent if m["t"] == "effect"][-1]["text"].startswith(f"{NOTHING} Changed without showing: title on <button>")
 
 
 async def test_done_said_before_anything_was_tried_means_what_is_on_screen_is_right(judged):
@@ -255,8 +299,8 @@ async def test_when_a_second_look_the_judge_set_off_gives_up_the_designer_is_not
     d, brain, sent, say = judged
     brain.judge_script = [[Rethink("It reads Send, not Submit.")]]
     brain.rethink_script = [[Edit("Nope", [("not in the file", "x")])] for _ in range(4)]
-    await say("make it say submit", swap("Go", "Send"))
-    await d.on_seen(look(SEND))
+    await say("make it say submit", swap("Go", "Send"), on=BUTTON)
+    await d.on_seen(look(BESIDE))
     await d.wait_looked()
     assert brain.kinds().count("rethink") == 4
     assert not [m for m in sent if m["t"] == "drop"]
@@ -301,8 +345,8 @@ def test_a_turn_that_left_nothing_on_screen_is_trouble_for_certain():
 async def test_a_reply_whose_first_edit_did_nothing_and_whose_second_did_the_job_goes_to_the_judge(judged):
     d, brain, sent, say = judged
     brain.judge_script = [[Ok()]]
-    await say("make it say send", swap("Go", "Go", "Label kept"), swap("Go", "Send"))
-    await d.on_seen(look(SEND))
+    await say("make it say send", swap("Go", "Go", "Label kept"), swap("Go", "Send"), on=BUTTON)
+    await d.on_seen(look(BESIDE))
     await d.wait_looked()
     assert brain.kinds() == ["fast", "judge"]
     # The judge is shown what was tried and did not take, with the rest of the turn.

@@ -562,9 +562,20 @@ def _read(path: Path) -> list[dict]:
         return []
 
 
-def _settled(events: list[dict], words: str) -> bool:
-    """Has everything that follows from these words happened, as far as the record shows?"""
-    at = next((i for i in range(len(events) - 1, -1, -1) if events[i].get("e") == "heard" and events[i].get("text") == words), None)
+def _settled(events: list[dict], words: str, count: int | None = None) -> bool:
+    """Has everything that follows from these words happened, as far as the record shows?
+
+    `count` is how many requests have been typed, this one included. The record is written a
+    moment after the words are typed, and a designer may say the same words twice: until this
+    request is in the record, an earlier one in the same words is not to be taken for it.
+    """
+    if count is not None:
+        typed = [i for i, event in enumerate(events) if event.get("e") == "heard" and event.get("how") == "typed"]
+        if len(typed) < count:
+            return False
+        at = typed[count - 1]
+    else:
+        at = next((i for i in range(len(events) - 1, -1, -1) if events[i].get("e") == "heard" and events[i].get("text") == words), None)
     if at is None:
         return False
     after = events[at + 1 :]
@@ -702,7 +713,7 @@ async def session(
                 await asyncio.sleep(0.4)  # long enough for the page to tell the agent where the pointer is
             await browser.type(words)
             try:
-                await _until("the request to be dealt with", lambda: _settled(_read(record), words), TURN_WAIT_S)
+                await _until("the request to be dealt with", lambda: _settled(_read(record), words, len(said)), TURN_WAIT_S)
             except RuntimeError:
                 say("       (still not settled after two minutes; going on)")
         turns = score(_read(record))

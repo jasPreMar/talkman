@@ -179,6 +179,30 @@ class Turns:
         states = [deed for deed in (turn.deeds if turn else []) if deed.kind in ("changed", "showed") and not deed.gone]
         return [(deed.id, deed.label, deed.detail) for deed in states if deed.effect is not None]
 
+    def reason_to_judge(self, n: int) -> str | None:
+        """What the page measured that speaks against turn `n` being what was asked, if anything.
+
+        Whether a change is what was meant is for the designer, who is looking at it. A model
+        is asked for its view only where a measurement gives a reason to doubt the change:
+        part of its edit left the file as it was; it changed something, in itself, outside what
+        was pointed at; or it drew nothing, and nothing that is not drawn was set either. None
+        where nothing is measured against it.
+        """
+        turn = self._turn(n)
+        states = [deed for deed in (turn.deeds if turn else []) if deed.kind in ("changed", "showed") and not deed.gone]
+        measured = [deed.effect for deed in states if deed.effect is not None]
+        if not measured:
+            return None
+        if any(deed.doubt for deed in states):
+            # Known without the page: part of what the model wrote left the file as it was.
+            return "part of the edit changed nothing in the file"
+        if any(effect.outside for effect in measured):
+            return "it changed something outside what was pointed at"
+        last = measured[-1]
+        if not last.changed and not last.unseen:
+            return "it drew nothing"
+        return None
+
     # -- what the designer said -----------------------------------------------
 
     def heard(self, words: str, why: str, *, goes_on: bool = False) -> int:

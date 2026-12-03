@@ -164,8 +164,9 @@ async def test_a_change_the_designer_undid_is_not_gone_over_again(back):
     d.check_first = False
     brain.judge_gate = asyncio.Event()
     brain.judge_script = [[Rethink("It was asked to say send and says something else.")]]
-    await say("make it say send", swap("Go", "Sned"))
-    await d.on_seen(look([changed(text="Sned", words=["Go", "Sned"])], id="s2", since="s1"))
+    # The page measured that it drew nothing, which is a reason to ask the judge about it.
+    await say("make it say send", swap("<button>", "<button class='s'>", "Send"))
+    await d.on_seen(look([], id="s2", since="s1"))
     d.on_view("s1")
     brain.judge_gate.set()
     await d.wait_looked()
@@ -174,12 +175,12 @@ async def test_a_change_the_designer_undid_is_not_gone_over_again(back):
     assert [m["id"] for m in sent if m["t"] == "state"] == ["s1", "s2"]
 
 
-async def test_a_change_the_designer_kept_is_still_judged(back):
+async def test_a_change_the_designer_kept_is_still_judged_where_there_is_reason_to(back):
     d, brain, sent, say, asked = back
     d.can_try = True
     d.check_first = False
     brain.judge_script = [[Ok()]]
-    await say("make it say send", swap("Go", "Send"))
-    await d.on_seen(look([changed(text="Send", words=["Go", "Send"])], id="s2", since="s1"))
+    await say("make it say send", swap("<button>", "<button class='s'>", "Send"))
+    await d.on_seen(look([], id="s2", since="s1"))
     await d.wait_looked()
     assert "judge" in brain.kinds()
