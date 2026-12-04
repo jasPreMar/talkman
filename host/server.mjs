@@ -39,7 +39,7 @@ import { freePort, logTail, startDevServer, staticServer, stopTree } from "./run
 const HOME = process.env.PABLO_HOME ?? path.join(os.homedir(), ".pablo");
 const PORT = Number(process.env.PABLO_HOST_PORT ?? 3210);
 // Only Pablo's own pages may call this server.
-const ORIGINS = (process.env.PABLO_ORIGINS ?? "http://localhost:3000,http://127.0.0.1:3000").split(",");
+const ORIGINS = (process.env.PABLO_ORIGINS ?? "http://localhost:3211,http://127.0.0.1:3211").split(",");
 const STATE = path.join(HOME, "state.json");
 const TOKEN_FILE = path.join(HOME, "token");
 

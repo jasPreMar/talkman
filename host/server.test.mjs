@@ -65,16 +65,19 @@ async function workspaceProject() {
 async function startHost() {
   const home = folder("home");
   const port = await freePort();
+  const env = { ...process.env, PABLO_HOME: home, PABLO_HOST_PORT: String(port) };
+  // The defaults are what is being tested, so nothing from outside may set them.
+  delete env.PABLO_ORIGINS;
   const child = spawn(process.execPath, [path.join(import.meta.dirname, "server.mjs")], {
-    env: { ...process.env, PABLO_HOME: home, PABLO_HOST_PORT: String(port) },
+    env,
     stdio: ["ignore", "pipe", "inherit"],
   });
   await new Promise((resolve) => child.stdout.once("data", resolve));
   const token = fs.readFileSync(path.join(home, "token"), "utf8").trim();
-  const call = async (method, route, body) => {
+  const call = async (method, route, body, headers = {}) => {
     const response = await fetch(`http://127.0.0.1:${port}${route}`, {
       method,
-      headers: { "x-pablo-token": token, "content-type": "application/json" },
+      headers: { "x-pablo-token": token, "content-type": "application/json", ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     return { status: response.status, body: await response.json() };
@@ -180,4 +183,12 @@ test("in a workspace the app that owns the picked file is the one that runs", as
   // Leaving the file keeps what is running.
   await start();
   assert.equal((await untilRunning(host.call, session.id)).app, "apps/emails");
+});
+
+test("default origins are the page on 3211", async (t) => {
+  const host = await startHost();
+  t.after(host.stop);
+  assert.equal((await host.call("GET", "/state", undefined, { origin: "http://localhost:3211" })).status, 200);
+  assert.equal((await host.call("GET", "/state", undefined, { origin: "http://127.0.0.1:3211" })).status, 200);
+  assert.equal((await host.call("GET", "/state", undefined, { origin: "http://localhost:3000" })).status, 401);
 });

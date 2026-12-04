@@ -14,7 +14,7 @@ You need Node, pnpm, uv, and the LiveKit CLI linked to a LiveKit Cloud project (
 ./dev.sh
 ```
 
-That starts the agent and the web app. Open http://localhost:3000 in Chrome and allow the microphone.
+That starts the agent and the web app. Open http://localhost:3211 in Chrome and allow the microphone. Pablo's page uses port 3211, not 3000, because projects' own dev servers usually run on 3000; `PABLO_WEB_PORT` changes it, and `PABLO_ORIGINS` must then name the new address. Histories saved before the move stay with the old address, in that browser's storage: your files are not affected.
 
 To run the two halves separately:
 

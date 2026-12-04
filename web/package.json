@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "node scripts/build-frame.mjs && next dev",
+    "dev": "node scripts/build-frame.mjs && next dev -p ${PABLO_WEB_PORT:-3211}",
     "build": "node scripts/build-frame.mjs && next build",
-    "start": "next start",
+    "start": "next start -p ${PABLO_WEB_PORT:-3211}",
     "lint": "eslint",
     "frame": "node scripts/build-frame.mjs",
     "test": "vitest run"
