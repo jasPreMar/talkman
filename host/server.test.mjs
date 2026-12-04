@@ -307,11 +307,25 @@ test("in a workspace, attach works in the repository's own checkout and stays on
   assert.equal(session.preview.app, "apps/dashboard");
   assert.equal(session.preview.route, "/settings?tab=team");
 
+  // The page asks to start what it opened: the address stays exactly the one opened.
+  await host.call("POST", `/sessions/${session.id}/start`, { file: "apps/dashboard/app/settings/page.tsx" });
+  let now = (await sessionIn(host.call, session.id)).preview;
+  assert.equal(now.route, "/settings?tab=team");
+  assert.equal(now.whole, true);
+  // A component picked on that screen is worked on there, not at an address of its own.
+  await host.call("POST", `/sessions/${session.id}/start`, { file: "apps/dashboard/app/projects/[projectId]/(tabs)/logs/LogsTable.tsx" });
+  now = (await sessionIn(host.call, session.id)).preview;
+  assert.equal(now.file, "apps/dashboard/app/projects/[projectId]/(tabs)/logs/LogsTable.tsx");
+  assert.equal(now.route, "/settings?tab=team");
+  assert.equal(now.pattern, null);
+  assert.equal(now.whole, false);
+
   // A file of another app does not start that app in the designer's checkout.
   await host.call("POST", `/sessions/${session.id}/start`, { file: "apps/emails/welcome.tsx" });
   const after = (await sessionIn(host.call, session.id)).preview;
   assert.equal(after.url, session.preview.url);
   assert.equal(after.app, "apps/dashboard");
+  assert.equal(after.route, "/settings?tab=team");
 });
 
 test("a write expecting old text is refused with the disk text", async (t) => {

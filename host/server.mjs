@@ -321,8 +321,15 @@ function aim(preview, session, file) {
 function startPreview(session, file = null) {
   const running = previews.get(session.id);
   const live = running && running.status !== "failed" ? running : null;
-  // In the designer's own folder Pablo never starts a server: it works in front of the one they run.
-  if (session.inPlace) return live ? aim(live, session, file) : undefined;
+  // In the designer's own folder Pablo never starts a server: it works in front of the one they run,
+  // and stays at the address they opened. A file picked there is worked on there.
+  if (session.inPlace) {
+    if (live) {
+      live.file = file;
+      live.whole = !!file && file === live.page;
+    }
+    return;
+  }
   const app = chooseApp(session, file);
   if (live && (!app || app.dir === live.app.dir)) return aim(live, session, file);
   if (!app) {
@@ -468,6 +475,8 @@ async function attach(address) {
   }
   // Exactly where the designer was, not a guess from the file.
   preview.app = app;
+  // The address's own page file, when it has one: shown whole, as the app shows it.
+  preview.page = file;
   preview.file = file;
   preview.route = url.pathname + url.search;
   preview.pattern = null;

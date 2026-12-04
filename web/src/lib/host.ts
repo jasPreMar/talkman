@@ -52,6 +52,8 @@ export type Session = {
   worktree: string;
   /** Uncommitted changes in the designer's own checkout that the session did not start with. */
   skipped: number;
+  /** Set when the session works in the designer's own folder, in front of the dev server they run: no copy, no branch. */
+  inPlace?: boolean;
   git: GitStatus | null;
   preview: Preview;
 };
@@ -170,6 +172,14 @@ export function useHost() {
       [act],
     ),
     commit: useCallback((id: string, message: string) => act<Session>("POST", `/sessions/${id}/commit`, { message }), [act]),
+    /**
+     * Open an app the designer is already running, at `address`, in the folder its dev server
+     * runs from. `file` is that address's page, when the framework's routes say which it is.
+     */
+    attach: useCallback(
+      (address: string) => act<{ sessionId: string; file: string | null }>("POST", "/attach", { address }),
+      [act],
+    ),
     /** The files in a session that hold interface: components and pages. */
     files: useCallback(async (id: string) => (await call<{ files: string[] }>("GET", `/sessions/${id}/files`)).files, [call]),
     /** For each component's name, the files that define it. Empty from a host that cannot say. */
@@ -281,6 +291,8 @@ export function useWhere() {
     /** The component this one was opened from, when it was reached from another and not picked from the list. */
     cameFrom: where.trail.length ? where.trail[where.trail.length - 1] : null,
     setSession: useCallback((id: string | null) => go({ session: id, file: null, trail: [] }), [go]),
+    /** A session and a file of it at once, as when another app opens an address in Pablo. */
+    setPlace: useCallback((id: string, file: string | null) => go({ session: id, file, trail: [] }), [go]),
     /** Pick a component from the list, or leave the one open. */
     setFile: useCallback((file: string | null) => go(pick(now(), file)), [go]),
     /** Open a component from the one being worked on, keeping the way back. */

@@ -36,6 +36,8 @@ type Props = {
   log: LogEntry[];
   timeline: Timeline;
   onJump: (index: number) => void;
+  /** Inside another app: only what was said and done here, with no projects, sessions, branches or folders. */
+  embedded?: boolean;
 };
 
 const focusRing = "focus-visible:outline-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white";
@@ -689,10 +691,29 @@ function SessionLog({ log, timeline, onJump }: Pick<Props, "log" | "timeline" | 
  * The side panel. One level up is the list of projects and the sessions in
  * each. One level down is a single session: its name, its branch, and its record.
  */
-export function SidePanel({ open, onClose, host, current, onSelect, file, onLeaveFile, log, timeline, onJump }: Props) {
+export function SidePanel({ open, onClose, host, current, onSelect, file, onLeaveFile, log, timeline, onJump, embedded = false }: Props) {
   const [level, setLevel] = useState<"list" | "session">("session");
   if (!open) return null;
   const workspace = current ? (host.state.workspaces.find((w) => w.id === current.workspaceId) ?? null) : null;
+
+  if (embedded) {
+    return (
+      <aside
+        aria-label="Session log"
+        className="pablo-chrome absolute bottom-3 left-3 top-3 z-30 flex w-[340px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-black/10 dark:border-white/15 bg-white/90 dark:bg-neutral-900/90 shadow-[0_8px_30px_rgba(0,0,0,0.12)] backdrop-blur-xl"
+      >
+        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-black/5 dark:border-white/10 pl-4 pr-2">
+          <h2 className="min-w-0 truncate text-sm font-semibold text-neutral-900 dark:text-neutral-100" title={file ?? undefined}>
+            {file ? file.slice(file.lastIndexOf("/") + 1) : (workspace?.name ?? "Pablo")}
+          </h2>
+          <button type="button" onClick={onClose} aria-label="Hide the side panel" className={`${iconButton} size-8`}>
+            <X size={16} />
+          </button>
+        </header>
+        <SessionLog log={log} timeline={timeline} onJump={onJump} />
+      </aside>
+    );
+  }
 
   return (
     <aside

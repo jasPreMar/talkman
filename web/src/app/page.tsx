@@ -18,10 +18,11 @@ import { CURSORS } from "../../frame/cursors";
 import { changedElsewhere, enterOpens, offerIn, resolveComponent } from "@/lib/elsewhere";
 import { pickPath } from "@/lib/search";
 import { useHost, useWhere, type Host } from "@/lib/host";
+import { fileFromOwners, saveStopped, takeStopped, useEmbedHost, usePickWithoutFile } from "@/lib/embed";
 import type { Effect, PointTarget } from "@/lib/protocol";
 import { createZen } from "@/lib/zen";
 import { usePablo, type Caption, type Connection, type DesignTarget } from "@/lib/usePablo";
-import type { View } from "@/lib/view";
+import type { Size, View } from "@/lib/view";
 
 const CONNECTION_TEXT: Record<Connection, string> = {
   connecting: "Connecting",
@@ -52,6 +53,8 @@ const LANDED_MS = 1800;
 const MEASURED_MS = 4500;
 /** How long it stays when the change did nothing that can be seen. */
 const NOTHING_MS = 7000;
+/** Inside another app: this long after Done, the voice room is let go until the next screen is opened. */
+const SLEEP_MS = 10 * 60_000;
 
 // The design runs model-written code, so it lives on a different origin from
 // the tool. Locally that is the other loopback name; anywhere else it falls
@@ -104,6 +107,55 @@ export default function Page() {
     [openFrom],
   );
   const carried = useCallback(() => setCarry(null), []);
+
+  // Inside another app, which shows this page and says which address to open (see lib/embed.ts).
+  const embed = useEmbedHost();
+  const [shownAt, setShownAt] = useState(0);
+  const [size, setSize] = useState<Size | null>(null);
+  const [asleep, setAsleep] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
+  // The change running on the screen shown now, if any: opening another screen stops it.
+  const busy = useRef<Busy | null>(null);
+  const sleepTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { attach } = host;
+  const { setPlace } = where;
+  useEffect(() => {
+    if (!embed) return;
+    const off = embed.onOpen(async (message) => {
+      if (sleepTimer.current) clearTimeout(sleepTimer.current);
+      sleepTimer.current = null;
+      setAsleep(false);
+      try {
+        const opened = await attach(message.address);
+        const running = busy.current;
+        if (running && running.key !== `${opened.sessionId}:${opened.file ?? ""}`) saveStopped(running.key, running.words);
+        setOpenError(null);
+        setSize(message.size ?? null);
+        setPlace(opened.sessionId, opened.file);
+        setShownAt(Date.now());
+      } catch (error) {
+        setOpenError(error instanceof Error ? error.message : String(error));
+        setShownAt(Date.now());
+      }
+    });
+    embed.ready();
+    return off;
+  }, [embed, attach, setPlace]);
+  const onBusy = useCallback((now: Busy | null) => {
+    busy.current = now;
+  }, []);
+  const done = useCallback(() => {
+    embed?.done();
+    if (sleepTimer.current) clearTimeout(sleepTimer.current);
+    sleepTimer.current = setTimeout(() => setAsleep(true), SLEEP_MS);
+  }, [embed]);
+  useEffect(() => () => {
+    if (sleepTimer.current) clearTimeout(sleepTimer.current);
+  }, []);
+
+  if (embed && (asleep || openError || !shownAt || !where.sessionId)) {
+    return <Waiting error={openError} onDone={done} />;
+  }
   return (
     <Workbench
       key={`${where.sessionId ?? ""}|${where.file ?? ""}`}
@@ -119,12 +171,48 @@ export default function Page() {
       onCarried={carried}
       chatOpen={chatOpen}
       setChatOpen={setChatOpen}
+      embedded={!!embed}
+      onDone={done}
+      shownAt={shownAt}
+      size={size}
+      onBusy={onBusy}
     />
+  );
+}
+
+/** Inside another app, before a screen is opened, after Done for a while, or when one could not be. */
+function Waiting({ error, onDone }: { error: string | null; onDone: () => void }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onDone();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onDone]);
+  return (
+    <main className="fixed inset-0 grid place-items-center bg-white px-6 dark:bg-neutral-950">
+      {error && (
+        <div className="w-full max-w-md text-sm" role="alert">
+          <p className="font-medium text-neutral-900 dark:text-neutral-100">Pablo could not open this screen.</p>
+          <p className="mt-1 text-neutral-600 dark:text-neutral-300">{error}</p>
+          <button
+            type="button"
+            onClick={onDone}
+            className="mt-3 h-9 rounded-lg bg-neutral-900 px-3 text-sm font-medium text-white hover:bg-neutral-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200 dark:focus-visible:outline-white"
+          >
+            Done
+          </button>
+        </div>
+      )}
+    </main>
   );
 }
 
 /** Words to say again in a component that was opened because the change belongs to it. */
 type Carry = { file: string; text: string; about: PointTarget | null };
+
+/** A change under way, by the file it is in and the words that asked for it. */
+type Busy = { key: string; words: string };
 
 type WorkbenchProps = {
   host: Host;
@@ -144,6 +232,15 @@ type WorkbenchProps = {
   onCarried: () => void;
   chatOpen: boolean;
   setChatOpen: (open: boolean) => void;
+  /** Running inside another app: no projects, sessions or branches, and Done goes back to it. */
+  embedded: boolean;
+  onDone: () => void;
+  /** When the screen was last opened, so the file is read again in case it changed meanwhile. */
+  shownAt: number;
+  /** The size the other app showed the screen at, when it said. */
+  size: Size | null;
+  /** Says what change is under way, so opening another screen can keep it to try again. */
+  onBusy: (busy: Busy | null) => void;
 };
 
 const NO_CAPTIONS: Caption[] = [];
@@ -161,6 +258,11 @@ function Workbench({
   onCarried,
   chatOpen,
   setChatOpen,
+  embedded,
+  onDone,
+  shownAt,
+  size,
+  onBusy,
 }: WorkbenchProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   // A session's project, running. Pablo's layer on that page talks to this window.
@@ -214,6 +316,7 @@ function Workbench({
     () => (currentId ? running.current : frame.current)?.contentWindow,
     target,
     () => trial.current?.contentWindow,
+    shownAt,
   );
   // The designer's words show beside their pointer, which over the design belongs to the design's frame.
   const canvasRect = useCallback(
@@ -247,6 +350,14 @@ function Workbench({
   // How the design is looked at. Until the designer chooses, a page fills the
   // window and anything smaller is shown at its own size, centred.
   const [chosenView, setChosenView] = useState<View | null>(null);
+  // The other app said what size the screen was: show it at that size, as the size menu would.
+  // Each new size it gives is applied once; the designer can choose another after that.
+  const sizeKey = size && size.width > 0 && size.height > 0 ? `${size.width}x${size.height}` : "";
+  const [appliedSize, setAppliedSize] = useState("");
+  if (sizeKey !== appliedSize) {
+    setAppliedSize(sizeKey);
+    if (size && sizeKey) setChosenView({ kind: "size", width: size.width, height: size.height });
+  }
   // Until one is chosen: a picked component is shown on its own, a project with
   // nothing picked fills the canvas, and a scratch design depends on whether it is a page.
   const auto: View = currentId
@@ -301,6 +412,8 @@ function Workbench({
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [file, previewReady, alone, names, dark]);
+  // Working in the designer's own folder, Pablo writes no preview pages into it.
+  const previewsOff = !!session?.inPlace;
   // When the app is not drawing the picked component, a page of the project that
   // draws just it takes the app's place. The agent writes that page the first time.
   const componentPreview = usePreview({
@@ -310,7 +423,7 @@ function Workbench({
     names,
     code,
     // A file with no component in it yet has nothing to preview.
-    alone: alone && names !== "",
+    alone: alone && names !== "" && !previewsOff,
     found: solo ? solo.found : null,
     agentReady: pablo.connection === "ready",
     write: pablo.writePreview,
@@ -318,11 +431,12 @@ function Workbench({
   });
   const missing = alone && solo !== null && !solo.found;
   /** There will be no preview either, so the whole app shows and a note says why. */
-  const noPreview = componentPreview.status === "failed" || componentPreview.status === "unsupported";
+  const noPreview = previewsOff || componentPreview.status === "failed" || componentPreview.status === "unsupported";
   const notOnPage = missing && noPreview;
   /** Until the component is there to show on its own, the stage is a plain surface, not the whole app. */
   const awaitingPreview = missing && !noPreview;
   const fileName = file ? file.slice(file.lastIndexOf("/") + 1) : "";
+  const componentName = names.split(",")[0] || fileName;
   // The dialog that names a new component, opened from the start screen or the component menu.
   const [creating, setCreating] = useState(false);
   /** A component that was just created: its file is there and has nothing in it yet. */
@@ -350,6 +464,8 @@ function Workbench({
   // With the hands off the mouse, Pablo's own controls get out of the way (see lib/zen.ts). Moving
   // the mouse brings them back, and Command with full stop hides or shows them on purpose.
   const [zen, setZen] = useState(false);
+  // The pointer moved over the design, as far as this page can be told.
+  const zenMoved = useRef<() => void>(() => {});
   const { setMovedHandler } = pablo;
   useEffect(() => {
     const typing = () => {
@@ -358,6 +474,7 @@ function Workbench({
     };
     const controls = createZen(setZen, { idleMs: ZEN_IDLE_MS, settleMs: ZEN_SETTLE_MS, busy: typing });
     const onMove = () => controls.moved();
+    zenMoved.current = onMove;
     const onKey = (event: KeyboardEvent) => {
       // The second form is the same keys pressed inside the design, passed up from its frame.
       if (!((event.metaKey && event.key === ".") || event.key === "Meta.")) return;
@@ -421,6 +538,52 @@ function Workbench({
     sendText(carry.text, carry.about);
     onCarried();
   }, [carry, sendText, onCarried]);
+
+  // Inside another app, a screen opened with no file of its own: a click on it says which.
+  const [listing, setListing] = useState(false);
+  const [pickNote, setPickNote] = useState<string | null>(null);
+  const firstPick = embedded && !!session && !file && preview?.status === "ready";
+  const sessionRoot = session?.worktree ?? "";
+  usePickWithoutFile(() => running.current?.contentWindow, firstPick, (pin) => {
+    if (!sessionId) return;
+    const owners = pin.by ?? [];
+    const named = owners.map((owner) => owner.name).filter((name): name is string => !!name);
+    void Promise.all([listFiles(sessionId), named.length ? findDefines(sessionId, named) : Promise.resolve({})]).then(
+      ([files, defines]) => {
+        const found = fileFromOwners(owners, files, sessionRoot, defines);
+        if (found) setFile(found);
+        else setPickNote("Pablo can't tell which file draws this. Pick it from the component list.");
+      },
+      () => setPickNote("Pablo can't tell which file draws this. Pick it from the component list."),
+    );
+  }, () => zenMoved.current());
+
+  // A change that was still running when another screen was opened, offered again here.
+  const [stoppedWords, setStoppedWords] = useState<string | null>(null);
+  const tookStopped = useRef(false);
+  useEffect(() => {
+    if (tookStopped.current || !embedded || !currentId || !file) return;
+    tookStopped.current = true;
+    setStoppedWords(takeStopped(`${currentId}:${file}`));
+  }, [embedded, currentId, file]);
+  const retryStopped = useCallback(() => {
+    if (!stoppedWords) return;
+    sendText(stoppedWords);
+    setStoppedWords(null);
+  }, [stoppedWords, sendText]);
+  useEffect(() => {
+    if (!stoppedWords || cant) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const field = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
+      if (field && (target as HTMLInputElement).value !== "") return;
+      event.preventDefault();
+      retryStopped();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [stoppedWords, cant, retryStopped]);
 
   // A change that belongs to another component is made in that component's file,
   // and the component is then offered to open: a button, and Enter. When the
@@ -503,8 +666,12 @@ function Workbench({
       if (event.altKey) return;
 
       if (field) {
-        // Escape leaves the composer and goes back to speaking.
-        if (event.key === "Escape") setTextMode(false);
+        // Escape leaves the composer and goes back to speaking. In the component list's
+        // search, inside another app, it closes the list.
+        if (event.key === "Escape") {
+          if (embedded && listing && target !== input.current) setListing(false);
+          else setTextMode(false);
+        }
         return;
       }
       if (event.key === "/") {
@@ -526,11 +693,15 @@ function Workbench({
       }
       else if (event.key === "Escape") {
         // Escape turns down an offer to open another component, then backs out of
-        // selecting, then lets go of the selection.
+        // selecting, then lets go of the selection. Inside another app, once there is
+        // nothing left to back out of, it goes back to that app.
         if (cant) dismissCant();
+        else if (stoppedWords) setStoppedWords(null);
         else if (offerFile) setDeclined(offeredId);
         else if (textMode) setTextMode(false);
         else if (selection) clearSelection();
+        else if (embedded && listing) setListing(false);
+        else if (embedded) onDone();
       }
     };
     // Command is the talk key: hold it by itself to talk, tap it twice to keep listening.
@@ -593,10 +764,16 @@ function Workbench({
       window.removeEventListener("keydown", onTalkKey);
       window.removeEventListener("blur", onBlur);
     };
-  }, [scrub, timeline.view, count, mic, setMic, togglePointing, selection, clearSelection, textMode, offerFile, offeredId, cant, dismissCant]);
+  }, [scrub, timeline.view, count, mic, setMic, togglePointing, selection, clearSelection, textMode, offerFile, offeredId, cant, dismissCant, stoppedWords, embedded, listing, onDone]);
 
   // Work is only worth showing once it has gone on for a moment.
   const working = pablo.activity.status !== "idle";
+  // What is under way, for the page around this one: opening another screen stops it, and keeps it to try again.
+  const lastWords = [...pablo.log].reverse().find((entry) => entry.kind === "user");
+  const busyWords = working && lastWords?.kind === "user" ? lastWords.text : "";
+  useEffect(() => {
+    onBusy(embedded && currentId && file && busyWords ? { key: `${currentId}:${file}`, words: busyWords } : null);
+  }, [onBusy, embedded, currentId, file, busyWords]);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setSlow(working), working ? SLOW_WORK_MS : 0);
@@ -765,8 +942,8 @@ function Workbench({
           <button
             type="button"
             onClick={() => setChatOpen(true)}
-            aria-label="Show sessions"
-            title="Sessions"
+            aria-label={embedded ? "Show the session log" : "Show sessions"}
+            title={embedded ? "Session log" : "Sessions"}
             // A plain secondary button: its own surface, so it reads on any design.
             className="pablo-chrome absolute left-3 top-3 z-20 grid size-9 place-items-center rounded-lg border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 shadow-sm hover:bg-neutral-50 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-neutral-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
           >
@@ -783,7 +960,9 @@ function Workbench({
         {notOnPage && file && (
           <div className="pointer-events-none absolute inset-x-0 top-14 z-20 flex justify-center px-3" role="status">
             <div className="pointer-events-auto max-w-md rounded-lg border border-black/10 bg-white px-3 py-2 text-center text-xs leading-5 text-neutral-600 shadow-sm dark:border-white/15 dark:bg-neutral-900 dark:text-neutral-300">
-              {componentPreview.status === "failed" ? (
+              {previewsOff ? (
+                <p>The app isn&apos;t drawing {componentName} right now.</p>
+              ) : componentPreview.status === "failed" ? (
                 <>
                   <p>
                     Pablo could not make a preview of {fileName}, so the whole app is showing. Anything you say
@@ -835,10 +1014,25 @@ function Workbench({
         {/* Which component to work on, and the next step in getting the work back into the project. */}
         {/* A session begins with its components in the middle of the stage. Nothing else is
             there to work on until one is picked, so the toolbar and the menu wait until then. */}
-        {session && !file && (
+        {session && !file && (!embedded || listing) && (
           <div className="absolute inset-0 z-10 overflow-y-auto bg-white dark:bg-neutral-950">
             <div className="grid min-h-full place-items-center px-6 py-20">
               <ComponentStart host={host} sessionId={session.id} onPick={setFile} onCreate={() => setCreating(true)} />
+            </div>
+          </div>
+        )}
+        {/* Inside another app, a screen with no file of its own: the screen shows, and a click picks what to change. */}
+        {firstPick && !listing && (
+          <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-3" role="status">
+            <div className="pablo-chrome pointer-events-auto flex max-w-lg items-center gap-2 rounded-full border border-black/10 bg-white py-1 pl-4 pr-1 text-sm text-neutral-700 shadow-sm dark:border-white/15 dark:bg-neutral-900 dark:text-neutral-300">
+              <span className="min-w-0">{pickNote ?? "Click what you want to change"}</span>
+              <button
+                type="button"
+                onClick={() => setListing(true)}
+                className="h-7 shrink-0 rounded-full bg-black/5 px-3 text-xs font-medium text-neutral-900 hover:bg-black/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:bg-white/10 dark:text-neutral-100 dark:hover:bg-white/15 dark:focus-visible:outline-white"
+              >
+                Component list
+              </button>
             </div>
           </div>
         )}
@@ -867,7 +1061,18 @@ function Workbench({
                 onBack={onBack}
               />
             )}
-            <GitButton session={session} host={host} />
+            {embedded ? (
+              <button
+                type="button"
+                onClick={onDone}
+                title="Done (Escape)"
+                className="h-9 rounded-lg bg-neutral-900 px-3 text-sm font-medium text-white shadow-sm hover:bg-neutral-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200 dark:focus-visible:outline-white"
+              >
+                Done
+              </button>
+            ) : (
+              <GitButton session={session} host={host} />
+            )}
           </div>
         )}
 
@@ -882,6 +1087,7 @@ function Workbench({
           log={pablo.log}
           timeline={timeline}
           onJump={scrub}
+          embedded={embedded}
         />
 
         {/* Always there, so it knows where the pointer is: while looking at the past it shows no words. */}
@@ -904,6 +1110,26 @@ function Workbench({
             <p className="max-w-lg rounded-2xl bg-red-600 px-4 py-2 text-sm text-white shadow-lg" role="alert">
               {pablo.problem}
             </p>
+          )}
+          {/* A change stopped when another screen was opened: offered again, on Return. */}
+          {stoppedWords && !cant && !pablo.problem && (
+            <div
+              role="alert"
+              className="pointer-events-auto flex max-w-lg flex-wrap items-center justify-end gap-x-2 gap-y-1 rounded-2xl bg-neutral-900 py-1.5 pl-4 pr-1.5 text-sm text-white shadow-lg dark:bg-white dark:text-neutral-900"
+            >
+              <span className="min-w-40 flex-1 pr-1">Stopped on &ldquo;{stoppedWords}&rdquo; when you opened another screen.</span>
+              <button
+                type="button"
+                onClick={retryStopped}
+                title="Try again (Return). Escape dismisses."
+                className="flex h-8 shrink-0 items-center gap-1.5 rounded-xl bg-white pl-3 pr-2 font-medium text-neutral-900 hover:bg-neutral-200 dark:bg-neutral-900 dark:text-white dark:hover:bg-neutral-800"
+              >
+                Try again
+                <span className="grid h-5 w-6 place-items-center rounded-md bg-black/10 dark:bg-white/15" aria-hidden="true">
+                  <CornerDownLeft size={13} />
+                </span>
+              </button>
+            </div>
           )}
           {/* Nothing came of a message: Pablo says so and offers what can be done, the first on Return. */}
           {cant && !pablo.problem && (
