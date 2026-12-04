@@ -83,9 +83,11 @@ const newId = () => crypto.randomBytes(4).toString("hex");
 const workspaceOf = (session) => state.workspaces.find((w) => w.id === session.workspaceId);
 
 class Problem extends Error {
-  constructor(message, code = 400) {
+  /** `extra` is more for the web app to act on, sent beside the message. */
+  constructor(message, code = 400, extra = {}) {
     super(message);
     this.code = code;
+    this.extra = extra;
   }
 }
 
@@ -617,6 +619,11 @@ const routes = [
     ([, id], body) => {
       const full = insideSession(find(state.sessions, id, "session"), body.path);
       if (typeof body.content !== "string") throw new Problem("Nothing to write.");
+      // The web app says what it last saw. Someone else may have changed the file since: never write over that.
+      if (typeof body.expected === "string") {
+        const disk = fs.existsSync(full) ? fs.readFileSync(full, "utf8") : "";
+        if (disk !== body.expected) throw new Problem("The file changed outside Pablo.", 409, { content: disk });
+      }
       fs.writeFileSync(full, body.content);
       return { ok: true };
     },
@@ -741,7 +748,7 @@ const server = http.createServer(async (req, res) => {
     try {
       return reply(200, await handler(match, await readBody(req), url));
     } catch (error) {
-      return reply(error instanceof Problem ? error.code : 500, { error: error.message });
+      return reply(error instanceof Problem ? error.code : 500, { error: error.message, ...error.extra });
     }
   }
   reply(404, { error: "Not found." });

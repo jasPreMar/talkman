@@ -98,6 +98,20 @@ class Doc:
         parent = self.head.id if self.order else None
         return self._append(parent, code, label, cause, kind)
 
+    def adopt(self, id: str, parent: str | None, code: str, label: str, cause: str, kind: str) -> State:
+        """A state the page made itself, kept under the page's id. It is built on `parent`, or
+        on what the designer is looking at when that is not known, and is what they look at now."""
+        if parent not in self.states:
+            parent = self.base.id if self.order else None
+        self._rewound = None
+        state = State(id, parent, code, label, cause, kind)
+        self.states[id] = state
+        self.order.append(id)
+        digits = "".join(ch for ch in id if ch.isdigit())
+        if digits:
+            self._n = max(self._n, int(digits))
+        return state
+
     def jump(self, ref: str, cause: str) -> State:
         target = self.states[self.resolve(ref)]
         self._rewound = None

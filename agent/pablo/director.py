@@ -106,6 +106,8 @@ LET_PASS = (
     " question about the design, answer it in one sentence and change nothing. If it asks for a change, make it. If"
     " neither can be done, say why in one sentence."
 )
+# The step a change made outside Pablo becomes, in an editor or by another tool.
+OUTSIDE_LABEL = "Changed outside Pablo"
 HARDER = "The designer asked for this to be gone over with more care. Make the change they asked for, or say in one sentence why it cannot be done."
 ON_PURPOSE = (
     "The designer sent this straight to you, to be done with care, and nothing has been done about it yet. If it asks"
@@ -725,6 +727,15 @@ class Director:
             self._forget_attempt()
             self._settle_undone()
             self._wake.set()
+
+    def on_outside(self, id: str, parent: object, code: str) -> None:
+        """The file changed outside Pablo, and the page made what it holds now a step of its own,
+        so undo can step back over it. The same step goes into this history, under the page's id.
+        Before hello there is nothing to add it to: the page's history, sent with hello, has it."""
+        if not self.ready or not id or not code or id in self.doc.states:
+            return
+        self.trace.event("outside", id=id, chars=len(code))
+        self.doc.adopt(id, parent if isinstance(parent, str) else None, code, OUTSIDE_LABEL, "", "outside")
 
     def _record(self) -> tuple[Turn, ...]:
         """The conversation as a model is given it, from where the designer is now: a change

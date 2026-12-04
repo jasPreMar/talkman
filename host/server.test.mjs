@@ -313,3 +313,30 @@ test("in a workspace, attach works in the repository's own checkout and stays on
   assert.equal(after.url, session.preview.url);
   assert.equal(after.app, "apps/dashboard");
 });
+
+test("a write expecting old text is refused with the disk text", async (t) => {
+  const app = nextApp();
+  const port = await runningIn(app, t);
+  const host = await startHost();
+  t.after(host.stop);
+  const { sessionId } = (await host.call("POST", "/attach", { address: `http://localhost:${port}/` })).body;
+  const write = (body) => host.call("PUT", `/sessions/${sessionId}/file`, { path: "app/page.tsx", ...body });
+  assert.equal((await write({ content: "a" })).status, 200);
+  fs.writeFileSync(path.join(app, "app/page.tsx"), "b");
+  const refused = await write({ content: "c", expected: "a" });
+  assert.equal(refused.status, 409);
+  assert.deepEqual(refused.body, { error: "The file changed outside Pablo.", content: "b" });
+  assert.equal(fs.readFileSync(path.join(app, "app/page.tsx"), "utf8"), "b");
+});
+
+test("a write expecting the disk text goes through", async (t) => {
+  const app = nextApp();
+  const port = await runningIn(app, t);
+  const host = await startHost();
+  t.after(host.stop);
+  const { sessionId } = (await host.call("POST", "/attach", { address: `http://localhost:${port}/` })).body;
+  const before = fs.readFileSync(path.join(app, "app/page.tsx"), "utf8");
+  const written = await host.call("PUT", `/sessions/${sessionId}/file`, { path: "app/page.tsx", content: "c", expected: before });
+  assert.equal(written.status, 200);
+  assert.equal(fs.readFileSync(path.join(app, "app/page.tsx"), "utf8"), "c");
+});

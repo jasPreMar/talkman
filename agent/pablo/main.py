@@ -280,6 +280,9 @@ async def entrypoint(ctx: JobContext) -> None:
             await director.on_seen(msg)
         elif kind == "view":
             director.on_view(str(msg.get("id")))
+        elif kind == "outside":
+            # The file changed outside Pablo, and the page made that a step.
+            director.on_outside(str(msg.get("id") or ""), msg.get("parent"), str(msg.get("code") or ""))
         elif kind == "point":
             seq = msg.get("n")
             director.on_point(
