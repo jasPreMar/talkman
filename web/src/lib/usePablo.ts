@@ -21,7 +21,7 @@ import {
   type Usage,
 } from "./protocol";
 import { SCRATCH_KEY, clearSession, loadSession, saveSession } from "./storage";
-import { EMPTY, amend, append, replayDuration, replayFrames, scrubTo, sideFiles, type DesignState, type Timeline } from "./timeline";
+import { EMPTY, amend, append, outsideStep, replayDuration, replayFrames, scrubTo, sideFiles, type DesignState, type Timeline } from "./timeline";
 
 export type Connection = "connecting" | "waiting" | "ready" | "offline" | "error";
 
@@ -69,7 +69,8 @@ export type DesignTarget =
       key: string;
       path: string;
       read: () => Promise<string>;
-      write: (code: string) => Promise<void>;
+      /** Write the file, only while it still holds `expected` when that is given. `changed` is what it held instead. */
+      write: (code: string, expected?: string) => Promise<{ changed?: string }>;
       /** What is wrong with this text as code, were it written to a file of the project. Null when nothing is. */
       check?: (path: string, code: string) => Promise<string | null>;
       /** The project's other files, for a change that belongs to a component this file only uses. */
@@ -84,11 +85,13 @@ export type OtherFiles = {
   /** The file meant by a path or by part of a name, with its text, or the nearest names when there is no one such file. */
   lookup: (asked: string) => Promise<{ path: string; code: string } | { near: string[] }>;
   read: (path: string) => Promise<string>;
-  write: (path: string, code: string) => Promise<void>;
+  /** As the main file's `write`: never over something changed outside Pablo. */
+  write: (path: string, code: string, expected?: string) => Promise<{ changed?: string }>;
 };
 
 const SCRATCH: DesignTarget = { kind: "scratch" };
 const UNREADABLE = "The change would leave the file unreadable as code, so it was not written:";
+const CHANGED_OUTSIDE = "The file changed outside Pablo, so this wasn't written. The change is in the history as its own step.";
 
 /** What the agent is sent in order to write a preview of a component. */
 export type PreviewRequest = Omit<Extract<ClientMessage, { t: "preview" }>, "t" | "n">;
@@ -146,6 +149,8 @@ export function usePablo(
   target: DesignTarget = SCRATCH,
   /** A second canvas, hidden, where an edit can be drawn and measured before the designer sees it. */
   getTrialWindow?: () => Window | null | undefined,
+  /** When the page was last shown. Each new value has the file read again, in case it changed while out of sight. */
+  shownAt = 0,
 ) {
   const targetRef = useRef(target);
   const storageKey = target.kind === "file" ? `pablo.file:${target.key}` : SCRATCH_KEY;
@@ -205,6 +210,8 @@ export function usePablo(
   const autoRetries = useRef(0);
   // What this page last wrote: the file being worked on, and each other file a step changed.
   const written = useRef<{ main: string | null; others: Map<string, string> }>({ main: null, others: new Map() });
+  // Writes under way: the file is between texts, so it is not compared with what was written.
+  const writing = useRef(0);
   const sideQueue = useRef<Promise<void>>(Promise.resolve());
   const point = useRef<{ hover: PointTarget | null; pin: PointTarget | null }>({ hover: null, pin: null });
   const pointSeq = useRef(0);
@@ -272,6 +279,55 @@ export function usePablo(
   );
 
   /**
+   * The file being worked on changed outside Pablo. What it holds now becomes a step of its
+   * own, so undo can step back over it. The agent, once it has joined, keeps the same step;
+   * an agent joining later gets it with the rest of the history.
+   */
+  const recordOutside = useCallback(
+    (code: string) => {
+      written.current.main = code;
+      const next = outsideStep(tl.current, code, Date.now());
+      update(next);
+      void saveSession({ states: next.states, view: next.view }, storageKey);
+      const step = next.states[next.view];
+      addLog({ kind: "op", label: step.label, stateId: step.id, stateKind: step.kind });
+      if (readyRef.current) send({ t: "outside", id: step.id, parent: step.parent, code });
+    },
+    [addLog, send, storageKey, update],
+  );
+
+  // Shown again after a while out of sight: the file may have been changed meanwhile.
+  useEffect(() => {
+    if (!shownAt) return;
+    void (async () => {
+      const where = targetRef.current;
+      if (where.kind !== "file" || written.current.main === null || writing.current) return;
+      const now = await where.read().catch(() => null);
+      if (now === null || writing.current || now === written.current.main) return;
+      recordOutside(now);
+    })();
+  }, [shownAt, recordOutside]);
+
+  /** Write the file being worked on, unless it changed outside Pablo since. False when it had. */
+  const writeMain = useCallback(
+    async (where: Extract<DesignTarget, { kind: "file" }>, code: string): Promise<boolean> => {
+      writing.current++;
+      try {
+        const { changed } = await where.write(code, written.current.main ?? undefined);
+        if (changed !== undefined) {
+          recordOutside(changed);
+          return false;
+        }
+        written.current.main = code;
+        return true;
+      } finally {
+        writing.current--;
+      }
+    },
+    [recordOutside],
+  );
+
+  /**
    * Put a state on screen. The scratch design is compiled in Pablo's canvas,
    * which checks it out of sight first. A project file is written to disk and
    * the project's own dev server rebuilds the page: if the page then shows an
@@ -292,8 +348,7 @@ export function usePablo(
     }
     // What is on screen before the write, by the name of its state: a change is measured from it.
     getFrameWindow()?.postMessage({ type: "mark", id: tl.current.states[tl.current.view]?.id }, "*");
-    await where.write(code);
-    written.current.main = code;
+    if (!(await writeMain(where, code))) return { ok: false, error: CHANGED_OUTSIDE };
     if (!validate) return { ok: true };
     // Give the dev server time to rebuild, looking twice for an error.
     for (const wait of [350, 500]) {
@@ -301,17 +356,14 @@ export function usePablo(
       const error = await askForError(getFrameWindow());
       if (error) {
         const working = tl.current.states[tl.current.view];
-        if (working) {
-          await where.write(working.code);
-          written.current.main = working.code;
-        }
+        if (working) await writeMain(where, working.code);
         return { ok: false, error };
       }
     }
     return { ok: true };
     // The frame window getter is stable for the life of the page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [writeMain]);
 
   /**
    * A step that changed another file of the project: write that file, and put it
@@ -323,14 +375,20 @@ export function usePablo(
     const problem = await where.check?.(side.path, side.code);
     if (problem) return { ok: false, error: `${UNREADABLE} ${problem}` };
     getFrameWindow()?.postMessage({ type: "mark" }, "*");
-    await where.others.write(side.path, side.code);
-    written.current.others.set(side.path, side.code);
+    const known = written.current.others;
+    // What this page last left there; or, the first time, the file as the agent read it.
+    const { changed } = await where.others.write(side.path, side.code, known.get(side.path) ?? side.before);
+    if (changed !== undefined) {
+      known.set(side.path, changed);
+      return { ok: false, error: `${side.path} changed outside Pablo, so this change was not made there.` };
+    }
+    known.set(side.path, side.code);
     for (const wait of [350, 500]) {
       await sleep(wait);
       const error = await askForError(getFrameWindow());
       if (error) {
-        await where.others.write(side.path, side.before);
-        written.current.others.set(side.path, side.before);
+        const back = await where.others.write(side.path, side.before, side.code);
+        known.set(side.path, back.changed ?? side.before);
         return { ok: false, error };
       }
     }
@@ -358,13 +416,18 @@ export function usePablo(
           known.set(path, now);
         }
         if (known.get(path) === code) continue;
-        await where.others.write(path, code);
+        const { changed } = await where.others.write(path, code, known.get(path));
+        if (changed !== undefined) {
+          known.set(path, changed);
+          addLog({ kind: "note", text: `${path} changed outside Pablo, so it was left as it is.` });
+          continue;
+        }
         known.set(path, code);
       } catch (error) {
         console.warn("[pablo] could not restore", path, error);
       }
     }
-  }, []);
+  }, [addLog]);
 
   const show = useCallback(
     (index: number) => {
@@ -754,12 +817,16 @@ export function usePablo(
           setConnection("error");
           return;
         }
-        // The history only holds if the file is still what it last left there. On a
-        // first visit, or when the file was changed elsewhere, start again from the file.
+        // A first visit starts from the file. When the file was changed elsewhere since this
+        // page last left it, what it holds now is a step of its own, on top of the history.
         const shown = saved?.states[saved.view];
-        if (!shown || shown.code !== onDisk) {
+        if (!saved || !shown) {
           const start = { id: "s1", parent: null, code: onDisk, label: "Start", cause: "", kind: "start" as const, at: Date.now() };
           saved = { states: [start], view: 0 };
+          void saveSession(saved, storageKey);
+        } else if (shown.code !== onDisk) {
+          const next = outsideStep({ states: saved.states, view: saved.view, following: false }, onDisk, Date.now());
+          saved = { states: next.states, view: next.view };
           void saveSession(saved, storageKey);
         }
       }

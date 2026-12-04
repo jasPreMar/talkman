@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY, amend, append, follow, replayFrames, scrubTo, sideFiles, viewed, type DesignState, type Timeline } from "./timeline";
+import { EMPTY, amend, append, follow, outsideStep, replayFrames, scrubTo, sideFiles, viewed, type DesignState, type Timeline } from "./timeline";
 
 const state = (n: number): DesignState => ({
   id: `s${n}`,
@@ -125,5 +125,35 @@ describe("a step that changed another file", () => {
 
   it("names nothing when no step touched another file", () => {
     expect(sideFiles(build(3))).toEqual({});
+  });
+});
+
+describe("outsideStep", () => {
+  it("appends and views the disk text", () => {
+    const t = outsideStep(scrubTo(build(2), 0), "disk", 99);
+    expect(t.states).toHaveLength(3);
+    expect(t.states[2]).toEqual({ id: "o3", parent: "s1", code: "disk", label: "Changed outside Pablo", cause: "", kind: "outside", at: 99 });
+    expect(t.view).toBe(2);
+    expect(t.following).toBe(true);
+  });
+
+  it("ids follow the highest number", () => {
+    const t = outsideStep([state(1), { ...state(7), parent: "s1" }].reduce(append, EMPTY), "disk", 1);
+    expect(viewed(t)?.id).toBe("o8");
+  });
+
+  it("starts a history that has none", () => {
+    const t = outsideStep(EMPTY, "disk", 1);
+    expect(t.states).toEqual([{ id: "o1", parent: null, code: "disk", label: "Changed outside Pablo", cause: "", kind: "outside", at: 1 }]);
+    expect(t.view).toBe(0);
+  });
+});
+
+describe("sideFiles with a change made outside Pablo", () => {
+  it("builds on the files of the state it was made from, not the last one", () => {
+    const sided: DesignState = { ...state(2), side: { path: "Button.tsx", before: "old", code: "new" } };
+    // Back on the start, the file changed outside Pablo: Button.tsx was as the start had it.
+    const t = outsideStep(scrubTo([state(1), sided].reduce(append, EMPTY), 0), "disk", 3);
+    expect(sideFiles(t)).toEqual({ "Button.tsx": "old" });
   });
 });

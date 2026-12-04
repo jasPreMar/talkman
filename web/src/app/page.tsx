@@ -188,7 +188,7 @@ function Workbench({
             key: `${currentId}:${file}`,
             path: file,
             read: () => readFile(currentId, file),
-            write: (code) => writeFile(currentId, file, code),
+            write: (code, expected) => writeFile(currentId, file, code, expected),
             check: (path, code) => checkFile(currentId, path, code),
             // A change that belongs to a component this file only uses is made in that component's file.
             others: {
@@ -205,7 +205,7 @@ function Workbench({
                 return "path" in found ? { path: found.path, code: await readFile(currentId, found.path) } : found;
               },
               read: (path) => readFile(currentId, path),
-              write: (path, code) => writeFile(currentId, path, code),
+              write: (path, code, expected) => writeFile(currentId, path, code, expected),
             },
           }
         : { kind: "none" },

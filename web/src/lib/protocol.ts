@@ -4,7 +4,7 @@
 export const TOPIC_FROM_AGENT = "pablo.agent";
 export const TOPIC_TO_AGENT = "pablo.client";
 
-export type StateKind = "start" | "edit" | "jump" | "repair";
+export type StateKind = "start" | "edit" | "jump" | "repair" | "outside";
 
 /** What a step did to another file of the project: the file as it was, and as the step left it. */
 export type SideChange = { path: string; before: string; code: string };
@@ -210,6 +210,9 @@ export type ClientMessage =
   // With `slower`, the designer sent them to the slower model on purpose.
   | { t: "text"; text: string; hover?: PointTarget | null; slower?: boolean }
   | { t: "view"; id: string }
+  // The file changed outside Pablo, and the page made what it holds now a step of its own:
+  // the agent keeps the same step, under the same id.
+  | { t: "outside"; id: string; parent: string | null; code: string }
   // The talk key went down or came up. What is said while it is held is sent as one message.
   | { t: "talk"; on: boolean; slower?: boolean }
   // An offer taken up after nothing came of a message: `how` is the option's id.

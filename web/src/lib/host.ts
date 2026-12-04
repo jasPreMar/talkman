@@ -77,6 +77,17 @@ export type PreviewInfo =
 const EMPTY: HostState = { workspaces: [], sessions: [] };
 const POLL_MS = 2000;
 
+/** The host said no. `body` is everything it said, beside the message. */
+class HostError extends Error {
+  status: number;
+  body: Record<string, unknown> | null;
+  constructor(message: string, status: number, body: Record<string, unknown> | null) {
+    super(message);
+    this.status = status;
+    this.body = body;
+  }
+}
+
 export function useHost() {
   const [state, setState] = useState<HostState>(EMPTY);
   /** Null until the first answer. False when the host is not running. */
@@ -97,7 +108,7 @@ export function useHost() {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const result = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(result?.error ?? "The local host could not do that.");
+    if (!response.ok) throw new HostError(result?.error ?? "The local host could not do that.", response.status, result);
     return result as T;
   }, []);
 
@@ -179,9 +190,21 @@ export function useHost() {
         (await call<{ content: string }>("GET", `/sessions/${id}/file?path=${encodeURIComponent(path)}`)).content,
       [call],
     ),
+    /**
+     * Write a file. With `expected`, only while the file still holds that text: when it
+     * holds something else, nothing is written and `changed` is what it holds.
+     */
     writeFile: useCallback(
-      async (id: string, path: string, content: string) => {
-        await call("PUT", `/sessions/${id}/file`, { path, content });
+      async (id: string, path: string, content: string, expected?: string): Promise<{ changed?: string }> => {
+        try {
+          await call("PUT", `/sessions/${id}/file`, { path, content, ...(expected !== undefined ? { expected } : {}) });
+          return {};
+        } catch (error) {
+          if (error instanceof HostError && error.status === 409 && typeof error.body?.content === "string") {
+            return { changed: error.body.content };
+          }
+          throw error;
+        }
       },
       [call],
     ),

@@ -33,6 +33,28 @@ export function amend(t: Timeline, state: DesignState, replaces: string): Timeli
   return { states, view: states.length - 1, following: true };
 }
 
+export const OUTSIDE_LABEL = "Changed outside Pablo";
+
+/**
+ * The file was changed outside Pablo, in an editor or by another tool. What it
+ * holds now becomes a step of its own, built on what was on screen, so undo
+ * steps back over it and redo brings it back. Its id has a letter of its own,
+ * so it never meets an id the agent is giving a change at the same moment.
+ */
+export function outsideStep(t: Timeline, code: string, at: number): Timeline {
+  const highest = Math.max(0, ...t.states.map((s) => Number(s.id.replace(/\D/g, "")) || 0));
+  const state: DesignState = {
+    id: `o${highest + 1}`,
+    parent: viewed(t)?.id ?? null,
+    code,
+    label: OUTSIDE_LABEL,
+    cause: "",
+    kind: "outside",
+    at,
+  };
+  return append(t, state);
+}
+
 export function scrubTo(t: Timeline, index: number): Timeline {
   if (t.states.length === 0) return t;
   const view = clamp(Math.round(index), 0, t.states.length - 1);
@@ -54,7 +76,8 @@ export function sideFiles(t: Timeline): Record<string, string> {
   const held: Record<string, string>[] = [];
   const at = new Map<string, number>();
   t.states.forEach((state, index) => {
-    const back = state.kind === "jump" && state.parent !== null ? at.get(state.parent) : undefined;
+    // A jump, and a change made outside Pablo, are built on their parent, wherever it is in the history.
+    const back = (state.kind === "jump" || state.kind === "outside") && state.parent !== null ? at.get(state.parent) : undefined;
     const now = { ...(back !== undefined ? held[back] : held[index - 1]) };
     if (state.side) {
       if (!(state.side.path in original)) original[state.side.path] = state.side.before;
