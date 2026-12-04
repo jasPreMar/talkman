@@ -1,7 +1,6 @@
 // The recording of a session: every state that reached the screen, in order.
 // These functions are pure so scrubbing and replay are easy to reason about.
 import type { Effect, StateFields } from "./protocol";
-import { isMockData } from "./stories";
 
 /** `effect` is what the state did on screen, once the page has measured it. */
 export type DesignState = StateFields & { at: number; effect?: Effect };
@@ -65,26 +64,6 @@ export function sideFiles(t: Timeline): Record<string, string> {
     at.set(state.id, index);
   });
   return { ...original, ...held[t.view] };
-}
-
-/**
- * Did this step change only the data a story is shown with? Such a step is for looking:
- * it is kept for the session and left out of what is committed. A change to a story made
- * by the same message as a change to the design is not one: it keeps the story working
- * with the design, and goes where the design goes. Going back from a step changes nothing here.
- *
- * `main` is the file the history is of. For a story about no one component that is the
- * story's own file, and a change to it is a change to a story like any other.
- */
-export function dataOnly(states: DesignState[], id: string, main?: string | null): boolean {
-  const step = states.find((s) => s.id === id);
-  if (!step) return false;
-  const mainIsData = !!main && isMockData(main);
-  const change = (s: DesignState) => s.kind === "edit" || s.kind === "repair";
-  const toData = (s: DesignState) => (s.side ? isMockData(s.side.path) : mainIsData && change(s));
-  if (!toData(step)) return false;
-  if (step.turn === undefined) return true;
-  return !states.some((s) => s.turn === step.turn && change(s) && !toData(s));
 }
 
 export function follow(t: Timeline): Timeline {

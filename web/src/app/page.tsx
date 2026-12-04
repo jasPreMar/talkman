@@ -4,21 +4,20 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { CornerDownLeft, PanelLeft } from "lucide-react";
 import { Captions } from "@/components/Captions";
 import { Dock } from "@/components/Dock";
-import { StoryPicker } from "@/components/StoryPicker";
+import { FilePicker } from "@/components/FilePicker";
 import { GitButton } from "@/components/GitButton";
 import { Scrubber } from "@/components/Scrubber";
 import { SidePanel } from "@/components/SidePanel";
 import { ViewControls } from "@/components/ViewControls";
-import { coupled } from "@/lib/commit";
 import { componentNames } from "@/lib/components";
 import { usePreview } from "@/lib/usePreview";
+import { ComponentStart } from "@/components/ComponentStart";
 import { NewComponentDialog } from "@/components/NewComponentDialog";
 import { CursorWords } from "@/components/CursorWords";
 import { CURSORS } from "../../frame/cursors";
 import { changedElsewhere, enterOpens, offerIn, resolveComponent } from "@/lib/elsewhere";
 import { pickPath } from "@/lib/search";
 import { useHost, useWhere, type Host } from "@/lib/host";
-import type { Story } from "@/lib/stories";
 import type { Effect, PointTarget } from "@/lib/protocol";
 import { createZen } from "@/lib/zen";
 import { usePablo, type Caption, type Connection, type DesignTarget } from "@/lib/usePablo";
@@ -107,14 +106,12 @@ export default function Page() {
   const carried = useCallback(() => setCarry(null), []);
   return (
     <Workbench
-      key={`${where.sessionId ?? ""}|${where.file ?? ""}|${where.story ?? ""}`}
+      key={`${where.sessionId ?? ""}|${where.file ?? ""}`}
       host={host}
       currentId={where.sessionId}
       file={where.file}
       setCurrent={where.setSession}
       setFile={where.setFile}
-      story={where.story}
-      setStory={where.setStory}
       cameFrom={where.cameFrom}
       onBack={where.goBack}
       onOpenComponent={openComponent}
@@ -137,9 +134,6 @@ type WorkbenchProps = {
   file: string | null;
   setCurrent: (id: string | null) => void;
   setFile: (file: string | null) => void;
-  /** The story the component is being looked at through, and how another is opened. */
-  story: string | null;
-  setStory: (story: Story | null) => void;
   /** The component this one was opened from, for the way back. */
   cameFrom: string | null;
   onBack: () => void;
@@ -160,8 +154,6 @@ function Workbench({
   file,
   setCurrent,
   setFile,
-  story,
-  setStory,
   cameFrom,
   onBack,
   onOpenComponent,
@@ -175,9 +167,6 @@ function Workbench({
   const running = useRef<HTMLIFrameElement>(null);
   // A second canvas, hidden behind the stage, where Pablo tries an edit before showing it.
   const trial = useRef<HTMLIFrameElement>(null);
-  // The open story's own file, as the host last said. Read when a message is sent.
-  const storyFile = useRef<string | null>(null);
-  const storyName = useRef<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   // The talk key's state: whether Command is down, held long enough to talk, and when it was last tapped.
   const space = useRef({
@@ -218,8 +207,6 @@ function Workbench({
               read: (path) => readFile(currentId, path),
               write: (path, code) => writeFile(currentId, path, code),
             },
-            // The story this file is shown through. Its file is known once the host has opened it.
-            story: { path: () => storyFile.current, name: () => storyName.current, find: (text) => host.find(currentId, text) },
           }
         : { kind: "none" },
   );
@@ -228,41 +215,6 @@ function Workbench({
     target,
     () => trial.current?.contentWindow,
   );
-
-  // Tell the host which of this history's changes to a story went with a change to the design.
-  // Those are committed; the rest of what was done to a story's file is data, and is not.
-  const { coupled: tellCoupled } = host;
-  const toldCoupled = useRef("{}");
-  useEffect(() => {
-    if (!currentId || !file) return;
-    const files = coupled(pablo.timeline, file);
-    const text = JSON.stringify(files);
-    if (text === toldCoupled.current) return;
-    toldCoupled.current = text;
-    void tellCoupled(currentId, file, files);
-  }, [currentId, file, pablo.timeline, tellCoupled]);
-
-  // Where the host could not make the version of a story's file to commit, the slower model is
-  // asked to, out of sight and once. With no answer the file is left out of the commit, and the
-  // commit control says so.
-  const { unprepared: whatIsNeeded, prepared: tellPrepared } = host;
-  const { reconcile, connection } = pablo;
-  const unprepared = (host.state.sessions.find((s) => s.id === currentId)?.git?.unprepared ?? []).join("\n");
-  const triedToPrepare = useRef(new Set<string>());
-  useEffect(() => {
-    if (!currentId || !unprepared || connection !== "ready") return;
-    for (const path of unprepared.split("\n")) {
-      const mark = `${path}\n${toldCoupled.current}`;
-      if (triedToPrepare.current.has(mark)) continue;
-      triedToPrepare.current.add(mark);
-      void (async () => {
-        const needed = await whatIsNeeded(currentId, path);
-        if (!needed?.steps.length) return;
-        const text = await reconcile(path, needed.original, needed.steps);
-        if (text !== null) await tellPrepared(currentId, path, text, needed.standing);
-      })();
-    }
-  }, [connection, currentId, reconcile, tellPrepared, unprepared, whatIsNeeded]);
   // The designer's words show beside their pointer, which over the design belongs to the design's frame.
   const canvasRect = useCallback(
     () => (currentId ? running.current : frame.current)?.getBoundingClientRect(),
@@ -273,33 +225,24 @@ function Workbench({
   // Whether there is something here that words can change: the scratch design, or a picked component.
   const designing = target.kind !== "none";
   const preview = session?.preview ?? null;
-  const storyPath = preview?.files?.story ?? null;
-  const openName = preview?.files?.name ?? null;
-  useEffect(() => {
-    storyFile.current = storyPath;
-    storyName.current = openName;
-  }, [storyPath, openName]);
-  const { storybook: openStorybook } = host;
+  const { start } = host;
   const sessionId = session?.id;
   const previewStatus = preview?.status;
   const stopped = previewStatus === "stopped";
   // A picked file that is itself a page is looked at the way a page is: filling the canvas, in its app.
-  // A project is shown through its Storybook, a story at a time, as Storybook draws it: filling
-  // the canvas, with whatever the story wraps its component in. It is not pulled out and centred.
-  const wholePage = file !== null;
+  const wholePage = file !== null && (preview?.file ?? null) === file && !!preview?.whole;
   useEffect(() => {
-    // Opening a session starts its Storybook, and picking a story points it there. The host
-    // keeps what is running when that is already the one.
-    if (sessionId) void openStorybook(sessionId, story).catch(() => {});
-  }, [sessionId, story, stopped, openStorybook]);
+    // Opening a session runs its project, and picking a file runs the app that owns it: a
+    // project may hold several. The host keeps what is running when that is already the one.
+    if (sessionId) void start(sessionId, file).catch(() => {});
+  }, [sessionId, file, stopped, start]);
   // The project's page is opened where the picked file's page is, once the host has said where
   // that is. Until then the frame waits, so it does not load one page and then another.
   // (A host started before it reported this says nothing: the frame then loads as it always did.)
-  const aimed = (preview?.story ?? null) === story;
-  // The story's own page, with none of Storybook's interface around it.
-  const route = aimed ? (preview?.path ?? null) : null;
-  /** An app's page could have an address with a part that changes. A story's never does. */
-  const pattern: string | null = null;
+  const aimed = preview?.file === undefined || (preview.file ?? null) === file;
+  const route = aimed ? (preview?.route ?? null) : null;
+  /** The picked file's page has an address with a part that changes, so it could not be opened. */
+  const pattern = aimed ? (preview?.pattern ?? null) : null;
 
   // How the design is looked at. Until the designer chooses, a page fills the
   // window and anything smaller is shown at its own size, centred.
@@ -333,8 +276,7 @@ function Workbench({
   // else and centre it. Fill, or a device size, shows it where the app uses it.
   const code = pablo.timeline.states[pablo.timeline.view]?.code ?? "";
   const names = useMemo(() => (file ? componentNames(code, file) : []), [code, file]).join(",");
-  // A story is never pulled out of what it is drawn in: see above.
-  const alone = false as boolean;
+  const alone = file !== null && view.kind === "fit";
   const [solo, setSolo] = useState<{ found: boolean; width: number; height: number } | null>(null);
   const previewReady = session?.preview.status === "ready";
   useEffect(() => {
@@ -803,32 +745,11 @@ function Workbench({
                 )}
                 <button
                   type="button"
-                  onClick={() => void host.storybook(session.id, story).catch(() => {})}
+                  onClick={() => void host.start(session.id, file).catch(() => {})}
                   className="mt-3 h-9 rounded-lg bg-neutral-900 px-3 text-sm font-medium text-white hover:bg-neutral-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200 dark:focus-visible:outline-white"
                 >
                   Try again
                 </button>
-              </div>
-            ) : preview.status === "unsupported" ? (
-              <p className="max-w-md text-center text-sm text-neutral-600 dark:text-neutral-300" role="status">
-                {preview.error ?? "This project has no Storybook."} Pablo works on a project through its stories.
-              </p>
-            ) : preview.status === "choose" ? (
-              <div className="w-full max-w-sm text-sm">
-                <p className="text-neutral-600 dark:text-neutral-300">This project has more than one Storybook. Which one?</p>
-                <ul className="mt-3 space-y-1">
-                  {(preview.storybooks ?? []).map((folder) => (
-                    <li key={folder}>
-                      <button
-                        type="button"
-                        onClick={() => void host.storybook(session.id, story, folder).catch(() => {})}
-                        className="h-9 w-full rounded-lg bg-black/5 px-3 text-left font-medium text-neutral-900 hover:bg-black/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:bg-white/10 dark:text-neutral-100 dark:hover:bg-white/15 dark:focus-visible:outline-white"
-                      >
-                        {folder || "The project's own"}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
               </div>
             ) : (
               <p className="flex items-center gap-2 text-sm text-neutral-500 dark:text-neutral-400" role="status">
@@ -914,10 +835,10 @@ function Workbench({
         {/* Which component to work on, and the next step in getting the work back into the project. */}
         {/* A session begins with its components in the middle of the stage. Nothing else is
             there to work on until one is picked, so the toolbar and the menu wait until then. */}
-        {session && !file && preview && (preview.status === "ready" || preview.status === "starting") && (
+        {session && !file && (
           <div className="absolute inset-0 z-10 overflow-y-auto bg-white dark:bg-neutral-950">
             <div className="grid min-h-full place-items-center px-6 py-20">
-              <StoryPicker host={host} sessionId={session.id} story={null} onPick={setStory} ready={preview?.status === "ready"} inline />
+              <ComponentStart host={host} sessionId={session.id} onPick={setFile} onCreate={() => setCreating(true)} />
             </div>
           </div>
         )}
@@ -936,12 +857,12 @@ function Workbench({
         {session && (
           <div className="pablo-chrome absolute right-3 top-3 z-20 flex items-start gap-2">
             {file && (
-              <StoryPicker
+              <FilePicker
                 host={host}
                 sessionId={session.id}
-                story={story}
-                onPick={setStory}
-                ready={preview?.status === "ready"}
+                file={file}
+                onPick={setFile}
+                onCreate={() => setCreating(true)}
                 cameFrom={cameFrom}
                 onBack={onBack}
               />

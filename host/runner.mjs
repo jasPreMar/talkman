@@ -100,14 +100,6 @@ const RUN_INSTALLED = { npm: ["npx"], pnpm: ["pnpm", "exec"], yarn: ["yarn"], bu
  */
 export function commandFor(app, manager, port) {
   const [command, ...first] = RUN_INSTALLED[manager.name] ?? RUN_INSTALLED.npm;
-  if (app.storybook) {
-    // The installed Storybook itself, not a script of the project's: a script may fix the
-    // port, open a browser, or go by any name. This starts it on our port and nothing else.
-    const args = ["dev", "-p", String(port), "--no-open", "--ci"];
-    const installed = path.join(app.dir, "node_modules", ".bin", "storybook");
-    if (fs.existsSync(installed)) return { command: installed, args, cwd: app.dir };
-    return { command, args: [...first, "storybook", ...args], cwd: app.dir };
-  }
   if (app.nx) {
     return { command, args: [...first, "nx", "run", `${app.nx.project}:${app.nx.target}`, `--port=${port}`], cwd: app.nx.root };
   }
@@ -209,7 +201,7 @@ export function logTail() {
 }
 
 /** Start a project's dev server and resolve with where it answers. */
-export async function startDevServer({ app, root, port, log, onExit, onStart, stopped = () => false, waitMs = 180_000 }) {
+export async function startDevServer({ app, root, port, log, onExit, onStart, stopped = () => false }) {
   const manager = packageManager(app.dir, root);
   if (!fs.existsSync(path.join(manager.dir, "node_modules"))) {
     log(`Installing dependencies with ${manager.name}\n`);
@@ -242,7 +234,7 @@ export async function startDevServer({ app, root, port, log, onExit, onStart, st
     onExit?.(code);
   });
 
-  const deadline = Date.now() + waitMs;
+  const deadline = Date.now() + 180_000;
   while (Date.now() < deadline) {
     if (exited) throw new Error("The dev server stopped before it was ready.");
     if (stopped()) {
@@ -256,8 +248,7 @@ export async function startDevServer({ app, root, port, log, onExit, onStart, st
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
   stopTree(child);
-  const waited = waitMs >= 60_000 ? `${Math.round(waitMs / 60_000)} minutes` : `${Math.round(waitMs / 1000)} seconds`;
-  throw new Error(`${app.storybook ? "Storybook" : "The dev server"} did not answer within ${waited}.`);
+  throw new Error("The dev server did not answer within three minutes.");
 }
 
 /** Stop a process and everything it started. */

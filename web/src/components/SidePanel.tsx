@@ -20,7 +20,7 @@ import {
 import { BranchPicker } from "@/components/BranchPicker";
 import { gitSummary, type Host, type Session, type Workspace } from "@/lib/host";
 import type { LogEntry } from "@/lib/usePablo";
-import { dataOnly, type Timeline } from "@/lib/timeline";
+import type { Timeline } from "@/lib/timeline";
 
 type Props = {
   open: boolean;
@@ -606,7 +606,7 @@ function SessionHeader({
 }
 
 /** The scratch design's record: what was said, and every change it caused. */
-function SessionLog({ log, timeline, onJump, file }: Pick<Props, "log" | "timeline" | "onJump" | "file">) {
+function SessionLog({ log, timeline, onJump }: Pick<Props, "log" | "timeline" | "onJump">) {
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
@@ -660,9 +660,6 @@ function SessionLog({ log, timeline, onJump, file }: Pick<Props, "log" | "timeli
               <CornerUpLeft size={13} className="shrink-0 text-neutral-400 dark:text-neutral-500" />
             ) : entry.stateKind === "repair" ? (
               <Wrench size={13} className="shrink-0 text-neutral-400 dark:text-neutral-500" />
-            ) : dataOnly(timeline.states, entry.stateId, file) ? (
-              // A change to the data a story is shown with: for looking, and not committed.
-              <span title="Data only: kept for this session, not committed" className="size-1.5 shrink-0 rounded-full border border-current" />
             ) : (
               <span className="size-1.5 shrink-0 rounded-full bg-current" />
             )}
@@ -739,7 +736,7 @@ export function SidePanel({ open, onClose, host, current, onSelect, file, onLeav
                   Leave
                 </button>
               </div>
-              <SessionLog log={log} timeline={timeline} onJump={onJump} file={file} />
+              <SessionLog log={log} timeline={timeline} onJump={onJump} />
             </>
           ) : current ? (
             <div className="flex-1 space-y-3 overflow-y-auto p-4 text-sm leading-6 text-neutral-600 dark:text-neutral-300">
@@ -755,7 +752,7 @@ export function SidePanel({ open, onClose, host, current, onSelect, file, onLeav
               </p>
             </div>
           ) : (
-            <SessionLog log={log} timeline={timeline} onJump={onJump} file={file} />
+            <SessionLog log={log} timeline={timeline} onJump={onJump} />
           )}
         </>
       )}

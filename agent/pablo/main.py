@@ -28,7 +28,6 @@ from .director import Director
 from .models import Choices, chosen_path, describe
 from .pointing import parse_target
 from .preview import answer as answer_preview
-from .reconcile import answer as answer_reconcile
 from .speech import hearing, limit_hit, speech_problem
 from .prompts import STARTER_CODE
 from .trace import open_trace
@@ -260,14 +259,7 @@ async def entrypoint(ctx: JobContext) -> None:
             text = str(msg.get("text", "")).strip()
             if text:
                 # With typed words comes what the pointer was on when they were sent.
-                story = msg.get("story") if isinstance(msg.get("story"), dict) else {}
-                director.on_typed(
-                    text,
-                    parse_target(msg.get("hover")),
-                    slower=bool(msg.get("slower")),
-                    story=(story.get("path"), story.get("code"), story.get("name")),
-                    written=[(place.get("path"), place.get("line")) for place in msg.get("written") or [] if isinstance(place, dict)],
-                )
+                director.on_typed(text, parse_target(msg.get("hover")), slower=bool(msg.get("slower")))
         elif kind == "file":
             # Another file of the project, which the agent asked the page for.
             director.on_file(msg.get("n"), msg.get("path"), msg.get("code"), msg.get("near"))
@@ -276,12 +268,6 @@ async def entrypoint(ctx: JobContext) -> None:
             director.on_measured(msg)
         elif kind == "talk":
             # The talk key went down or came up. What is said while it is held is one message.
-            if isinstance(msg.get("story"), dict):
-                # Sent with letting go: the story as it stands, for what was said with the key held.
-                director.on_story(
-                    (msg["story"].get("path"), msg["story"].get("code"), msg["story"].get("name")),
-                    [(place.get("path"), place.get("line")) for place in msg.get("written") or [] if isinstance(place, dict)],
-                )
             director.on_talk(bool(msg.get("on")), slower=bool(msg.get("slower")))
         elif kind == "again":
             # The designer took up an offer made when nothing came of a message.
@@ -326,9 +312,6 @@ async def entrypoint(ctx: JobContext) -> None:
         elif kind == "preview":
             # A page of the project that draws one component by itself. The slower model writes it.
             await send(await answer_preview(msg, brain.write))
-        elif kind == "reconcile":
-            # The version of a story's file to commit, where a merge could not make it. Out of sight.
-            await send(await answer_reconcile(msg, brain.write))
 
     tasks: set[asyncio.Task] = set()
 

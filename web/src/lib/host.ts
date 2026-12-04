@@ -3,8 +3,6 @@
 // The page's side of Pablo's local host: workspaces (project folders), their
 // sessions (each a branch in its own worktree), and what can be done to them.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { CoupledStep } from "./commit";
-import type { Story } from "./stories";
 import { back, dive, pick, readWhere, writeWhere, type Where } from "./trail";
 
 export type Workspace = {
@@ -16,16 +14,10 @@ export type Workspace = {
   subdir: string;
 };
 
-/**
- * `changed` counts the files a commit would take. Changes to the data stories are shown with
- * are not among them: `files` names the ones that are, and `unprepared` the stories' files
- * whose part of a change to the design could not be got ready, and would be left out.
- */
-export type GitStatus = { changed: number; ahead: number; behind: number; files?: string[]; unprepared?: string[] };
+export type GitStatus = { changed: number; ahead: number; behind: number };
 
 export type Preview = {
-  /** "choose" when the project has several Storybooks and none is picked; "unsupported" when it has none. */
-  status: "stopped" | "starting" | "ready" | "failed" | "choose" | "unsupported";
+  status: "stopped" | "starting" | "ready" | "failed";
   step: string;
   url: string | null;
   error: string | null;
@@ -39,14 +31,6 @@ export type Preview = {
   pattern: string | null;
   /** The picked file is itself a page, or what wraps one, and not a part of a page. */
   whole: boolean;
-  /** Set when the project is shown through its Storybook. */
-  kind?: "storybook";
-  /** The open story, the address of its own page, and the files it is made of. */
-  story?: string | null;
-  path?: string | null;
-  files?: { story: string; component: string | null; name?: string } | null;
-  /** The project's Storybooks, when which one is meant has to be said. Folders inside the project. */
-  storybooks?: string[];
 };
 
 /** A branch a session can start from or merge into. One that only exists on a remote is named with it: `origin/feature`. */
@@ -174,58 +158,6 @@ export function useHost() {
       (id: string, file?: string | null) => act<Session>("POST", `/sessions/${id}/start`, file ? { file } : {}),
       [act],
     ),
-    /** Show the session's project through its Storybook, and open a story of it. */
-    storybook: useCallback(
-      (id: string, story?: string | null, storybook?: string) =>
-        act<Session>("POST", `/sessions/${id}/storybook`, { ...(story ? { story } : {}), ...(storybook !== undefined ? { storybook } : {}) }),
-      [act],
-    ),
-    /** The stories of the session's Storybook, once it is running. */
-    stories: useCallback((id: string) => call<{ stories: Story[]; error?: string }>("GET", `/sessions/${id}/stories`), [call]),
-    /** Where a text on screen is written, among the open story's files. */
-    find: useCallback(
-      async (id: string, text: string) => {
-        try {
-          return (await call<{ found: { path: string; line: number }[] }>("GET", `/sessions/${id}/find?text=${encodeURIComponent(text)}`)).found;
-        } catch {
-          return [];
-        }
-      },
-      [call],
-    ),
-    /** Which changes to mock data went with a change to the design, in one file's history: see lib/commit.ts. */
-    coupled: useCallback(
-      async (id: string, key: string, files: Record<string, CoupledStep[]>) => {
-        try {
-          await act<Session>("PUT", `/sessions/${id}/coupled`, { key, files });
-        } catch {
-          // A host from before this was kept: it commits everything, as it always did.
-        }
-      },
-      [act],
-    ),
-    /** What is needed to write the version to commit of a story's file whose changes could not be merged. */
-    unprepared: useCallback(
-      async (id: string, path: string) => {
-        try {
-          return await call<{ original: string; steps: CoupledStep[]; standing: CoupledStep[] }>("GET", `/sessions/${id}/unprepared?path=${encodeURIComponent(path)}`);
-        } catch {
-          return null;
-        }
-      },
-      [call],
-    ),
-    /** That version, written for the changes in `standing`. */
-    prepared: useCallback(
-      async (id: string, path: string, text: string, standing: CoupledStep[]) => {
-        try {
-          await act<Session>("POST", `/sessions/${id}/prepared`, { path, text, standing });
-        } catch {
-          // The file is left out of the commit, as it was going to be.
-        }
-      },
-      [act],
-    ),
     commit: useCallback((id: string, message: string) => act<Session>("POST", `/sessions/${id}/commit`, { message }), [act]),
     /** The files in a session that hold interface: components and pages. */
     files: useCallback(async (id: string) => (await call<{ files: string[] }>("GET", `/sessions/${id}/files`)).files, [call]),
@@ -323,13 +255,6 @@ export function useWhere() {
   return {
     sessionId: where.session,
     file: where.file,
-    story: where.story ?? null,
-    /** Open a story: the file to change is its component, or the story's own file when it has no one component. */
-    setStory: useCallback(
-      (story: Story | null) =>
-        go(story ? { session: now().session, file: story.component ?? story.file, trail: [], story: story.id } : pick(now(), null)),
-      [go],
-    ),
     /** The component this one was opened from, when it was reached from another and not picked from the list. */
     cameFrom: where.trail.length ? where.trail[where.trail.length - 1] : null,
     setSession: useCallback((id: string | null) => go({ session: id, file: null, trail: [] }), [go]),
