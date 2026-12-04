@@ -9,6 +9,7 @@ import { createErrorWatch } from "./errors";
 import { forwardKeys } from "./keys";
 import { measureLine, setupLook } from "./look";
 import { setupPointer } from "./pointer";
+import { setupCentre } from "./centre";
 import { ON as ALONE, setupSolo } from "./solo";
 
 const post = (message: Record<string, unknown>) => window.parent.postMessage(message, "*");
@@ -44,9 +45,13 @@ function overlayError(): string | null {
 function start() {
   const pointer = setupPointer({ root: document.body, post, sourceLine: () => "", tagged: false });
   const solo = setupSolo(post);
+  const centre = setupCentre(post);
   // What the page looks like before and after a change, so the change is known by what it did here.
-  // A component shown on its own sits elsewhere than in the app: readings of the one are not measured against the other.
-  const seen = setupLook(document.body, post, () => (document.documentElement.hasAttribute(ALONE) ? "alone" : ""));
+  // A component shown on its own sits elsewhere than in the app, and a story moved to the middle
+  // elsewhere than where Storybook puts it: readings of the one are not measured against the other.
+  const seen = setupLook(document.body, post, () =>
+    document.documentElement.hasAttribute(ALONE) ? "alone" : centre.active() ? "centred" : "",
+  );
   forwardKeys(post);
 
   // The page changes under the pointer whenever the project hot-reloads an edit.
@@ -56,6 +61,7 @@ function start() {
     pending = window.setTimeout(() => {
       pointer.refresh();
       solo.refresh();
+      centre.refresh();
     }, 120);
   }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"] });
   // An edit to a stylesheet changes no element: the styles themselves are swapped, and a
@@ -72,7 +78,7 @@ function start() {
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent) return;
     const message = event.data as
-      | { type?: string; n?: number; line?: number; id?: string; since?: string; picking?: boolean; talking?: boolean; names?: string[]; file?: string; surface?: string }
+      | { type?: string; n?: number; line?: number; id?: string; since?: string; picking?: boolean; talking?: boolean; names?: string[]; file?: string; surface?: string; on?: boolean }
       | undefined;
     if (message?.type === "ping") post({ type: "ready" });
     else if (message?.type === "pointing") pointer.configure(message);
@@ -85,6 +91,11 @@ function start() {
       void seen.reread();
     } else if (message?.type === "unsolo") {
       solo.clear();
+      void seen.reread();
+    }
+    // A story in the middle of the canvas, or where Storybook lays it out.
+    else if (message?.type === "centre") {
+      centre.set(!!message.on);
       void seen.reread();
     }
     // Before an edit, note what the page shows and throws already. After it, say whether there is an error it did not have.

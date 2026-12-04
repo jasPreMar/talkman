@@ -497,6 +497,18 @@ function coupledSteps(session) {
 }
 
 /** What committing the session would take: see held.mjs. */
+/**
+ * Whether a session's project has a Storybook. One that has is shown a story at a time; one
+ * that has none is shown as its app, as projects were before stories. Looked for once a session.
+ */
+const storybookFound = new Map();
+function hasStorybook(session) {
+  if (!storybookFound.has(session.id)) {
+    storybookFound.set(session.id, findStorybooks(path.join(session.worktree, openedIn(session)), session.worktree).length > 0);
+  }
+  return storybookFound.get(session.id);
+}
+
 const planned = (session) => commitPlan(session.worktree, coupledSteps(session), { prepared: session.prepared ?? {}, done: session.taken ?? {} });
 
 // -- what the web app sees ----------------------------------------------------------------------
@@ -513,6 +525,7 @@ async function describe(session) {
   const { coupled: _coupled, taken: _taken, prepared: _prepared, ...told } = session;
   return {
     ...told,
+    storybook: session.archived ? false : hasStorybook(session),
     git: gitStatus,
     preview: preview
       ? {

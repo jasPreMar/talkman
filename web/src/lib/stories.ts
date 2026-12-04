@@ -100,3 +100,12 @@ export function outbox<M extends object>(send: (message: M & StoryNow) => void, 
       send({ ...message, ...story });
     }));
 }
+
+/**
+ * How a session's project is shown: a project with a Storybook a story at a time, and one with
+ * none as its own app, a component at a time, as projects were before stories. Until the host
+ * has said, the stories.
+ */
+export function shownThrough(session: { storybook?: boolean } | null | undefined): "stories" | "app" {
+  return session?.storybook === false ? "app" : "stories";
+}

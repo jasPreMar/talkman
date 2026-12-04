@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { CornerDownLeft, PanelLeft } from "lucide-react";
 import { Captions } from "@/components/Captions";
 import { Dock } from "@/components/Dock";
+import { FilePicker } from "@/components/FilePicker";
 import { StoryPicker } from "@/components/StoryPicker";
 import { GitButton } from "@/components/GitButton";
 import { Scrubber } from "@/components/Scrubber";
@@ -12,13 +13,14 @@ import { ViewControls } from "@/components/ViewControls";
 import { coupled } from "@/lib/commit";
 import { componentNames } from "@/lib/components";
 import { usePreview } from "@/lib/usePreview";
+import { ComponentStart } from "@/components/ComponentStart";
 import { NewComponentDialog } from "@/components/NewComponentDialog";
 import { CursorWords } from "@/components/CursorWords";
 import { CURSORS } from "../../frame/cursors";
 import { changedElsewhere, enterOpens, offerIn, resolveComponent } from "@/lib/elsewhere";
 import { pickPath } from "@/lib/search";
 import { useHost, useWhere, type Host } from "@/lib/host";
-import type { Story } from "@/lib/stories";
+import { shownThrough, type Story } from "@/lib/stories";
 import type { Effect, PointTarget } from "@/lib/protocol";
 import { createZen } from "@/lib/zen";
 import { usePablo, type Caption, type Connection, type DesignTarget } from "@/lib/usePablo";
@@ -279,35 +281,40 @@ function Workbench({
     storyFile.current = storyPath;
     storyName.current = openName;
   }, [storyPath, openName]);
-  const { storybook: openStorybook } = host;
+  const { storybook: openStorybook, start } = host;
+  // A project with a Storybook is shown a story at a time; one with none as its app, as before.
+  const stories = shownThrough(session) === "stories";
   const sessionId = session?.id;
   const previewStatus = preview?.status;
   const stopped = previewStatus === "stopped";
   // A picked file that is itself a page is looked at the way a page is: filling the canvas, in its app.
-  // A project is shown through its Storybook, a story at a time, as Storybook draws it: filling
-  // the canvas, with whatever the story wraps its component in. It is not pulled out and centred.
-  const wholePage = file !== null;
+  // A story is looked at as Storybook draws it, with whatever the story wraps its component in.
+  const wholePage = stories ? file !== null : file !== null && (preview?.file ?? null) === file && !!preview?.whole;
   useEffect(() => {
-    // Opening a session starts its Storybook, and picking a story points it there. The host
-    // keeps what is running when that is already the one.
-    if (sessionId) void openStorybook(sessionId, story).catch(() => {});
-  }, [sessionId, story, stopped, openStorybook]);
-  // The project's page is opened where the picked file's page is, once the host has said where
-  // that is. Until then the frame waits, so it does not load one page and then another.
+    if (!sessionId) return;
+    // Opening a session starts its Storybook, and picking a story points it there. Without a
+    // Storybook it runs the project, and picking a file runs the app that owns it: a project may
+    // hold several. Either way the host keeps what is running when that is already the one.
+    if (stories) void openStorybook(sessionId, story).catch(() => {});
+    else void start(sessionId, file).catch(() => {});
+  }, [sessionId, stories, story, file, stopped, openStorybook, start]);
+  // The page is opened where the picked story or file is, once the host has said where that is.
+  // Until then the frame waits, so it does not load one page and then another.
   // (A host started before it reported this says nothing: the frame then loads as it always did.)
-  const aimed = (preview?.story ?? null) === story;
-  // The story's own page, with none of Storybook's interface around it.
-  const route = aimed ? (preview?.path ?? null) : null;
-  /** An app's page could have an address with a part that changes. A story's never does. */
-  const pattern: string | null = null;
+  const aimed = stories ? (preview?.story ?? null) === story : preview?.file === undefined || (preview.file ?? null) === file;
+  // A story's own page, with none of Storybook's interface around it, or the picked file's page.
+  const route = aimed ? ((stories ? preview?.path : preview?.route) ?? null) : null;
+  /** The picked file's page has an address with a part that changes, so it could not be opened. A story's never does. */
+  const pattern = aimed && !stories ? (preview?.pattern ?? null) : null;
 
   // How the design is looked at. Until the designer chooses, a page fills the
   // window and anything smaller is shown at its own size, centred.
   const [chosenView, setChosenView] = useState<View | null>(null);
   // Until one is chosen: a picked component is shown on its own, a project with
   // nothing picked fills the canvas, and a scratch design depends on whether it is a page.
+  // A story is a component on its own too: at its own size, in the middle.
   const auto: View = currentId
-    ? { kind: file && !wholePage ? "fit" : "fill" }
+    ? { kind: file && (stories || !wholePage) ? "fit" : "fill" }
     : { kind: pablo.content.page ? "fill" : "fit" };
   // A whole project page has no size of its own to centre: only a picked component does.
   const view: View = !chosenView || (currentId && !file && chosenView.kind === "fit") ? auto : chosenView;
@@ -334,19 +341,24 @@ function Workbench({
   const code = pablo.timeline.states[pablo.timeline.view]?.code ?? "";
   const names = useMemo(() => (file ? componentNames(code, file) : []), [code, file]).join(",");
   // A story is never pulled out of what it is drawn in: see above.
-  const alone = false as boolean;
+  const alone = !stories && file !== null && view.kind === "fit";
   const [solo, setSolo] = useState<{ found: boolean; width: number; height: number } | null>(null);
+  // A story is moved to the middle unless it is asked to fill the window: see frame/centre.ts.
+  const centred = stories && view.kind !== "fill";
+  const [drawnSize, setDrawnSize] = useState<{ width: number; height: number } | null>(null);
   const previewReady = session?.preview.status === "ready";
   useEffect(() => {
     if (!file || !previewReady) return;
     const page = () => running.current?.contentWindow;
-    const send = () =>
+    const send = () => {
       page()?.postMessage(
         alone
           ? { type: "solo", names: names ? names.split(",") : [], file, surface: dark ? "#0a0a0a" : "#ffffff" }
           : { type: "unsolo" },
         "*",
       );
+      if (stories) page()?.postMessage({ type: "centre", on: centred }, "*");
+    };
     send();
     const onMessage = (event: MessageEvent) => {
       if (event.source !== page()) return;
@@ -354,11 +366,15 @@ function Workbench({
       if (event.data?.type === "ready") send();
       else if (event.data?.type === "soloed") {
         setSolo({ found: !!event.data.found, width: event.data.width ?? 0, height: event.data.height ?? 0 });
+      } else if (event.data?.type === "centred") {
+        const width = Number(event.data.width) || 0;
+        const height = Number(event.data.height) || 0;
+        setDrawnSize(width > 0 && height > 0 ? { width, height } : null);
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [file, previewReady, alone, names, dark]);
+  }, [file, previewReady, alone, names, dark, stories, centred]);
   // When the app is not drawing the picked component, a page of the project that
   // draws just it takes the app's place. The agent writes that page the first time.
   const componentPreview = usePreview({
@@ -386,7 +402,15 @@ function Workbench({
   /** A component that was just created: its file is there and has nothing in it yet. */
   const blank = file !== null && pablo.timeline.states.length > 0 && code.trim() === "";
 
-  const natural = file ? (solo?.found ? solo : null) : pablo.content.width > 0 ? pablo.content : null;
+  const natural = file
+    ? stories
+      ? drawnSize
+      : solo?.found
+        ? solo
+        : null
+    : pablo.content.width > 0
+      ? pablo.content
+      : null;
   const readout = view.kind === "size" ? view : view.kind === "fit" && natural ? natural : stageSize;
   const sized = view.kind === "size";
 
@@ -803,7 +827,7 @@ function Workbench({
                 )}
                 <button
                   type="button"
-                  onClick={() => void host.storybook(session.id, story).catch(() => {})}
+                  onClick={() => void (stories ? host.storybook(session.id, story) : host.start(session.id, file)).catch(() => {})}
                   className="mt-3 h-9 rounded-lg bg-neutral-900 px-3 text-sm font-medium text-white hover:bg-neutral-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200 dark:focus-visible:outline-white"
                 >
                   Try again
@@ -914,10 +938,14 @@ function Workbench({
         {/* Which component to work on, and the next step in getting the work back into the project. */}
         {/* A session begins with its components in the middle of the stage. Nothing else is
             there to work on until one is picked, so the toolbar and the menu wait until then. */}
-        {session && !file && preview && (preview.status === "ready" || preview.status === "starting") && (
+        {session && !file && (!stories || (preview && (preview.status === "ready" || preview.status === "starting"))) && (
           <div className="absolute inset-0 z-10 overflow-y-auto bg-white dark:bg-neutral-950">
             <div className="grid min-h-full place-items-center px-6 py-20">
-              <StoryPicker host={host} sessionId={session.id} story={null} onPick={setStory} ready={preview?.status === "ready"} inline />
+              {stories ? (
+                <StoryPicker host={host} sessionId={session.id} story={null} onPick={setStory} ready={preview?.status === "ready"} inline />
+              ) : (
+                <ComponentStart host={host} sessionId={session.id} onPick={setFile} onCreate={() => setCreating(true)} />
+              )}
             </div>
           </div>
         )}
@@ -935,17 +963,28 @@ function Workbench({
 
         {session && (
           <div className="pablo-chrome absolute right-3 top-3 z-20 flex items-start gap-2">
-            {file && (
-              <StoryPicker
-                host={host}
-                sessionId={session.id}
-                story={story}
-                onPick={setStory}
-                ready={preview?.status === "ready"}
-                cameFrom={cameFrom}
-                onBack={onBack}
-              />
-            )}
+            {file &&
+              (stories ? (
+                <StoryPicker
+                  host={host}
+                  sessionId={session.id}
+                  story={story}
+                  onPick={setStory}
+                  ready={preview?.status === "ready"}
+                  cameFrom={cameFrom}
+                  onBack={onBack}
+                />
+              ) : (
+                <FilePicker
+                  host={host}
+                  sessionId={session.id}
+                  file={file}
+                  onPick={setFile}
+                  onCreate={() => setCreating(true)}
+                  cameFrom={cameFrom}
+                  onBack={onBack}
+                />
+              ))}
             <GitButton session={session} host={host} />
           </div>
         )}

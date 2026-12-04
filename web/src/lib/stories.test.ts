@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupStories, isMockData, outbox, storyNow, type Story } from "./stories";
+import { groupStories, isMockData, outbox, shownThrough, storyNow, type Story } from "./stories";
 import { readWhere, writeWhere } from "./trail";
 
 const story = (title: string, name: string): Story => ({
@@ -129,5 +129,17 @@ describe("outbox", () => {
     const post = outbox((message) => sent.push(message), async () => Promise.reject(new Error("gone")));
     await post({ t: "text", text: "first" });
     expect(sent).toEqual([{ t: "text", text: "first" }]);
+  });
+});
+
+describe("shownThrough", () => {
+  it("is the project's stories when it has a Storybook, and its app when it has none", () => {
+    expect(shownThrough({ storybook: true })).toBe("stories");
+    expect(shownThrough({ storybook: false })).toBe("app");
+  });
+
+  it("is the stories while the host has not said, as a session is being made", () => {
+    expect(shownThrough(null)).toBe("stories");
+    expect(shownThrough({})).toBe("stories");
   });
 });

@@ -70,6 +70,8 @@ export type Session = {
   skipped: number;
   git: GitStatus | null;
   preview: Preview;
+  /** Whether the project has a Storybook: it is then shown a story at a time, and otherwise as its app. */
+  storybook?: boolean;
 };
 
 export type HostState = { workspaces: Workspace[]; sessions: Session[] };

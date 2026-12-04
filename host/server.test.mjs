@@ -298,6 +298,15 @@ test("a project with no Storybook is told so", async (t) => {
   assert.equal(preview.error, "This project has no Storybook.");
 });
 
+test("a session says whether its project has a Storybook, so one without is shown as its app", async (t) => {
+  const without = await storySession(t, []);
+  assert.equal(without.session.storybook, false);
+  const withOne = await storySession(t, ["apps/site"]);
+  assert.equal(withOne.session.storybook, true);
+  const state = (await withOne.host.call("GET", "/state")).body;
+  assert.equal(state.sessions.find((s) => s.id === withOne.session.id).storybook, true);
+});
+
 test("a Storybook that never answers is given up on, with the reason", async (t) => {
   const { host, session, open } = await storySession(t, [""], { PABLO_START_WAIT_MS: "1500", STUB_NEVER: "1" });
   await open();
