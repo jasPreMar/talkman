@@ -18,7 +18,7 @@ import { CURSORS } from "../../frame/cursors";
 import { changedElsewhere, enterOpens, offerIn, resolveComponent } from "@/lib/elsewhere";
 import { pickPath } from "@/lib/search";
 import { useHost, useWhere, type Host } from "@/lib/host";
-import { fileFromOwners, saveStopped, takeStopped, useEmbedHost, usePickWithoutFile } from "@/lib/embed";
+import { saveStopped, takeStopped, topFile, useEmbedHost, useTopOfScreen } from "@/lib/embed";
 import type { Effect, PointTarget } from "@/lib/protocol";
 import { createZen } from "@/lib/zen";
 import { usePablo, type Caption, type Connection, type DesignTarget } from "@/lib/usePablo";
@@ -464,8 +464,6 @@ function Workbench({
   // With the hands off the mouse, Pablo's own controls get out of the way (see lib/zen.ts). Moving
   // the mouse brings them back, and Command with full stop hides or shows them on purpose.
   const [zen, setZen] = useState(false);
-  // The pointer moved over the design, as far as this page can be told.
-  const zenMoved = useRef<() => void>(() => {});
   const { setMovedHandler } = pablo;
   useEffect(() => {
     const typing = () => {
@@ -474,7 +472,6 @@ function Workbench({
     };
     const controls = createZen(setZen, { idleMs: ZEN_IDLE_MS, settleMs: ZEN_SETTLE_MS, busy: typing });
     const onMove = () => controls.moved();
-    zenMoved.current = onMove;
     const onKey = (event: KeyboardEvent) => {
       // The second form is the same keys pressed inside the design, passed up from its frame.
       if (!((event.metaKey && event.key === ".") || event.key === "Meta.")) return;
@@ -539,24 +536,26 @@ function Workbench({
     onCarried();
   }, [carry, sendText, onCarried]);
 
-  // Inside another app, a screen opened with no file of its own: a click on it says which.
+  // Inside another app, a screen opened with no file of its own: Pablo opens on the
+  // component the screen is written from, and a change to what another component
+  // draws is made in that component's file from there. When none is found, the
+  // component list is offered instead.
   const [listing, setListing] = useState(false);
-  const [pickNote, setPickNote] = useState<string | null>(null);
-  const firstPick = embedded && !!session && !file && preview?.status === "ready";
+  const [noTop, setNoTop] = useState(false);
+  const findingTop = embedded && !!session && !file && preview?.status === "ready";
   const sessionRoot = session?.worktree ?? "";
-  usePickWithoutFile(() => running.current?.contentWindow, firstPick, (pin) => {
+  useTopOfScreen(() => running.current?.contentWindow, findingTop, (owners) => {
     if (!sessionId) return;
-    const owners = pin.by ?? [];
     const named = owners.map((owner) => owner.name).filter((name): name is string => !!name);
     void Promise.all([listFiles(sessionId), named.length ? findDefines(sessionId, named) : Promise.resolve({})]).then(
       ([files, defines]) => {
-        const found = fileFromOwners(owners, files, sessionRoot, defines);
+        const found = topFile(owners, files, sessionRoot, defines);
         if (found) setFile(found);
-        else setPickNote("Pablo can't tell which file draws this. Pick it from the component list.");
+        else setNoTop(true);
       },
-      () => setPickNote("Pablo can't tell which file draws this. Pick it from the component list."),
+      () => setNoTop(true),
     );
-  }, () => zenMoved.current());
+  });
 
   // A change that was still running when another screen was opened, offered again here.
   const [stoppedWords, setStoppedWords] = useState<string | null>(null);
@@ -1021,11 +1020,11 @@ function Workbench({
             </div>
           </div>
         )}
-        {/* Inside another app, a screen with no file of its own: the screen shows, and a click picks what to change. */}
-        {firstPick && !listing && (
+        {/* Inside another app, a screen whose component Pablo could not find: the component list is the way in. */}
+        {findingTop && noTop && !listing && (
           <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-3" role="status">
             <div className="pablo-chrome pointer-events-auto flex max-w-lg items-center gap-2 rounded-full border border-black/10 bg-white py-1 pl-4 pr-1 text-sm text-neutral-700 shadow-sm dark:border-white/15 dark:bg-neutral-900 dark:text-neutral-300">
-              <span className="min-w-0">{pickNote ?? "Click what you want to change"}</span>
+              <span className="min-w-0">Pablo can&apos;t tell which file draws this screen.</span>
               <button
                 type="button"
                 onClick={() => setListing(true)}

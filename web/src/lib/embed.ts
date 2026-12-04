@@ -5,8 +5,6 @@
 // take an address, `done()` to go back, and `onOpen(cb)` for each address to
 // open. Outside such an app there is none, and nothing here does anything.
 import { useEffect, useRef, useState } from "react";
-import { FrameBridge } from "./frame";
-import type { PointTarget } from "./protocol";
 
 export type OpenMessage = { address: string; size?: { width: number; height: number } };
 export type EmbedHost = { ready(): void; done(): void; onOpen(cb: (m: OpenMessage) => void): () => void };
@@ -76,22 +74,19 @@ export function takeStopped(fileKey: string): string | null {
   return words;
 }
 
-// -- the first pick, on a screen with no file open yet -------------------------------------
+// -- opening on a screen with no file of its own ------------------------------------------
+
+export type Owner = { name?: string; file?: string };
 
 /**
- * The file that draws a picked element: the nearest owner whose file is one of
- * the session's files, relative to the session. An owner known only by name
- * (React says only names) counts when exactly one of the session's files
- * defines it; one defined in several files cannot be told apart, so the answer
- * is null rather than a guess further out. Owners defined nowhere in the
- * project, such as a library's components, are passed over.
+ * The file to open for a screen: of the components that wrote it, outermost
+ * first, the first one written in the project. A component counts by its file
+ * when the framework says it, and otherwise by its name when exactly one of the
+ * session's files defines it. One defined in several files cannot be told apart
+ * and is passed over for the next one in, as are components from packages.
+ * Changes to what the others draw are made in their own files from there.
  */
-export function fileFromOwners(
-  owners: { name?: string; file?: string }[],
-  files: string[],
-  root: string,
-  defines: Record<string, string[]> = {},
-): string | null {
+export function topFile(owners: Owner[], files: string[], root: string, defines: Record<string, string[]> = {}): string | null {
   const prefix = root.endsWith("/") ? root : `${root}/`;
   const known = new Set(files);
   for (const owner of owners) {
@@ -102,45 +97,66 @@ export function fileFromOwners(
     }
     const defined = owner.name ? (defines[owner.name] ?? []) : [];
     if (defined.length === 1) return defined[0];
-    if (defined.length > 1) return null;
   }
   return null;
 }
 
+let asked = 0;
+/** Ask Pablo's layer on a project's page which components wrote it, outermost first. Null when it does not answer. */
+function askForTop(page: Window | null | undefined): Promise<Owner[] | null> {
+  if (!page) return Promise.resolve(null);
+  const n = ++asked;
+  return new Promise((resolve) => {
+    const finish = (owners: Owner[] | null) => {
+      window.removeEventListener("message", onMessage);
+      clearTimeout(timer);
+      resolve(owners);
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.source === page && event.data?.type === "found-top" && event.data.n === n) {
+        finish(Array.isArray(event.data.owners) ? event.data.owners : []);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    const timer = setTimeout(() => finish(null), 400);
+    page.postMessage({ type: "find-top", n }, "*");
+  });
+}
+
+/** How long a page that has not drawn yet is waited for. */
+const TOP_WAIT_MS = 8000;
+
 /**
- * Picking on a project's page while no file is open. The page's own Pablo layer
- * does the pointing; this only listens for the element picked. It runs only
- * while `enabled`, and each pick is passed to `onPick`. The page fills the
- * window then, so the pointer moving over it is passed on too (`onMoved`):
- * Pablo's controls, faded while the pointer rests, come back when it moves.
+ * A screen opened with no file of its own: while `enabled`, the page is asked
+ * which components wrote it, and `onAnswer` gets them once, outermost first.
+ * The page's layer starts only once the page has settled, and the page may not
+ * have drawn yet, so no answer, or an empty one, is asked again for a while;
+ * after that the empty answer is passed on.
  */
-export function usePickWithoutFile(
+export function useTopOfScreen(
   getWindow: () => Window | null | undefined,
   enabled: boolean,
-  onPick: (pin: PointTarget) => void,
-  onMoved: () => void = () => {},
+  onAnswer: (owners: Owner[]) => void,
 ) {
-  const latest = useRef({ onPick, onMoved });
+  const latest = useRef(onAnswer);
   useEffect(() => {
-    latest.current = { onPick, onMoved };
+    latest.current = onAnswer;
   });
   useEffect(() => {
     if (!enabled) return;
-    const frame = new FrameBridge(getWindow);
-    frame.setPointing({ picking: true, sticky: true });
-    let last = "";
-    frame.onPoint = (_hover, pin) => {
-      const key = JSON.stringify(pin);
-      if (!pin || key === last) return;
-      last = key;
-      latest.current.onPick(pin);
+    let over = false;
+    const started = Date.now();
+    let timer: ReturnType<typeof setTimeout>;
+    const ask = async () => {
+      const owners = await askForTop(getWindow());
+      if (over) return;
+      if (owners?.length || Date.now() - started > TOP_WAIT_MS) latest.current(owners ?? []);
+      else timer = setTimeout(ask, 250);
     };
-    frame.onCursor = (at) => {
-      if (at) latest.current.onMoved();
-    };
+    timer = setTimeout(ask, 0);
     return () => {
-      frame.setPointing({ picking: false });
-      frame.dispose();
+      over = true;
+      clearTimeout(timer);
     };
     // The window getter is stable for the life of the page.
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -8,6 +8,7 @@
 import { createErrorWatch } from "./errors";
 import { forwardKeys } from "./keys";
 import { measureLine, setupLook } from "./look";
+import { topWriters } from "./owners";
 import { setupPointer } from "./pointer";
 import { ON as ALONE, setupSolo } from "./solo";
 
@@ -101,6 +102,8 @@ function start() {
       post({ type: "measured", n: message.n, elements: measureLine(document.body, message.line) });
     }
     else if (message?.type === "check") post({ type: "checked", n: message.n, error: watch.check(overlayError()) });
+    // A screen opened with no file of its own: the components that wrote it, outermost first.
+    else if (message?.type === "find-top") post({ type: "found-top", n: message.n, owners: topWriters(document.body.querySelectorAll("*")) });
   });
   post({ type: "ready" });
 }

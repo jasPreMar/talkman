@@ -292,8 +292,10 @@
   /** A change that was still running when another screen was opened, kept for that file until it is next opened. */
   export function saveStopped(fileKey: string, words: string): void;
   export function takeStopped(fileKey: string): string | null;   // returns and clears
-  /** The first owner whose file is one of the session's files, relative to the session; else null. */
-  export function fileFromOwners(owners: { file?: string }[], files: string[], root: string): string | null;
+  /** Revised 2026-12-04: of the components that wrote the screen, outermost first, the first written in the project; else null. */
+  export function topFile(owners: Owner[], files: string[], root: string, defines?: Record<string, string[]>): string | null;
+  /** Asks the page's layer ("find-top") until it answers, then passes on the components that wrote the screen. */
+  export function useTopOfScreen(getWindow: () => Window | null | undefined, enabled: boolean, onAnswer: (owners: Owner[]) => void): void;
   ```
 - Produces: `host.attach(address: string): Promise<{ sessionId: string; file: string | null }>`.
 - Produces: `SidePanel` prop `embedded: boolean`.
@@ -302,8 +304,8 @@
   - `embed.test.ts`:
     - `embedHost is null without window.pabloHost`.
     - `embedHost wraps window.pabloHost` (a fake with spies).
-    - `fileFromOwners takes the first owner inside the session`: owners `[{file:"/x/node_modules/a.tsx"},{file:"/repo/src/Card.tsx"}]` with files `["src/Card.tsx"]` and root `/repo` → `"src/Card.tsx"`.
-    - `fileFromOwners is null when none match`.
+    - Revised 2026-12-04, `topFile`: takes the outermost component written in the project; passes over a name several files define; takes a component known by its file; is null when none is in the project.
+    - `owners.test.ts`, `topWriters`: puts first the component the whole screen is written from; leaves out a component that only holds the screen; of two at the top, puts first the one that wrote more; finds the top many components deep; is empty when no framework says anything.
     - `takeStopped returns what saveStopped kept, once`: a second `takeStopped` gives `null`, and another file's key gives `null`.
   - `keys.test.ts` (Review Focus 5): `Escape in a text field of the design is not posted`, and `Escape elsewhere is posted as a shortcut`. Use the module's `post` hook as `modes.test.ts` does for its modules.
 - [ ] **Step 2: Run them.** `cd web && pnpm test`. Expected: the new tests FAIL.
@@ -317,7 +319,7 @@
     - A **Done** button replaces `GitButton` at `:870` and calls `done()`.
     - `SidePanel` gets `embedded`: it hides workspaces, sessions, branches and the folder picker, and keeps the session log and the component list.
     - A 10-minute timer starts on `done` and clears on `open`. When it fires, the Workbench unmounts (the voice room closes) until the next `open`.
-    - With a session and no file, show "Click what you want to change". A pick with pointing on calls `fileFromOwners(...)` and then `setFile`. When it returns `null`, show "Pablo can't tell which file draws this. Pick it from the component list."
+    - With a session and no file, ask the page's layer for `topWriters` (revised 2026-12-04: this replaced a first click the user rejected). Pass the answer to `topFile(...)` and then `setFile`. When it returns `null`, show "Pablo can't tell which file draws this screen." with the component list.
     - When `session.inPlace` and the app isn't drawing the component, show "The app isn't drawing <name> right now." instead of calling `usePreview`.
   - Outside a host nothing changes.
 - [ ] **Step 4: Run the tests.** `cd web && pnpm test && pnpm lint`. Expected: PASS.
@@ -447,6 +449,6 @@
   3. Escape walks back and closes, and the canvas has focus.
   4. Reopening the same card is instant, and undo reaches the earlier change.
   5. Editing the file in an editor, then reopening, shows "Changed outside Pablo" in the history. Undo puts Pablo's version back, and redo brings the edit back.
-  6. A Vite or React Router app opens with "Click what you want to change", and a click opens its file.
+  6. A Vite or React Router app opens on its top component (its `App` file, say), ready to talk, with no click.
   7. ⌘Z inside Pablo undoes in Pablo, not on the canvas.
 - [ ] **Step 3: Commit.** Commit the READMEs in each repo. Push only when the user asks. The Tangent pull request goes to its owner for review.

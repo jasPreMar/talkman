@@ -23,10 +23,10 @@ type ServerComponent = { name?: unknown; owner?: unknown };
  * of it, and so on outward. This is not the same as what the element sits
  * inside on the page: a layout holds what a page hands it, and wrote none of it.
  */
-function reactWriters(element: Element): Owner[] {
+function reactWriters(element: Element, max: number): Owner[] {
   const out: Owner[] = [];
   let owner: unknown = (fiberOf(element) as DebugFiber | null)?._debugOwner;
-  for (let steps = 0; owner && typeof owner === "object" && out.length < MAX && steps < 64; steps++) {
+  for (let steps = 0; owner && typeof owner === "object" && out.length < max && steps < 64; steps++) {
     let name = "";
     if ("tag" in owner) {
       // A component on the page.
@@ -44,14 +44,14 @@ function reactWriters(element: Element): Owner[] {
 }
 
 /** React, when it does not say who wrote what: the components an element sits inside, nearest first. */
-function reactOwners(element: Element): Owner[] {
-  const written = reactWriters(element);
+function reactOwners(element: Element, max: number): Owner[] {
+  const written = reactWriters(element, max);
   if (written.length) return written;
   const out: Owner[] = [];
   const add = (name: string) => {
     if (name && out[out.length - 1]?.name !== name) out.push({ name });
   };
-  for (let fiber: DebugFiber | null | undefined = fiberOf(element); fiber && out.length < MAX; fiber = fiber.return) {
+  for (let fiber: DebugFiber | null | undefined = fiberOf(element); fiber && out.length < max; fiber = fiber.return) {
     if (typeof fiber.type !== "string") add(reactName(fiber.type));
     // Components rendered on the server leave no fiber of their own, only their names
     // on what they rendered, outermost first.
@@ -67,13 +67,13 @@ function reactOwners(element: Element): Owner[] {
 type VueInstance = { type?: { __file?: string; __name?: string; name?: string }; parent?: VueInstance | null };
 
 /** Vue: the components above an element, by the file each was written in. */
-function vueOwners(element: Element): Owner[] {
+function vueOwners(element: Element, max: number): Owner[] {
   let instance: VueInstance | null | undefined;
   for (let node: Element | null = element; node && !instance; node = node.parentElement) {
     instance = (node as unknown as { __vueParentComponent?: VueInstance }).__vueParentComponent;
   }
   const out: Owner[] = [];
-  for (; instance && out.length < MAX; instance = instance.parent) {
+  for (; instance && out.length < max; instance = instance.parent) {
     const { __file: file, __name, name } = instance.type ?? {};
     if (file || __name || name) out.push({ name: __name || name, file });
   }
@@ -81,9 +81,9 @@ function vueOwners(element: Element): Owner[] {
 }
 
 /** Svelte and Astro: the file each enclosing element was written in. */
-function fileOwners(element: Element): Owner[] {
+function fileOwners(element: Element, max: number): Owner[] {
   const out: Owner[] = [];
-  for (let node: Element | null = element; node && out.length < MAX; node = node.parentElement) {
+  for (let node: Element | null = element; node && out.length < max; node = node.parentElement) {
     const file =
       (node as unknown as { __svelte_meta?: { loc?: { file?: string } } }).__svelte_meta?.loc?.file ??
       node.getAttribute("data-astro-source-file") ??
@@ -93,14 +93,48 @@ function fileOwners(element: Element): Owner[] {
   return out;
 }
 
-export function ownersOf(element: Element): Owner[] {
+export function ownersOf(element: Element, max = MAX): Owner[] {
   for (const finder of [reactOwners, vueOwners, fileOwners]) {
     try {
-      const owners = finder(element);
-      if (owners.length) return owners.slice(0, MAX);
+      const owners = finder(element, max);
+      if (owners.length) return owners.slice(0, max);
     } catch {
       // A framework's internals changed shape. Try the next one.
     }
   }
   return [];
+}
+
+/** How far out a screen's writers are followed, and how many of its elements are asked. */
+const DEEP = 64;
+const LOOKED = 4000;
+
+/**
+ * The components that wrote what a page shows, outermost first: the one the
+ * whole screen is written from comes before what it uses. Each element's
+ * writers are followed all the way out. A component that only holds others,
+ * such as a provider around the app, wrote none of them and is not listed.
+ * Of two equally far out, the one that wrote more comes first.
+ */
+export function topWriters(elements: Iterable<Element>, limit = 16): Owner[] {
+  const found = new Map<string, { owner: Owner; depth: number; count: number; order: number }>();
+  let looked = 0;
+  for (const element of elements) {
+    if (++looked > LOOKED) break;
+    ownersOf(element, DEEP)
+      .reverse()
+      .forEach((owner, depth) => {
+        const key = `${owner.name ?? ""}|${owner.file ?? ""}`;
+        const known = found.get(key);
+        if (!known) found.set(key, { owner, depth, count: 1, order: found.size });
+        else {
+          known.depth = Math.min(known.depth, depth);
+          known.count++;
+        }
+      });
+  }
+  return [...found.values()]
+    .sort((a, b) => a.depth - b.depth || b.count - a.count || a.order - b.order)
+    .slice(0, limit)
+    .map((entry) => entry.owner);
 }

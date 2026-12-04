@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { embedHost, fileFromOwners, saveStopped, takeStopped, type OpenMessage } from "./embed";
+import { embedHost, saveStopped, takeStopped, topFile, type OpenMessage } from "./embed";
 
 describe("embedHost", () => {
   it("is null without window.pabloHost", () => {
@@ -34,27 +34,27 @@ describe("embedHost", () => {
   });
 });
 
-describe("fileFromOwners", () => {
-  it("takes the first owner inside the session", () => {
-    const owners = [{ file: "/x/node_modules/a.tsx" }, { file: "/repo/src/Card.tsx" }];
-    expect(fileFromOwners(owners, ["src/Card.tsx"], "/repo")).toBe("src/Card.tsx");
+describe("topFile", () => {
+  it("takes the outermost component written in the project", () => {
+    // A router from a package wrote the screen's frame; the project's own App is the next one in.
+    const owners = [{ name: "Router" }, { name: "App" }, { name: "Home" }];
+    const defines = { Router: [], App: ["src/App.tsx"], Home: ["src/Home.tsx"] };
+    expect(topFile(owners, ["src/App.tsx", "src/Home.tsx"], "/repo", defines)).toBe("src/App.tsx");
   });
 
-  it("is null when none match", () => {
-    expect(fileFromOwners([{ file: "/x/node_modules/a.tsx" }, {}], ["src/Card.tsx"], "/repo")).toBeNull();
+  it("passes over a name that several files define", () => {
+    const owners = [{ name: "Page" }, { name: "Home" }];
+    const defines = { Page: ["src/a/Page.tsx", "src/b/Page.tsx"], Home: ["src/Home.tsx"] };
+    expect(topFile(owners, [], "/repo", defines)).toBe("src/Home.tsx");
   });
 
-  it("finds an owner known only by name in the one file that defines it", () => {
-    // A library's component defines nothing in the project: the next owner out is the one written here.
-    const owners = [{ name: "Button" }, { name: "PricingCard" }];
-    const defines = { Button: [], PricingCard: ["src/PricingCard.tsx"] };
-    expect(fileFromOwners(owners, ["src/PricingCard.tsx"], "/repo", defines)).toBe("src/PricingCard.tsx");
+  it("takes a component known by its file, inside the session", () => {
+    const owners = [{ file: "/x/node_modules/lib/Shell.vue" }, { name: "App", file: "/repo/src/App.vue" }];
+    expect(topFile(owners, ["src/App.vue"], "/repo")).toBe("src/App.vue");
   });
 
-  it("is null when the nearest owner's name is defined in several files", () => {
-    const owners = [{ name: "Page" }, { name: "RootLayout" }];
-    const defines = { Page: ["app/page.tsx", "app/about/page.tsx"], RootLayout: ["app/layout.tsx"] };
-    expect(fileFromOwners(owners, [], "/repo", defines)).toBeNull();
+  it("is null when no component on the screen is written in the project", () => {
+    expect(topFile([{ name: "Router" }, { file: "/x/node_modules/a.tsx" }], ["src/App.tsx"], "/repo", { Router: [] })).toBeNull();
   });
 });
 
