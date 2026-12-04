@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { routeFor } from "./routes.mjs";
+import { fileForAddress, routeFor } from "./routes.mjs";
 
 /** A throwaway app folder holding these files. Returns a function giving a file's route. */
 const app = (uses, files, kind = "dev") => {
@@ -120,4 +120,40 @@ test("a page or a layout is a whole page, and a component beside it is a part of
   assert.deepEqual(route("app/shop/[id]/page.tsx", true), { pattern: "/shop/[id]", whole: true });
   const plain = app([], ["about.html"], "static");
   assert.deepEqual(plain("about.html", true), { path: "/about.html", whole: true });
+});
+
+/** A throwaway app holding these files. Returns the page file for an address, relative to the app, or null. */
+const pageAt = (uses, files, kind = "dev") => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pablo-pages-")));
+  const all = { "package.json": JSON.stringify({ dependencies: Object.fromEntries(uses.map((name) => [name, "1.0.0"])) }) };
+  for (const file of files) all[file] = "";
+  for (const [file, content] of Object.entries(all)) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), content);
+  }
+  const full = files.map((file) => path.join(root, file));
+  return (pathname) => {
+    const found = fileForAddress({ kind, dir: root }, full, pathname);
+    return found && path.relative(root, found);
+  };
+};
+
+test("fileForAddress gives the page that draws an address, values in it included", () => {
+  const next = pageAt(["next"], ["app/layout.tsx", "app/page.tsx", "app/projects/[id]/logs/page.tsx", "app/projects/[id]/logs/Table.tsx"]);
+  assert.equal(next("/projects/abc/logs"), "app/projects/[id]/logs/page.tsx");
+  assert.equal(next("/"), "app/page.tsx");
+  assert.equal(next("/nowhere"), null);
+});
+
+test("fileForAddress knows the pages router, SvelteKit and plain HTML", () => {
+  assert.equal(pageAt(["next"], ["pages/about.tsx", "pages/_app.tsx"])("/about"), "pages/about.tsx");
+  assert.equal(pageAt(["@sveltejs/kit"], ["src/routes/+layout.svelte", "src/routes/blog/[slug]/+page.svelte"])("/blog/x"), "src/routes/blog/[slug]/+page.svelte");
+  assert.equal(pageAt([], ["about.html", "index.html"], "static")("/about.html"), "about.html");
+});
+
+test("fileForAddress is null for an app that routes in its own code, even at its shell page", () => {
+  const vite = pageAt(["vite", "react-router"], ["src/App.tsx", "src/pages/Home.tsx", "index.html"]);
+  assert.equal(vite("/home"), null);
+  // A dev server's index.html is the shell the app is mounted in, not what draws the screen.
+  assert.equal(vite("/"), null);
 });

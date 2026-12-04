@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { git } from "./git.mjs";
-import { freePort } from "./runner.mjs";
+import { answering, freePort } from "./runner.mjs";
 
 const folder = (name) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `pablo-${name}-`)));
 const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
@@ -61,9 +61,10 @@ async function workspaceProject() {
   return repo;
 }
 
-/** Start the host. Resolves with a function that calls it, and one that stops it. */
-async function startHost() {
+/** Start the host. Resolves with a function that calls it, and one that stops it. `state` is what it remembers already. */
+async function startHost({ state } = {}) {
   const home = folder("home");
+  if (state) fs.writeFileSync(path.join(home, "state.json"), JSON.stringify(state));
   const port = await freePort();
   const env = { ...process.env, PABLO_HOME: home, PABLO_HOST_PORT: String(port) };
   // The defaults are what is being tested, so nothing from outside may set them.
@@ -191,4 +192,124 @@ test("default origins are the page on 3211", async (t) => {
   assert.equal((await host.call("GET", "/state", undefined, { origin: "http://localhost:3211" })).status, 200);
   assert.equal((await host.call("GET", "/state", undefined, { origin: "http://127.0.0.1:3211" })).status, 200);
   assert.equal((await host.call("GET", "/state", undefined, { origin: "http://localhost:3000" })).status, 401);
+});
+
+/** A dev server the designer started themself, in `cwd`. Resolves once it answers. */
+async function runningIn(cwd, t) {
+  const port = await freePort();
+  const child = spawn(process.execPath, ["server.js"], { cwd, env: { ...process.env, PORT: String(port) }, stdio: "ignore" });
+  t.after(() => child.kill("SIGTERM"));
+  for (let attempt = 0; attempt < 100 && !(await answering(port)); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+  return port;
+}
+
+/** A Next app outside git, as someone might have it open in a terminal. */
+function nextApp() {
+  const app = folder("app");
+  fs.writeFileSync(path.join(app, "package.json"), JSON.stringify({ name: "shop", dependencies: { next: "16.0.0" } }));
+  fs.writeFileSync(path.join(app, "server.js"), server("shop"));
+  fs.mkdirSync(path.join(app, "app"));
+  fs.writeFileSync(path.join(app, "app/page.tsx"), "export default function Page() {\n  return <main />;\n}\n");
+  fs.writeFileSync(path.join(app, "app/layout.tsx"), "export default function Layout({ children }) {\n  return children;\n}\n");
+  return app;
+}
+
+const sessionIn = async (call, id) => (await call("GET", "/state")).body.sessions.find((entry) => entry.id === id);
+
+test("attach makes an in-place session on the running server", async (t) => {
+  const app = nextApp();
+  const port = await runningIn(app, t);
+  const host = await startHost();
+  t.after(host.stop);
+
+  const attached = await host.call("POST", "/attach", { address: `http://localhost:${port}/` });
+  assert.equal(attached.status, 200, attached.body?.error);
+  assert.equal(attached.body.file, "app/page.tsx");
+  const session = await sessionIn(host.call, attached.body.sessionId);
+  assert.equal(session.inPlace, true);
+  assert.equal(session.worktree, app);
+  assert.equal(session.branch, null);
+  assert.equal(session.preview.status, "ready");
+  assert.equal(session.preview.route, "/");
+  assert.equal(session.preview.file, "app/page.tsx");
+  // The designer's own server, behind Pablo's layer.
+  const page = await (await fetch(session.preview.url)).text();
+  assert.match(page, /shop \//);
+  assert.match(page, /\/__pablo\/layer\.js/);
+});
+
+test("attach again reuses the session", async (t) => {
+  const app = nextApp();
+  const port = await runningIn(app, t);
+  const host = await startHost();
+  t.after(host.stop);
+  const first = (await host.call("POST", "/attach", { address: `http://localhost:${port}/` })).body;
+  const url = (await sessionIn(host.call, first.sessionId)).preview.url;
+  const again = (await host.call("POST", "/attach", { address: `http://localhost:${port}/` })).body;
+  assert.equal(again.sessionId, first.sessionId);
+  assert.equal((await sessionIn(host.call, again.sessionId)).preview.url, url);
+});
+
+test("attach refuses a non-local address", async (t) => {
+  const host = await startHost();
+  t.after(host.stop);
+  const refused = await host.call("POST", "/attach", { address: "https://example.com/" });
+  assert.equal(refused.status, 400);
+  assert.equal(refused.body.error, "Pablo opens apps on localhost only for now.");
+});
+
+test("attach says when nothing answers", async (t) => {
+  const host = await startHost();
+  t.after(host.stop);
+  const port = await freePort();
+  const refused = await host.call("POST", "/attach", { address: `http://localhost:${port}/` });
+  assert.equal(refused.status, 400);
+  assert.equal(refused.body.error, `Nothing is answering at http://localhost:${port}/.`);
+});
+
+test("the folder listening now wins over a remembered one", async (t) => {
+  const app = nextApp();
+  const port = await runningIn(app, t);
+  const host = await startHost({ state: { workspaces: [], sessions: [], folders: { [`http://localhost:${port}`]: nextApp() } } });
+  t.after(host.stop);
+  const attached = (await host.call("POST", "/attach", { address: `http://localhost:${port}/` })).body;
+  assert.equal((await sessionIn(host.call, attached.sessionId)).worktree, app);
+});
+
+test("previews are refused in place", async (t) => {
+  const app = nextApp();
+  const port = await runningIn(app, t);
+  const host = await startHost();
+  t.after(host.stop);
+  const { sessionId } = (await host.call("POST", "/attach", { address: `http://localhost:${port}/` })).body;
+  const message = "Component previews are off when Pablo works in your own folder.";
+  const written = await host.call("PUT", `/sessions/${sessionId}/preview`, { path: "app/page.tsx", code: "export default function P() {}" });
+  assert.equal(written.status, 400);
+  assert.equal(written.body.error, message);
+  const asked = await host.call("GET", `/sessions/${sessionId}/preview?path=app%2Fpage.tsx&names=Page`);
+  assert.deepEqual(asked.body, { supported: false, reason: message });
+  assert.ok(!fs.existsSync(path.join(app, "app", "pablo-preview")));
+});
+
+test("in a workspace, attach works in the repository's own checkout and stays on the app it found", async (t) => {
+  const repo = await workspaceProject();
+  const port = await runningIn(path.join(repo, "apps/dashboard"), t);
+  const host = await startHost();
+  t.after(host.stop);
+
+  const attached = (await host.call("POST", "/attach", { address: `http://localhost:${port}/settings?tab=team` })).body;
+  assert.equal(attached.file, "apps/dashboard/app/settings/page.tsx");
+  const session = await sessionIn(host.call, attached.sessionId);
+  // The checkout itself, not a copy: no branch, no worktree.
+  assert.equal(session.worktree, repo);
+  assert.equal(session.branch, null);
+  assert.equal(await git(repo, "branch", "--list", "pablo/*"), "");
+  assert.equal(session.preview.app, "apps/dashboard");
+  assert.equal(session.preview.route, "/settings?tab=team");
+
+  // A file of another app does not start that app in the designer's checkout.
+  await host.call("POST", `/sessions/${session.id}/start`, { file: "apps/emails/welcome.tsx" });
+  const after = (await sessionIn(host.call, session.id)).preview;
+  assert.equal(after.url, session.preview.url);
+  assert.equal(after.app, "apps/dashboard");
 });

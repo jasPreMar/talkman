@@ -12,7 +12,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { appFor, startingApp } from "./apps.mjs";
+import { appFor, appsIn, startingApp } from "./apps.mjs";
 import {
   addWorktree,
   branchExists,
@@ -33,8 +33,9 @@ import { PREVIEW_DIR, describePreview, untilServed, writePreview } from "./previ
 import { findDefinitions } from "./defines.mjs";
 import { syntaxProblem } from "./syntax.mjs";
 import { createProxy } from "./proxy.mjs";
-import { routeFor } from "./routes.mjs";
-import { freePort, logTail, startDevServer, staticServer, stopTree } from "./runner.mjs";
+import { folderListeningOn } from "./listener.mjs";
+import { fileForAddress, routeFor } from "./routes.mjs";
+import { answering, freePort, logTail, startDevServer, staticServer, stopTree } from "./runner.mjs";
 
 const HOME = process.env.PABLO_HOME ?? path.join(os.homedir(), ".pablo");
 const PORT = Number(process.env.PABLO_HOST_PORT ?? 3210);
@@ -67,13 +68,15 @@ const TOKEN = loadToken();
 
 // -- what is remembered --------------------------------------------------------------
 
-/** @type {{ workspaces: any[], sessions: any[] }} */
-let state = { workspaces: [], sessions: [] };
+/** @type {{ workspaces: any[], sessions: any[], folders: Record<string, string> }} */
+let state = { workspaces: [], sessions: [], folders: {} };
 try {
   state = JSON.parse(fs.readFileSync(STATE, "utf8"));
 } catch {
   // First run.
 }
+// The folder each app's address was last found in, for when it cannot be found again.
+state.folders ??= {};
 const save = () => fs.writeFileSync(STATE, JSON.stringify(state, null, 2));
 const newId = () => crypto.randomBytes(4).toString("hex");
 
@@ -316,6 +319,8 @@ function aim(preview, session, file) {
 function startPreview(session, file = null) {
   const running = previews.get(session.id);
   const live = running && running.status !== "failed" ? running : null;
+  // In the designer's own folder Pablo never starts a server: it works in front of the one they run.
+  if (session.inPlace) return live ? aim(live, session, file) : undefined;
   const app = chooseApp(session, file);
   if (live && (!app || app.dir === live.app.dir)) return aim(live, session, file);
   if (!app) {
@@ -386,6 +391,88 @@ async function launch(session, preview) {
   }
 }
 
+// -- attach: the designer's own running app, in their own folder --------------------------------
+
+const PREVIEWS_OFF = "Component previews are off when Pablo works in your own folder.";
+
+/** The workspace's one session that works in the folder itself, made the first time. */
+function inPlaceSession(workspace) {
+  let session = state.sessions.find((s) => s.workspaceId === workspace.id && s.inPlace);
+  if (session) {
+    session.archived = false;
+    return session;
+  }
+  session = {
+    id: newId(),
+    workspaceId: workspace.id,
+    name: pickName(state.sessions.filter((s) => s.workspaceId === workspace.id).map((s) => s.name)),
+    createdAt: new Date().toISOString(),
+    archived: false,
+    inPlace: true,
+    branch: null,
+    base: null,
+    target: null,
+    // The whole checkout, so a page can reach the packages it uses.
+    worktree: workspace.repo ?? workspace.path,
+    skipped: 0,
+  };
+  state.sessions.push(session);
+  return session;
+}
+
+/**
+ * Open an app the designer is already running, at `address`, in the folder its
+ * dev server runs from. Pablo's layer goes in front of that server; nothing is
+ * started, copied or branched.
+ */
+async function attach(address) {
+  let url;
+  try {
+    url = new URL(String(address ?? ""));
+  } catch {
+    url = null;
+  }
+  if (!url || url.protocol !== "http:" || !["localhost", "127.0.0.1"].includes(url.hostname) || !url.port) {
+    throw new Problem("Pablo opens apps on localhost only for now.");
+  }
+  const port = Number(url.port);
+  const host = await answering(port);
+  if (!host) throw new Problem(`Nothing is answering at ${url.origin}/.`);
+
+  let folder = await folderListeningOn(port);
+  if (!folder) folder = state.folders[url.origin] ?? null;
+  if (!folder || !fs.existsSync(folder)) folder = await pickFolder();
+  if (!folder) throw new Problem(`No folder chosen for ${url.origin}.`);
+  const workspace = await addWorkspace(folder);
+  state.folders[url.origin] = workspace.path;
+  const session = inPlaceSession(workspace);
+  save();
+
+  const app = appsIn(session.worktree).find((entry) => entry.dir === workspace.path) ?? { kind: "dev", dir: workspace.path };
+  const files = (await listFiles(session)).map((file) => path.join(session.worktree, file));
+  const page = fileForAddress(app, files, url.pathname);
+  const file = page ? path.relative(session.worktree, page).split(path.sep).join("/") : null;
+
+  let preview = previews.get(session.id);
+  if (!preview || preview.attachedTo !== port) {
+    stopPreview(session.id);
+    preview = { status: "starting", step: "", url: null, error: null, tail: logTail(), app, attachedTo: port, stopped: false };
+    previews.set(session.id, preview);
+    preview.proxy = createProxy({ host, port }, layer);
+    const proxyPort = await freePort();
+    await listen(preview.proxy, proxyPort);
+    preview.url = `http://127.0.0.1:${proxyPort}/`;
+    preview.status = "ready";
+  }
+  // Exactly where the designer was, not a guess from the file.
+  preview.app = app;
+  preview.file = file;
+  preview.route = url.pathname + url.search;
+  preview.pattern = null;
+  preview.whole = !!file;
+  return { sessionId: session.id, file };
+}
+
 // -- what the web app sees ----------------------------------------------------------------------
 
 async function describe(session) {
@@ -434,6 +521,7 @@ const routes = [
     },
   ],
   ["POST", /^\/workspaces$/, (_match, body) => addWorkspace(body.path)],
+  ["POST", /^\/attach$/, (_match, body) => attach(body.address)],
   [
     "POST",
     /^\/workspaces\/(\w+)\/sessions$/,
@@ -559,6 +647,7 @@ const routes = [
     /^\/sessions\/(\w+)\/preview$/,
     async ([, id], _body, url) => {
       const session = find(state.sessions, id, "session");
+      if (session.inPlace) return { supported: false, reason: PREVIEWS_OFF };
       const file = url.searchParams.get("path");
       insideSession(session, file);
       const names = (url.searchParams.get("names") ?? "").split(",").filter(Boolean);
@@ -572,6 +661,7 @@ const routes = [
     /^\/sessions\/(\w+)\/preview$/,
     async ([, id], body) => {
       const session = find(state.sessions, id, "session");
+      if (session.inPlace) throw new Problem(PREVIEWS_OFF);
       insideSession(session, body.path);
       if (typeof body.code !== "string" || !body.code.trim()) throw new Problem("Nothing to write.");
       let written;

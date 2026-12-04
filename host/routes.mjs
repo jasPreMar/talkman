@@ -164,3 +164,52 @@ export function routeFor(app, file) {
   }
   return null;
 }
+
+/** Whether the framework treats this file as a page itself: not a layout, and not a part of a page. */
+function isPageFile(app, file) {
+  // Plain HTML is a page only in a folder of plain files. Under a dev server it is the shell the app is mounted in.
+  if (/\.html?$/.test(file)) return app.kind === "static" && (file === path.join(app.dir, path.basename(file)) || within(file, app.dir));
+  if (app.kind !== "dev") return false;
+  const manifest = readJson(path.join(app.dir, "package.json"));
+  const uses = { ...manifest?.dependencies, ...manifest?.devDependencies };
+  for (const framework of FRAMEWORKS) {
+    if (!uses[framework.uses]) continue;
+    for (const root of framework.folders?.roots ?? []) {
+      if (within(file, path.join(app.dir, root))) return framework.folders.page.test(path.basename(file));
+    }
+    for (const root of framework.files?.roots ?? []) {
+      if (within(file, path.join(app.dir, root))) return framework.files.page.test(path.basename(file));
+    }
+  }
+  return false;
+}
+
+/** Whether an address fits a pattern such as `/projects/[id]/logs` or `/docs/[[...slug]]`. */
+function fitsPattern(pattern, pathname) {
+  let source = "";
+  for (const part of pattern.split("/").filter(Boolean)) {
+    if (/^\[\[\.\.\.[^\]]+\]\]$/.test(part)) source += "(?:/.*)?";
+    else if (/^\[\.\.\.[^\]]+\]$/.test(part)) source += "/.+";
+    else if (/^\[[^\]]+\]$/.test(part)) source += "/[^/]+";
+    else source += "/" + part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${source || "/"}$`).test(pathname);
+}
+
+/**
+ * The file that is the page at an address: the reverse of `routeFor`. `files`
+ * are full paths. A page whose address is exactly this one is preferred to one
+ * whose address has a part that changes. Null when no page file draws it, as in
+ * an app that routes in its own code.
+ */
+export function fileForAddress(app, files, pathname) {
+  const wanted = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  let fitting = null;
+  for (const file of [...files].sort()) {
+    if (!isPageFile(app, file)) continue;
+    const route = routeFor(app, file);
+    if (route?.path === wanted) return file;
+    if (!fitting && route?.pattern && fitsPattern(route.pattern, wanted)) fitting = file;
+  }
+  return fitting;
+}
