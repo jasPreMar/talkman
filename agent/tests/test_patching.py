@@ -147,3 +147,20 @@ def test_sub_on_a_miscounted_line_fails_when_neighbours_are_ambiguous_or_far():
     with pytest.raises(PatchError):
         doc.sub(2, "z = 9", "z = 0")  # five lines away is not a miscount
     assert doc.text == "x = 1\ny\nx = 1\n\n\n\nz = 9\n"
+
+
+ARROW = "export const A = () => (\n  <button onClick={() => go()}>Send</button>\n);\n"
+
+
+def test_sub_reads_text_a_model_wrote_with_html_entities():
+    """Models sometimes write `>` as `&gt;` inside a tag. The file has the plain character, so that is what is meant."""
+    doc = Numbered(ARROW)
+    doc.sub(2, "onClick={() =&gt; go()}&gt;Send", 'onClick={() =&gt; go()} title="Go"&gt;Send')
+    assert doc.text == ARROW.replace(">Send", ' title="Go">Send')
+
+
+def test_sub_leaves_entities_alone_where_the_file_has_them():
+    file = "export const A = () => (\n  <p>a &gt; b</p>\n);\n"
+    doc = Numbered(file)
+    doc.sub(2, "a &gt; b", "a &lt; b")
+    assert doc.text == file.replace("a &gt; b", "a &lt; b")

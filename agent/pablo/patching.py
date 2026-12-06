@@ -6,6 +6,8 @@ left half-patched: callers get a new string or an exception.
 
 from __future__ import annotations
 
+import html
+
 
 class PatchError(Exception):
     pass
@@ -146,6 +148,12 @@ class Numbered:
             raise PatchError("empty text to replace")
         i = self._index(line)
         text = self._rows[i][1]
+        if "&" in find and find not in text:
+            # Models sometimes write `>` as `&gt;` (and the like) inside a tag. When the text is
+            # not on the line as written but is there with the plain characters, those were meant.
+            plain = html.unescape(find)
+            if plain != find and plain in text:
+                find, replace = plain, html.unescape(replace)
         count = text.count(find)
         if count == 0:
             # Models miscount by a line now and then. When exactly one line right
