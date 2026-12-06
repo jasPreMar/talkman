@@ -650,3 +650,137 @@ def test_after_a_try_the_question_ends_by_saying_what_to_do_with_it():
     later = render_context(ctx, trouble="x", tries=[Try("Bell icon", 'Added <svg> "bell icon".')])
     assert later.rstrip().endswith("</next>")
     assert 'Your last try, "Bell icon", is not in <file>' in later and "<done/>" in later.split("<next>")[1]
+
+
+# -- a change that belongs to another file of the project ------------------------------------
+#
+# Where the code is written is not the designer's to know. A change that belongs to another
+# file is gone over in that file when it goes wrong, the same as one in the file in hand.
+
+from pablo.ops import Elsewhere  # noqa: E402
+from tests.test_director import PANEL, SWAPPED, _until  # noqa: E402
+
+PANEL_PATH = "components/Panel.tsx"
+
+
+@pytest.fixture
+async def other_file(project):
+    d, brain, sent, say, shown = project
+    d.can_fetch = True
+
+    async def hand_over(path=PANEL_PATH, code=PANEL):
+        """The page's answer to the latest request for another file."""
+        for _ in range(500):
+            asked = [m for m in of(sent, "need") if not m.get("answered")]
+            if asked:
+                break
+            await asyncio.sleep(0.001)
+        else:
+            raise AssertionError("no file was asked for")
+        asked[-1]["answered"] = True
+        d.on_file(asked[-1]["n"], path, code)
+
+    return d, brain, sent, shown, hand_over
+
+
+async def test_a_change_that_came_to_nothing_in_another_file_is_gone_over_there(other_file):
+    """The fast brain said where it belongs and then did nothing there. The second look is put to that file."""
+    d, brain, sent, shown, hand_over = other_file
+    brain.fast_script = [[Elsewhere("Panel", "Their order belongs to Panel.")], []]
+    brain.rethink_script = [[Edit("Swapped", [(PANEL, SWAPPED)])], [Done()]]
+    d.on_final("swap them")
+    await hand_over()
+    state = await shown()
+    kind, ctx, why, _ = [call for call in brain.calls if call[0] == "rethink"][0]
+    assert (ctx.project, ctx.code, ctx.new, why) == (PANEL_PATH, PANEL, "swap them", "the answer came to nothing")
+    # The try is a step of this history that changes the other file, and it stays once called done.
+    assert state["side"] == {"path": PANEL_PATH, "before": PANEL, "code": SWAPPED}
+    assert state["code"] == d.doc.states[state["since"]].code
+    assert not of(sent, "cant") and not of(sent, "say")
+    assert render(d.turns.recent()).endswith(f'pablo: made {state["id"]} "Swapped" in {PANEL_PATH}. On screen: <button> "Send": width 84 → 800.')
+
+
+async def test_the_other_file_handing_the_words_on_has_the_slower_model_asked_about_that_file(other_file):
+    """As in the file in hand on a project: a fast brain that asks for more thought gets the slower model, there."""
+    d, brain, sent, shown, hand_over = other_file
+    brain.fast_script = [[Elsewhere("Panel", "x")], [Rethink("The buttons should swap places.")]]
+    brain.slow_script = [[Edit("Swapped", [(PANEL, SWAPPED)])]]
+    d.on_final("no, the other way round")
+    await hand_over()
+    await d.wait_idle()
+    kind, ctx, brief = [call for call in brain.calls if call[0] == "slow"][0]
+    assert (ctx.project, ctx.code, brief) == (PANEL_PATH, PANEL, "The buttons should swap places.")
+    assert [m["side"]["code"] for m in of(sent, "state") if m.get("side")] == [SWAPPED]
+
+
+async def test_a_second_look_follows_a_change_to_the_file_it_belongs_in(other_file):
+    """The fast brain did nothing; the second look sees the change belongs to another file, and makes it there."""
+    d, brain, sent, shown, hand_over = other_file
+    brain.fast_script = [[]]
+    brain.rethink_script = [[Elsewhere("Panel", "Their order belongs to Panel.")], [Edit("Swapped", [(PANEL, SWAPPED)])], [Done()]]
+    d.on_typed("swap them")
+    await hand_over()
+    state = await shown()
+    looks = [call for call in brain.calls if call[0] == "rethink"]
+    assert [call[1].project for call in looks[:2]] == ["components/Card.jsx", PANEL_PATH]
+    assert looks[1][1].code == PANEL
+    assert state["side"] == {"path": PANEL_PATH, "before": PANEL, "code": SWAPPED}
+    assert not of(sent, "cant") and not of(sent, "say")
+
+
+async def test_a_second_look_that_cannot_get_the_other_file_says_where_the_change_belongs(other_file):
+    d, brain, sent, shown, hand_over = other_file
+    brain.fast_script = [[]]
+    brain.rethink_script = [[Elsewhere("Link", "That is drawn by Link, which comes from a package.")]]
+    d.on_typed("make this tighter")
+    await hand_over(None, None)
+    await d.wait_looked()
+    await d.wait_idle()
+    assert [m["text"] for m in of(sent, "say")] == ["That is drawn by Link, which comes from a package."]
+    assert not of(sent, "cant")
+
+
+async def test_a_try_in_another_file_that_was_not_right_is_taken_back(other_file):
+    d, brain, sent, shown, hand_over = other_file
+    brain.fast_script = [[Elsewhere("Panel", "x")], []]
+    brain.rethink_script = [[Edit("Swapped", [(PANEL, SWAPPED)])], []]
+    d.on_final("swap them")
+    await hand_over()
+    state = await shown()
+    await d.wait_looked()
+    last = of(sent, "state")[-1]
+    assert (last["kind"], last["id"]) != ("edit", state["id"]) and last["kind"] == "jump"
+
+
+async def test_a_second_try_in_another_file_starts_from_that_file_as_it_was(other_file):
+    d, brain, sent, shown, hand_over = other_file
+    other = PANEL.replace("<div>", "<section>").replace("</div>", "</section>")
+    brain.fast_script = [[Elsewhere("Panel", "x")], []]
+    brain.rethink_script = [[Edit("Section", [(PANEL, other)])], [Edit("Swapped", [(PANEL, SWAPPED)])], [Done()]]
+    d.on_final("swap them")
+    await hand_over()
+    first = await shown([])
+    second = await shown()
+    assert second["replaces"] == first["id"] and second["since"] == first["since"]
+    assert second["side"] == {"path": PANEL_PATH, "before": PANEL, "code": SWAPPED}
+
+
+async def test_a_change_in_another_file_that_showed_nothing_is_judged_and_gone_over_there(other_file):
+    """Made in the other file and measured as drawing nothing: the judge and the second look both work on that file."""
+    d, brain, sent, shown, hand_over = other_file
+    better = SWAPPED.replace("<div>", "<section>").replace("</div>", "</section>")
+    brain.fast_script = [[Elsewhere("Panel", "x")], [Edit("Swapped", [(PANEL, SWAPPED)])]]
+    brain.judge_script = [[Rethink("It was asked to swap them, and nothing in view changed.")]]
+    brain.rethink_script = [[Edit("Section", [(SWAPPED, better)])], [Done()]]
+    d.on_final("swap them")
+    await hand_over()
+    await d.wait_idle()
+    (made,) = [m for m in of(sent, "state") if m.get("side")]
+    d.on_result(made["id"], True)
+    await d.on_seen(look([], id=made["id"]))
+    state = await shown()
+    judged = [call for call in brain.calls if call[0] == "judge"][0][1]
+    assert (judged.project, judged.code) == (PANEL_PATH, SWAPPED)
+    again = [call for call in brain.calls if call[0] == "rethink"][0][1]
+    assert (again.project, again.code) == (PANEL_PATH, SWAPPED)
+    assert state["side"] == {"path": PANEL_PATH, "before": SWAPPED, "code": better}

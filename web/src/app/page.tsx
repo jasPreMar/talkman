@@ -15,7 +15,7 @@ import { ComponentStart } from "@/components/ComponentStart";
 import { NewComponentDialog } from "@/components/NewComponentDialog";
 import { CursorWords } from "@/components/CursorWords";
 import { CURSORS } from "../../frame/cursors";
-import { changedElsewhere, enterOpens, offerIn, resolveComponent } from "@/lib/elsewhere";
+import { changedElsewhere, enterOpens, offerIn, offerToOpen, resolveComponent } from "@/lib/elsewhere";
 import { pickPath } from "@/lib/search";
 import { useHost, useWhere, type Host } from "@/lib/host";
 import { saveStopped, takeStopped, topFile, useEmbedHost, useTopOfScreen } from "@/lib/embed";
@@ -611,7 +611,7 @@ function Workbench({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [offeredId, currentId, file, listFiles, findDefines]);
   const waiting = offered && found?.id === offered.id ? found.file : null;
-  const offerFile = declined === offeredId ? null : (changedIn ?? waiting);
+  const offerFile = offerToOpen(changedIn ?? waiting, { embedded, declined: declined === offeredId });
   const offerName = offerFile ? offerFile.slice(offerFile.lastIndexOf("/") + 1) : "";
   const takeOffer = useCallback(() => {
     if (!offerFile) return;

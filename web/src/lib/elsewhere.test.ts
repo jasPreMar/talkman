@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changedElsewhere, enterOpens, offerIn, resolveComponent, type OpenHint } from "./elsewhere";
+import { changedElsewhere, enterOpens, offerIn, offerToOpen, resolveComponent, type OpenHint } from "./elsewhere";
 
 const hint = (fields: Partial<OpenHint>): OpenHint => ({ component: "", source: "", file: "", others: [], ...fields });
 
@@ -172,5 +172,20 @@ describe("whether Enter opens the offered component", () => {
     expect(enterOpens({ ...plain, metaKey: true }, null)).toBe(false);
     expect(enterOpens({ ...plain, defaultPrevented: true }, null)).toBe(false);
     expect(enterOpens({ ...plain, repeat: true }, null)).toBe(false);
+  });
+});
+
+describe("whether another component's file is offered to open", () => {
+  it("is offered where the designer works in files", () => {
+    expect(offerToOpen("components/Panel.tsx", { embedded: false, declined: false })).toBe("components/Panel.tsx");
+  });
+
+  it("is not offered again once turned down, or when there is none", () => {
+    expect(offerToOpen("components/Panel.tsx", { embedded: false, declined: true })).toBeNull();
+    expect(offerToOpen(null, { embedded: false, declined: false })).toBeNull();
+  });
+
+  it("is never offered inside another app, where the designer sees a screen and not its files", () => {
+    expect(offerToOpen("components/Panel.tsx", { embedded: true, declined: false })).toBeNull();
   });
 });

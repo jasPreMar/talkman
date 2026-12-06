@@ -79,6 +79,8 @@ HOLD_CHECK_S = 1.0
 FILE_WAIT_S = 4.0
 """How long the page has to hand over another file of the project before Pablo stops waiting for it."""
 MAX_HOPS = 1
+# How many times a second look follows a change on to the file it belongs in.
+MAX_FOLLOWS = 2
 """How many times the file a change was taken to may pass it on to another."""
 MAX_TRIES = 3
 """How many edits a second look may try out of sight before it stops."""
@@ -366,6 +368,10 @@ class Director:
         self._turn_aim: dict[int, Aim] = {}
         # And what was pointed at with each turn's words, for whoever goes over the turn later.
         self._turn_pointed: dict[int, Pointed] = {}
+        # Another file of the project that the answer in hand took the change to: its path, and
+        # its text as it is now. Kept with the turn, so that whoever goes over the turn works there.
+        self._place: tuple[str, str] | None = None
+        self._turn_place: dict[int, tuple[str, str]] = {}
 
         self._wake = asyncio.Event()
         self._dispatching = False
@@ -416,12 +422,15 @@ class Director:
         # Are these the rest of a sentence whose beginning was already accounted for?
         goes_on = bool(self.transcript.sentence_text())
         words = self.transcript.mark_handled(upto)
+        place, self._place = self._place, None
         if words:
             self.trace.event("handled", words=words, why=why)
             turn = self.turns.heard(words, why, goes_on=goes_on)
             if explicit:
                 self._explicit.add(turn)
             self._aimed(turn, pointed)
+            if place:
+                self._turn_place[turn] = place
             if self._kept_back_open:
                 self._kept_back[turn], self._kept_back_open = self._kept_back_open, []
             said_wrong, self._rethink = self._rethink, ""
@@ -1012,6 +1021,7 @@ class Director:
                 return False
             self._writing = True
             claimed = True
+            self._place = None
             call.first_state = len(self.doc.order)
             self._drop(call)
             for other in list(self._calls):
@@ -1433,6 +1443,7 @@ class Director:
             if self.speak:
                 await self.speak(op.text)
             return True
+        self._place = found
         return await self._change_file(found[0], found[1], cause, pointed, hops)
 
     async def _change_file(self, path: str, code: str, cause: str, pointed: Pointed | None, hops: int) -> bool:
@@ -1479,6 +1490,7 @@ class Director:
                 message["replaces"] = replaces
             await self.send(message)
             current = new
+            self._place = (path, new)
             produced = True
 
         async def run(stream: AsyncIterator[Op], first: bool) -> None:
@@ -1535,7 +1547,7 @@ class Director:
                         if self.speak:
                             await self.speak(op.text)
                         produced = True
-                    elif isinstance(op, Escalate) and first:
+                    elif isinstance(op, (Escalate, Rethink)) and first:
                         await self._activity("building", op.brief)
                         await run(self.brain.slow(ctx(), op.brief), False)
                         break
@@ -1645,9 +1657,9 @@ class Director:
         """
         if turn is None or not (self.can_try or self.project) or turn in self._checked or turn <= self._settled_upto:
             return
-        if turn != self.turns.latest() or self.turns.elsewhere(turn):
-            # Overtaken by what was said since; or made in another file, where a second look, which
-            # works on the file in hand, would put it right in the wrong place.
+        if turn != self.turns.latest() or (self.turns.elsewhere(turn) and turn not in self._turn_place):
+            # Overtaken by what was said since; or made in another file that is not known here,
+            # where a second look would put it right in the wrong place.
             return
         why = said_wrong or self.turns.trouble(turn)
         if why == WAITING:
@@ -1671,13 +1683,14 @@ class Director:
         What it finds wrong is kept with the state and goes to a second look."""
         measured = self.turns.measured(turn)
         base = self.doc.base
+        place = self._turn_place.get(turn)
         ctx = BrainContext(
-            code=base.code,
-            head_id=base.id,
+            code=place[1] if place else base.code,
+            head_id="" if place else base.id,
             states=[],
             handled="",
             new=self.turns.words(turn),
-            project=self.project,
+            project=place[0] if place else self.project,
             turns=self._record(),
         )
         try:
@@ -1822,8 +1835,16 @@ class Director:
         on screen, measured from the state before the first of them, and taken
         back if it is not called done. Nothing else writes while that goes on:
         words that arrive wait, as they do for the builder.
+
+        A change that belongs to another file of the project is gone over in
+        that file: the one the fast brain took it to, or the one the model
+        names here with <elsewhere>. Where the code is written is not the
+        designer's to know, so nothing is said of it while the file can be had.
         """
-        visible = not self.can_try
+        # The other file this turn's change belongs to, when it does: its path, and its text now.
+        place = self._turn_place.get(turn)
+        followed = 0
+        visible = not self.can_try or place is not None
         words = self.turns.words(turn)
         tries: list[Try] = []
         in_hand: tuple[str, str] | None = None  # label and file of the edit last tried, if it drew
@@ -1863,15 +1884,17 @@ class Director:
                 if turn != self.turns.latest() or (not visible and self.doc.base.id != base.id):
                     outcome = "the design moved on"
                     break
+                # The file being gone over: the one in hand, or the other file the change belongs to.
+                path, file_text = place or (self.project, base.code)
                 ctx = BrainContext(
-                    code=base.code,
-                    head_id=base.id,
-                    states=self.doc.recent(40),
+                    code=file_text,
+                    head_id="" if place else base.id,
+                    states=[] if place else self.doc.recent(40),
                     handled="",
                     new=words,
                     pointed=self._turn_pointed.get(turn) or Pointed(),
                     found=tuple(found),
-                    project=self.project,
+                    project=path,
                     turns=self._record(),
                     screen=self._on_screen(self.doc.base.id),
                 )
@@ -1908,9 +1931,29 @@ class Director:
                     if self.speak:
                         await self.speak(op.text)
                     break
+                if isinstance(op, Elsewhere):
+                    # The change belongs to another file. The look goes on there, with nothing said:
+                    # only when that file cannot be had is the designer told where the change belongs.
+                    pointed = self._turn_pointed.get(turn)
+                    hint, about = self._open_hint(op, pointed, path, file_text)
+                    can = self.can_fetch and visible and not tries and followed < MAX_FOLLOWS
+                    got = await self._fetch(path, hint) if can else None
+                    if got is not None:
+                        followed += 1
+                        place = self._turn_place[turn] = got
+                        continue
+                    outcome = "said"
+                    self.turns.note("looked again", to=turn)
+                    self.turns.said(op.text, to=turn)
+                    await self.send({"t": "say", "text": op.text, "open": hint, "words": words, **({"about": about} if about else {})})
+                    if self.speak:
+                        await self.speak(op.text)
+                    break
                 if isinstance(op, Done) and in_hand:
                     if visible:
                         outcome, shown = "fixed", None  # it is on screen already, and stays
+                        if place:
+                            self._turn_place[turn] = (path, in_hand[1])
                     else:
                         outcome = "fixed" if await self._land(turn, base.id, in_hand, words) else "the design moved on"
                     break
@@ -1919,13 +1962,13 @@ class Director:
                     break
                 label = op.label or _label_from(words)
                 try:
-                    code = apply_edits(base.code, op.edits) if isinstance(op, Edit) else op.code
-                    refuse_leftover(base.code, code)
+                    code = apply_edits(file_text, op.edits) if isinstance(op, Edit) else op.code
+                    refuse_leftover(file_text, code)
                 except PatchError as err:
                     tries.append(Try(label, f"could not be applied: {err}"))
                     self.trace.event("tried", turn=turn, label=label, ok=False, text=tries[-1].text)
                     continue
-                if code == base.code:
+                if code == file_text:
                     tries.append(Try(label, "changed nothing in the file"))
                     self.trace.event("tried", turn=turn, label=label, ok=False, text=tries[-1].text)
                     continue
@@ -1946,7 +1989,7 @@ class Director:
                             await self.send(jump.to_msg())
                         since = self.doc.head.id
                         self.turns.note("looked again", to=turn)
-                    answer, state = await self._show_try(turn, since, shown, label, code, words)
+                    answer, state = await self._show_try(turn, since, shown, label, code, words, place)
                     shown = state or shown
                 else:
                     answer, state = await self._try(base.code, code), None
@@ -1963,7 +2006,8 @@ class Director:
                         answer,
                         MAX_TRY_NAMED,
                         MAX_TRY_DETAILS,
-                        changed_at(base.code, code),
+                        # The lines of another file are not where anything in this one is written.
+                        set() if place else changed_at(file_text, code),
                         self._target(self._turn_aim.get(turn), since if visible else base.id),
                     )
                     if isinstance(answer, Look)
@@ -1976,7 +2020,7 @@ class Director:
                     text, in_hand = told.text, (label, code)
                     if not told.changed:
                         # It would draw the same. What it changes in the file is what there is to go by.
-                        text += f" In the file: {changed_lines(base.code, code)}."
+                        text += f" In the file: {changed_lines(file_text, code)}."
                     drew.add(code)
                 tries.append(Try(label, text))
                 self.trace.event("tried", turn=turn, label=label, ok=told is not None, text=text, file=self.trace.file(code))
@@ -2030,7 +2074,14 @@ class Director:
         await self._activity("thinking" if self._calls else "idle")
 
     async def _show_try(
-        self, turn: int, since: str, shown: State | None, label: str, code: str, words: str
+        self,
+        turn: int,
+        since: str,
+        shown: State | None,
+        label: str,
+        code: str,
+        words: str,
+        place: tuple[str, str] | None = None,
     ) -> tuple[Look | str | None, State | None]:
         """Put a try on screen on a project's page and wait for the page's word on it.
 
@@ -2038,11 +2089,19 @@ class Director:
         the page said nothing; and the state the try became, when it is on
         screen. It takes the place of the try before it, and is measured from
         `since`, the state from before any of them.
+
+        With `place`, the try changes that other file of the project, from its
+        text as it was before any try: this file stays as it is, as for any
+        change made in another file.
         """
-        state = self.doc.add(code, label, words, "edit")
+        path = place[0] if place else ""
+        state = self.doc.add(self.doc.head.code if place else code, label, words, "edit")
         if turn in self._turn_aim:
             self._state_aim[state.id] = self._turn_aim[turn]
         message: dict = {**state.to_msg(), "since": since}
+        if place:
+            message["side"] = {"path": path, "before": place[1], "code": code}
+            self._side.add(state.id)
         if shown is not None:
             message["replaces"] = shown.id
         waiting: asyncio.Future = asyncio.get_running_loop().create_future()
@@ -2059,16 +2118,19 @@ class Director:
         if isinstance(answer, str):
             # It did not draw, and the page kept what it was showing.
             self.doc.discard(state.id)
+            self._side.discard(state.id)
             return answer, None
         if shown is not None:
             # It is on screen in place of the try before it.
             self.doc.discard(shown.id)
-            self.turns.changed(state.id, label, replaces=shown.id)
+            self._side.discard(shown.id)
+            self.turns.changed(state.id, label, replaces=shown.id, path=path)
         else:
-            self.turns.changed(state.id, label, to=turn)
+            self.turns.changed(state.id, label, to=turn, path=path)
         # The page's reading came in before the try was on record: put it with it now.
         was = self.doc.states.get(since)
-        told = effect(answer, edited=changed_at(was.code, code) if was else None) if isinstance(answer, Look) else None
+        edited = None if place or not was else changed_at(was.code, code)
+        told = effect(answer, edited=edited) if isinstance(answer, Look) else None
         if told:
             self.turns.seen(state.id, told)
         return answer, state

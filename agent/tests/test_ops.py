@@ -155,3 +155,9 @@ def test_elsewhere_names_the_component_a_change_belongs_to():
     # Without a component there is nothing to open: it is only something said.
     (op,) = OpParser().feed("<elsewhere>That lives somewhere else.</elsewhere>")
     assert op == Say("That lives somewhere else.")
+
+
+def test_elsewhere_with_nothing_inside_still_names_the_component():
+    """Models close it in one tag when they have nothing to add. It names a component all the same."""
+    (op,) = OpParser().feed('<elsewhere component="DecisionTrace"/>')
+    assert op.component == "DecisionTrace" and op.text

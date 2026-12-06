@@ -207,6 +207,13 @@ class OpParser:
                 elif attrs.get("id"):
                     out.append(Show(attrs["id"]))
                 continue
+            if name == "elsewhere" and m.group(2).rstrip().endswith("/"):
+                # Closed in one tag: it names the component and says nothing more.
+                self._buf = self._buf[m.end() :]
+                op = self._build(name, attrs, "")
+                if op is not None:
+                    out.append(op)
+                continue
             close = f"</{name}>"
             end = self._buf.find(close, m.end())
             if end < 0:

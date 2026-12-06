@@ -141,6 +141,15 @@ export function changedElsewhere<T extends Entry>(log: T[]): string | null {
   return last && last.kind === "op" && last.side ? last.side : null;
 }
 
+/**
+ * The file offered to open, if any. Inside another app none is: the designer
+ * there sees a screen and not its files, so a change made in another file is
+ * simply made, and where it was written is not put to them.
+ */
+export function offerToOpen(file: string | null, where: { embedded: boolean; declined: boolean }): string | null {
+  return where.embedded || where.declined ? null : file;
+}
+
 type Key = { key: string; shiftKey: boolean; altKey: boolean; metaKey: boolean; ctrlKey: boolean; defaultPrevented: boolean; repeat: boolean };
 /** What has the keyboard focus. `composer` is Pablo's own text box. */
 export type Focus = { tag: string; value: string; composer: boolean; editable: boolean } | null;
