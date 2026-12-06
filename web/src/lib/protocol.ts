@@ -186,6 +186,8 @@ export type ClientMessage =
       states: (StateFields & { effect?: Effect })[];
       view: string | null;
       project?: string;
+      // The project's folder on this machine, for a model that reads the project's other files itself.
+      root?: string;
       fetch?: boolean;
       try?: boolean;
     }

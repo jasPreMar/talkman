@@ -187,3 +187,32 @@ def test_the_page_is_told_each_kind_its_model_and_what_can_be_set(tmp_path):
     assert by["slow"]["effort"] == {"value": "medium", "options": ["low", "medium", "high"]}
     assert by["fast"]["effort"] is None  # its default model has no reasoning control
     assert (by["slow"]["changed"], by["fast"]["changed"]) == (True, False)
+
+
+# -- a coding agent in the fast brain's place -------------------------------------------
+
+
+def test_the_fast_brain_can_be_given_to_pi_with_any_of_its_first_models():
+    from pablo.models import TOP, split
+
+    offered = ids(more("fast"))
+    with_pi = [id for id in offered if id.startswith("pi:")]
+    assert [split(id) for id in with_pi] == [(True, id) for id in ids(top("fast"))[:TOP]]
+    # It is the fast brain's work that pi does: no other kind is offered it.
+    assert not [id for kind in ("slow", "stt", "tts") for id in ids([*top(kind), *more(kind)]) if id.startswith("pi:")]
+
+
+def test_a_model_with_pi_is_named_for_both_and_thinks_as_the_model_does():
+    from pablo.models import is_local
+
+    assert name_of("pi:openai/gpt-6-luna") == "GPT-6 Luna with pi"
+    assert efforts("pi:openai/gpt-6-luna") == efforts("openai/gpt-6-luna")
+    assert is_local("pi:local:inkling-2-mini") and not is_local("pi:openai/gpt-6-luna")
+
+
+def test_choosing_pi_is_kept_like_any_other_choice(tmp_path):
+    choices = Choices(tmp_path / "models.json")
+    assert choices.choose("fast", "pi:openai/gpt-6-luna")
+    assert Choices(tmp_path / "models.json").of("fast") == "pi:openai/gpt-6-luna"
+    fast = next(kind for kind in describe(choices)["kinds"] if kind["kind"] == "fast")
+    assert fast["model_name"] == "GPT-6 Luna with pi" and "pi:openai/gpt-6-luna" in [m["id"] for m in fast["top"]]

@@ -37,6 +37,9 @@ The fast brain is asked on every few words and makes most of the changes, so
 its model sets how quick Pablo feels and how well it follows."""
 
 LOCAL_PREFIX = "local:"
+PI_PREFIX = "pi:"
+"""Before a fast brain's model id: its work on a project is done by pi, a coding agent that
+reads the project's other files itself, asking that model. See pi.py."""
 TOP = 4
 """How many models of a kind are shown before the rest go under "more"."""
 EFFORTS = ("none", "minimal", "low", "medium", "high")
@@ -116,13 +119,21 @@ def default(kind: str) -> str:
     return _CATALOG[kind][0][0]
 
 
+def split(model: str) -> tuple[bool, str]:
+    """Whether a fast brain's choice gives its work to pi, and the model that is asked."""
+    return (True, model[len(PI_PREFIX) :]) if model.startswith(PI_PREFIX) else (False, model)
+
+
 def is_local(model: str) -> bool:
     """Whether the model runs on this machine, where no limit of the service applies."""
-    return model.startswith(LOCAL_PREFIX)
+    return split(model)[1].startswith(LOCAL_PREFIX)
 
 
 def name_of(model: str) -> str:
     """What to call a model. One the list does not name is called by the last part of its id."""
+    with_pi, model = split(model)
+    if with_pi:
+        return f"{name_of(model)} with pi"
     if model in _NAMES:
         return _NAMES[model]
     if is_local(model):
@@ -133,6 +144,9 @@ def name_of(model: str) -> str:
 def _all(kind: str) -> list[str]:
     """Every model that can be chosen for `kind`: the list, then what the settings add."""
     ids = [id for id, _ in _CATALOG[kind]]
+    if kind == LEAD:
+        # The models shown first can each be asked by pi as well. Any other can by its id.
+        ids += [f"{PI_PREFIX}{id}" for id in ids[:TOP]]
     extra = os.getenv(f"PABLO_{kind.upper()}_MODELS") or ""
     ids += [id.strip() for id in extra.split(",") if id.strip()]
     return list(dict.fromkeys(ids))
@@ -157,7 +171,7 @@ def efforts(model: str) -> tuple[str, ...]:
     such control. The SDK knows which models have one, and the least each takes."""
     if is_local(model):
         return ()
-    lowest = min_reasoning_effort(model)
+    lowest = min_reasoning_effort(split(model)[1])
     return EFFORTS[EFFORTS.index(lowest) :] if lowest in EFFORTS else ()
 
 

@@ -333,6 +333,9 @@ def _looks(target: Target) -> str:
     text = f"the <{target.tag}>{showing}"
     if target.cls:
         text += f' with class "{target.cls}"'
+    if target.box:
+        # As drawn. The sizes of what is around it are in <screen>.
+        text += f", {_size(target.box)}"
     if target.under and target.under != target.text:
         text += f', with the pointer right on the words "{target.under}"'
     steps = [f"<{tag}>" + (f' showing "{shows}"' if shows else "") for _, tag, shows in target.path]
@@ -353,10 +356,14 @@ def _uses(owners: tuple[tuple[str, str], ...]) -> str:
     return ", which ".join([names[0]] + [f"{name} uses" for name in names[1:]]) if names else ""
 
 
-def _by_looks(target: Target, code: str, project: str = "") -> str:
+def _by_looks(target: Target, code: str, project: str = "", reach: bool = False) -> str:
     """An element of a page Pablo did not build, known by how it appears and, when the
     framework says, by which components write it: the one the element is written in,
-    then the one that uses that, and so on outward."""
+    then the one that uses that, and so on outward.
+
+    A brain that is given this one file names the component a change belongs to, and
+    Pablo takes the words there. One that opens the project's files itself (`reach`)
+    is told to make the change there."""
     owners = target.by
     mine = owned_from(owners, code, project)
     # The component this file itself uses, which the element is written in or reached through.
@@ -371,15 +378,20 @@ def _by_looks(target: Target, code: str, project: str = "") -> str:
         # A component this file uses draws it. The file writes the use, not the element.
         inner = [f"`{_owner_name(owner)}`" for owner in owners[:mine]]
         where = f" at line {line} `{_source(code, line)}`" if line else ""
+        files = [file for _, file in owners[:mine] if file]
         if len(inner) == 1:
-            theirs = f"What {inner[0]} itself is made of is written in another file: when the change belongs there"
+            known = f", `{files[0]}`" if reach and files else ""
+            theirs = f"What {inner[0]} itself is made of is written in another file{known}: when the change belongs there"
+            there = "make it in that file"
         else:
             theirs = f"What {' and '.join(inner)} themselves are made of is written in other files: when the change belongs to one of them"
+            there = "make it in that one's own file"
+        if not reach:
+            there = f'reply `<elsewhere component="{used}">` with that one\'s name, and do not edit'
         return (
             f"{looks}. It is written in the component {_uses(owners[:mine])}, which `{user}` in this file uses{where}."
             f" What this file gives `{used}` there (its props, its classes, what goes inside it, where it sits"
-            f" among what is around it) is changed here. {theirs},"
-            f' reply `<elsewhere component="{used}">` with that one\'s name, and do not edit{used_by}'
+            f" among what is around it) is changed here. {theirs}, {there}{used_by}"
         )
     if line is not None:
         inside = f", in `{user}`" if mine == 0 else ""
@@ -397,22 +409,26 @@ def _by_looks(target: Target, code: str, project: str = "") -> str:
         )
     if owners:
         nearest = _owner_name(owners[0])
-        return (
+        theirs = (
             f"{looks}. It does not seem to be part of what this file draws: the page says it is written in the"
-            f" component {_uses(owners[:4])}. Unless you find it in <file> by its text and class names, this file"
+            f" component {_uses(owners[:4])}. Unless you find it in <file> by its text and class names,"
+        )
+        if reach:
+            return f"{theirs} the change belongs to whichever of those draws what is to change: make it in that one's own file"
+        return (
+            f"{theirs} this file"
             " cannot change it: reply with <elsewhere> naming whichever of those the change belongs to, as in"
             f' `<elsewhere component="{nearest}">`, and do not edit'
         )
-    return (
-        looks + ". Its place in <file> is not known: find it by its text and class names. If it is not written"
-        " in this file, it comes from another one, and this file cannot change it"
-    )
+    known = looks + ". Its place in <file> is not known: find it by its text and class names. If it is not written in this file, it comes from another one"
+    return known + (": find that file and change it there" if reach else ", and this file cannot change it")
 
 
-def describe(target: Target, code: str, project: str = "") -> str:
-    """`project` is the file's path in the designer's project, when it belongs to one."""
+def describe(target: Target, code: str, project: str = "", reach: bool = False) -> str:
+    """`project` is the file's path in the designer's project, when it belongs to one.
+    `reach`: the brain this is for opens and changes the project's other files itself."""
     if target.line == 0:
-        return _by_looks(target, code, project)
+        return _by_looks(target, code, project, reach)
     line = locate(target, code)
     showing = f' showing "{target.text}"' if target.text else ""
     if line is None:
@@ -443,15 +459,15 @@ def describe(target: Target, code: str, project: str = "") -> str:
     return text
 
 
-def render(pointed: Pointed, code: str, project: str = "") -> list[str]:
+def render(pointed: Pointed, code: str, project: str = "", reach: bool = False) -> list[str]:
     """The <selected> and <pointer> blocks for a prompt."""
     parts: list[str] = []
     if pointed.selected is not None:
-        parts.append(f"<selected>{describe(pointed.selected, code, project)}</selected>")
+        parts.append(f"<selected>{describe(pointed.selected, code, project, reach)}</selected>")
     if pointed.rests:
         rows = []
         for rest in pointed.rests:
-            row = describe(rest.target, code, project)
+            row = describe(rest.target, code, project, reach)
             if rest.typed:
                 row += ". The pointer was on it when this was typed."
             elif rest.here:

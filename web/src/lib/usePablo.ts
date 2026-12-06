@@ -41,6 +41,8 @@ export type Activity = { status: ActivityStatus; detail: string };
 
 /** Consecutive states from the same words stay on screen at least this long, so options are legible. */
 const DWELL_MS = 300;
+/** How long a project's dev server is given to rebuild the page after its files were put back. */
+const REBUILD_MS = 850;
 const HELLO_RETRY_MS = 1500;
 const MIC_KEY = "pablo.mic";
 const VIEW_DEBOUNCE_MS = 200;
@@ -68,6 +70,8 @@ export type DesignTarget =
       kind: "file";
       key: string;
       path: string;
+      /** The project's folder on this machine, once it is known. */
+      root?: () => string;
       read: () => Promise<string>;
       /** Write the file, only while it still holds `expected` when that is given. `changed` is what it held instead. */
       write: (code: string, expected?: string) => Promise<{ changed?: string }>;
@@ -524,8 +528,14 @@ export function usePablo(
       const state = { ...stateFields(message), at: Date.now() };
       const next = message.replaces ? amend(tl.current, state, message.replaces) : append(tl.current, state);
       update(next);
-      // Going back in words ("undo that") takes the other files back too.
-      if (message.kind === "jump") sideQueue.current = sideQueue.current.then(() => syncSides(tl.current));
+      // Going back in words ("undo that") takes the other files back too. They are back before
+      // the page is asked what changed, or it would look too soon and say that nothing did.
+      if (message.kind === "jump") {
+        sideQueue.current = sideQueue.current.then(() => syncSides(tl.current));
+        await sideQueue.current;
+        // A project's dev server then rebuilds the page, as after any change to its files.
+        if (targetRef.current.kind === "file") await sleep(REBUILD_MS);
+      }
       void saveSession({ states: next.states, view: next.view }, storageKey);
       send({ t: "result", id: message.id, ok: true });
       if (arrived.current.size > 200) arrived.current.clear();
@@ -798,6 +808,7 @@ export function usePablo(
         states,
         view: t.states[t.view]?.id ?? null,
         ...(where.kind === "file" ? { project: where.path, fetch: !!where.others } : {}),
+        ...(where.kind === "file" && where.root?.() ? { root: where.root() } : {}),
         // An edit can be tried out of sight here.
         ...(trial ? { try: true } : {}),
       };

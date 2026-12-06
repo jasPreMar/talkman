@@ -372,6 +372,28 @@ def test_an_element_this_file_does_not_draw_at_all_names_who_does():
     assert '<elsewhere component="Footer">' in text
 
 
+def test_a_brain_that_can_open_other_files_is_told_to_make_the_change_there_and_never_to_hand_it_back():
+    """It reads and writes the project itself: sending it away with a tag would leave the change unmade."""
+    button = _seen(tag="button", text="Buy", cls="inline-flex h-9 items-center rounded-md bg-black", by=[{"name": "Button", "file": "components/ui/button.tsx"}, {"name": "PriceCard"}])
+    footer = _seen(tag="p", text="Made in Oslo", cls="text-sm", by=[{"name": "Footer"}, {"name": "RootLayout"}])
+    lost = _seen(tag="p", text="Nowhere", cls="text-sm")
+    for target in (button, footer, lost):
+        text = describe(target, CARD, reach=True)
+        assert "elsewhere" not in text and "do not edit" not in text and "cannot change it" not in text
+    text = describe(button, CARD, reach=True)
+    assert "written in the component `Button`, which `PriceCard` in this file uses at line 9" in text
+    assert "when the change belongs there, make it in that file" in text and "`components/ui/button.tsx`" in text
+    assert "make it in that one's own file" in describe(footer, CARD, reach=True)
+    assert "find that file and change it there" in describe(lost, CARD, reach=True)
+    (block,) = render(Pointed((Rest(button, True),)), CARD, reach=True)
+    assert "elsewhere" not in block and "make it in that file" in block
+
+
+def test_an_element_known_by_its_looks_is_told_with_its_size_and_place():
+    button = _seen(tag="button", text="Buy", cls="h-9", box=[10, 20, 84, 36], by=[{"name": "Button"}, {"name": "PriceCard"}])
+    assert 'the <button> showing "Buy" with class "h-9", 84x36 at 10,20' in describe(button, CARD)
+
+
 def test_a_line_is_only_given_when_one_line_plainly_matches():
     twice = "<p className=\"text-sm\">One</p>\n<p className=\"text-sm\">Two</p>\n"
     assert "line " not in describe(_seen(tag="p", text="Three", cls="text-sm"), twice).split(". ")[0]

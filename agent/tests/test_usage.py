@@ -231,3 +231,10 @@ async def test_it_looks_more_often_while_something_is_in_use(tmp_path, clean):
     usage.budgets.of("google/gemma-4-31b-it").spend(70_000)
     await reporter.look()
     assert reporter.pause() == 2
+
+
+def test_a_brain_given_to_pi_is_counted_under_the_model_pi_asks(tmp_path, clean):
+    usage, _ = make(tmp_path)
+    usage.choices.choose("fast", f"pi:{FAST}")
+    usage.budgets.of(FAST).spend(4_000)
+    assert gauge(usage.snapshot(), "fast.requests")["amount"].startswith("1 of")

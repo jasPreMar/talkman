@@ -1,0 +1,9 @@
+{
+  "name": "pablo-pi-runner",
+  "private": true,
+  "type": "module",
+  "description": "Runs the pi coding agent for Pablo's agent process.",
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.8.0"
+  }
+}

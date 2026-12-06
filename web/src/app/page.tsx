@@ -280,6 +280,12 @@ function Workbench({
     timer: null as ReturnType<typeof setTimeout> | null,
   });
   const { readFile, writeFile, files: listFiles, defines: findDefines, check: checkFile } = host;
+  // The folder the session's project is in, for the agent: kept current, since the sessions load after this is made.
+  const rootOnDisk = useRef("");
+  const sessions = host.state.sessions;
+  useEffect(() => {
+    rootOnDisk.current = sessions.find((s) => s.id === currentId)?.worktree ?? "";
+  }, [sessions, currentId]);
   // What this workbench designs. Fixed for its whole life: the page gives a new one to anything else.
   const [target] = useState<DesignTarget>(() =>
     !currentId
@@ -289,6 +295,7 @@ function Workbench({
             kind: "file",
             key: `${currentId}:${file}`,
             path: file,
+            root: () => rootOnDisk.current,
             read: () => readFile(currentId, file),
             write: (code, expected) => writeFile(currentId, file, code, expected),
             check: (path, code) => checkFile(currentId, path, code),

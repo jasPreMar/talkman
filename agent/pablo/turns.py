@@ -324,7 +324,8 @@ class Turns:
             if kind == "jump":
                 self.showed(id, label)
             else:
-                self.changed(id, label)
+                side = raw.get("side")
+                self.changed(id, label, path=str(side.get("path") or "") if isinstance(side, dict) else "")
             told = raw.get("effect")
             if isinstance(told, dict) and isinstance(told.get("text"), str):
                 self.seen(id, Effect(bool(told.get("changed")), told["text"]))

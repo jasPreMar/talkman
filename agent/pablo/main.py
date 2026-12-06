@@ -25,7 +25,8 @@ from livekit.agents.voice import room_io
 from .brains import BRAINS, InferenceBrain
 from .budget import Budgets, QuotaLog, home
 from .director import Director
-from .models import Choices, chosen_path, describe
+from .models import Choices, chosen_path, describe, split
+from .pi import PiBrain
 from .pointing import parse_target
 from .preview import answer as answer_preview
 from .speech import hearing, limit_hit, speech_problem
@@ -102,18 +103,38 @@ async def entrypoint(ctx: JobContext) -> None:
     logging.getLogger("livekit.agents").addHandler(QuotaLog(budgets.of))
     # How hard each brain is asked to think: the designer's choice, else the setting, else the model's own.
     effort = {kind: choices.reasoning(kind) for kind in BRAINS}
-    brain = InferenceBrain(
-        fast_model=using["fast"],
-        slow_model=using["slow"],
-        fast_reasoning=effort["fast"],
-        slow_reasoning=effort["slow"],
-        budgets=budgets,
-        credits=credits,
+    # The fast brain's work on a project can be given to pi, a coding agent, asking the same model.
+    with_pi, fast_model = split(using["fast"])
+    brain = PiBrain(
+        InferenceBrain(
+            fast_model=fast_model,
+            slow_model=using["slow"],
+            fast_reasoning=effort["fast"],
+            slow_reasoning=effort["slow"],
+            budgets=budgets,
+            credits=credits,
+            trace=trace,
+        ),
+        on=with_pi,
         trace=trace,
     )
     director = Director(brain, send, speak, starter=STARTER_CODE, budget=brain.budget, trace=trace)
-    # Fast mode asks the fast brain twice over and takes whichever answers first.
-    director.fanout = choices.fanout()
+    brain.doing = director.working
+
+    def fanout() -> int:
+        # Fast mode asks the fast brain twice over and takes whichever answers first.
+        # pi is asked once: two agents at work on the same files would cost twice and gain nothing.
+        return 1 if brain.own_loop else choices.fanout()
+
+    director.fanout = fanout()
+    warming: set[asyncio.Task] = set()
+
+    def warm_pi() -> None:
+        # Started ahead of the first words, so they do not wait for it. Nothing happens where pi is not in use.
+        task = asyncio.create_task(brain.ready(), name="pablo-pi-warm")
+        warming.add(task)
+        task.add_done_callback(warming.discard)
+
     # Every edit is drawn out of sight before it is shown, unless that is switched off.
     director.check_first = (os.getenv("PABLO_CHECK_FIRST") or "1").strip().lower() not in ("0", "false", "no", "off")
     log.info(
@@ -160,8 +181,9 @@ async def entrypoint(ctx: JobContext) -> None:
                 log.info("%s now uses %s (was %s)", kind, model, using[kind])
             using[kind] = model
             trace.event("models", kind=kind, model=model, effort=effort.get(kind))
-        if director.fanout != choices.fanout():
-            director.fanout = choices.fanout()
+        if director.fanout != fanout():
+            director.fanout = fanout()
+            warm_pi()
             trace.event("models", fanout=director.fanout)
             log.info("the fast brain is now asked %d times over", director.fanout)
         connections()
@@ -243,6 +265,11 @@ async def entrypoint(ctx: JobContext) -> None:
             return
         kind = msg.get("t")
         if kind == "hello":
+            # The project's folder on this machine, when the page works on one: pi reads and searches it.
+            root = str(msg.get("root") or "")
+            brain.root = root if root and os.path.isabs(root) and os.path.isdir(root) else ""
+            director.fanout = fanout()
+            warm_pi()
             await director.on_hello(
                 msg.get("states") or [],
                 msg.get("view"),
@@ -330,6 +357,7 @@ async def entrypoint(ctx: JobContext) -> None:
 
     async def shutdown() -> None:
         await director.aclose()
+        await brain.runner.aclose()
         report_task.cancel()
         rooms.leave()
         pump_task.cancel()

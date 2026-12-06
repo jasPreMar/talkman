@@ -27,7 +27,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from .budget import WINDOW_S, Budgets
-from .models import BRAINS, KIND_NAMES, Choices, is_local
+from .models import BRAINS, KIND_NAMES, Choices, is_local, split
 
 log = logging.getLogger("pablo.usage")
 
@@ -225,7 +225,8 @@ class Usage:
 
     def snapshot(self) -> dict:
         """A gauge for every limit of the models in use, the ones that stop Pablo soonest first."""
-        using = self.choices.all()
+        # A brain given to pi is counted under the model pi asks.
+        using = {kind: split(model)[1] for kind, model in self.choices.all().items()}
         shared = using["fast"] == using["slow"]
         brains: dict[str, list[dict]] = {}
         for kind in BRAINS:

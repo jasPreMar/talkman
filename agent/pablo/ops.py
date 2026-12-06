@@ -8,6 +8,7 @@ can reach the screen while the model is still writing the second.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 
@@ -154,7 +155,36 @@ class Malformed:
     reason: str
 
 
-Op = Edit | Patch | Rewrite | Show | Undo | Replay | Say | Ask | Measure | Read | Escalate | Rethink | Done | Fine | Ok | Elsewhere | Malformed
+@dataclass(frozen=True)
+class Wrote:
+    """What came of a `Write`."""
+
+    ok: bool
+    """The file holds the new text, and that is a step of the history. False when the page
+    could not draw it and put the file back."""
+    changed: bool
+    """The page drew something differently for it."""
+    text: str
+    """What the page measured, or why the change was not made."""
+
+
+@dataclass(frozen=True)
+class Write:
+    """A whole file of the project, as a coding agent with tools of its own wants it written.
+
+    Such an agent reads and searches the project by itself, so nothing is asked of the page
+    for it. What it writes goes through the page like any other change, and `answer` is
+    called once with what came of it."""
+
+    path: str
+    before: str
+    """What the file held when the agent read it. Empty for a file that was not there."""
+    code: str
+    answer: Callable[[Wrote], None] = field(compare=False)
+    label: str = ""
+
+
+Op = Edit | Patch | Rewrite | Show | Undo | Replay | Say | Ask | Measure | Read | Escalate | Rethink | Done | Fine | Ok | Elsewhere | Write | Malformed
 
 _OPEN = re.compile(
     r"<(edit|rewrite|show|undo|replay|done|fine|ok|measure|read|say|ask|escalate|rethink|elsewhere|sub|lines|insert|step)\b([^>\n]*)>"

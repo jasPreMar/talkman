@@ -33,8 +33,6 @@ from .doc import Doc, State
 from .ops import (
     Ask,
     Done,
-    Measure,
-    Read,
     Edit,
     Elsewhere,
     Escalate,
@@ -42,8 +40,10 @@ from .ops import (
     Insert,
     Lines,
     Malformed,
+    Measure,
     Op,
     Patch,
+    Read,
     Replay,
     Rethink,
     Rewrite,
@@ -51,6 +51,8 @@ from .ops import (
     Show,
     Sub,
     Undo,
+    Write,
+    Wrote,
 )
 from .patching import Numbered, PatchError, apply_edits, refuse_leftover
 from .pointing import Pointed, Pointing, Target, import_source, owned_from
@@ -803,6 +805,7 @@ class Director:
         if states:
             self.doc.load(states, view)
             self.turns.load(states)
+            self._side = {str(s.get("id")) for s in states if isinstance(s.get("side"), dict) and s.get("id") in self.doc.states}
             # What was done before this agent joined is not gone over again.
             self._settled_upto = self.turns.latest() or 0
             if not project and len(self.doc.order) == 1 and self.doc.head.kind == "start":
@@ -1260,6 +1263,8 @@ class Director:
                 elif isinstance(op, Elsewhere):
                     log.info("elsewhere: %s", op.component)
                     produced |= await self._elsewhere(op, cause, pointed, self.project, self.doc.base.code)
+                elif isinstance(op, Write):
+                    produced |= await self._write(op, cause, pointed)
                 elif isinstance(op, Rethink) and escalate and self.can_try:
                     # The designer says an earlier change did not do it. It is gone over once these
                     # words are accounted for, out of sight, with the page measuring each try.
@@ -1279,6 +1284,66 @@ class Director:
             if aclose:
                 await aclose()
         return produced
+
+    async def working(self, detail: str) -> None:
+        """Show the designer what is being done while nothing has changed on screen yet."""
+        await self._activity("building", detail)
+
+    def _own_loop(self) -> bool:
+        """Whether the brain is an agent that is told what each change drew and goes on from
+        there by itself. Its turns are not gone over by another model as well."""
+        return bool(self.project) and bool(getattr(self.brain, "own_loop", False))
+
+    async def _write(self, op: Write, cause: str, pointed: Pointed | None) -> bool:
+        """Make a change a coding agent wrote, as a step of this history, and tell the agent
+        what the page drew for it.
+
+        The page writes the file and reports as for any step. A change that draws nothing
+        stays: it may be half of one that takes two files, and the agent is told so and goes
+        on. One the page could not draw is put back by the page, and the agent is told why.
+        """
+        jump = self.doc.materialize(cause)
+        if jump:
+            self._quiet.add(jump.id)
+            await self.send(jump.to_msg())
+        label = op.label or _label_from(cause)
+        here = op.path == self.project
+        base = self.doc.head.code
+        state = self.doc.add(op.code if here else base, label, cause, "edit")
+        aim = _aim(pointed)
+        if aim:
+            self._state_aim[state.id] = aim
+        message = state.to_msg()
+        if here:
+            self.turns.changed(state.id, label)
+        else:
+            self.turns.changed(state.id, label, path=op.path)
+            self._side.add(state.id)
+            message["side"] = {"path": op.path, "before": op.before, "code": op.code}
+        waiting: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._watch[state.id] = waiting
+        log.info("state %s: %s (written by the agent%s)", state.id, label, "" if here else f", in {op.path}")
+        await self.send(message)
+        try:
+            answer = await asyncio.wait_for(waiting, self.try_wait_s)
+        except TimeoutError:
+            log.info("the page did not say what the agent's change did")
+            answer = None
+        finally:
+            self._watch.pop(state.id, None)
+        if isinstance(answer, str):
+            # It did not draw, and the page kept what it was showing.
+            self.doc.discard(state.id)
+            self._side.discard(state.id)
+            self.turns.dropped(state.id, answer)
+            op.answer(Wrote(False, False, answer))
+            return False
+        if not here:
+            self._place = (op.path, op.code)
+        told = effect(answer, MAX_TRY_NAMED, MAX_TRY_DETAILS, changed_at(base, op.code) if here else None) if answer else None
+        # A page that said nothing, or had nothing to measure against, is taken at its word that it wrote.
+        op.answer(Wrote(True, told.changed or told.unseen, told.text) if told else Wrote(True, True, ""))
+        return True
 
     async def _draw_first(self, base: str, code: str, label: str, cause: str) -> str | None:
         """Draw an edit out of sight before the designer sees it. Gives the file to show: the
@@ -1588,6 +1653,15 @@ class Director:
             self.turns.nothing(f"went to take back state {ref}, and there is no such state")
             return False
         before = self.doc.states.get(state.parent) if state.parent else None
+        if target in self._side and target == self.doc.base.id and before is not None:
+            # The change on screen was made in another file, so this file has nothing of it to put
+            # into reverse. Taking it back is a step back: the page puts the other file as it was.
+            log.info("undo %s: a step back to %s", target, before.id)
+            jump = self.doc.jump(before.id, cause)
+            self.turns.showed(jump.id, jump.label)
+            self._settle_undone()
+            await self.send(jump.to_msg())
+            return True
         if state.kind not in ("edit", "repair") or before is None or target in self._side:
             self.trace.event("skip", label=f"undo {target}", why="not a change to this file")
             self.turns.nothing(f"went to take back state {target}, which is not a change to this file")
@@ -1657,6 +1731,8 @@ class Director:
         """
         if turn is None or not (self.can_try or self.project) or turn in self._checked or turn <= self._settled_upto:
             return
+        if self._own_loop():
+            return
         if turn != self.turns.latest() or (self.turns.elsewhere(turn) and turn not in self._turn_place):
             # Overtaken by what was said since; or made in another file that is not known here,
             # where a second look would put it right in the wrong place.
@@ -1716,8 +1792,9 @@ class Director:
 
     def _let_pass(self, turn: int) -> None:
         """A message was sent on purpose and the fast brain did nothing about it. That is never
-        the end of it: the slower model goes over it, and where it cannot, the designer is told."""
-        if self.can_try or self.project:
+        the end of it: the slower model goes over it, and where it cannot, the designer is told.
+        A brain with a loop of its own has already gone over it, so there the designer is told."""
+        if (self.can_try or self.project) and not self._own_loop():
             self._second_look(turn, LET_PASS)
         else:
             self._spawn(self._cant(turn, ""))
