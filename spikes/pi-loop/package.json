@@ -1,0 +1,18 @@
+{
+  "name": "pablo-spike-pi-loop",
+  "private": true,
+  "type": "module",
+  "description": "Throwaway test: a short coding-agent loop (pi) against today's Pablo first try, on a one-page app.",
+  "scripts": {
+    "test:mock": "node run.mjs --mock",
+    "test:real": "node run.mjs"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "playwright-core": "^1.57.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "vite": "^7.0.0"
+  }
+}
