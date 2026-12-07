@@ -102,7 +102,11 @@ CHECK_WAIT_S = 1.0
 """How long an edit waits to be drawn out of sight before it is shown. A page that takes longer
 has not said the edit is wrong, and the designer is not kept waiting for it."""
 RELEASE_GRACE_S = 0.6
-"""After the talk key is let go, how long to listen for words that were still on their way."""
+"""After the talk key is let go, how long to listen for words that were still on their way.
+Measured over 317 messages said with the key held: words came after it in more than half, and
+a shorter wait than this drops the end of more of them (0.45 s of 7, 0.3 s of 12, this of 4)."""
+MAX_LEVELS = 64
+"""How many readings of the microphone's level are kept with a letting go of the talk key."""
 RELEASE_WAIT_S = 1.5
 """How long after that a phrase speech-to-text has not finished is waited for before it is sent as it stands."""
 LET_PASS = (
@@ -510,7 +514,7 @@ class Director:
         """Is what is heard now part of a message being held: the talk key is down, or was let go a moment ago?"""
         return self._talking or (self._releasing is not None and not self._releasing.done())
 
-    def on_talk(self, on: bool, slower: bool = False) -> None:
+    def on_talk(self, on: bool, slower: bool = False, levels: object = None) -> None:
         """The designer pressed the talk key, or let it go.
 
         While it is held nothing is asked: what is said is kept. Letting go
@@ -519,7 +523,15 @@ class Director:
         something was an instruction is not left to a model to guess: a
         message is always one.
         """
-        self.trace.event("talk", on=on)
+        # How loud the microphone was just before it was let go, as the page measured it. It is
+        # only kept: from it and what was heard afterwards, the wait below can be set by what happens.
+        measured = (
+            not on
+            and isinstance(levels, list)
+            and 0 < len(levels) <= MAX_LEVELS
+            and all(isinstance(level, (int, float)) and not isinstance(level, bool) for level in levels)
+        )
+        self.trace.event("talk", on=on, **({"levels": levels} if measured else {}))
         if on:
             if self._releasing is not None and not self._releasing.done():
                 self._releasing.cancel()  # pressed again at once: the same message goes on
@@ -534,11 +546,19 @@ class Director:
 
     async def _release(self, until: float, slower: bool = False) -> None:
         """Send what was said with the key held, once speech-to-text has caught up with it.
-        With `slower`, it goes to the slower model."""
-        await asyncio.sleep(self.release_grace_s)
-        deadline = self.clock() + self.release_wait_s
+        With `slower`, it goes to the slower model.
+
+        A phrase that was unfinished as the key came up is known to be on its way, and the
+        message goes the moment it is finished. With nothing unfinished there is no telling:
+        speech-to-text says nothing of the last second until it finishes a phrase, so the
+        whole of the grace is waited for words that may still be coming."""
+        if not self._saying:
+            await asyncio.sleep(self.release_grace_s)
+            deadline = self.clock() + self.release_wait_s
+        else:
+            deadline = self.clock() + self.release_grace_s + self.release_wait_s
         while self._saying and self.clock() < deadline:
-            await asyncio.sleep(0.02)
+            await asyncio.sleep(0.01)
         text = " ".join([*self._said, self._saying]).strip()
         self._said, self._saying = [], ""
         if not text:
@@ -1154,6 +1174,7 @@ class Director:
         produced = False
         numbered: Numbered | None = None
         last: tuple[str, str] | None = None  # label and id of the previous state in this reply
+        wrote: str | None = None  # the state the last file a coding agent wrote was made into
         try:
             async for op in stream:
                 if claim and not claim():
@@ -1264,7 +1285,8 @@ class Director:
                     log.info("elsewhere: %s", op.component)
                     produced |= await self._elsewhere(op, cause, pointed, self.project, self.doc.base.code)
                 elif isinstance(op, Write):
-                    produced |= await self._write(op, cause, pointed)
+                    wrote = await self._write(op, cause, pointed, wrote)
+                    produced |= wrote is not None
                 elif isinstance(op, Rethink) and escalate and self.can_try:
                     # The designer says an earlier change did not do it. It is gone over once these
                     # words are accounted for, out of sight, with the page measuring each try.
@@ -1294,13 +1316,17 @@ class Director:
         there by itself. Its turns are not gone over by another model as well."""
         return bool(self.project) and bool(getattr(self.brain, "own_loop", False))
 
-    async def _write(self, op: Write, cause: str, pointed: Pointed | None) -> bool:
+    async def _write(self, op: Write, cause: str, pointed: Pointed | None, last: str | None = None) -> str | None:
         """Make a change a coding agent wrote, as a step of this history, and tell the agent
-        what the page drew for it.
+        what the page drew for it. Gives the id of the state it made, or `last` when it made none.
 
         The page writes the file and reports as for any step. A change that draws nothing
         stays: it may be half of one that takes two files, and the agent is told so and goes
         on. One the page could not draw is put back by the page, and the agent is told why.
+
+        `last` is the state the write before this one made, for the same words. While that is
+        still what is on screen, this one takes its place: what was asked is one step of the
+        history however many edits and files it took, and one step back takes all of it away.
         """
         jump = self.doc.materialize(cause)
         if jump:
@@ -1309,17 +1335,22 @@ class Director:
         label = op.label or _label_from(cause)
         here = op.path == self.project
         base = self.doc.head.code
+        part = self.doc.states.get(last) if last and last == self.doc.last_id == self.doc.base.id else None
         state = self.doc.add(op.code if here else base, label, cause, "edit")
         aim = _aim(pointed)
         if aim:
             self._state_aim[state.id] = aim
         message = state.to_msg()
+        if part:
+            # Not known to have been drawn yet, so the part before it stays until it has.
+            message["replaces"], message["parent"] = part.id, part.parent
         if here:
             self.turns.changed(state.id, label)
         else:
             self.turns.changed(state.id, label, path=op.path)
-            self._side.add(state.id)
             message["side"] = {"path": op.path, "before": op.before, "code": op.code}
+        if not here or (part and part.id in self._side):
+            self._side.add(state.id)
         waiting: asyncio.Future = asyncio.get_running_loop().create_future()
         self._watch[state.id] = waiting
         log.info("state %s: %s (written by the agent%s)", state.id, label, "" if here else f", in {op.path}")
@@ -1337,13 +1368,17 @@ class Director:
             self._side.discard(state.id)
             self.turns.dropped(state.id, answer)
             op.answer(Wrote(False, False, answer))
-            return False
+            return last
+        if part:
+            self.doc.discard(part.id)
+            self._side.discard(part.id)
+            self.turns.joined(part.id, state.id)
         if not here:
             self._place = (op.path, op.code)
         told = effect(answer, MAX_TRY_NAMED, MAX_TRY_DETAILS, changed_at(base, op.code) if here else None) if answer else None
         # A page that said nothing, or had nothing to measure against, is taken at its word that it wrote.
         op.answer(Wrote(True, told.changed or told.unseen, told.text) if told else Wrote(True, True, ""))
-        return True
+        return state.id
 
     async def _draw_first(self, base: str, code: str, label: str, cause: str) -> str | None:
         """Draw an edit out of sight before the designer sees it. Gives the file to show: the

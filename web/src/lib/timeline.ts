@@ -1,6 +1,6 @@
 // The recording of a session: every state that reached the screen, in order.
 // These functions are pure so scrubbing and replay are easy to reason about.
-import type { Effect, StateFields } from "./protocol";
+import type { Effect, SideChange, StateFields } from "./protocol";
 
 /** `effect` is what the state did on screen, once the page has measured it. */
 export type DesignState = StateFields & { at: number; effect?: Effect };
@@ -29,8 +29,37 @@ export function append(t: Timeline, state: DesignState): Timeline {
 export function amend(t: Timeline, state: DesignState, replaces: string): Timeline {
   const last = t.states.at(-1);
   if (!last || last.id !== replaces) return append(t, state);
-  const states = [...t.states.slice(0, -1), state];
+  const states = [...t.states.slice(0, -1), withSides(state, joinSides(sidesOf(last), sidesOf(state)))];
   return { states, view: states.length - 1, following: true };
+}
+
+/** Every other file of the project a step changed. */
+export function sidesOf(state: Pick<StateFields, "side" | "sides">): SideChange[] {
+  return [...(state.side ? [state.side] : []), ...(state.sides ?? [])];
+}
+
+/**
+ * What a step did to other files once more of it has arrived: each file from what it was
+ * before the step began to what the step has now left in it.
+ */
+function joinSides(earlier: SideChange[], later: SideChange[]): SideChange[] {
+  const joined = earlier.map((change) => ({ ...change }));
+  for (const change of later) {
+    const same = joined.find((other) => other.path === change.path);
+    if (same) same.code = change.code;
+    else joined.push({ ...change });
+  }
+  return joined;
+}
+
+function withSides(state: DesignState, changes: SideChange[]): DesignState {
+  const next: DesignState = { ...state };
+  delete next.side;
+  delete next.sides;
+  const [first, ...others] = changes;
+  if (first) next.side = first;
+  if (others.length) next.sides = others;
+  return next;
 }
 
 export const OUTSIDE_LABEL = "Changed outside Pablo";
@@ -79,9 +108,9 @@ export function sideFiles(t: Timeline): Record<string, string> {
     // A jump, and a change made outside Pablo, are built on their parent, wherever it is in the history.
     const back = (state.kind === "jump" || state.kind === "outside") && state.parent !== null ? at.get(state.parent) : undefined;
     const now = { ...(back !== undefined ? held[back] : held[index - 1]) };
-    if (state.side) {
-      if (!(state.side.path in original)) original[state.side.path] = state.side.before;
-      now[state.side.path] = state.side.code;
+    for (const change of sidesOf(state)) {
+      if (!(change.path in original)) original[change.path] = change.before;
+      now[change.path] = change.code;
     }
     held.push(now);
     at.set(state.id, index);

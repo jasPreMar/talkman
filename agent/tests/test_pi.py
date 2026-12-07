@@ -13,7 +13,7 @@ from aiohttp import web
 
 from pablo.director import BrainContext, Director
 from pablo.ops import Patch, Say, Sub, Undo, Write, Wrote
-from pablo.pi import MAX_OTHER_CHARS, PiBrain, Runner, also, render, split
+from pablo.pi import MAX_CALLS, MAX_OTHER_CHARS, SYSTEM, PiBrain, Runner, also, render, split
 from pablo.pointing import Pointed, Rest, parse_target
 from pablo.turns import Deed, Turn
 from tests.test_director import STARTER
@@ -130,7 +130,7 @@ def tool_results(request: dict) -> list[str]:
     return [m["content"] if isinstance(m["content"], str) else json.dumps(m["content"]) for m in request["messages"] if m["role"] == "tool"]
 
 
-async def test_a_change_in_another_file_is_found_handed_over_and_ends_the_run_in_one_request(pi):
+async def test_a_change_in_another_file_is_handed_to_the_page_to_write(pi):
     brain, inner, seen, script, root = pi
     script += [("edit", "components/Panel.tsx", "Go", "Send")]
     on_disk: list[str] = []
@@ -144,8 +144,9 @@ async def test_a_change_in_another_file_is_found_handed_over_and_ends_the_run_in
     assert (write.path, write.before, write.code) == ("components/Panel.tsx", PANEL, SEND)
     # pi does not write: the file was as it had been until the page wrote it.
     assert on_disk == [PANEL]
-    # The change showed, so no second request was made to hear the model say it is done.
-    assert len(seen) == 1 and inner.asked == []
+    # The model is told what the page drew, and it is the model that says the change is done.
+    assert len(seen) == 2 and inner.asked == []
+    assert 'On screen: "Go" became "Send".' in tool_results(seen[1])[0]
     request = seen[0]
     assert request["model"] == "stand-in"
     assert {tool["function"]["name"] for tool in request["tools"]} == {"read", "grep", "find", "edit", "write"}
@@ -158,7 +159,7 @@ async def test_a_change_that_draws_nothing_is_told_to_the_model_which_goes_on(pi
     drawn = iter([False, True])
     ops = await run(brain, ctx("make the button wide"), lambda op: writes(root, next(drawn))(op))
     assert [op.path for op in ops] == ["components/Panel.tsx", "app/page.tsx"]
-    assert len(seen) == 2
+    assert len(seen) == 3
     assert "Nothing in view changed." in tool_results(seen[1])[0]
 
 
@@ -177,7 +178,37 @@ async def test_two_edits_asked_for_in_one_breath_both_land(pi):
     script += [[("edit", "components/Panel.tsx", "Go", "Send"), ("edit", "app/page.tsx", "<Panel />", "<main><Panel /></main>")]]
     ops = await run(brain, ctx("say send, and wrap it in a main"), writes(root))
     assert sorted(op.path for op in ops) == ["app/page.tsx", "components/Panel.tsx"]
-    assert len(seen) == 1
+    assert len(seen) == 2
+
+
+async def test_a_change_that_takes_two_replies_is_finished_after_its_first_part_shows(pi):
+    brain, inner, seen, script, root = pi
+    script += [("edit", "app/page.tsx", "<Panel />", "<main><Panel /></main>"), ("edit", "components/Panel.tsx", "Go", "Send")]
+    ops = await run(brain, ctx("wrap it in a main, and make the button say send"), writes(root))
+    # The first part showed on screen. That is not the end of what was asked.
+    assert [op.path for op in ops] == ["app/page.tsx", "components/Panel.tsx"]
+    assert (root / "components/Panel.tsx").read_text() == SEND
+    assert len(seen) == 3
+
+
+async def test_an_edit_that_fails_beside_one_that_shows_is_told_to_the_model_which_makes_it_again(pi):
+    brain, inner, seen, script, root = pi
+    script += [
+        [("edit", "components/Panel.tsx", "Go", "Send"), ("edit", "app/page.tsx", "<Nope />", "<main><Panel /></main>")],
+        ("edit", "app/page.tsx", "<Panel />", "<main><Panel /></main>"),
+    ]
+    ops = await run(brain, ctx("say send, and wrap it in a main"), writes(root))
+    assert [op.path for op in ops] == ["components/Panel.tsx", "app/page.tsx"]
+    assert "<main><Panel /></main>" in (root / "app/page.tsx").read_text()
+    assert any("Could not find" in told or "not found" in told.lower() for told in tool_results(seen[1]))
+
+
+async def test_a_model_that_never_stops_changing_things_is_stopped(pi):
+    brain, inner, seen, script, root = pi
+    script += [("edit", "components/Panel.tsx", *words) for words in [("Go", "Send"), ("Send", "Go")] * 20]
+    ops = await run(brain, ctx("make the button say send"), writes(root))
+    # The last request allowed is not acted on: the run is over when its reply comes.
+    assert len(seen) == MAX_CALLS and len(ops) == MAX_CALLS - 1
 
 
 async def test_words_that_ask_for_nothing_yet_come_to_nothing(pi):
@@ -201,13 +232,26 @@ async def test_words_sent_on_purpose_are_never_left_at_wait_and_a_question_is_an
     assert len(seen) == 2 and len(asked(seen[1])) == 2 and "sent on purpose" in asked(seen[1])[-1]
 
 
+async def test_words_sent_on_purpose_that_ask_for_nothing_get_no_speech_about_it(pi):
+    brain, inner, seen, script, root = pi
+    script += ["wait", "wait"]
+    ops = await run(brain, ctx("Nice. Much better.", sent=True), writes(root))
+    # Asked once more, since a question must never be left at wait. Still nothing: nothing is read out.
+    assert ops == [] and len(seen) == 2
+    assert "ask for nothing" in asked(seen[1])[-1]
+
+
+def test_the_model_is_never_told_that_praise_must_be_answered():
+    assert "Never reply wait to them" not in SYSTEM and "praise" in SYSTEM
+
+
 async def test_a_reply_that_is_a_tag_and_not_a_change_is_sent_back_to_make_the_change(pi):
     brain, inner, seen, script, root = pi
     script += ['<elsewhere component="Panel"/>', ("edit", "components/Panel.tsx", "Go", "Send")]
     ops = await run(brain, ctx("make this wider"), writes(root))
     (write,) = ops
     assert isinstance(write, Write) and write.path == "components/Panel.tsx"
-    assert len(seen) == 2
+    assert len(seen) == 3
 
 
 async def test_markup_the_designer_cannot_read_is_never_said_to_them(pi):
@@ -246,7 +290,8 @@ async def test_the_file_of_what_is_pointed_at_is_handed_over_so_the_first_reques
     assert text.index("<other") < text.index('<file path="app/page.tsx">')
     script += [("edit", "components/Panel.tsx", "Go", "Send")]
     await run(brain, context, writes(root))
-    assert len(seen) == 1 and '<other path="components/Panel.tsx">' in asked(seen[0])[0]
+    # The change was the answer to the first request: nothing had to be read first.
+    assert '<other path="components/Panel.tsx">' in asked(seen[0])[0] and "On screen" in tool_results(seen[1])[0]
 
 
 def test_the_files_the_conversation_has_changed_are_handed_over_the_latest_first(pi):
@@ -358,7 +403,7 @@ async def test_said_to_the_director_a_change_in_another_file_is_on_screen_after_
     await d.on_seen(look([changed(text="Send", words=["Go", "Send"])], id=state["id"], since="s1"))
     await d.wait_idle()
     await asyncio.sleep(0.3)
-    assert len(seen) == 1
+    assert len(seen) == 2  # the change, and the model saying that was all of it
     assert [m for m in sent if m["t"] in ("say", "problem", "cant")] == []
     await d.aclose()
 

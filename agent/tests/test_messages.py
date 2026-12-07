@@ -84,6 +84,36 @@ async def test_letting_go_waits_for_the_last_words_to_be_heard(desk):
     assert brain.calls[0][1].new == "make it say send"
 
 
+async def test_a_phrase_unfinished_at_letting_go_is_sent_the_moment_it_is_finished(desk):
+    """Words were known to be on their way, and now they are in: there is nothing more to listen for."""
+    d, brain, sent = desk
+    brain.fast_script = [[swap("Go", "Send")]]
+    d.release_grace_s = 2.0
+    d.on_talk(True)
+    d.on_interim("make it say")
+    d.on_talk(False)
+    await asyncio.sleep(0.03)
+    d.on_final("make it say send")
+    await settle(d)
+    assert brain.calls and brain.calls[0][1].new == "make it say send"
+
+
+async def test_with_nothing_unfinished_letting_go_still_listens_a_moment_for_words_on_their_way(desk):
+    """Speech-to-text says nothing of the last second until a phrase is finished, so its silence is not the end."""
+    d, brain, sent = desk
+    brain.fast_script = [[swap("Go", "Send")]]
+    d.release_grace_s = 0.15
+    d.on_talk(True)
+    d.on_final("make it say send.")
+    d.on_talk(False)
+    await asyncio.sleep(0.05)
+    assert brain.calls == []
+    d.on_final("And nothing else.")
+    await asyncio.sleep(0.2)
+    await d.wait_looked()
+    assert brain.calls[0][1].new == "make it say send. And nothing else."
+
+
 async def test_words_still_unfinished_long_after_letting_go_are_sent_as_they_stand(desk):
     d, brain, sent = desk
     brain.fast_script = [[swap("Go", "Send")]]
@@ -93,6 +123,29 @@ async def test_words_still_unfinished_long_after_letting_go_are_sent_as_they_sta
     await asyncio.sleep(0.3)
     await d.wait_looked()
     assert brain.calls[0][1].new == "make it say send"
+
+
+async def test_how_loud_the_microphone_was_before_letting_go_is_kept_for_finding_a_better_rule(tmp_path):
+    """Nothing acts on it yet. With it on record, whether words were still being said at the
+    moment of letting go can be told from sessions that happened, and the wait chosen by that."""
+    from pablo.trace import Trace, load
+
+    async def send(msg):
+        pass
+
+    d = Director(FakeBrain(), send, None, starter=STARTER, trace=Trace(tmp_path / "t.jsonl"))
+    d.release_grace_s = 0.01
+    d.start()
+    await d.on_hello([], None, can_try=True)
+    d.on_talk(True)
+    d.on_talk(False, levels=[0, 0.25, 0.5])
+    d.on_talk(True)
+    d.on_talk(False, levels=["loud", {}])  # not what was agreed: left out, and the key still works
+    d.on_talk(True)
+    d.on_talk(False, levels=[0.1] * 500)
+    await d.aclose()
+    talks = [e for e in load(tmp_path / "t.jsonl") if e["e"] == "talk" and not e["on"]]
+    assert [e.get("levels") for e in talks] == [[0, 0.25, 0.5], None, None]
 
 
 async def test_holding_the_key_and_saying_nothing_sends_nothing(desk):

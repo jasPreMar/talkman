@@ -21,7 +21,8 @@ import {
   type Usage,
 } from "./protocol";
 import { SCRATCH_KEY, clearSession, loadSession, saveSession } from "./storage";
-import { EMPTY, amend, append, outsideStep, replayDuration, replayFrames, scrubTo, sideFiles, type DesignState, type Timeline } from "./timeline";
+import { listen, type Meter } from "./micLevel";
+import { EMPTY, amend, append, outsideStep, replayDuration, replayFrames, scrubTo, sideFiles, sidesOf, type DesignState, type Timeline } from "./timeline";
 
 export type Connection = "connecting" | "waiting" | "ready" | "offline" | "error";
 
@@ -57,6 +58,7 @@ const stateFields = (s: StateFields): StateFields => ({
   cause: s.cause,
   kind: s.kind,
   ...(s.side ? { side: s.side } : {}),
+  ...(s.sides?.length ? { sides: s.sides } : {}),
 });
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -415,7 +417,7 @@ export function usePablo(
       try {
         if (!known.has(path)) {
           const now = await where.others.read(path);
-          const ours = t.states.some((s) => s.side?.path === path && (s.side.before === now || s.side.code === now));
+          const ours = t.states.some((s) => sidesOf(s).some((change) => change.path === path && (change.before === now || change.code === now)));
           if (!ours) continue;
           known.set(path, now);
         }
@@ -471,6 +473,17 @@ export function usePablo(
   // key to talk asks for "on" and then "off" within a moment, and the first time
   // "on" has to open the microphone, which takes a while. Overlapping calls
   // left the track half published: shown locally, but never reaching the agent.
+  const micMeter = useRef<Meter | null>(null);
+  useEffect(() => {
+    if (!micTrack) return;
+    const meter = listen(micTrack);
+    micMeter.current = meter;
+    return () => {
+      meter?.stop();
+      if (micMeter.current === meter) micMeter.current = null;
+    };
+  }, [micTrack]);
+
   const micWish = useRef(false);
   const micQueue = useRef<Promise<void>>(Promise.resolve());
   const applyMic = useCallback((on: boolean) => {
@@ -961,7 +974,11 @@ export function usePablo(
       if (remember) wanted.current.mic = on;
       // A hold is one message: the agent keeps what is said until the key is let go.
       // Let go with Shift held as well, it is for the slower model.
-      else send({ t: "talk", on, ...(slower && !on ? { slower } : {}) });
+      else {
+        // How loud the microphone was as the key came up goes with it: see micLevel.ts.
+        const levels = on ? [] : (micMeter.current?.recent() ?? []);
+        send({ t: "talk", on, ...(slower && !on ? { slower } : {}), ...(levels.length ? { levels } : {}) });
+      }
       if (on) setCant(null);
       // Before the agent is there, nobody is listening. Do not pretend to: the
       // talk button says it is still connecting.

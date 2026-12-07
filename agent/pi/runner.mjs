@@ -6,8 +6,9 @@
 // pi reads and searches the project by itself. It never writes: each file its
 // edit and write tools want written is handed to the agent, which puts it on
 // screen as a step of Pablo's history and answers with what the page drew.
-// When a change has shown, the run stops before another model request is made.
-// When it drew nothing or broke the page, pi is told so and goes on.
+// pi is told that, and goes on until the model has no more to do: what was
+// asked may take several edits, in one file or in several, and the first one
+// showing on screen is not the end of it.
 //
 // In:   {t:"ask", n, root, system, prompt, model, url, key, max, effort}
 //       {t:"wrote", n, w, ok, changed, text}     the answer to a "write"
@@ -16,6 +17,7 @@
 // Out:  {t:"ready"}
 //       {t:"doing", n, tool, args}               a tool call began
 //       {t:"write", n, w, path, before, code}    a file to write, path inside root
+//       {t:"failed", n, tool, text}              a tool call came to nothing, and the model was told why
 //       {t:"call", n, input, output}             a model request ended, with its tokens
 //       {t:"idle", n, said, edits}               the model stopped with no change on screen
 //       {t:"done", n, calls, edits, landed, gaveUp, said, error}
@@ -43,6 +45,9 @@ const home = mkdtempSync(join(tmpdir(), "pablo-pi-"));
 process.on("exit", () => rmSync(home, { recursive: true, force: true }));
 
 const out = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
+
+/** The words of what a tool answered. */
+const wordsOf = (content) => (Array.isArray(content) ? content.map((part) => part?.text ?? "").join(" ") : String(content ?? ""));
 
 /** Each service a model is asked at, by its address and the model's id. */
 const known = new Map();
@@ -103,15 +108,12 @@ async function ask({ n, root, system, prompt, model: id, url, key, max = 12, eff
         const full = resolve(root, String(event.input?.path ?? ""));
         const answer = state.wrote.get(full);
         state.wrote.delete(full);
+        if (event.isError) out({ t: "failed", n, tool: event.toolName, text: wordsOf(event.content).slice(0, 300) });
         if (event.isError || !answer) return undefined;
         state.edits++;
         if (answer.changed) state.landed = true;
         const note = answer.changed ? (answer.text ? `On screen: ${answer.text}` : "") : answer.text || "Nothing changed on screen.";
         return note ? { content: [...event.content, { type: "text", text: note }] } : undefined;
-      });
-      // The change is on screen. Whatever else the model asked for in the same breath has run too.
-      pi.on("turn_end", async () => {
-        if (state.landed) void state.session?.abort();
       });
     };
 
@@ -149,8 +151,9 @@ async function ask({ n, root, system, prompt, model: id, url, key, max = 12, eff
       const usage = event.message.usage ?? {};
       out({ t: "call", n, input: usage.input ?? 0, output: usage.output ?? 0 });
       if (event.message.errorMessage && !state.landed) state.error = String(event.message.errorMessage).slice(0, 400);
-      if (state.calls >= max && !state.landed) {
-        state.gaveUp = true;
+      if (state.calls >= max) {
+        // Enough. With nothing on screen it is given up; with a change on screen, that change stands.
+        if (!state.landed) state.gaveUp = true;
         void session.abort();
       }
     });

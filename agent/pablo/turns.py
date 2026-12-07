@@ -160,6 +160,26 @@ class Turns:
         if found:
             found[0][found[1]].gone = reason
 
+    def joined(self, id: str, into: str) -> None:
+        """State `id` was the first part of a step that state `into` now holds whole: one
+        instruction stays one state. What the page measured for that part is kept with the whole."""
+        found = self._find(id)
+        if not found:
+            return
+        part = found[0].pop(found[1])
+        whole = self._find(into)
+        if not whole:
+            return
+        deed = whole[0][whole[1]]
+        deed.path = deed.path or part.path
+        shown = lambda effect: bool(effect) and (effect.changed or effect.unseen)  # noqa: E731
+        if shown(part.effect) and shown(deed.effect):
+            both = replace(deed.effect, changed=part.effect.changed or deed.effect.changed, text=f"{part.effect.text} {deed.effect.text}")
+            deed.effect, deed.detail = both, f"{part.detail or part.effect.text} {deed.detail or deed.effect.text}"
+        elif shown(part.effect) or not deed.effect:
+            # The last part drew nothing, or was not measured: what the step did is what the part before it did.
+            deed.effect, deed.detail = part.effect, part.detail
+
     def seen(self, id: str, effect: Effect, detail: str = "") -> None:
         """What the page measured on screen for a state, and the same at more length."""
         found = self._find(id)

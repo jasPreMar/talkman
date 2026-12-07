@@ -18,6 +18,8 @@ export type StateFields = {
   kind: StateKind;
   /** Set when the change belonged to another component and was made in its file. `code` is then unchanged. */
   side?: SideChange;
+  /** The other files the step changed besides that one, when what was asked took more than one. */
+  sides?: SideChange[];
 };
 
 // "checking": a change went wrong and is being gone over again, out of sight.
@@ -216,7 +218,8 @@ export type ClientMessage =
   // the agent keeps the same step, under the same id.
   | { t: "outside"; id: string; parent: string | null; code: string }
   // The talk key went down or came up. What is said while it is held is sent as one message.
-  | { t: "talk"; on: boolean; slower?: boolean }
+  // `levels`, on letting go: how loud the microphone was in each short step of the last second or so.
+  | { t: "talk"; on: boolean; slower?: boolean; levels?: number[] }
   // An offer taken up after nothing came of a message: `how` is the option's id.
   | { t: "again"; turn: number; how: string }
   | { t: "config"; voice: boolean }

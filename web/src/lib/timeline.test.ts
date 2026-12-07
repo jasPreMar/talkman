@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY, amend, append, follow, outsideStep, replayFrames, scrubTo, sideFiles, viewed, type DesignState, type Timeline } from "./timeline";
+import { EMPTY, amend, append, follow, outsideStep, replayFrames, scrubTo, sideFiles, sidesOf, viewed, type DesignState, type Timeline } from "./timeline";
 
 const state = (n: number): DesignState => ({
   id: `s${n}`,
@@ -121,6 +121,24 @@ describe("a step that changed another file", () => {
     expect(sideFiles(t)).toEqual({ [PANEL]: "old" });
     // And a change made after going back builds on that.
     expect(sideFiles(append(t, side(4, PANEL, "old", "newer")))).toEqual({ [PANEL]: "newer" });
+  });
+
+  it("is kept when more of the same step takes its place: one step can change several files", () => {
+    // This file after another one: the step holds both.
+    const here = amend(steps(state(1), side(2, PANEL, "old", "new")), state(3), "s2");
+    expect(here.states.map((s) => s.id)).toEqual(["s1", "s3"]);
+    expect(sideFiles(here)).toEqual({ [PANEL]: "new" });
+    expect(sideFiles(scrubTo(here, 0))).toEqual({ [PANEL]: "old" });
+    // The same file again: from what it was before the step, to what the step left.
+    const again = amend(steps(state(1), side(2, PANEL, "old", "new")), side(3, PANEL, "new", "newer"), "s2");
+    expect(again.states[1].side).toEqual({ path: PANEL, before: "old", code: "newer" });
+    expect(sideFiles(scrubTo(again, 0))).toEqual({ [PANEL]: "old" });
+    // A second file: both are the step's, and both go back with it.
+    const two = amend(steps(state(1), side(2, PANEL, "old", "new")), side(3, "app/styles.css", "", ".wide {}"), "s2");
+    expect(two.states.map((s) => s.id)).toEqual(["s1", "s3"]);
+    expect(sideFiles(two)).toEqual({ [PANEL]: "new", "app/styles.css": ".wide {}" });
+    expect(sideFiles(scrubTo(two, 0))).toEqual({ [PANEL]: "old", "app/styles.css": "" });
+    expect(sidesOf(two.states[1]).map((change) => change.path)).toEqual([PANEL, "app/styles.css"]);
   });
 
   it("names nothing when no step touched another file", () => {

@@ -61,7 +61,8 @@ NOTHING = "I didn't change anything for that."
 NOT_SHOWN = "I couldn't get that to show on screen."
 ON_PURPOSE = (
     "Those words were sent on purpose, and the designer is waiting. If they ask for a change, make it now"
-    " with the edit tool. If they ask a question, answer it in one short sentence of plain words."
+    " with the edit tool. If they ask a question, answer it in one short sentence of plain words. If they ask for"
+    " nothing (praise, thanks, a passing remark), reply with the single word: wait."
 )
 """Sent on when words that were sent on purpose were answered with nothing."""
 NO_TAG = (
@@ -82,11 +83,11 @@ What you are given:
 - <other>: other files of the project as they are now, given because the change is likely to belong in one of them. Do not read them again.
 
 How to work:
-- When <new> is not an instruction about the design yet (a half sentence, thinking aloud, talk to someone else), reply with the single word: wait. With <sent/>, the words were sent on purpose and are the whole message: make the change, or when they ask a question, answer it in one short sentence. Never reply wait to them.
+- When <new> is not an instruction about the design yet (a half sentence, thinking aloud, talk to someone else), reply with the single word: wait. With <sent/>, the words were sent on purpose and are the whole message: make the change, or when they ask a question, answer it in one short sentence. Reply wait to them only when they ask for nothing at all: praise, thanks, a passing remark. Never explain why there is nothing to do.
 - Parts of the screen are written in other files that <file> imports: components, styles, content. When the change belongs in one of those, change it there: straight away when it is given in <other>, and when it is not, find it and read it first. A change to one thing itself belongs where that thing is written. A change to how things are arranged belongs to the file that puts them next to each other.
-- Make the change with the edit tool, in as few steps as you can. Do not explain, plan or ask first. Change only what was asked, and leave everything else exactly as it is.
-- After an edit you are told what the page drew. If nothing changed on screen, or the page broke, look again and put it right.
-- When the change is on screen, stop.
+- Make the change with the edit tool, in as few steps as you can: when it takes several edits, or edits to several files, make them all in the same reply. Do not explain, plan or ask first. Change only what was asked, and leave everything else exactly as it is.
+- After an edit you are told what the page drew. If nothing changed on screen, the page broke, or an edit could not be made, look again and put it right.
+- When everything <new> asked for has been made, stop: reply with nothing more. What the page drew is told to you so you know the edit arrived, not as something to improve on.
 - Going back is not an edit. When the designer wants the change on screen gone, reply with only `<undo id="last"/>`. When they want the design as it was at an earlier state, reply with only `<show id="s12"/>`. Never retype by hand what these can take back. Only an earlier change that is to go while later ones stay is taken out by hand, with the edit tool.
 - Every change you make is drawn on the designer's screen at once, and nothing is ever under way but what you do in this reply. So when they ask what you did, whether something was done, or whether you are working on it, answer from <turns> alone: what was changed and what the page measured, or that nothing was. Never say a change was made, or is being made, that <turns> does not show.
 - When they say a change did not work, or that they cannot see it, do not explain or argue. Look at <screen> and the code, find what is wrong, and fix it now.
@@ -415,6 +416,8 @@ class PiBrain:
                     wrote = answer[0] if answer else Wrote(False, False, "The change was not made.")
                     steps.append(f"  wrote {msg.get('path')}: {'changed' if wrote.changed else 'no change' if wrote.ok else 'failed'} {wrote.text[:160]}")
                     self.runner.send({"t": "wrote", "n": n, "w": msg.get("w"), "ok": wrote.ok, "changed": wrote.changed, "text": wrote.text})
+                elif kind == "failed":
+                    steps.append(f"  {msg.get('tool')} failed: {str(msg.get('text') or '')[:160]}")
                 elif kind == "call":
                     # Each request is one the service counts. The first was charged when it left.
                     if budget:
@@ -501,11 +504,12 @@ class PiBrain:
     @classmethod
     def _said(cls, text: str, tried: bool, sent: bool = False) -> list[Op]:
         """What pi's last words come to when no change of its own is on screen: a move in the
-        history, something to tell the designer, or nothing. Words sent on purpose are always
-        answered, and markup is never read out."""
+        history, something to tell the designer, or nothing. Markup is never read out. Nor is
+        anything when it twice took words sent on purpose as asking for nothing: the designer
+        is shown that nothing was changed, by the director, and is not talked to about it."""
         kind, ops = cls._reply(text)
         if kind in ("moves", "words"):
             return ops
         if tried:
             return [Say(NOT_SHOWN)]
-        return [Say(NOTHING)] if sent else []
+        return [Say(NOTHING)] if sent and kind == "markup" else []

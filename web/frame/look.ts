@@ -8,6 +8,7 @@ import { handlersOf, idleRules } from "./unseen";
 import { iconOf, textOf } from "./pointer";
 import { compare, Readings, stylesApart, type Box, type Change, type Facts } from "./seen";
 import { SOURCE_LINE } from "./source";
+import { hasNoSize } from "./visible";
 
 type Post = (message: Record<string, unknown>) => void;
 
@@ -107,12 +108,17 @@ function hiddenWhy(element: Element, rect: DOMRect, computed: CSSStyleDeclaratio
   if (!displayed) return "not displayed";
   if (computed.visibility !== "visible") return "hidden";
   if (opacity < 0.01) return "fully transparent";
-  if (rect.width < 0.5 || rect.height < 0.5) return "no size";
+  // A shape of a picture: a line, an outline, an arrow.
+  const shape = element instanceof SVGGeometryElement;
+  const stroked = shape && computed.stroke !== "none" && parseFloat(computed.strokeWidth) > 0;
+  if (hasNoSize(rect.width, rect.height, stroked)) return "no size";
   const x = rect.left + rect.width / 2;
   const y = rect.top + rect.height / 2;
   if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return ""; // out of view: nothing to test
   // What the browser would hand a click at its middle. Something that takes no clicks cannot be asked this way.
   if (computed.pointerEvents === "none") return "";
+  // Nor can a shape: the middle of its box is often where it draws nothing (a ring, an outline).
+  if (shape) return "";
   const top = document.elementsFromPoint(x, y).find((hit) => root.contains(hit));
   if (!top || top === element || element.contains(top)) return "";
   if (top.contains(element)) return "facing away or clipped";

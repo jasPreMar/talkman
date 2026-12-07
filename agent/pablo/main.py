@@ -295,7 +295,7 @@ async def entrypoint(ctx: JobContext) -> None:
             director.on_measured(msg)
         elif kind == "talk":
             # The talk key went down or came up. What is said while it is held is one message.
-            director.on_talk(bool(msg.get("on")), slower=bool(msg.get("slower")))
+            director.on_talk(bool(msg.get("on")), slower=bool(msg.get("slower")), levels=msg.get("levels"))
         elif kind == "again":
             # The designer took up an offer made when nothing came of a message.
             director.on_again(msg.get("turn"), msg.get("how"))

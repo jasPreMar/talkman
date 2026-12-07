@@ -136,7 +136,7 @@ async def test_the_agent_is_not_left_waiting_when_the_page_says_nothing(project)
     assert told == [Wrote(True, True, "")]
 
 
-async def test_each_file_it_writes_is_told_apart_and_follows_the_one_before(project):
+async def test_each_file_it_writes_is_told_apart_and_all_of_them_are_one_step(project):
     d, brain, sent, _ = project
     told: list[Wrote] = []
     wide = PANEL.replace("<button>", '<button className="wide">')
@@ -147,11 +147,63 @@ async def test_each_file_it_writes_is_told_apart_and_follows_the_one_before(proj
     d.on_result(first["id"], True)
     await d.on_seen(look([], id=first["id"], since="s1"))
     second = await step(sent, 2)
-    assert second["side"]["path"] == "app/styles.css" and second["parent"] == first["id"]
+    # More of the same instruction: it takes the first one's place, where the first one stood.
+    assert second["side"]["path"] == "app/styles.css" and second["replaces"] == first["id"] and second["parent"] == "s1"
     d.on_result(second["id"], True)
     await d.on_seen(look(SHOWS, id=second["id"], since=first["id"]))
     await d.wait_idle()
     assert [w.changed for w in told] == [False, True]
+    assert first["id"] not in d.doc.states and d.doc.base.id == second["id"] and d.doc.base.parent == "s1"
+    (turn,) = d._record()
+    assert [deed.id for deed in turn.deeds if deed.kind == "changed"] == [second["id"]]
+
+
+async def test_a_change_to_this_file_and_to_another_is_one_step_and_one_undo(project):
+    d, brain, sent, _ = project
+    told: list[Wrote] = []
+    main = TOP.replace("<Panel />", "<main><Panel /></main>")
+    brain.fast_script = [[Write("app/page.tsx", TOP, main, told.append), Write("components/Panel.tsx", PANEL, SEND, told.append)], [Undo("last")]]
+    d.on_typed("wrap it in a main and make the button say send")
+    first = await step(sent)
+    assert first["code"] == main and "side" not in first
+    d.on_result(first["id"], True)
+    await d.on_seen(look([changed(text="Go", tag="main", key="1", box={"width": [240, 800]})], id=first["id"], since="s1"))
+    second = await step(sent, 2)
+    assert second["code"] == main and second["side"]["path"] == "components/Panel.tsx" and second["replaces"] == first["id"]
+    d.on_result(second["id"], True)
+    await d.on_seen(look(SHOWS, id=second["id"], since=first["id"]))
+    await d.wait_idle()
+    # What the page measured for the first part is still told.
+    (turn,) = d._record()
+    (deed,) = [deed for deed in turn.deeds if deed.kind == "changed"]
+    assert "<main>" in deed.effect.text and "Send" in deed.effect.text and deed.path == "components/Panel.tsx"
+    d.on_typed("no, undo that")
+    for _ in range(500):
+        jumps = [m for m in sent if m["t"] == "state" and m["kind"] == "jump"]
+        if jumps:
+            break
+        await asyncio.sleep(0.001)
+    (back,) = jumps
+    # Both files go back: this one by its text, the other by the page, which puts it as it was at that state.
+    assert back["code"] == TOP and d.doc.base.id == back["id"]
+
+
+async def test_a_second_part_the_page_could_not_draw_leaves_the_first_part_standing(project):
+    d, brain, sent, _ = project
+    told: list[Wrote] = []
+    main = TOP.replace("<Panel />", "<main><Panel /></main>")
+    brain.fast_script = [[Write("app/page.tsx", TOP, main, told.append), Write("components/Panel.tsx", PANEL, "export function Panel() {", told.append)]]
+    d.on_typed("wrap it in a main and make the button say send")
+    first = await step(sent)
+    d.on_result(first["id"], True)
+    await d.on_seen(look([changed(text="Go", tag="main")], id=first["id"], since="s1"))
+    second = await step(sent, 2)
+    d.on_result(second["id"], False, "Unexpected end of file")
+    await d.wait_idle()
+    assert [w.ok for w in told] == [True, False]
+    assert d.doc.base.id == first["id"] and second["id"] not in d.doc.states
+    (turn,) = d._record()
+    assert [deed.id for deed in turn.deeds if deed.kind == "changed" and not deed.gone] == [first["id"]]
 
 
 async def test_a_turn_the_agent_worked_on_itself_gets_no_second_look(project):
