@@ -1,0 +1,60 @@
+# Pablo as a mode of pi
+
+A [pi](https://github.com/earendil-works/pi) package. You run the normal pi in a project's folder, with the project's own dev server and your own browser showing it, and type `/pablo`. From then on pi works the way Pablo does: small changes to the running app, one undoable step for each thing asked, and a line that says what changed.
+
+This is stage one of `docs/superpowers/specs/2026-12-07-pablo-as-pi-mode-design.md`: typing only. No voice, no pointing, no page of Pablo's own. It needs no LiveKit project and no `uv`.
+
+## Try it
+
+You need pi installed and signed in to a model: `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`, then start `pi` and type `/login` (pi's own quickstart has the other ways). Then, in the folder of an app whose dev server is running:
+
+```bash
+pi -e /path/to/pablo/pi-mode --pablo
+```
+
+`-e` loads the package for that one run. To have `/pablo` in every pi session, install it once:
+
+```bash
+pi install /path/to/pablo/pi-mode
+```
+
+| | |
+| --- | --- |
+| `/pablo` | Switch the mode on or off. `--pablo` starts with it on. |
+| `/undo`, or Alt+Z | Take back the last change, whole, without asking the model. |
+| `/redo`, or Shift+Alt+Z | Put it back. |
+
+Alt+Z needs a terminal that sends Option as Alt. `/undo` always works.
+
+## What the mode does
+
+- **Rules.** Pablo's working rules are added to pi's prompt (`rules.ts`): change only what was asked, make every edit a request needs in the same reply, stop when it is done, do not explain, a question gets one sentence and no change.
+- **Tools.** The model can read, search, edit and write, and nothing else. No shell.
+- **One instruction is one step.** Before pi's first write to a file, what the file held is kept. When the run ends, the files that differ are one step (`steps.ts`). Something you type while a run is still going is a step of its own. Undo and redo move a whole step. A file the step made is removed by undoing it. A file something else changed since is left alone, and you are told; the history still moves on, so the step before can be reached. The model is told at its next turn, so it is where you are. When you ask for a change to be undone in words, the model does it with the same undo, and does not type the old code back in.
+- **What happened, from the files.** When a run ends, one line says which files changed, or that nothing did, or that an edit could not be made (`outcome.ts`). It comes from comparing files, not from what the model said. It is always in pi's footer; it is also shown as a notice unless the model only answered in words.
+- **Undo during a run** stops the run and takes back what it had written. If it had written nothing yet, it is only stopped, and the change before it stays until you undo again. The mode cannot be switched during a run.
+- **The mode, the history and the tools pi had before are kept with the session**, so a session carried on with `pi --continue` is as you left it and can still undo.
+
+What it cannot do yet: it knows a change reached the file, not that it drew on screen. That comes back with pointing.
+
+## Speed
+
+```bash
+node speed/run.mjs --standin
+```
+
+times each request in `speed/requests.json` on a copy of the small app in `speed/sample`, two ways: plain pi, and pi with the mode on. For each it gives the time from sending to the model's first word, to the first file written, and to the end, with how many times the model was asked and which files changed.
+
+`--standin` answers from a script and costs nothing; its times are the wiring's, not a model's. A real model is `--provider NAME --model ID` (and `--thinking LEVEL`), as pi is signed in to it, and spends money. `--app DIR` and `--requests FILE` point it at another app and other requests; the app is copied, never changed. `--out FILE` keeps the numbers as JSON, and `--only plain` or `--only pablo` runs one way.
+
+The last row is the middle of the requests that wrote a file. If a request fails or takes longer than `--wait` (ten minutes for a model), that way ends there and what was timed before it is still given. It does not time today's Pablo; that has its own tool in `agent/pablo/measure.py`.
+
+## Tests
+
+```bash
+node --test
+```
+
+from this folder, with Node 24 or later. `steps`, `outcome`, `standin` and `measure` are tested by themselves. `mode` and `speed` run the real pi (the one named in `PI_BIN`, else a copy in `agent/pi` if this checkout has one, else the `pi` you have installed) in its RPC mode against the scripted stand-in in `test/standin.mjs`. No model is asked and pi's own settings are not touched.
+
+This folder has no `node_modules` on purpose: pi supplies its own packages to an extension, and a second copy here could get in their way.

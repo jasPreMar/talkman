@@ -1,0 +1,234 @@
+// Pablo as a mode of pi. `/pablo` switches it on and off.
+//
+// While it is on, pi works by Pablo's rules, with tools that only read and edit; everything written for one
+// thing asked is one step that `/undo` and `/redo` move without asking the model; and when a run ends, one
+// line says what changed, worked out from the files and not from what the model said.
+//
+// This file is only the wiring to pi. The history is in steps.ts, the words in outcome.ts, the rules in
+// rules.ts, and how a tool's path is read in paths.ts.
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { ended, note, went } from "./outcome.ts";
+import { fileOf } from "./paths.ts";
+import { RULES } from "./rules.ts";
+import { disk, type Entry, History, type Step } from "./steps.ts";
+
+/** What the model may use while the mode is on: reading, searching, editing, and going back. */
+const READ_AND_EDIT = ["read", "grep", "find", "edit", "write"];
+const BACK = ["undo", "redo"];
+/** pi's own, for when what was active before the mode is not known. */
+const USUAL = ["read", "bash", "edit", "write"];
+const WRITES = new Set(["edit", "write"]);
+const STATUS = "pablo";
+/** What is kept in the session: the steps, the mode with the tools pi had before it, and notes not yet given. */
+const HISTORY = "pablo-history";
+const MODE = "pablo-mode";
+const NOTE = "pablo-note";
+/** How long an undo waits for a run it stopped to be over. */
+const STOP_WAIT_MS = 10_000;
+
+type Mode = { on: boolean; own?: string[] };
+type Note = { text?: string; told?: boolean };
+/** One run, or the part of it that answers one thing asked. */
+type Run = { tried: Map<string, boolean>; calls: Map<string, string>; back: boolean };
+const fresh = (): Run => ({ tried: new Map(), calls: new Map(), back: false });
+
+export default function pablo(pi: ExtensionAPI): void {
+  let on = false;
+  /** The tools pi had before the mode was switched on, to give back when it is switched off. */
+  let own: string[] | undefined;
+  let history = new History(disk);
+  /** What the model is to be told at its next turn about changes taken back or put forward. */
+  let notes: string[] = [];
+  /** For each file, whether its last edit could not be made ("" is an edit that never had a file). */
+  let run = fresh();
+  /** A run is under way. */
+  let running = false;
+  /** Those waiting for a run that was stopped to be over, to be given the step it left. */
+  let settling: ((step: Step | null) => void)[] = [];
+
+  pi.registerFlag("pablo", { description: "Start in Pablo mode", type: "boolean", default: false });
+
+  const show = (ctx: ExtensionContext, line?: string) => ctx.ui.setStatus(STATUS, on ? (line ? `pablo · ${line}` : "pablo") : undefined);
+  /** The mode's tools are active: only the mode makes undo and redo so. */
+  const modeTools = () => pi.getActiveTools().some((name) => BACK.includes(name));
+
+  /**
+   * The mode, the steps and the notes as the session's current branch has them. pi has already put back the
+   * tools the session last had, which may be the mode's own, so what pi had before the mode is read from
+   * the session and never from what is active now.
+   */
+  function restore(ctx: ExtensionContext, reason: string) {
+    const entries: Entry[] = [];
+    let mode: Mode | undefined;
+    notes = [];
+    for (const entry of ctx.sessionManager.getBranch()) {
+      if (entry.type !== "custom") continue;
+      if (entry.customType === HISTORY) entries.push(entry.data as Entry);
+      if (entry.customType === MODE) mode = entry.data as Mode;
+      if (entry.customType === NOTE) {
+        const kept = entry.data as Note;
+        if (kept.told) notes = [];
+        else if (kept.text) notes.push(kept.text);
+      }
+    }
+    history = new History(disk, entries, (entry) => pi.appendEntry(HISTORY, entry));
+    run = fresh();
+    const flag = pi.getFlag("pablo") === true;
+    // The flag is for the start of pi. After that the session says, so moving in its tree does not switch the mode back on.
+    const was = on;
+    on = mode ? (flag && reason === "startup") || mode.on : flag && reason !== "tree";
+    own = mode?.own ?? (modeTools() ? USUAL : pi.getActiveTools());
+    if (on) pi.setActiveTools([...READ_AND_EDIT, ...BACK]);
+    else if (modeTools()) pi.setActiveTools(own);
+    if (on !== (mode?.on ?? false)) pi.appendEntry(MODE, { on, own } satisfies Mode);
+    if (on || was) show(ctx);
+  }
+
+  pi.on("session_start", async (event, ctx) => restore(ctx, event.reason));
+  pi.on("session_tree", async (_event, ctx) => restore(ctx, "tree"));
+
+  pi.registerCommand("pablo", {
+    description: "Switch Pablo mode on or off: small changes to a running app, one undoable step for each thing asked",
+    handler: async (args, ctx) => {
+      // A run is all in the mode or all out of it, so that what it writes is never half a step.
+      if (!ctx.isIdle()) {
+        ctx.ui.notify("Pablo mode can be switched when pi has finished.", "warning");
+        return;
+      }
+      const asked = args.trim().toLowerCase();
+      const next = asked === "on" ? true : asked === "off" ? false : !on;
+      if (next !== on) {
+        on = next;
+        if (on) {
+          own = modeTools() ? USUAL : pi.getActiveTools();
+          pi.setActiveTools([...READ_AND_EDIT, ...BACK]);
+        } else {
+          pi.setActiveTools(own ?? USUAL);
+        }
+        pi.appendEntry(MODE, { on, own } satisfies Mode);
+        ctx.ui.setStatus(STATUS, on ? "pablo" : undefined);
+      }
+      ctx.ui.notify(on ? "Pablo mode is on. Say what to change. /undo and /redo move one change at a time, and /pablo leaves." : "Pablo mode is off.", "info");
+    },
+  });
+
+  /** What was written since the last thing asked is one step, and one line says what changed. */
+  function close(ctx: ExtensionContext, aborted: boolean): Step | null {
+    const step = history.end();
+    const failed = [...run.tried].filter(([, bad]) => bad).map(([path]) => path);
+    const line = ended({ step, failed, aborted, cwd: ctx.cwd });
+    // An answer in words, or the model going back, is not announced: only what was done to the files, or tried.
+    if (step || run.tried.size) ctx.ui.notify(line, step && !failed.length ? "info" : "warning");
+    if (step || !run.back) show(ctx, line);
+    run = fresh();
+    return step;
+  }
+
+  async function go(kind: "undo" | "redo", ctx: ExtensionContext) {
+    if (!ctx.isIdle()) {
+      // Only an undo, in the mode, stops a run: it takes back what that run wrote, and nothing before it.
+      if (kind !== "undo" || !on || !running) {
+        ctx.ui.notify("pi is working. Try again when it has finished.", "warning");
+        return;
+      }
+      const settled = new Promise<Step | null>((done) => settling.push(done));
+      ctx.abort();
+      const step = await Promise.race([settled, new Promise<null>((done) => setTimeout(() => done(null), STOP_WAIT_MS).unref())]);
+      if (!step) {
+        const line = "Stopped before it changed anything.";
+        ctx.ui.notify(line, "info");
+        show(ctx, line);
+        return;
+      }
+    }
+    const moved = kind === "undo" ? history.undo() : history.redo();
+    const line = went(kind, moved, ctx.cwd);
+    ctx.ui.notify(line, moved?.moved ? "info" : "warning");
+    show(ctx, line);
+    if (moved?.moved) {
+      const text = note(kind, moved, ctx.cwd);
+      notes.push(text);
+      pi.appendEntry(NOTE, { text } satisfies Note);
+    }
+  }
+
+  pi.registerCommand("undo", { description: "Take back the last change Pablo mode made, without asking the model", handler: async (_args, ctx) => go("undo", ctx) });
+  pi.registerCommand("redo", { description: "Put back the change last taken back, without asking the model", handler: async (_args, ctx) => go("redo", ctx) });
+  pi.registerShortcut("alt+z", { description: "Take back the last change (Pablo mode)", handler: async (ctx) => go("undo", ctx) });
+  pi.registerShortcut("alt+shift+z", { description: "Put the change back (Pablo mode)", handler: async (ctx) => go("redo", ctx) });
+
+  // The model goes back with a tool, so that going back is one undo and never old code typed in again.
+  for (const kind of ["undo", "redo"] as const) {
+    pi.registerTool({
+      name: kind,
+      label: kind === "undo" ? "Undo" : "Redo",
+      description: kind === "undo" ? "Take back the last change made to the files, whole, as it was before that change." : "Put back the change that was last taken back.",
+      promptSnippet: kind === "undo" ? "Take back the last change to the files" : "Put back the change last taken back",
+      defaultActive: false,
+      parameters: Type.Object({}),
+      async execute(_id, _params, _signal, _onUpdate, ctx) {
+        if (history.writing) throw new Error(`You have already edited files in this reply, so ${kind} cannot be used now. Put them right with the edit tool.`);
+        const moved = kind === "undo" ? history.undo() : history.redo();
+        const line = went(kind, moved, ctx.cwd);
+        run.back = true;
+        ctx.ui.notify(line, moved?.moved ? "info" : "warning");
+        show(ctx, line);
+        return { content: [{ type: "text", text: line }], details: {} };
+      },
+    });
+  }
+
+  pi.on("before_agent_start", async (event) => {
+    if (on) (event.systemPromptOptions.sections ??= {}).pablo = RULES;
+    if (!notes.length) return undefined;
+    const told = notes.join("\n");
+    notes = [];
+    pi.appendEntry(NOTE, { told: true } satisfies Note);
+    return { message: { customType: NOTE, content: told, display: false } };
+  });
+
+  pi.on("agent_start", async () => {
+    running = true;
+  });
+
+  // Something else asked while a run is under way joins that run. What was written before it is a step of
+  // its own, so each thing asked can be taken back by itself.
+  pi.on("message_start", async (event, ctx) => {
+    if (on && event.message.role === "user" && (history.writing || run.tried.size)) close(ctx, false);
+  });
+
+  // Before a write: keep what the file holds. The path is made whole, so pi writes exactly the file that was kept.
+  pi.on("tool_call", async (event, ctx) => {
+    if (!on || !WRITES.has(event.toolName)) return undefined;
+    const input = event.input as { path?: unknown };
+    if (typeof input.path !== "string" || !input.path) return undefined;
+    const file = fileOf(input.path, ctx.cwd);
+    input.path = file;
+    history.touch(file);
+    return undefined;
+  });
+
+  // Whether each edit was made is taken from where pi reports every call, the ones it refuses before they run included.
+  pi.on("tool_execution_start", async (event, ctx) => {
+    if (!on || !WRITES.has(event.toolName)) return;
+    const path = (event.args as { path?: unknown } | undefined)?.path;
+    run.calls.set(event.toolCallId, typeof path === "string" && path ? fileOf(path, ctx.cwd) : "");
+  });
+
+  pi.on("tool_execution_end", async (event) => {
+    if (!on || !WRITES.has(event.toolName)) return;
+    const path = run.calls.get(event.toolCallId) ?? "";
+    // An edit that is made answers for one before it that had no file to its name: the model tried again.
+    if (!event.isError) run.tried.delete("");
+    run.tried.set(path, event.isError);
+  });
+
+  pi.on("agent_settled", async (event, ctx) => {
+    running = false;
+    const waiting = settling;
+    settling = [];
+    const step = on || history.writing ? close(ctx, event.aborted) : null;
+    for (const done of waiting) done(step);
+  });
+}
