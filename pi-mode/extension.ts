@@ -1,6 +1,6 @@
 // Pablo as a mode of pi. `/pablo` switches it on and off.
 //
-// While it is on, pi works by Pablo's rules, with tools that only read and edit; everything written for one
+// While it is on, pi has Pablo's role in place of its own, with tools that only read and edit; everything written for one
 // thing asked is one step that `/undo` and `/redo` move without asking the model; and when a run ends, one
 // line says what changed, worked out from the files and not from what the model said.
 //
@@ -180,7 +180,15 @@ export default function pablo(pi: ExtensionAPI): void {
   }
 
   pi.on("before_agent_start", async (event) => {
-    if (on) (event.systemPromptOptions.sections ??= {}).pablo = RULES;
+    if (on) {
+      // The role opens the prompt in place of pi's own opening. pi's is for a coding assistant, and brings rules
+      // with it that tell the model to reply and to name files, which is the opposite of the role.
+      const options = event.systemPromptOptions;
+      options.customPrompt = RULES;
+      // What pi says about using each tool the model has goes with its own opening, so it is given again here.
+      const guidance = [...new Set(options.selectedTools.flatMap((name) => options.toolGuidelines[name] ?? []))];
+      if (guidance.length) (options.sections ??= {}).editing = guidance.map((rule) => `- ${rule}`).join("\n");
+    }
     if (!notes.length) return undefined;
     const told = notes.join("\n");
     notes = [];
