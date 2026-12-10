@@ -32,6 +32,11 @@ async function project(script, options = {}) {
 const edit = (path, oldText, newText) => ({ name: "edit", arguments: { path, edits: [{ oldText, newText }] } });
 const both = { calls: [edit("src/page.jsx", "Welcome", "Hello"), edit("./src/button.jsx", "Start", "Begin")] };
 const systemOf = (request) => request.messages.filter((message) => message.role === "system").map((message) => message.content).join("\n");
+/** The latest the model was told about how to work: the last system message of a request. */
+const latestSystemOf = (request) => request.messages.filter((message) => message.role === "system").at(-1)?.content ?? "";
+/** How Pablo's role opens, and words that are only in pi's own prompt. */
+const ROLE = /You are in Pablo mode/;
+const PIS_OWN = /coding assistant/;
 const wordsOf = (message) => (typeof message.content === "string" ? message.content : (message.content ?? []).map((part) => part.text ?? "").join("\n"));
 
 test("with the mode off, pi is as it was: its own tools and no rules", async () => {
@@ -40,10 +45,11 @@ test("with the mode off, pi is as it was: its own tools and no rules", async () 
   const [request] = pi.requests();
   assert.ok(request.tools.includes("bash"));
   assert.ok(!request.tools.includes("undo"));
-  assert.doesNotMatch(systemOf(request), /<pablo>/);
+  assert.doesNotMatch(systemOf(request), ROLE);
+  assert.match(systemOf(request), PIS_OWN);
 });
 
-test("/pablo gives the model the rules and only tools that read and edit", async () => {
+test("/pablo gives the model the role and only tools that read and edit", async () => {
   const { pi } = await project([{ says: "hello", then: [{ text: "hi" }] }]);
   const turned = await pi.prompt("/pablo");
   assert.match(notices(turned.records).join("\n"), /Pablo mode is on/);
@@ -51,7 +57,48 @@ test("/pablo gives the model the rules and only tools that read and edit", async
   await pi.prompt("hello");
   const [request] = pi.requests();
   assert.deepEqual([...request.tools].sort(), ["edit", "find", "grep", "read", "redo", "undo", "write"]);
-  assert.match(systemOf(request), /<pablo>[\s\S]*Change only what was asked[\s\S]*<\/pablo>/);
+  assert.match(systemOf(request), ROLE);
+  assert.match(systemOf(request), /You are not being spoken to/);
+});
+
+test("in the mode the role stands in place of pi's own words: nothing tells the model to reply, or to name files", async () => {
+  const { pi } = await project([{ says: "hello", then: [{ text: "hi" }] }], { args: ["--pablo"] });
+  await pi.prompt("hello");
+  const system = systemOf(pi.requests()[0]);
+  assert.match(system, ROLE);
+  assert.doesNotMatch(system, PIS_OWN);
+  assert.doesNotMatch(system, /concise in your responses/i);
+  assert.doesNotMatch(system, /Show file paths/i);
+  assert.doesNotMatch(system, /Pi documentation/i);
+  assert.doesNotMatch(system, /<pablo>/, "the role is the opening of the prompt, not a section added to pi's");
+});
+
+test("in the mode pi's own guidance for the tools the model has is kept", async () => {
+  const { pi } = await project([{ says: "hello", then: [{ text: "hi" }] }], { args: ["--pablo"] });
+  await pi.prompt("hello");
+  assert.match(systemOf(pi.requests()[0]), /<editing>[\s\S]*oldText[\s\S]*<\/editing>/);
+});
+
+test("the mode switched on part way: the model is told the role, and that pi's own words no longer hold", async () => {
+  const { pi } = await project([{ says: "hello", then: [{ text: "hi" }] }, { says: "again", then: [{ text: "hi" }] }]);
+  await pi.prompt("hello");
+  await pi.prompt("/pablo");
+  await pi.prompt("again");
+  const latest = latestSystemOf(pi.requests().at(-1));
+  assert.match(latest, ROLE);
+  assert.match(latest, /<editing>/);
+  assert.doesNotMatch(latest, /concise in your responses/i);
+});
+
+test("the mode switched off part way: the model is given pi's own words back", async () => {
+  const { pi } = await project([{ says: "hello", then: [{ text: "hi" }] }, { says: "again", then: [{ text: "hi" }] }], { args: ["--pablo"] });
+  await pi.prompt("hello");
+  await pi.prompt("/pablo");
+  await pi.prompt("again");
+  const latest = latestSystemOf(pi.requests().at(-1));
+  assert.match(latest, PIS_OWN);
+  assert.match(latest, /concise in your responses/i);
+  assert.doesNotMatch(latest, ROLE);
 });
 
 test("/pablo again gives pi's own tools back and takes the rules away", async () => {
@@ -63,7 +110,8 @@ test("/pablo again gives pi's own tools back and takes the rules away", async ()
   const [request] = pi.requests();
   assert.ok(request.tools.includes("bash"));
   assert.ok(!request.tools.includes("undo"));
-  assert.doesNotMatch(systemOf(request), /<pablo>/);
+  assert.doesNotMatch(systemOf(request), ROLE);
+  assert.match(systemOf(request), PIS_OWN);
 });
 
 test("a run that edits two files is one step: one line names both, and one undo puts both back", async () => {
@@ -169,7 +217,7 @@ test("--pablo starts with the mode on", async () => {
   await pi.prompt("hello");
   const [request] = pi.requests();
   assert.ok(!request.tools.includes("bash"));
-  assert.match(systemOf(request), /<pablo>/);
+  assert.match(systemOf(request), ROLE);
 });
 
 test("steps are only kept while the mode is on", async () => {
@@ -232,7 +280,7 @@ test("a session carried on keeps the mode and the steps", async () => {
   const again = await start({ cwd: first.cwd, script, home, session: true, args: ["--continue"] });
   open.push(() => again.stop());
   await again.prompt("hi");
-  assert.match(systemOf(again.requests().at(-1)), /<pablo>/, "the mode is still on");
+  assert.match(systemOf(again.requests().at(-1)), ROLE, "the mode is still on");
   assert.ok(!again.requests().at(-1).tools.includes("bash"));
   const undone = await again.prompt("/undo");
   assert.deepEqual(notices(undone.records), ["Took back the last change: src/page.jsx."]);
@@ -281,11 +329,11 @@ test("a session started with --pablo and carried on is still in the mode, and le
   await pi.stop();
   const again = await carryOn();
   await again.prompt("hi");
-  assert.match(systemOf(again.requests().at(-1)), /<pablo>/);
+  assert.match(systemOf(again.requests().at(-1)), ROLE);
   await again.prompt("/pablo");
   await again.prompt("hi");
   assert.deepEqual(tools(again.requests().at(-1)), ["bash", "edit", "read", "write"]);
-  assert.doesNotMatch(systemOf(again.requests().at(-1)), /<pablo>/);
+  assert.doesNotMatch(systemOf(again.requests().at(-1)), ROLE);
 });
 
 test("the mode left off stays off when the session is carried on, with pi's own tools", async () => {
@@ -297,7 +345,7 @@ test("the mode left off stays off when the session is carried on, with pi's own 
   const again = await carryOn();
   await again.prompt("hi");
   assert.deepEqual(tools(again.requests().at(-1)), ["bash", "edit", "read", "write"]);
-  assert.doesNotMatch(systemOf(again.requests().at(-1)), /<pablo>/);
+  assert.doesNotMatch(systemOf(again.requests().at(-1)), ROLE);
 });
 
 test("--pablo on a session carried on switches the mode on, though it was left off", async () => {
@@ -308,7 +356,7 @@ test("--pablo on a session carried on switches the mode on, though it was left o
   await pi.stop();
   const again = await carryOn(["--pablo"]);
   await again.prompt("hi");
-  assert.match(systemOf(again.requests().at(-1)), /<pablo>/);
+  assert.match(systemOf(again.requests().at(-1)), ROLE);
   assert.ok(!again.requests().at(-1).tools.includes("bash"));
 });
 
