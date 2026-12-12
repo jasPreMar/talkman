@@ -1,0 +1,17 @@
+@import "tailwindcss";
+:root { color-scheme: dark; }
+
+@theme {
+  --color-stone-100: #f4f3f2;
+  --color-stone-200: #e6e5e3;
+  --color-stone-400: #a3a19e;
+  --color-stone-500: #757370;
+  --color-stone-700: #3a3937;
+  --color-stone-800: #272625;
+  --color-stone-900: #1a1918;
+  --color-stone-950: #0d0d0c;
+}
+
+@keyframes blink {
+  50% { opacity: 0; }
+}

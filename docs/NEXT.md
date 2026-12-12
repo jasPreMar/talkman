@@ -1,5 +1,7 @@
 # What to work on next
 
+> **Older direction, kept as a record.** This file was written for the Storybook work, which is not being continued. What is being built now is in `AGENTS.md`.
+
 Written on 2026-11-30 from what Jason said at the end of that day's session, for whoever picks Pablo up next. Read this before starting. `README.md` says how Pablo works today; this says what matters.
 
 Where this file quotes Jason it says so. The rest is a summary of what he said, and the section "Where the code stands" is the previous session's own report.
