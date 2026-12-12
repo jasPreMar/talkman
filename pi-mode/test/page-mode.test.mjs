@@ -1,6 +1,6 @@
 // The channel to the page, run through pi itself with the scripted stand-in: what a page is told as pi works.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -30,7 +30,7 @@ async function project(script, options = {}) {
     await pi.stop();
     rmSync(cwd, { recursive: true, force: true });
   });
-  return { pi, at: `http://127.0.0.1:${port}`, port };
+  return { pi, at: `http://127.0.0.1:${port}`, port, cwd };
 }
 
 /** Whether anything answers at the address. */
@@ -66,14 +66,17 @@ test("started in the mode, the channel is there from the start", async () => {
 });
 
 test("a page is told when pi starts working, the file being edited, and what changed when it is done", async () => {
-  const { pi, at } = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }]);
+  const { pi, at, cwd } = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }]);
+  const path = join(cwd, "src/page.jsx");
   await pi.prompt("/pablo");
   const page = await listen(`${at}/events`, ORIGIN);
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
   await pi.prompt("greet");
-  assert.deepEqual(await page.next(), { working: true, file: null, line: null });
-  assert.deepEqual(await page.next(), { working: true, file: "src/page.jsx", line: null });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: "Changed src/page.jsx." });
+  assert.deepEqual(await page.next(), { working: true, file: null, line: null, at: null });
+  // Where the edit is: first from what the model means to replace, then from what the file shows was changed.
+  assert.deepEqual(await page.next(), { working: true, file: "src/page.jsx", line: null, at: { path, lines: [[2, 2]], written: false } });
+  assert.deepEqual(await page.next(), { working: true, file: "src/page.jsx", line: null, at: { path, lines: [[2, 2]], written: true } });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: "Changed src/page.jsx.", at: null });
   page.close();
 });
 
@@ -96,7 +99,7 @@ test("something asked while a run is under way: the page is told what the first 
   const told = [];
   do told.push(await page.next());
   while (told.at(-1).working);
-  assert.deepEqual(told.at(-1), { working: false, file: null, line: "Changed src/button.jsx." });
+  assert.deepEqual(told.at(-1), { working: false, file: null, line: "Changed src/button.jsx.", at: null });
   assert.ok(told.some((state) => state.working && state.line === "Changed src/page.jsx."), JSON.stringify(told));
 });
 
@@ -105,9 +108,9 @@ test("a page is told of a change taken back", async () => {
   await pi.prompt("/pablo");
   await pi.prompt("greet");
   const page = await listen(`${at}/events`, ORIGIN);
-  assert.deepEqual(await page.next(), { working: false, file: null, line: "Changed src/page.jsx." });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: "Changed src/page.jsx.", at: null });
   await pi.prompt("/undo");
-  assert.deepEqual(await page.next(), { working: false, file: null, line: "Took back the last change: src/page.jsx." });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: "Took back the last change: src/page.jsx.", at: null });
   page.close();
 });
 
@@ -131,4 +134,56 @@ test("when another pi has the port, the mode still works and says the page will 
   assert.match(notices(turned.records).join("\n"), new RegExp(`port ${first.port}`));
   const run = await second.pi.prompt("greet");
   assert.match(notices(run.records).join("\n"), /Changed src\/page\.jsx\./);
+});
+
+test("while the model is still typing an edit, a page is told the lines it is on, before the file is changed", async () => {
+  const { pi, at, cwd } = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "<h1>Welcome</h1>", "<h1>Hello</h1>\n    <p>New</p>")] }] }], { typing: 40 });
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await page.next();
+  const run = pi.prompt("greet");
+  let told;
+  do told = await page.next();
+  while (!told.at);
+  assert.equal(told.file, "src/page.jsx");
+  assert.deepEqual(told.at, { path: join(cwd, "src/page.jsx"), lines: [[2, 2]], written: false });
+  assert.equal(readFileSync(join(cwd, "src/page.jsx"), "utf8"), PAGE);
+  // Then the lines that were changed, and then nothing once the run is over.
+  do told = await page.next();
+  while (!told.at?.written);
+  assert.deepEqual(told.at, { path: join(cwd, "src/page.jsx"), lines: [[2, 3]], written: true });
+  assert.match(readFileSync(join(cwd, "src/page.jsx"), "utf8"), /Hello/);
+  do told = await page.next();
+  while (told.working);
+  assert.equal(told.at, null);
+  await run;
+  page.close();
+});
+
+test("a whole file written is shown by the lines that changed, once it is written", async () => {
+  const { pi, at, cwd } = await project([{ says: "greet", then: [{ calls: [{ name: "write", arguments: { path: "src/page.jsx", content: PAGE.replace("Welcome", "Hello") } }] }] }]);
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await page.next();
+  const run = pi.prompt("greet");
+  const told = [];
+  do told.push(await page.next());
+  while (told.at(-1).working);
+  assert.deepEqual(told.filter((state) => state.at).map((state) => state.at), [{ path: join(cwd, "src/page.jsx"), lines: [[2, 2]], written: true }]);
+  await run;
+  page.close();
+});
+
+test("an edit that could not be made leaves the page shown nowhere", async () => {
+  const { pi, at } = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Goodbye", "Hello")] }, { text: "" }] }]);
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await page.next();
+  const run = pi.prompt("greet");
+  const told = [];
+  do told.push(await page.next());
+  while (told.at(-1).working);
+  assert.deepEqual(told.filter((state) => state.at), []);
+  await run;
+  page.close();
 });

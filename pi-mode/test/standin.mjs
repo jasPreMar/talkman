@@ -39,10 +39,17 @@ const callsOf = (reply) => {
   return reply.calls ?? [];
 };
 
+/** How many characters of a tool call's arguments arrive at once, when they are typed. */
+const PIECE = 12;
+
 const chunk = (fields) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 0, model: "m", choices: [], ...fields })}\n\n`;
 
-/** Starts the stand-in on a free port. Each request is added to `log` as a line of JSON when a path is given. */
-export function serve(script, { log, delay = 0 } = {}) {
+/**
+ * Starts the stand-in on a free port. Each request is added to `log` as a line of JSON when a path is given.
+ * `delay` is a wait before each answer. `typing` is a wait between the pieces of a tool call's arguments,
+ * which then arrive a few characters at a time, as a model types them; without it they arrive whole.
+ */
+export function serve(script, { log, delay = 0, typing = 0 } = {}) {
   let n = 0;
   const server = createServer(async (request, response) => {
     if (request.method !== "POST") {
@@ -59,8 +66,15 @@ export function serve(script, { log, delay = 0 } = {}) {
     response.writeHead(200, { "Content-Type": "text/event-stream" });
     const calls = callsOf(reply);
     if (calls.length) {
-      const tool_calls = calls.map((call, index) => ({ index, id: `call_${++n}`, type: "function", function: { name: call.name, arguments: JSON.stringify(call.arguments) } }));
+      const tool_calls = calls.map((call, index) => ({ index, id: `call_${++n}`, type: "function", function: { name: call.name, arguments: typing ? "" : JSON.stringify(call.arguments) } }));
       response.write(chunk({ choices: [{ index: 0, delta: { role: "assistant", content: null, tool_calls }, finish_reason: null }] }));
+      for (const [index, call] of typing ? calls.entries() : []) {
+        const whole = JSON.stringify(call.arguments);
+        for (let at = 0; at < whole.length; at += PIECE) {
+          await new Promise((done) => setTimeout(done, typing));
+          response.write(chunk({ choices: [{ index: 0, delta: { tool_calls: [{ index, function: { arguments: whole.slice(at, at + PIECE) } }] }, finish_reason: null }] }));
+        }
+      }
       response.write(chunk({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }));
     } else {
       response.write(chunk({ choices: [{ index: 0, delta: { role: "assistant", content: reply.text ?? "" }, finish_reason: null }] }));

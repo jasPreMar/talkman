@@ -50,9 +50,10 @@ pi is in a terminal and the app is in a browser beside it (any browser; [termina
 <script src="http://127.0.0.1:3418/pablo.js" async></script>
 ```
 
-- **pi tells the page how things stand** (`page.ts`): whether it is working, the file being edited, and the last line the mode showed. Each change is sent whole, and a page that joins late is told at once.
+- **pi tells the page how things stand** (`page.ts`): whether it is working, the file being edited and the lines the edit is on, and the last line the mode showed. Each change is sent whole, and a page that joins late is told at once.
 - **The page can speak** to pi. What it says is given to other extensions as the `pablo:page` event. When it says hello, pi's footer names the page.
-- **On the page** (`overlay.js`), `window.__pablo` has `state`, `follow(fn)` and `say(type, more)`. Anything to be drawn on the page is built on those, in a shadow root of its own. All it draws so far is a small badge in the corner, as a stand-in to show the channel works.
+- **On the page** (`overlay.js`), `window.__pablo` has `state`, `follow(fn)` and `say(type, more)`. Anything to be drawn on the page is built on those, in a shadow root of its own. It draws a small badge in the corner, and an outline over what is being edited.
+- **What is being edited is outlined** on the page. While the model is still typing an edit, pi finds the lines it will replace (`where.ts`) and the page outlines every element drawn from them, in amber. Once the edit is written, pi sends the lines that changed, and the outline turns green on what the page then draws, and fades. Which element comes from which lines is asked of the framework that drew the page (React, Preact, Vue, Svelte, Solid) through [element-source](https://www.npmjs.com/package/element-source), kept unchanged in `vendor/` and served beside the script, so nothing is added to the app's build. An edit to something that is not an element, such as a stylesheet, outlines nothing.
 
 Only pages on this machine are answered. With the mode off nothing listens, and without the tag, or when the port is taken, the mode works as before.
 
@@ -76,6 +77,6 @@ The last row is the middle of the requests that wrote a file. If a request fails
 node --test
 ```
 
-from this folder, with Node 24 or later. `steps`, `outcome`, `standin`, `measure` and `page` are tested by themselves. `overlay` runs the page's script in a real browser, and is skipped where Playwright is not installed. `mode`, `page-mode` and `speed` run the real pi (the one named in `PI_BIN`, else a copy in `agent/pi` if this checkout has one, else the `pi` you have installed) in its RPC mode against the scripted stand-in in `test/standin.mjs`. No model is asked and pi's own settings are not touched.
+from this folder, with Node 24 or later. `steps`, `outcome`, `standin`, `measure`, `where` and `page` are tested by themselves. `overlay` runs the page's script in a real browser, and is skipped where Playwright is not installed. `mode`, `page-mode` and `speed` run the real pi (the one named in `PI_BIN`, else a copy in `agent/pi` if this checkout has one, else the `pi` you have installed) in its RPC mode against the scripted stand-in in `test/standin.mjs`. No model is asked and pi's own settings are not touched.
 
 This folder has no `node_modules` on purpose: pi supplies its own packages to an extension, and a second copy here could get in their way.
