@@ -1,4 +1,4 @@
-// Pablo as a mode of pi. `/pablo` switches it on and off.
+// Pablo as a mode of pi. `/view` switches it on and off.
 //
 // While it is on, pi has Pablo's role in place of its own, with tools that only read and edit; a run is over
 // when its edits are made, without the model being asked again; everything written for one thing asked is
@@ -89,7 +89,7 @@ export default function pablo(pi: ExtensionAPI): void {
     },
   });
 
-  pi.registerFlag("pablo", { description: "Start in Pablo mode", type: "boolean", default: false });
+  pi.registerFlag("view", { description: "Start in Pablo mode", type: "boolean", default: false });
 
   /** The mode's line in pi's footer. A line that says what happened is also told to the page. */
   const show = (ctx: ExtensionContext, line?: string) => {
@@ -138,7 +138,7 @@ export default function pablo(pi: ExtensionAPI): void {
     }
     history = new History(disk, entries, (entry) => pi.appendEntry(HISTORY, entry));
     run = fresh();
-    const flag = pi.getFlag("pablo") === true;
+    const flag = pi.getFlag("view") === true;
     // The flag is for the start of pi. After that the session says, so moving in its tree does not switch the mode back on.
     const was = on;
     on = mode ? (flag && reason === "startup") || mode.on : flag && reason !== "tree";
@@ -153,7 +153,7 @@ export default function pablo(pi: ExtensionAPI): void {
   pi.on("session_start", async (event, ctx) => restore(ctx, event.reason));
   pi.on("session_tree", async (_event, ctx) => restore(ctx, "tree"));
 
-  pi.registerCommand("pablo", {
+  pi.registerCommand("view", {
     description: "Switch Pablo mode on or off: small changes to a running app, one undoable step for each thing asked",
     handler: async (args, ctx) => {
       // A run is all in the mode or all out of it, so that what it writes is never half a step.
@@ -175,7 +175,7 @@ export default function pablo(pi: ExtensionAPI): void {
         ctx.ui.setStatus(STATUS, on ? "pablo" : undefined);
         await page(ctx);
       }
-      ctx.ui.notify(on ? "Pablo mode is on. Say what to change. /undo and /redo move one change at a time, and /pablo leaves." : "Pablo mode is off.", "info");
+      ctx.ui.notify(on ? "Pablo mode is on. Say what to change. /undo and /redo move one change at a time, and /view leaves." : "Pablo mode is off.", "info");
     },
   });
 
