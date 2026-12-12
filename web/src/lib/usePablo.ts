@@ -20,7 +20,6 @@ import {
   type StateFields,
   type Usage,
 } from "./protocol";
-import { outbox, storyNow } from "./stories";
 import { SCRATCH_KEY, clearSession, loadSession, saveSession } from "./storage";
 import { EMPTY, amend, append, replayDuration, replayFrames, scrubTo, sideFiles, type DesignState, type Timeline } from "./timeline";
 
@@ -56,7 +55,6 @@ const stateFields = (s: StateFields): StateFields => ({
   cause: s.cause,
   kind: s.kind,
   ...(s.side ? { side: s.side } : {}),
-  ...(s.turn !== undefined ? { turn: s.turn } : {}),
 });
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -76,8 +74,6 @@ export type DesignTarget =
       check?: (path: string, code: string) => Promise<string | null>;
       /** The project's other files, for a change that belongs to a component this file only uses. */
       others?: OtherFiles;
-      /** The story the file is shown through: where its file is once the host has said, and where a text is written. */
-      story?: { path: () => string | null; name?: () => string | null; find: (text: string) => Promise<{ path: string; line: number }[]> };
     }
   /** A session with no file picked: the project is running, and there is nothing to change yet. */
   | { kind: "none" };
@@ -203,7 +199,6 @@ export function usePablo(
   const wanted = useRef({ mic: false, voice: false });
   const readyRef = useRef(false);
   // Previews the agent is writing, by the number of the request.
-  const reconcileAsks = useRef(new Map<number, (text: string | null) => void>());
   const previewAsks = useRef(new Map<number, (result: { code?: string; error?: string }) => void>());
   const previewSeq = useRef(0);
   const queued = useRef<{ text: string; hover: PointTarget | null }[]>([]);
@@ -257,28 +252,6 @@ export function usePablo(
           else reject(new Error(result.error || "The preview could not be written."));
         });
         send({ t: "preview", n, ...request });
-      }),
-    [send],
-  );
-
-  /**
-   * Have the agent make changes on a file as it was last committed, where a merge could not:
-   * see lib/commit.ts. Resolves with the file's text, or null when there is none to be had.
-   */
-  const reconcile = useCallback(
-    (path: string, original: string, steps: { before: string; code: string }[]) =>
-      new Promise<string | null>((resolve) => {
-        if (!readyRef.current) return resolve(null);
-        const n = ++previewSeq.current;
-        const timer = setTimeout(() => {
-          reconcileAsks.current.delete(n);
-          resolve(null);
-        }, PREVIEW_WAIT_MS);
-        reconcileAsks.current.set(n, (text) => {
-          clearTimeout(timer);
-          resolve(text);
-        });
-        send({ t: "reconcile", n, path, original, steps });
       }),
     [send],
   );
@@ -507,22 +480,6 @@ export function usePablo(
     [addLog, getFrameWindow, put, putSide, send, stopReplay, storageKey, syncSides, update],
   );
 
-  // What goes with a message about a story, and the one way such messages are sent: one after
-  // another, each with the story as it stands when its turn comes.
-  type Spoken = { t: "text"; text: string; hover?: PointTarget | null; slower?: boolean } | { t: "talk"; on: boolean; slower?: boolean };
-  const posting = useRef<((message: Spoken) => Promise<void>) | null>(null);
-  const post = useCallback(
-    (message: Spoken) =>
-      (posting.current ??= outbox<Spoken>(send, async () => {
-        const where = targetRef.current;
-        if (where.kind !== "file" || !where.story || !where.others) return {};
-        const path = where.story.path();
-        const about = point.current.pin ?? point.current.hover;
-        return storyNow(where.path, path ? { path, name: where.story.name?.() } : null, where.others.read, where.story.find, about?.text);
-      }))(message),
-    [send],
-  );
-
   const onAgentMessage = useCallback(
     (message: AgentMessage, helloDone: () => void) => {
       switch (message.t) {
@@ -533,8 +490,7 @@ export function usePablo(
           autoRetries.current = 0;
           // A new agent does not know what is selected or pointed at.
           sendPoint();
-          // With the story, as any typed words go.
-          for (const typed of queued.current.splice(0)) void post({ t: "text", ...typed });
+          for (const typed of queued.current.splice(0)) send({ t: "text", ...typed });
           // Restore what the designer had switched on before a reconnect.
           if (wanted.current.voice) send({ t: "config", voice: true });
           if (wanted.current.mic) {
@@ -641,10 +597,6 @@ export function usePablo(
         case "preview":
           previewAsks.current.get(message.n)?.(message);
           previewAsks.current.delete(message.n);
-          break;
-        case "reconciled":
-          reconcileAsks.current.get(message.n)?.(message.text);
-          reconcileAsks.current.delete(message.n);
           break;
         case "usage":
           // An agent started before the limits had gauges sends something else under this name.
@@ -915,15 +867,13 @@ export function usePablo(
       const typed = { text: trimmed, hover: about === undefined ? point.current.hover : about, ...(slower ? { slower } : {}) };
       setCant(null);
       // Typed before the agent is ready: keep it and send it the moment it is.
-      if (readyRef.current) {
-        // The story as it stands goes with the words. In order: a second message waits for the first's.
-        void post({ t: "text", ...typed });
-      } else queued.current.push(typed);
+      if (readyRef.current) send({ t: "text", ...typed });
+      else queued.current.push(typed);
       const key = `t${++typedCount.current}`;
       setCaptions((list) => [...list, { key, text: trimmed, final: true, at: Date.now() }].slice(-4));
       addLog({ kind: "user", text: trimmed, typed: true });
     },
-    [addLog, post],
+    [addLog, send],
   );
 
   const setMic = useCallback(
@@ -933,8 +883,7 @@ export function usePablo(
       if (remember) wanted.current.mic = on;
       // A hold is one message: the agent keeps what is said until the key is let go.
       // Let go with Shift held as well, it is for the slower model.
-      else if (on) send({ t: "talk", on });
-      else void post({ t: "talk", on, ...(slower ? { slower } : {}) });
+      else send({ t: "talk", on, ...(slower && !on ? { slower } : {}) });
       if (on) setCant(null);
       // Before the agent is there, nobody is listening. Do not pretend to: the
       // talk button says it is still connecting.
@@ -948,7 +897,7 @@ export function usePablo(
         addLog({ kind: "note", text: "The microphone is not available. Check the browser's permission." });
       }
     },
-    [addLog, applyMic, post, send],
+    [addLog, applyMic, send],
   );
 
   const setVoice = useCallback(
@@ -1062,7 +1011,6 @@ export function usePablo(
     stopReplay,
     sendText,
     writePreview,
-    reconcile,
     setMic,
     setVoice,
     reconnect,

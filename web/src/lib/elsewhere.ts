@@ -9,8 +9,6 @@
 // it is written: a relative one from the file that has it, and any other by
 // the end of its path, since an alias only ever renames the front of one.
 
-import { isMockData } from "./stories";
-
 import type { OpenHint } from "./protocol";
 
 export type { OpenHint };
@@ -140,8 +138,7 @@ export function offerIn<T extends Entry>(log: T[]): (Extract<T, { kind: "say" }>
  */
 export function changedElsewhere<T extends Entry>(log: T[]): string | null {
   const last = log[log.length - 1] as (T & { side?: string }) | undefined;
-  // A story's file, or mock data, holds no component to look at: such a change is not offered.
-  return last && last.kind === "op" && last.side && !isMockData(last.side) ? last.side : null;
+  return last && last.kind === "op" && last.side ? last.side : null;
 }
 
 type Key = { key: string; shiftKey: boolean; altKey: boolean; metaKey: boolean; ctrlKey: boolean; defaultPrevented: boolean; repeat: boolean };

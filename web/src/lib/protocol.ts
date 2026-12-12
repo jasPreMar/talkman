@@ -18,18 +18,10 @@ export type StateFields = {
   kind: StateKind;
   /** Set when the change belonged to another component and was made in its file. `code` is then unchanged. */
   side?: SideChange;
-  /** Which of the designer's messages the step came of. Steps of one message share it. */
-  turn?: number;
 };
 
 // "checking": a change went wrong and is being gone over again, out of sight.
 /** Nothing came of a message: what it was, what Pablo says of it, and what is offered. */
-/**
- * The story a component is shown through, sent with each message since going through the history changes it.
- * A file can hold several stories: `name` is the one on screen.
- */
-export type StoryNow = { story?: { path: string; code: string; name?: string }; written?: { path: string; line: number }[] };
-
 export type Cant = {
   turn: number;
   words: string;
@@ -90,8 +82,6 @@ export type AgentMessage =
   | { t: "problem"; text: string }
   // The answer to a `preview` request: the file's text, or why it could not be written.
   | { t: "preview"; n: number; code?: string; error?: string }
-  // The answer to a `reconcile` request: the file with the changes made on it, or null when it could not be written.
-  | { t: "reconciled"; n: number; text: string | null }
   // How close Pablo is to each of the model service's limits. Sent when it changes.
   | ({ t: "usage" } & Usage)
   // Which model does each kind of work, and what can be chosen in its place. Sent when it changes.
@@ -218,19 +208,15 @@ export type ClientMessage =
   | ({ t: "seen"; hand?: boolean } & Seen)
   // Typed words, with what the pointer was on when they were sent.
   // With `slower`, the designer sent them to the slower model on purpose.
-  // `story` is the story's file as it stands, and `written` where the text pointed at is written.
-  | ({ t: "text"; text: string; hover?: PointTarget | null; slower?: boolean } & StoryNow)
+  | { t: "text"; text: string; hover?: PointTarget | null; slower?: boolean }
   | { t: "view"; id: string }
   // The talk key went down or came up. What is said while it is held is sent as one message.
-  | ({ t: "talk"; on: boolean; slower?: boolean } & StoryNow)
+  | { t: "talk"; on: boolean; slower?: boolean }
   // An offer taken up after nothing came of a message: `how` is the option's id.
   | { t: "again"; turn: number; how: string }
   | { t: "config"; voice: boolean }
   // Change the model of one kind of work, or how it is set, from now on.
   | ({ t: "model" } & ModelChange)
-  // Make these changes on `original`, a story's file as it was last committed. Each is that file as it
-  // was on disk before and after the change, with data changes around it that are to be left out.
-  | { t: "reconcile"; n: number; path: string; original: string; steps: { before: string; code: string }[] }
   // Write a preview of the component in `path`: a file that draws just it, with example content.
   | {
       t: "preview";

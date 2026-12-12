@@ -6,23 +6,6 @@ Written on 2026-11-30 from what Jason said at the end of that day's session, for
 
 Where this file quotes Jason it says so. The rest is a summary of what he said, and the section "Where the code stands" is the previous session's own report.
 
-## The `storybook` branch, 2026-12-03
-
-Jason could not get to the pages he wanted to work on: the app sits behind nginx and a sign-in. A story has none of that, and is one component at a time, which is what Pablo works on. So this branch opens a project through its Storybook. The design he approved is `docs/superpowers/specs/2026-12-03-storybook-design.md`, the plan is beside it in `plans/`, and `README.md` ("Stories") says how it works.
-
-His rule for content, in his words: changes "to the actual code" are "what I'm actually changing"; a change to something fed by mock data must still work ("I don't want to run into walls or hit errors") and is "just for the sake of this session". The mark on such a step "has to be quiet. I don't want to be distracted." A story edit made with a code change, to keep the story working, is committed ("Commit those").
-
-Seen working on 2026-12-03, on a copy of the `cloud` app of his `web` monorepo (2,087 stories), with a scripted stand-in for the models: the picker listing its stories; a story shown bare; a title changed by pointing at it, which went to the story's file; a change to the component; a new prop with the story passing it; going back and forward across all three; and a commit that held the component and the new prop in the story, and not the title. Not seen with a real model.
-
-What is left, most useful first:
-
-1. **Try it with real models.** Everything about `<data>` rests on the model choosing it when the text comes from the story. The harness tells it where the text is written; whether a weaker model takes the hint is not known.
-2. **Installing in a session's copy.** A session is a fresh worktree with no `node_modules`. The host installs before starting Storybook, which on a large monorepo takes minutes and can rewrite the lockfile. For the check the copy was given links to an existing install. Worth doing properly: link or reuse the checkout's install where the lockfile is the same.
-3. **What the review of the branch left.** A fresh reviewer went over the whole branch on 2026-12-03 and six of its findings were fixed (the agent's copy of the story going stale, a retried or early message losing the story, the second look not seeing the story, a story with no component, the version to commit being taken on the model's word, and the model not being told which story is open). Left, all small: a message sent while another is being answered can take the wrong number; changes to a story are told apart by their text, so the very same change made, undone and made again around a commit can be miscounted; a file with Windows line endings may be committed with them mixed; and for about two seconds after a reload a message goes without the story.
-4. **Under Pablo's controls.** A story drawn at the top left of a full-size canvas sits partly under the view controls until they hide. The tablet and phone views do not have this.
-5. **Mock data kept somewhere unusual** is taken for code, and would be committed. A setting, if it happens.
-6. **Whether this replaces the app path or sits beside it** is not decided. On this branch a project session is Storybook only.
-
 ## The direction since 2026-12-02: the harness, not the model
 
 After a day spent partly on comparing models, Jason corrected course: "You're solving this by testing model combinations. We have a model selector, and some models will always do better than others. What we need to design is the harness, so that it works with whatever model is chosen."

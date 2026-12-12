@@ -1,7 +1,5 @@
 // Git, as Pablo uses it: a session is a branch in its own worktree.
 import { execFile } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 /** Run a command and return what it printed. Rejects with its error text when it fails. */
@@ -117,12 +115,10 @@ export async function removeWorktree(repo, folder) {
   await git(repo, "worktree", "remove", "--force", folder);
 }
 
-/**
- * What a session has done: files changed and not committed, and commits its target does not have.
- * `toCommit` names the changed files that committing would take, when not all of them would be.
- */
-export async function status(worktree, target, toCommit = null) {
-  const changed = toCommit ? toCommit.length : (await changedFiles(worktree)).length;
+/** What a session has done: files changed and not committed, and commits its target does not have. */
+export async function status(worktree, target) {
+  const changes = await git(worktree, "status", "--porcelain");
+  const changed = changes ? changes.split("\n").length : 0;
   let ahead = 0;
   let behind = 0;
   try {
@@ -134,94 +130,9 @@ export async function status(worktree, target, toCommit = null) {
   return { changed, ahead, behind };
 }
 
-/** Run git and give what it printed exactly, with how it ended: for a file's text, where the last line matters. */
-function gitRaw(cwd, args, input = null) {
-  return new Promise((resolve, reject) => {
-    const child = execFile("git", args, { cwd, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if (error && typeof error.code !== "number") reject(new Error((stderr || error.message).trim()));
-      else resolve({ out: stdout, code: error ? error.code : 0, err: stderr });
-    });
-    if (input !== null) child.stdin.end(input);
-  });
-}
-
-/** Every file that differs from the last commit, new ones included, one by one. */
-export async function changedFiles(worktree) {
-  const { out } = await gitRaw(worktree, ["status", "--porcelain", "-z", "-uall"]);
-  const entries = out.split("\0").filter(Boolean);
-  const files = [];
-  for (let i = 0; i < entries.length; i++) {
-    files.push(entries[i].slice(3));
-    // A rename or a copy is followed by the path it came from.
-    if (/[RC]/.test(entries[i].slice(0, 2))) i++;
-  }
-  return files;
-}
-
-/** A file as the last commit has it, or null when it is not in it. */
-export async function headText(worktree, file) {
-  const { out, code } = await gitRaw(worktree, ["show", `HEAD:./${file}`]);
-  return code === 0 ? out : null;
-}
-
-async function mergeFiles(base, ours, theirs) {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "pablo-merge-"));
-  try {
-    for (const [name, text] of [["ours", ours], ["base", base], ["theirs", theirs]]) fs.writeFileSync(path.join(folder, name), text);
-    const { out, code } = await gitRaw(folder, ["merge-file", "-p", "ours", "base", "theirs"]);
-    return code === 0 ? out : null;
-  } finally {
-    fs.rmSync(folder, { recursive: true, force: true });
-  }
-}
-
-/** A text as its words, marks, spaces and line ends, one to a line, so that a merge can go by them. */
-const inPieces = (text) => (text.match(/\n|[^\S\n]+|\w+|[^\w\s]/g) ?? []).map((piece) => JSON.stringify(piece) + "\n").join("");
-const fromPieces = (text) => text.split("\n").filter(Boolean).map((piece) => JSON.parse(piece)).join("");
-
-/**
- * The change from `base` to `theirs`, made on `ours`. `clean` is false when it could not be,
- * and the text is then `ours`.
- *
- * Git merges by lines, and will not make two changes on neighbouring lines: a title reworded
- * and a line added under it, say. Those are merged by their words instead, where only a
- * change to the very same words stands in the way.
- */
-export async function merge3(base, ours, theirs) {
-  let text = await mergeFiles(base, ours, theirs);
-  if (text === null) {
-    const pieces = await mergeFiles(inPieces(base), inPieces(ours), inPieces(theirs));
-    text = pieces === null ? null : fromPieces(pieces);
-  }
-  return text === null ? { text: ours, clean: false } : { text, clean: true };
-}
-
 /** Commit everything in the worktree. Returns the new commit's short id. */
 export async function commitAll(worktree, message) {
   await git(worktree, "add", "-A");
-  await git(worktree, "commit", "-m", message);
-  return git(worktree, "rev-parse", "--short", "HEAD");
-}
-
-/**
- * Commit everything in the worktree but the files named in `held`. A file named with a text
- * is committed as that text; a file named with null is left out. Either way the file on disk
- * is not touched: it keeps what the session made of it.
- */
-export async function commitHeld(worktree, message, held) {
-  await git(worktree, "add", "-A");
-  for (const [file, text] of Object.entries(held)) {
-    const tracked = (await gitRaw(worktree, ["ls-tree", "HEAD", "--", file])).out.trim();
-    // Back to what the last commit has, which for a new file is nothing at all.
-    if (tracked) await git(worktree, "reset", "-q", "HEAD", "--", file);
-    else await git(worktree, "rm", "-q", "--cached", "--ignore-unmatch", "--", file);
-    if (text === null) continue;
-    const { out } = await gitRaw(worktree, ["hash-object", "-w", "--stdin"], text);
-    const mode = tracked ? tracked.split(/\s+/)[0] : "100644";
-    await git(worktree, "update-index", "--add", "--cacheinfo", `${mode},${out.trim()},${file}`);
-  }
-  const staged = await gitRaw(worktree, ["diff", "--cached", "--quiet"]);
-  if (staged.code === 0) throw new Error("There is nothing to commit: the only changes are to the data the stories are shown with.");
   await git(worktree, "commit", "-m", message);
   return git(worktree, "rev-parse", "--short", "HEAD");
 }

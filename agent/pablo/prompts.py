@@ -384,27 +384,13 @@ class Systems(NamedTuple):
     rethink: str
 
 
-_STORY = """
-
-## The story
-The designer is looking at this component through a story: a small file that draws it with made-up data, so that it can be seen without the rest of the app.
-- <story>: that file, with its lines numbered. A file can hold several stories; `name`, when given, is the one on screen. It holds the data the component is shown with (its titles, placeholders, rows, flags) and whatever it is wrapped in. You cannot edit it from here.
-- <written>, when present: the file and line where the text of what the designer pointed at is written. In <file>, it is part of the component. In <story>, it is data.
-- A change to how the component looks or works is made in <file>, as always.
-- A change to something that comes from <story> (other words in a title, another placeholder, more rows, a different state) is made there: reply `<data>what should change, in one sentence</data>` and it is done in the story's file. Nothing on screen is out of reach: never say that something cannot be changed because it comes from the story.
-- When both are needed (a new prop, and a value for it), make the change in <file> and reply with <data> as well."""
-
-
 def systems(ctx) -> Systems:
     """The instructions for what is being worked on: a design made from nothing,
-    a file of the designer's project, or a file in it that is still empty. A component
-    looked at through a story is told what a story is."""
+    a file of the designer's project, or a file in it that is still empty."""
     if not ctx.project:
         return Systems(FAST_SYSTEM, SLOW_SYSTEM, REPAIR_SYSTEM, RETHINK_SYSTEM)
     if not ctx.code.strip():
         return Systems(FAST_NEW, SLOW_NEW, REPAIR_NEW, RETHINK_NEW)
-    if getattr(ctx, "story", None):
-        return Systems(FAST_PROJECT + _STORY, SLOW_PROJECT + _STORY, REPAIR_PROJECT, RETHINK_PROJECT + _STORY)
     return Systems(FAST_PROJECT, SLOW_PROJECT, REPAIR_PROJECT, RETHINK_PROJECT)
 
 
@@ -448,12 +434,6 @@ def render_context(
         f"<file{path}>\n{number_lines(ctx.code) if numbered else ctx.code.rstrip()}\n</file>",
         f"<states>\n{states}\n</states>",
     ]
-    if ctx.story:
-        name = f' name="{ctx.story_name}"' if getattr(ctx, "story_name", "") else ""
-        parts.append(f'<story path="{ctx.story[0]}"{name}>\n{number_lines(ctx.story[1])}\n</story>')
-        if ctx.written:
-            listed = "\n".join(f"{file} line {line}" for file, line in ctx.written)
-            parts.append(f"<written>\n{listed}\n</written>")
     if ctx.screen is not None:
         parts.append(render_screen(ctx.screen))
     turns = turns_text(ctx)

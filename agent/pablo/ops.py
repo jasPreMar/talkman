@@ -146,14 +146,6 @@ class Elsewhere:
 
 
 @dataclass(frozen=True)
-class Data:
-    """The change is to the data a story shows the component with, not to the component:
-    it is made in the story's file. What should change, in a sentence."""
-
-    text: str
-
-
-@dataclass(frozen=True)
 class Malformed:
     """A complete operation that could not be read. It is retried, not dropped:
     the designer asked for something and must not be met with silence."""
@@ -162,10 +154,10 @@ class Malformed:
     reason: str
 
 
-Op = Edit | Patch | Rewrite | Show | Undo | Replay | Say | Ask | Measure | Read | Data | Escalate | Rethink | Done | Fine | Ok | Elsewhere | Malformed
+Op = Edit | Patch | Rewrite | Show | Undo | Replay | Say | Ask | Measure | Read | Escalate | Rethink | Done | Fine | Ok | Elsewhere | Malformed
 
 _OPEN = re.compile(
-    r"<(edit|rewrite|show|undo|replay|done|fine|ok|measure|read|say|ask|data|escalate|rethink|elsewhere|sub|lines|insert|step)\b([^>\n]*)>"
+    r"<(edit|rewrite|show|undo|replay|done|fine|ok|measure|read|say|ask|escalate|rethink|elsewhere|sub|lines|insert|step)\b([^>\n]*)>"
 )
 _CHANGE = re.compile(r"<(sub|lines|insert)\b([^>\n]*)>(.*?)</\1>", re.DOTALL)
 _ARROW = re.compile(r" ?==(?:>|&gt;) ?")  # models sometimes escape the arrow
@@ -292,8 +284,6 @@ class OpParser:
             offers = tuple(line.lstrip("-•* ").strip()[:60] for line in lines if line[0] in "-•*")
             why = " ".join(line for line in lines if line[0] not in "-•*")
             return Ask(why, tuple(offer for offer in offers if offer)[:MAX_OFFERS]) if why else None
-        if name == "data":
-            return Data(body.strip()) if body.strip() else None
         if name == "escalate":
             return Escalate(body.strip()) if body.strip() else None
         if name == "rethink":
