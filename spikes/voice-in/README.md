@@ -30,6 +30,10 @@ cd spikes/voice-in && node --test
 
 They cover the path from the page into pi, with the scripted stand-in. The microphone and Chrome's speech-to-text are not tested.
 
+## Test runs
+
+`runs/` holds the saved runs of the standard test, and `runs/all-runs.html` ranks them. `measure/README.md` says how each run was measured.
+
 ## Not done, on purpose
 
 - When a stretch of speech ends is Chrome's decision. There is no setting for how long a pause must be.
