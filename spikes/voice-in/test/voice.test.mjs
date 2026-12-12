@@ -61,7 +61,7 @@ test("/voice says where the listening page is, and serves it only with its key",
 
 test("words the page heard reach pi as a message, and the change is made", async () => {
   const { pi, read } = await project([{ says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "" }] }]);
-  await pi.prompt("/view");
+  await pi.prompt("/pablo");
   const { address } = await listen(pi);
   const settled = pi.until((record) => record.type === "agent_settled");
   const answer = await heard(address, "make it say hello");
@@ -82,7 +82,7 @@ const ALONE = { says: "say hello", then: [{ edit: { path: "src/page.jsx", oldTex
 
 test("words heard while the model is writing its first reply stop it: both are answered together, as one change", async () => {
   const { pi, read } = await project([{ says: "and begin", then: [BOTH, { text: "" }] }, ALONE], { delay: 500 });
-  await pi.prompt("/view");
+  await pi.prompt("/pablo");
   const { address } = await listen(pi);
   const started = pi.until((record) => record.type === "agent_start");
   const twice = nth(pi, "agent_settled", 2);
@@ -105,7 +105,7 @@ test("a third piece, heard while the whole thought is being answered, stops that
     [{ says: "should say begin", then: [BOTH, { text: "" }] }, { says: "and the button", then: [{ edit: { path: "src/page.jsx", oldText: "Start", newText: "Stop" } }, { text: "" }] }, ALONE],
     { delay: 500 },
   );
-  await pi.prompt("/view");
+  await pi.prompt("/pablo");
   const { address } = await listen(pi);
   const first = nth(pi, "agent_start", 1);
   const second = nth(pi, "agent_start", 2);
@@ -127,7 +127,7 @@ test("a third piece, heard while the whole thought is being answered, stops that
 
 test("a reply that has been in the writing for a while is not stopped: too much would be thrown away", async () => {
   const { pi, read } = await project([{ says: "and begin", then: [{ edit: { path: "src/page.jsx", oldText: "Start", newText: "Begin" } }, { text: "" }] }, ALONE], { delay: 1000 });
-  await pi.prompt("/view");
+  await pi.prompt("/pablo");
   const { address } = await listen(pi);
   const started = pi.until((record) => record.type === "agent_start");
   const settled = pi.until((record) => record.type === "agent_settled");
@@ -167,7 +167,7 @@ async function posting(script, event, n, pieces, options = {}) {
   writeFileSync(helper, POSTS(where, event, n, pieces));
   const made = await project(script, { args: ["-e", SPIKE, "-e", helper], ...options });
   open.push(async () => rmSync(dirname(helper), { recursive: true, force: true }));
-  await made.pi.prompt("/view");
+  await made.pi.prompt("/pablo");
   const { address } = await listen(made.pi);
   writeFileSync(where, new URL(`/heard?t=${address.searchParams.get("t")}`, address).href);
   return { ...made, address };
@@ -249,7 +249,7 @@ test("words heard as a run ends start the next run together, as one message", as
     { args: ["-e", SPIKE, "-e", helper] },
   );
   open.push(async () => rmSync(dirname(helper), { recursive: true, force: true }));
-  await pi.prompt("/view");
+  await pi.prompt("/pablo");
   const { address } = await listen(pi);
   writeFileSync(where, new URL(`/heard?t=${address.searchParams.get("t")}`, address).href);
   const twice = pi.until((record) => record.type === "agent_settled" && pi.records.filter((entry) => entry.record.type === "agent_settled").length === 2, 8000);

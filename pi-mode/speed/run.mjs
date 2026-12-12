@@ -82,7 +82,7 @@ const wait = Number(values.wait ?? (values.standin ? 30_000 : 600_000));
 async function timed(way) {
   const cwd = mkdtempSync(join(tmpdir(), "pablo-pi-speed-app-"));
   cpSync(values.app, cwd, { recursive: true, filter: (path) => !SKIP.has(path.split("/").pop()) });
-  const pi = await start({ cwd, script, bin: values.pi, extension: way === "pablo" ? PACKAGE : null, args: [...chosen, ...(way === "pablo" ? ["--view"] : [])], wait, delay: Number(values.slow) });
+  const pi = await start({ cwd, script, bin: values.pi, extension: way === "pablo" ? PACKAGE : null, args: [...chosen, ...(way === "pablo" ? ["--pablo"] : [])], wait, delay: Number(values.slow) });
   // When the folder was first seen to change since a request was sent.
   let seen = null;
   const watcher = watch(cwd, { recursive: true }, () => (seen ??= performance.now()));

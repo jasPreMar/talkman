@@ -4,7 +4,7 @@ Pablo is Jason's live design tool. He says what he wants and sees a good, simple
 
 ## Where things are
 
-- `pi-mode/` is the new Pablo: a pi package that adds a `/view` mode to the normal pi. This is what is being built now. Start with `pi-mode/README.md`.
+- `pi-mode/` is the new Pablo: a pi package that adds a `/pablo` mode to the normal pi. This is what is being built now. Start with `pi-mode/README.md`.
 - `docs/superpowers/specs/2026-12-07-pablo-as-pi-mode-design.md` is the design Jason approved, and the plan beside it in `docs/superpowers/plans/` says how it was built and what was learned about pi.
 - `spikes/voice-in/` is a throwaway trial of voice: speech reaches pi as if typed. `spikes/voice-in/runs/` holds the saved test runs, and `runs/all-runs.html` ranks them.
 - `docs/superpowers/specs/2026-12-11-current-file-after-edit-design.md` and `2026-12-11-voice-take-back-design.md` are the newest designs.
@@ -46,6 +46,6 @@ cd pi-mode && node --test
 
 This needs Node 24 and pi installed (the tests drive pi in its RPC mode against the stand-in; `PI_BIN` names a different pi to use). All tests should pass before and after a change.
 
-After changing the mode's code, `/reload` in pi loads the new version. `/view` switches the mode on and off. While the mode is on pi has no shell, so switch it off, or use a pi started without `--view`, to run the tests.
+After changing the mode's code, `/reload` in pi loads the new version. `/pablo` switches the mode on and off. While the mode is on pi has no shell, so switch it off, or use a pi started without `--pablo`, to run the tests.
 
 pi's own documentation covers extensions, packages, RPC mode and the terminal UI. Read it before guessing how pi behaves, and check a behaviour with a small throwaway extension when the documentation is unclear.

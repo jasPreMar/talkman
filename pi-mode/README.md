@@ -1,6 +1,6 @@
 # Pablo as a mode of pi
 
-A [pi](https://github.com/earendil-works/pi) package. You run the normal pi in a project's folder, with the project's own dev server and your own browser showing it, and type `/view`. From then on pi works the way Pablo does: small changes to the running app, one undoable step for each thing asked, and a line that says what changed.
+A [pi](https://github.com/earendil-works/pi) package. You run the normal pi in a project's folder, with the project's own dev server and your own browser showing it, and type `/pablo`. From then on pi works the way Pablo does: small changes to the running app, one undoable step for each thing asked, and a line that says what changed.
 
 This is stage one of `docs/superpowers/specs/2026-12-07-pablo-as-pi-mode-design.md`: typing only. No voice, no pointing, no page of Pablo's own. It needs no LiveKit project and no `uv`.
 
@@ -9,10 +9,10 @@ This is stage one of `docs/superpowers/specs/2026-12-07-pablo-as-pi-mode-design.
 You need pi installed and signed in to a model: `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`, then start `pi` and type `/login` (pi's own quickstart has the other ways). Then, in the folder of an app whose dev server is running:
 
 ```bash
-pi -e /path/to/pablo/pi-mode --view
+pi -e /path/to/pablo/pi-mode --pablo
 ```
 
-`-e` loads the package for that one run. To have `/view` in every pi session, install it once:
+`-e` loads the package for that one run. To have `/pablo` in every pi session, install it once:
 
 ```bash
 pi install /path/to/pablo/pi-mode
@@ -20,7 +20,7 @@ pi install /path/to/pablo/pi-mode
 
 | | |
 | --- | --- |
-| `/view` | Switch the mode on or off. `--view` starts with it on. |
+| `/pablo` | Switch the mode on or off. `--pablo` starts with it on. |
 | `/undo`, or Alt+Z | Take back the last change, whole, without asking the model. |
 | `/redo`, or Shift+Alt+Z | Put it back. |
 

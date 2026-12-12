@@ -15,7 +15,7 @@ Chrome sends the audio to Google to turn it into text.
 Start pi with the mode and this trial together:
 
 ```bash
-pi -e /path/to/pablo/pi-mode -e /path/to/pablo/spikes/voice-in/extension.ts --view
+pi -e /path/to/pablo/pi-mode -e /path/to/pablo/spikes/voice-in/extension.ts --pablo
 ```
 
 Then type `/voice`. Allow the microphone the first time. `/voice` again stops it. In the listening window, Space or a click pauses.

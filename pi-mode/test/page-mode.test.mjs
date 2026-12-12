@@ -54,20 +54,20 @@ test("with the mode off nothing listens for a page", async () => {
 
 test("the channel is there while the mode is on, and gone when it is switched off", async () => {
   const { pi, at } = await project([]);
-  await pi.prompt("/view");
+  await pi.prompt("/pablo");
   assert.equal(await answers(at), true);
-  await pi.prompt("/view");
+  await pi.prompt("/pablo");
   assert.equal(await answers(at), false);
 });
 
 test("started in the mode, the channel is there from the start", async () => {
-  const { at } = await project([], { args: ["--view"] });
+  const { at } = await project([], { args: ["--pablo"] });
   assert.equal(await eventually(() => answers(at)), true);
 });
 
 test("a page is told when pi starts working, the file being edited, and what changed when it is done", async () => {
   const { pi, at } = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }]);
-  await pi.prompt("/view");
+  await pi.prompt("/pablo");
   const page = await listen(`${at}/events`, ORIGIN);
   assert.deepEqual(await page.next(), { working: false, file: null, line: null });
   await pi.prompt("greet");
@@ -85,7 +85,7 @@ test("something asked while a run is under way: the page is told what the first 
     ],
     { delay: 300 },
   );
-  await pi.prompt("/view");
+  await pi.prompt("/pablo");
   const page = await listen(`${at}/events`, ORIGIN);
   await page.next();
   const started = pi.until((record) => record.type === "agent_start");
@@ -102,7 +102,7 @@ test("something asked while a run is under way: the page is told what the first 
 
 test("a page is told of a change taken back", async () => {
   const { pi, at } = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }]);
-  await pi.prompt("/view");
+  await pi.prompt("/pablo");
   await pi.prompt("greet");
   const page = await listen(`${at}/events`, ORIGIN);
   assert.deepEqual(await page.next(), { working: false, file: null, line: "Changed src/page.jsx." });
@@ -113,7 +113,7 @@ test("a page is told of a change taken back", async () => {
 
 test("a page that says hello is shown in pi's footer until it goes", async () => {
   const { pi, at } = await project([]);
-  await pi.prompt("/view");
+  await pi.prompt("/pablo");
   const page = await listen(`${at}/events`, ORIGIN);
   await page.next();
   const said = await fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type: "hello", url: `${ORIGIN}/pricing?x=1` }) });
@@ -125,9 +125,9 @@ test("a page that says hello is shown in pi's footer until it goes", async () =>
 
 test("when another pi has the port, the mode still works and says the page will not be told", async () => {
   const first = await project([]);
-  await first.pi.prompt("/view");
+  await first.pi.prompt("/pablo");
   const second = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }], { port: first.port });
-  const turned = await second.pi.prompt("/view");
+  const turned = await second.pi.prompt("/pablo");
   assert.match(notices(turned.records).join("\n"), new RegExp(`port ${first.port}`));
   const run = await second.pi.prompt("greet");
   assert.match(notices(run.records).join("\n"), /Changed src\/page\.jsx\./);
