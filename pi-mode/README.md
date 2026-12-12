@@ -37,6 +37,20 @@ Alt+Z needs a terminal that sends Option as Alt. `/undo` always works.
 - **Undo during a run** stops the run and takes back what it had written. If it had written nothing yet, it is only stopped, and the change before it stays until you undo again. The mode cannot be switched during a run.
 - **The mode, the history and the tools pi had before are kept with the session**, so a session carried on with `pi --continue` is as you left it and can still undo.
 
+## The page
+
+pi is in a terminal and the app is in a browser beside it (any browser; [terminal-browser](https://github.com/zenbu-labs/terminal-browser) keeps both in one terminal). While the mode is on, pi answers on this machine at port 3418 (`PABLO_PAGE_PORT` names another), and a page that brings in one script can listen to it and speak to it. Put the tag in the app's page, for development only:
+
+```html
+<script src="http://127.0.0.1:3418/pablo.js" async></script>
+```
+
+- **pi tells the page how things stand** (`page.ts`): whether it is working, the file being edited, and the last line the mode showed. Each change is sent whole, and a page that joins late is told at once.
+- **The page can speak** to pi. What it says is given to other extensions as the `pablo:page` event. When it says hello, pi's footer names the page.
+- **On the page** (`overlay.js`), `window.__pablo` has `state`, `follow(fn)` and `say(type, more)`. Anything to be drawn on the page is built on those, in a shadow root of its own. All it draws so far is a small badge in the corner, as a stand-in to show the channel works.
+
+Only pages on this machine are answered. With the mode off nothing listens, and without the tag, or when the port is taken, the mode works as before.
+
 What it cannot do yet: it knows a change reached the file, not that it drew on screen. That comes back with pointing.
 
 ## Speed
@@ -57,6 +71,6 @@ The last row is the middle of the requests that wrote a file. If a request fails
 node --test
 ```
 
-from this folder, with Node 24 or later. `steps`, `outcome`, `standin` and `measure` are tested by themselves. `mode` and `speed` run the real pi (the one named in `PI_BIN`, else a copy in `agent/pi` if this checkout has one, else the `pi` you have installed) in its RPC mode against the scripted stand-in in `test/standin.mjs`. No model is asked and pi's own settings are not touched.
+from this folder, with Node 24 or later. `steps`, `outcome`, `standin`, `measure` and `page` are tested by themselves. `overlay` runs the page's script in a real browser, and is skipped where Playwright is not installed. `mode`, `page-mode` and `speed` run the real pi (the one named in `PI_BIN`, else a copy in `agent/pi` if this checkout has one, else the `pi` you have installed) in its RPC mode against the scripted stand-in in `test/standin.mjs`. No model is asked and pi's own settings are not touched.
 
 This folder has no `node_modules` on purpose: pi supplies its own packages to an extension, and a second copy here could get in their way.

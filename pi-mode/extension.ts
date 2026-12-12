@@ -5,12 +5,17 @@
 // one step that `/undo` and `/redo` move without asking the model; and when a run ends, one line says what
 // changed, worked out from the files and not from what the model said.
 //
+// While it is on, the designer's own page can also listen: it is told when pi is working, the file being
+// edited, and each line the mode shows, and it can say things back.
+//
 // This file is only the wiring to pi. The history is in steps.ts, the words in outcome.ts, the rules in
-// rules.ts, and how a tool's path is read in paths.ts.
+// rules.ts, how a tool's path is read in paths.ts, and the channel to the page in page.ts.
 import { createEditToolDefinition, createWriteToolDefinition, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { readFileSync } from "node:fs";
 import { Type } from "typebox";
+import { relative } from "node:path";
 import { ended, note, went } from "./outcome.ts";
+import { Channel, PORT, type Said } from "./page.ts";
 import { fileOf } from "./paths.ts";
 import { shown } from "./shown.ts";
 import { RULES } from "./rules.ts";
@@ -23,6 +28,10 @@ const BACK = ["undo", "redo"];
 const USUAL = ["read", "bash", "edit", "write"];
 const WRITES = new Set(["edit", "write"]);
 const STATUS = "pablo";
+/** Where pi's footer says which page is listening. */
+const PAGE_STATUS = "pablo-page";
+/** What other extensions can listen for: everything a page says. */
+const PAGE_SAID = "pablo:page";
 /** What is kept in the session: the steps, the mode with the tools pi had before it, and notes not yet given. */
 const HISTORY = "pablo-history";
 const MODE = "pablo-mode";
@@ -59,9 +68,52 @@ export default function pablo(pi: ExtensionAPI): void {
   /** Those waiting for a run that was stopped to be over, to be given the step it left. */
   let settling: ((step: Step | null) => void)[] = [];
 
+  /** pi's footer and notices, as last given: what a page says arrives outside any of pi's own events. */
+  let ui: ExtensionContext["ui"] | undefined;
+  /** The page last heard from, as the footer names it. */
+  let pageName = "";
+  const channel = new Channel({
+    heard(said: Said) {
+      if (said.type === "hello" && typeof said.url === "string") {
+        try {
+          pageName = new URL(said.url).host;
+        } catch {
+          pageName = "";
+        }
+        ui?.setStatus(PAGE_STATUS, pageName ? `page · ${pageName}` : "page");
+      }
+      pi.events.emit(PAGE_SAID, said);
+    },
+    pages(count) {
+      if (count === 0) ui?.setStatus(PAGE_STATUS, undefined);
+    },
+  });
+
   pi.registerFlag("pablo", { description: "Start in Pablo mode", type: "boolean", default: false });
 
-  const show = (ctx: ExtensionContext, line?: string) => ctx.ui.setStatus(STATUS, on ? (line ? `pablo · ${line}` : "pablo") : undefined);
+  /** The mode's line in pi's footer. A line that says what happened is also told to the page. */
+  const show = (ctx: ExtensionContext, line?: string) => {
+    ctx.ui.setStatus(STATUS, on ? (line ? `pablo · ${line}` : "pablo") : undefined);
+    if (on && line) channel.tell({ line });
+  };
+
+  /** The channel to the page is open while the mode is on, and only then. The mode works the same without it. */
+  async function page(ctx: ExtensionContext) {
+    ui = ctx.ui;
+    if (!on) {
+      channel.close();
+      channel.tell({ working: false, file: null, line: null });
+      return;
+    }
+    if (channel.isOpen) return;
+    const port = Number(process.env.PABLO_PAGE_PORT ?? PORT);
+    try {
+      await channel.open(port);
+    } catch (error) {
+      const busy = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
+      ctx.ui.notify(busy ? `Something is already using port ${port}, most likely another pi in Pablo mode. This one works as usual, but the page will not be told what it does.` : `The page will not be told what pi does: ${error}`, "warning");
+    }
+  }
   /** The mode's tools are active: only the mode makes undo and redo so. */
   const modeTools = () => pi.getActiveTools().some((name) => BACK.includes(name));
 
@@ -70,7 +122,7 @@ export default function pablo(pi: ExtensionAPI): void {
    * tools the session last had, which may be the mode's own, so what pi had before the mode is read from
    * the session and never from what is active now.
    */
-  function restore(ctx: ExtensionContext, reason: string) {
+  async function restore(ctx: ExtensionContext, reason: string) {
     const entries: Entry[] = [];
     let mode: Mode | undefined;
     notes = [];
@@ -95,6 +147,7 @@ export default function pablo(pi: ExtensionAPI): void {
     else if (modeTools()) pi.setActiveTools(own);
     if (on !== (mode?.on ?? false)) pi.appendEntry(MODE, { on, own } satisfies Mode);
     if (on || was) show(ctx);
+    await page(ctx);
   }
 
   pi.on("session_start", async (event, ctx) => restore(ctx, event.reason));
@@ -120,19 +173,23 @@ export default function pablo(pi: ExtensionAPI): void {
         }
         pi.appendEntry(MODE, { on, own } satisfies Mode);
         ctx.ui.setStatus(STATUS, on ? "pablo" : undefined);
+        await page(ctx);
       }
       ctx.ui.notify(on ? "Pablo mode is on. Say what to change. /undo and /redo move one change at a time, and /pablo leaves." : "Pablo mode is off.", "info");
     },
   });
 
   /** What was written since the last thing asked is one step, and one line says what changed. */
-  function close(ctx: ExtensionContext, aborted: boolean): Step | null {
+  function close(ctx: ExtensionContext, aborted: boolean, over = true): Step | null {
     const step = history.end();
     const failed = [...run.tried].filter(([, bad]) => bad).map(([path]) => path);
     const line = ended({ step, failed, aborted, cwd: ctx.cwd });
     // An answer in words, or the model going back, is not announced: only what was done to the files, or tried.
     if (step || run.tried.size) ctx.ui.notify(line, step && !failed.length ? "info" : "warning");
-    if (step || !run.back) show(ctx, line);
+    // The page is told the run is over and what it did at once, so it never sees one without the other.
+    const said = step || !run.back;
+    channel.tell({ file: null, ...(over ? { working: false } : {}), ...(said ? { line } : {}) });
+    if (said) show(ctx, line);
     run = fresh();
     return step;
   }
@@ -243,12 +300,13 @@ export default function pablo(pi: ExtensionAPI): void {
 
   pi.on("agent_start", async () => {
     running = true;
+    if (on) channel.tell({ working: true, file: null, line: null });
   });
 
   // Something else asked while a run is under way joins that run. What was written before it is a step of
   // its own, so each thing asked can be taken back by itself.
   pi.on("message_start", async (event, ctx) => {
-    if (on && event.message.role === "user" && (history.writing || run.tried.size)) close(ctx, false);
+    if (on && event.message.role === "user" && (history.writing || run.tried.size)) close(ctx, false, false);
   });
 
   // Before a write: keep what the file holds. The path is made whole, so pi writes exactly the file that was kept.
@@ -266,7 +324,9 @@ export default function pablo(pi: ExtensionAPI): void {
   pi.on("tool_execution_start", async (event, ctx) => {
     if (!on || !WRITES.has(event.toolName)) return;
     const path = (event.args as { path?: unknown } | undefined)?.path;
-    run.calls.set(event.toolCallId, typeof path === "string" && path ? fileOf(path, ctx.cwd) : "");
+    const file = typeof path === "string" && path ? fileOf(path, ctx.cwd) : "";
+    run.calls.set(event.toolCallId, file);
+    if (file) channel.tell({ file: relative(ctx.cwd, file) });
   });
 
   pi.on("tool_execution_end", async (event) => {
@@ -283,5 +343,8 @@ export default function pablo(pi: ExtensionAPI): void {
     settling = [];
     const step = on || history.writing ? close(ctx, event.aborted) : null;
     for (const done of waiting) done(step);
+    channel.tell({ working: false, file: null });
   });
+
+  pi.on("session_shutdown", async () => channel.close());
 }
