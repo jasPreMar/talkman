@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>The card, three ways</title>
+<style>
+  body { margin: 0; padding: 32px; background: #fff; font: 15px/1.3 -apple-system, sans-serif; color: #111; }
+  .row { display: flex; gap: 28px; align-items: flex-start; }
+  figure { margin: 0; }
+  figcaption { margin-bottom: 10px; font-weight: 600; }
+  figcaption span { font-weight: 400; color: #666; }
+  .crop { position: relative; overflow: hidden; height: 760px; border: 1px solid #e5e5e5; border-radius: 8px; background: #fff; }
+  .crop img { position: absolute; }
+  .ref img { height: 760px; display: block; border: 1px solid #e5e5e5; border-radius: 8px; }
+</style>
+<div class="row">
+  <figure class="ref"><figcaption>Your image</figcaption><img src="reference.png" alt="the design being recreated"></figure>
+  <!-- Each run's picture is cut to its card and scaled so the cards are the same height. -->
+  <figure><figcaption>Haiku <span>26 changes</span></figcaption><div class="crop" style="width:348px"><img src="1-haiku/page.png" alt="Haiku's card" style="width:1024px; left:-338px; top:-304px"></div></figure>
+  <figure><figcaption>Sonnet <span>30 changes</span></figcaption><div class="crop" style="width:381px"><img src="2-sonnet/page.png" alt="Sonnet's card" style="width:1454px; left:-540px; top:-590px"></div></figure>
+  <figure><figcaption>Opus <span>36 changes, ran a few seconds over</span></figcaption><div class="crop" style="width:388px"><img src="3-opus/page.png" alt="Opus's card" style="width:1486px; left:-552px; top:-611px"></div></figure>
+</div>

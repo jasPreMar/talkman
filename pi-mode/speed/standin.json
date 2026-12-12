@@ -1,0 +1,27 @@
+[
+  { "says": "make the heading say", "then": [{ "edit": { "path": "components/Header.jsx", "oldText": "Pick a plan", "newText": "Choose your plan" } }, { "text": "" }] },
+  { "says": "button green", "then": [{ "edit": { "path": "app/styles.css", "oldText": "background: #111;", "newText": "background: green;" } }, { "text": "" }] },
+  { "says": "more space between", "then": [{ "edit": { "path": "app/styles.css", "oldText": "gap: 12px;", "newText": "gap: 32px;" } }, { "text": "" }] },
+  { "says": "what colour", "then": [{ "text": "Green." }] },
+  {
+    "says": "heading bigger",
+    "then": [
+      {
+        "calls": [
+          {
+            "name": "edit",
+            "arguments": {
+              "path": "app/styles.css",
+              "edits": [
+                { "oldText": "font-size: 28px;", "newText": "font-size: 40px;" },
+                { "oldText": "padding: 10px 16px;", "newText": "padding: 10px 16px;\n  font-weight: 700;" }
+              ]
+            }
+          }
+        ]
+      },
+      { "text": "" }
+    ]
+  },
+  { "says": "nice", "then": [{ "text": "" }] }
+]

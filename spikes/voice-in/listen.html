@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pablo is listening</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: light dark; --fg: #1a1a1a; --dim: #8b8b8b; --bg: #fafafa; --on: #1f9d55; --off: #b4b4b4; --bad: #c0392b; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #ededed; --dim: #7d7d7d; --bg: #111; --off: #5a5a5a; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, -apple-system, sans-serif; padding: 20px 22px; display: flex; flex-direction: column; gap: 12px; cursor: default; user-select: none; }
+  header { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+  #dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--off); }
+  body[data-state="on"] #dot { background: var(--on); animation: pulse 1.6s ease-in-out infinite; }
+  body[data-state="bad"] #dot { background: var(--bad); }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) { body[data-state="on"] #dot { animation: none; } }
+  #now { min-height: 1.45em; color: var(--dim); }
+  #sent { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--dim); overflow: hidden; }
+  #sent li:first-child { color: var(--fg); }
+  #sent li.lost { text-decoration: line-through; }
+  footer { margin-top: auto; font-size: 12px; color: var(--dim); }
+</style>
+</head>
+<body data-state="off">
+<header><span id="dot"></span><span id="state" role="status">Starting</span></header>
+<div id="now" aria-live="off"></div>
+<ul id="sent" aria-label="Last things sent to pi"></ul>
+<footer>Space or a click pauses. Keep this window open while you speak.</footer>
+<script>
+(function () {
+  var key = new URLSearchParams(location.search).get("t");
+  var Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var stateEl = document.getElementById("state");
+  var nowEl = document.getElementById("now");
+  var sentEl = document.getElementById("sent");
+
+  var wanted = true;   // the designer wants it to listen
+  var live = false;    // the browser is listening now
+  var gone = false;    // pi stopped listening, so this page is over
+  var pending = "";    // words heard that the browser has not yet settled on
+  var began = 0;
+  var wait = 250;
+  var recognition = null;
+  // For measuring the wait. All are times on this machine's clock, in milliseconds; 0 is not known.
+  var spokeAt = 0;     // the browser first gave words for the stretch being heard
+  var lastAt = 0;      // the browser last changed those words
+  var loudAt = 0;      // the microphone last heard something louder than the room
+  var quiets = [];     // the silences inside the stretch being heard, each from one change of its words to the next
+  var PAUSE = 200;     // a silence shorter than this is the gap between two words, not a pause
+  var meter = null;
+  // The browser's speech-to-text now and then freezes in the middle of a sentence: it shows words, then neither
+  // changes them nor settles on them, and does not say it has stopped. Words left like that for this long are
+  // sent as they stand, and listening is started afresh. It settles by itself in about a second when it is well.
+  var FROZEN = 3000;
+
+  function show(kind, words) {
+    document.body.dataset.state = kind;
+    stateEl.textContent = words;
+  }
+
+  function over(words) {
+    gone = true;
+    wanted = false;
+    if (recognition) try { recognition.abort(); } catch (error) {}
+    stopMeter();
+    show("bad", words);
+  }
+
+  // Listens to how loud the microphone is, only to note when the speaker went quiet. Nothing is recorded or sent.
+  function startMeter() {
+    if (meter || !navigator.mediaDevices || !window.AudioContext) return;
+    meter = { stream: null, audio: null, timer: 0 };
+    var mine = meter;
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      if (meter !== mine) { stream.getTracks().forEach(function (track) { track.stop(); }); return; }
+      var audio = new AudioContext();
+      var analyser = audio.createAnalyser();
+      analyser.fftSize = 1024;
+      audio.createMediaStreamSource(stream).connect(analyser);
+      audio.resume();
+      var samples = new Float32Array(analyser.fftSize);
+      var room = 0.01;
+      mine.stream = stream;
+      mine.audio = audio;
+      mine.timer = setInterval(function () {
+        analyser.getFloatTimeDomainData(samples);
+        var total = 0;
+        for (var i = 0; i < samples.length; i++) total += samples[i] * samples[i];
+        var level = Math.sqrt(total / samples.length);
+        // The room's own noise is followed down at once and up slowly, so speech stands out from it.
+        room = level < room ? level : room + (level - room) * 0.002;
+        if (level > Math.max(room * 4, 0.015)) loudAt = Date.now();
+      }, 40);
+    }).catch(function () { if (meter === mine) meter = null; });
+  }
+
+  function stopMeter() {
+    if (!meter) return;
+    clearInterval(meter.timer);
+    if (meter.stream) meter.stream.getTracks().forEach(function (track) { track.stop(); });
+    if (meter.audio) meter.audio.close();
+    meter = null;
+  }
+
+  // One stretch of speech, sent to pi as one message.
+  function give(text, stalled) {
+    text = text.trim();
+    var times = { spoke: spokeAt, last: lastAt, quiet: loudAt, settled: Date.now(), hidden: document.hidden };
+    if (stalled) times.stalled = true;
+    // For finding how short a pause can be acted on: nothing is done with them here.
+    times.quiets = quiets;
+    quiets = [];
+    spokeAt = 0;
+    lastAt = 0;
+    if (!text || gone) return;
+    var line = document.createElement("li");
+    line.textContent = text;
+    sentEl.prepend(line);
+    while (sentEl.children.length > 4) sentEl.lastChild.remove();
+    fetch("/heard?t=" + key, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: text, times: times }) })
+      .then(function (response) { if (!response.ok) line.className = "lost"; })
+      .catch(function () { line.className = "lost"; over("pi is no longer listening. Type /voice in pi to start again."); });
+  }
+
+  function begin() {
+    if (!wanted || gone || live) return;
+    recognition = new Recognition();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = navigator.language || "en-US";
+    recognition.onstart = function () {
+      live = true;
+      began = Date.now();
+      show("on", "Listening");
+      // Only once the microphone is allowed, so the browser asks for it once.
+      startMeter();
+    };
+    recognition.onresult = function (event) {
+      var interim = "";
+      var settled = [];
+      var at = Date.now();
+      if (!spokeAt) spokeAt = at;
+      for (var i = event.resultIndex; i < event.results.length; i++) {
+        var result = event.results[i];
+        if (result.isFinal) settled.push(result[0].transcript);
+        else interim += result[0].transcript;
+      }
+      // How long the words stood still before this change.
+      if (lastAt && at - lastAt >= PAUSE && (settled.length || interim !== pending) && quiets.length < 40) quiets.push(at - lastAt);
+      settled.forEach(function (words) { give(words); });
+      if (interim) {
+        if (!spokeAt) spokeAt = at;
+        if (interim !== pending) lastAt = at;
+      }
+      pending = interim;
+      nowEl.textContent = interim;
+    };
+    recognition.onerror = function (event) {
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        wanted = false;
+        show("bad", "The microphone is not allowed for this page. Allow it in the address bar, then press Space.");
+      } else if (event.error === "audio-capture") {
+        wanted = false;
+        show("bad", "No microphone was found. Connect one, then press Space.");
+      }
+      // Silence, and a lost connection, end the browser's listening. It is started again below.
+    };
+    recognition.onend = function () {
+      live = false;
+      // Words the browser was still turning over when it stopped are not lost.
+      if (pending) give(pending);
+      pending = "";
+      nowEl.textContent = "";
+      if (gone) return;
+      if (!wanted) {
+        stopMeter();
+        if (document.body.dataset.state !== "bad") show("off", "Paused");
+        return;
+      }
+      // The browser stops by itself now and then. Start again, more slowly when it stops at once.
+      wait = Date.now() - began < 2000 ? Math.min(wait * 2, 5000) : 250;
+      setTimeout(begin, wait);
+    };
+    try { recognition.start(); } catch (error) { setTimeout(begin, 500); }
+  }
+
+  function unfreeze() {
+    if (!live || !pending || !lastAt || Date.now() - lastAt < FROZEN) return;
+    var words = pending;
+    pending = "";
+    nowEl.textContent = "";
+    give(words, true);
+    // Ending it brings `onend`, which starts listening again.
+    try { recognition.abort(); } catch (error) {}
+  }
+
+  // A page behind other windows has its timers slowed, and a worker's are not. Both run the check, so it keeps
+  // its pace where a worker can be made and still runs where one cannot. Running it twice does no harm.
+  function often(check) {
+    setInterval(check, 500);
+    try {
+      var worker = new Worker(URL.createObjectURL(new Blob(["setInterval(function () { postMessage(0); }, 500);"], { type: "text/javascript" })));
+      worker.onmessage = check;
+    } catch (error) {}
+  }
+
+  function toggle() {
+    if (gone || !Recognition) return;
+    wanted = !wanted;
+    if (wanted) { wait = 250; begin(); }
+    else if (recognition && live) recognition.stop();
+    else { stopMeter(); show("off", "Paused"); }
+  }
+
+  document.addEventListener("keydown", function (event) {
+    if (event.code === "Space" && !event.repeat) { event.preventDefault(); toggle(); }
+  });
+  document.addEventListener("click", toggle);
+
+  if (!key) return over("This page was opened without its key. Type /voice in pi and use the address it gives.");
+  if (!Recognition) return over("This browser has no speech-to-text built in. Open this address in Chrome.");
+
+  // When pi stops listening, stop too, so the microphone is not left open for nothing.
+  setInterval(function () {
+    if (gone) return;
+    fetch("/alive?t=" + key).then(function (response) {
+      if (!response.ok) over("pi is no longer listening. Type /voice in pi to start again.");
+    }).catch(function () { over("pi is no longer listening. Type /voice in pi to start again."); });
+  }, 4000);
+
+  often(unfreeze);
+  begin();
+})();
+</script>
+</body>
+</html>
