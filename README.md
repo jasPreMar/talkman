@@ -1,5 +1,7 @@
 # Pablo
 
+> **This describes the earlier Pablo** (`web/`, `agent/`, `host/`), kept as a record and not continued. What is being built now is Pablo as a mode of pi: start with `AGENTS.md`.
+
 A design tool that keeps you in the flow. You speak or type, and one live design changes in front of you. Every state is recorded, so you can scrub back through the session like a video.
 
 The design is real code, in one of two places. A design made from nothing is a single React file styled with Tailwind, compiled and updated in place in the browser. Or Pablo opens a project already on your machine, runs it with the project's own dev server, and changes its files, in a copy of the code of its own until you merge.

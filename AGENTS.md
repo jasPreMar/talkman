@@ -6,13 +6,22 @@ Pablo is Jason's live design tool. He says what he wants and sees a good, simple
 
 - `pi-mode/` is the new Pablo: a pi package that adds a `/pablo` mode to the normal pi. This is what is being built now. Start with `pi-mode/README.md`.
 - `docs/superpowers/specs/2026-12-07-pablo-as-pi-mode-design.md` is the design Jason approved, and the plan beside it in `docs/superpowers/plans/` says how it was built and what was learned about pi.
-- `web/`, `agent/` and `host/` are the earlier Pablo (its own page, a Python agent, a LiveKit room). Leave them alone unless Jason asks. Nothing is deleted.
+- `spikes/voice-in/` is a throwaway trial of voice: speech reaches pi as if typed. `spikes/voice-in/runs/` holds the saved test runs, and `runs/all-runs.html` ranks them.
+- `docs/superpowers/specs/2026-12-11-current-file-after-edit-design.md` and `2026-12-11-voice-take-back-design.md` are the newest designs.
 - `spikes/blank-app/` is an empty Next.js app on port 3400 for trying the mode on.
+
+## Older directions: kept, not continued
+
+`main` and the folders above are the direction now. These older directions stay as a record. Do not build on them, merge them or delete them unless Jason asks:
+
+- `web/`, `agent/` and `host/`: the earlier Pablo (its own page, a Python agent, a LiveKit room).
+- The Storybook work, and `docs/NEXT.md`, which was written for it.
+- The `tangent` branch: Pablo inside Tangent.
 
 ## The order of the work
 
-1. Typing in pi with Pablo's rules, one instruction as one undo step, an outcome line worked out from the files, and a speed measurement. Built; tried only against a scripted stand-in model so far.
-2. Voice: a full-duplex model listens with the microphone open, passes what was said to pi close to word for word, and never edits. Text replies unless voice is chosen. Not designed yet.
+1. Typing in pi with Pablo's rules, one instruction as one undo step, an outcome line worked out from the files, and a speed measurement. Built, and tried with real models by voice.
+2. Voice: a full-duplex model listens with the microphone open, passes what was said to pi close to word for word, and never edits. Text replies unless voice is chosen. Not designed yet; `spikes/voice-in/` is a throwaway trial that uses Chrome's speech-to-text in its place.
 3. Pointing: a thin layer over the designer's own page, with nothing showing unless asked for. It also brings back the check that a change drew on screen. Not designed yet.
 
 Each stage gets a short design that Jason approves before it is built.
