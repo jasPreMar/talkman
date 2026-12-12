@@ -1,15 +1,18 @@
 // Pablo as a mode of pi. `/pablo` switches it on and off.
 //
-// While it is on, pi has Pablo's role in place of its own, with tools that only read and edit; everything written for one
-// thing asked is one step that `/undo` and `/redo` move without asking the model; and when a run ends, one
-// line says what changed, worked out from the files and not from what the model said.
+// While it is on, pi has Pablo's role in place of its own, with tools that only read and edit; a run is over
+// when its edits are made, without the model being asked again; everything written for one thing asked is
+// one step that `/undo` and `/redo` move without asking the model; and when a run ends, one line says what
+// changed, worked out from the files and not from what the model said.
 //
 // This file is only the wiring to pi. The history is in steps.ts, the words in outcome.ts, the rules in
 // rules.ts, and how a tool's path is read in paths.ts.
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createEditToolDefinition, createWriteToolDefinition, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { readFileSync } from "node:fs";
 import { Type } from "typebox";
 import { ended, note, went } from "./outcome.ts";
 import { fileOf } from "./paths.ts";
+import { shown } from "./shown.ts";
 import { RULES } from "./rules.ts";
 import { disk, type Entry, History, type Step } from "./steps.ts";
 
@@ -32,6 +35,15 @@ type Note = { text?: string; told?: boolean };
 /** One run, or the part of it that answers one thing asked. */
 type Run = { tried: Map<string, boolean>; calls: Map<string, string>; back: boolean };
 const fresh = (): Run => ({ tried: new Map(), calls: new Map(), back: false });
+
+/** A file's text, or null when it cannot be read: then it is simply not shown. */
+function textOf(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+}
 
 export default function pablo(pi: ExtensionAPI): void {
   let on = false;
@@ -157,6 +169,39 @@ export default function pablo(pi: ExtensionAPI): void {
   pi.registerCommand("redo", { description: "Put back the change last taken back, without asking the model", handler: async (_args, ctx) => go("redo", ctx) });
   pi.registerShortcut("alt+z", { description: "Take back the last change (Pablo mode)", handler: async (ctx) => go("undo", ctx) });
   pi.registerShortcut("alt+shift+z", { description: "Put the change back (Pablo mode)", handler: async (ctx) => go("redo", ctx) });
+
+  // In the mode a run is over when its edits are made. pi would ask the model once more after every edit, which
+  // is a second wait for whatever is said next, and a reply in words that the designer was never to get. pi ends
+  // a run only when every tool call of a reply says so, and a call that fails says nothing: so a reply that also
+  // looks at a file is carried on, and so is one with an edit that could not be made, for the model to put right.
+  // The tools are pi's own, unchanged, and with the mode off they are exactly pi's own.
+  //
+  // In the mode an edit also shows the model the file as it now is (see shown.ts), made or not, so that it has
+  // no reason to read the file again before its next edit. A whole file just written needs no showing.
+  for (const own of [createEditToolDefinition(process.cwd()), createWriteToolDefinition(process.cwd())]) {
+    pi.registerTool({
+      ...own,
+      async execute(id, input, signal, onUpdate, ctx) {
+        if (!on) return own.execute(id, input as never, signal, onUpdate, ctx);
+        const path = own.name === "edit" && typeof (input as { path?: unknown }).path === "string" ? fileOf((input as { path: string }).path, ctx?.cwd ?? process.cwd()) : "";
+        const before = path ? textOf(path) : null;
+        let result: Awaited<ReturnType<typeof own.execute>>;
+        try {
+          result = await own.execute(id, input as never, signal, onUpdate, ctx);
+        } catch (error) {
+          // Not made: pi's own reason, and the file as it is, so the model can put the edit right without reading first.
+          const now = path && !signal?.aborted ? textOf(path) : null;
+          const more = now === null ? "" : shown(null, now);
+          if (!more || !(error instanceof Error)) throw error;
+          throw new Error(`${error.message}\n\n${more}`, { cause: error });
+        }
+        if ((result as { isError?: boolean }).isError) return result;
+        const now = path ? textOf(path) : null;
+        const more = now === null ? "" : shown(before, now);
+        return { ...result, content: more ? [...result.content, { type: "text" as const, text: more }] : result.content, terminate: true };
+      },
+    } as never);
+  }
 
   // The model goes back with a tool, so that going back is one undo and never old code typed in again.
   for (const kind of ["undo", "redo"] as const) {

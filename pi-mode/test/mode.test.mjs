@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { notices, start, status } from "./rpc.mjs";
 
@@ -127,7 +127,7 @@ test("a run that edits two files is one step: one line names both, and one undo 
   assert.equal(read("src/page.jsx"), PAGE);
   assert.equal(read("src/button.jsx"), BUTTON);
   assert.deepEqual(notices(undone.records), ["Took back the last change: src/page.jsx and src/button.jsx."]);
-  assert.equal(pi.requests().length, 2, "undo does not ask the model");
+  assert.equal(pi.requests().length, 1, "undo does not ask the model");
 
   const redone = await pi.prompt("/redo");
   assert.match(read("src/page.jsx"), /Hello/);
@@ -148,9 +148,9 @@ test("after an undo, the model is told at its next turn, once", async () => {
   await pi.prompt("and again");
   const requests = pi.requests();
   const told = (request) => request.messages.filter((message) => message.role === "user").map(wordsOf).filter((words) => /took back your last change/.test(words));
-  assert.equal(told(requests[2]).length, 1);
-  assert.match(told(requests[2])[0], /as they were before it: src\/page\.jsx\./);
-  assert.equal(told(requests[3]).length, 1, "the note is not given a second time");
+  assert.equal(told(requests[1]).length, 1);
+  assert.match(told(requests[1])[0], /as they were before it: src\/page\.jsx\./);
+  assert.equal(told(requests[2]).length, 1, "the note is not given a second time");
 });
 
 test("when the edit fails and nothing changes, it says so whatever the model said", async () => {
@@ -229,7 +229,11 @@ test("steps are only kept while the mode is on", async () => {
 });
 
 test("/undo while a run is under way stops it and takes back what it had written", async () => {
-  const { pi, read } = await project([{ says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { edit: { path: "src/button.jsx", oldText: "Start", newText: "Begin" } }, { text: "" }] }], { delay: 400 });
+  // The reply that edits also looks at a file, so the run goes on after the edit and is still under way.
+  const { pi, read } = await project(
+    [{ says: "say hello", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello"), { name: "read", arguments: { path: "src/button.jsx" } }] }, { edit: { path: "src/button.jsx", oldText: "Start", newText: "Begin" } }, { text: "" }] }],
+    { delay: 400 },
+  );
   await pi.prompt("/pablo");
   const wrote = pi.until((record) => record.type === "tool_execution_end" && record.toolName === "edit");
   const running = pi.prompt("say hello");
@@ -246,7 +250,7 @@ test("/undo while a run is under way stops it and takes back what it had written
 test("the model cannot go back with the undo tool once it has edited in the same reply", async () => {
   const { pi, read } = await project([
     { says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "" }] },
-    { says: "begin, then go back", then: [{ edit: { path: "src/button.jsx", oldText: "Start", newText: "Begin" } }, { calls: [{ name: "undo", arguments: {} }] }, { text: "" }] },
+    { says: "begin, then go back", then: [{ calls: [edit("src/button.jsx", "Start", "Begin"), { name: "undo", arguments: {} }] }, { text: "" }] },
   ]);
   await pi.prompt("/pablo");
   await pi.prompt("say hello");
@@ -369,9 +373,10 @@ test("something asked while a run is under way is a step of its own", async () =
     { delay: 300 },
   );
   await pi.prompt("/pablo");
-  const wrote = pi.until((record) => record.type === "tool_execution_end" && record.toolName === "edit");
+  // Asked while the model is still answering the first: once its edit is made the run would be over.
+  const started = pi.until((record) => record.type === "agent_start");
   const first = pi.prompt("say hello");
-  await wrote;
+  await started;
   await pi.prompt("and begin", { streamingBehavior: "followUp" });
   await first;
   assert.match(read("src/page.jsx"), /Hello/);
@@ -386,7 +391,7 @@ test("something asked while a run is under way is a step of its own", async () =
 
 test("an edit that fails after another to the same file was made is said", async () => {
   const { pi } = await project([
-    { says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { edit: { path: "src/page.jsx", oldText: "not there", newText: "x" } }, { text: "Both done." }] },
+    { says: "say hello", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello"), edit("src/page.jsx", "not there", "x")] }, { text: "Both done." }] },
   ]);
   await pi.prompt("/pablo");
   const ran = await pi.prompt("say hello");
@@ -434,11 +439,11 @@ test("a file named with another kind of space is the file that is kept", async (
 });
 
 test("the mode cannot be switched while a run is under way, so a step is never cut in two", async () => {
-  const { pi } = await project([{ says: "say hello and begin", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { edit: { path: "src/button.jsx", oldText: "Start", newText: "Begin" } }, { text: "" }] }], { delay: 300 });
+  const { pi } = await project([{ says: "say hello and begin", then: [both, { text: "" }] }], { delay: 300 });
   await pi.prompt("/pablo");
-  const wrote = pi.until((record) => record.type === "tool_execution_end" && record.toolName === "edit");
+  const started = pi.until((record) => record.type === "agent_start");
   const running = pi.prompt("say hello and begin");
-  await wrote;
+  await started;
   const switched = await pi.prompt("/pablo");
   assert.match(notices(switched.records).join("\n"), /when pi has finished/);
   const ran = await running;
@@ -467,4 +472,195 @@ test("the model is still told of an undo when pi was closed before it was next a
   await again.prompt("hi");
   const told = again.requests().at(-1).messages.filter((message) => message.role === "user").map(wordsOf);
   assert.ok(told.some((words) => /took back your last change/.test(words)));
+});
+
+// A run that is over when its edits are made. pi would ask the model once more after every edit, and the
+// model would answer in words: a second wait, and a reply the designer was never to get.
+
+test("in the mode a run is over when its edit is made: the model is not asked again", async () => {
+  const { pi, read } = await project([{ says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "I changed the heading." }] }]);
+  await pi.prompt("/pablo");
+  const ran = await pi.prompt("say hello");
+  assert.match(read("src/page.jsx"), /Hello/);
+  assert.equal(pi.requests().length, 1, "the model was asked once");
+  assert.deepEqual(notices(ran.records), ["Changed src/page.jsx."]);
+});
+
+test("several edits made in one reply end the run together", async () => {
+  const { pi, read } = await project([{ says: "say hello", then: [both, { text: "Both done." }] }]);
+  await pi.prompt("/pablo");
+  await pi.prompt("say hello");
+  assert.match(read("src/page.jsx"), /Hello/);
+  assert.match(read("src/button.jsx"), /Begin/);
+  assert.equal(pi.requests().length, 1);
+});
+
+test("an edit that could not be made does not end the run: the model is asked again, and puts it right", async () => {
+  const { pi, read } = await project([
+    { says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "not there", newText: "x" } }, { edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "Done." }] },
+  ]);
+  await pi.prompt("/pablo");
+  const ran = await pi.prompt("say hello");
+  assert.match(read("src/page.jsx"), /Hello/);
+  assert.equal(pi.requests().length, 2, "asked again after the edit that failed, and not after the one that was made");
+  assert.deepEqual(notices(ran.records), ["Changed src/page.jsx."]);
+});
+
+test("one edit of several that could not be made does not end the run", async () => {
+  const { pi, read } = await project([
+    { says: "say hello", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello"), edit("src/button.jsx", "not there", "x")] }, { edit: { path: "src/button.jsx", oldText: "Start", newText: "Begin" } }, { text: "Done." }] },
+  ]);
+  await pi.prompt("/pablo");
+  await pi.prompt("say hello");
+  assert.match(read("src/page.jsx"), /Hello/);
+  assert.match(read("src/button.jsx"), /Begin/);
+  assert.equal(pi.requests().length, 2);
+});
+
+test("a reply that looks at a file as well as editing is carried on, and the run ends at the edit that follows", async () => {
+  const { pi, read } = await project([
+    {
+      says: "say hello",
+      then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello"), { name: "read", arguments: { path: "src/button.jsx" } }] }, { edit: { path: "src/button.jsx", oldText: "Start", newText: "Begin" } }, { text: "Done." }],
+    },
+  ]);
+  await pi.prompt("/pablo");
+  const ran = await pi.prompt("say hello");
+  assert.match(read("src/page.jsx"), /Hello/);
+  assert.match(read("src/button.jsx"), /Begin/);
+  assert.equal(pi.requests().length, 2, "asked again after the look, and not after the last edit");
+  assert.deepEqual(notices(ran.records), ["Changed src/page.jsx and src/button.jsx."]);
+});
+
+test("with the mode off, pi asks the model again after an edit, as it always did", async () => {
+  const { pi, read } = await project([{ says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "Done." }] }]);
+  await pi.prompt("say hello");
+  assert.match(read("src/page.jsx"), /Hello/);
+  assert.equal(pi.requests().length, 2);
+  const again = pi.requests()[1];
+  assert.match(systemOf(again), PIS_OWN);
+});
+
+test("the role says the run ends with its edits, so everything a change needs goes in one reply", async () => {
+  const { pi } = await project([{ says: "hello", then: [{ text: "" }] }]);
+  await pi.prompt("/pablo");
+  await pi.prompt("hello");
+  assert.match(systemOf(pi.requests()[0]), /you are not asked again/);
+});
+
+// Words that reach pi at the very end of a run. With the run over at its edit, the last thing in it is a tool's
+// result and not a reply, so this is the one place where what pi does with words still waiting is new.
+const LATE = (when) => `export default function (pi) {
+  let sent = false;
+  pi.on("${when}", async () => {
+    if (sent) return;
+    sent = true;
+    pi.sendUserMessage("and begin", { deliverAs: "steer" });
+  });
+}
+`;
+
+for (const [when, name] of [
+  ["turn_end", "words that arrive as the edit is made are taken up, as a step of their own"],
+  ["agent_end", "words that arrive as the run ends are taken up, as a step of their own"],
+]) {
+  test(name, async () => {
+    const helper = join(mkdtempSync(join(tmpdir(), "pablo-pi-late-")), "late.ts");
+    writeFileSync(helper, LATE(when));
+    open.push(async () => rmSync(dirname(helper), { recursive: true, force: true }));
+    const { pi, read } = await project(
+      [
+        { says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "" }] },
+        { says: "and begin", then: [{ edit: { path: "src/button.jsx", oldText: "Start", newText: "Begin" } }, { text: "" }] },
+      ],
+      { args: ["-e", helper] },
+    );
+    await pi.prompt("/pablo");
+    const ran = await pi.prompt("say hello");
+    assert.match(read("src/page.jsx"), /Hello/);
+    assert.match(read("src/button.jsx"), /Begin/, "the words that came late were acted on");
+    assert.equal(pi.requests().length, 2, "one request for each thing said, and none between");
+    assert.deepEqual(notices(ran.records), ["Changed src/page.jsx.", "Changed src/button.jsx."]);
+    await pi.prompt("/undo");
+    assert.match(read("src/page.jsx"), /Hello/, "only what was said last is taken back");
+    assert.equal(read("src/button.jsx"), BUTTON);
+  });
+}
+
+// What the model is shown after an edit. pi's own tool says only that a block was replaced, so the model never
+// sees the file after its own changes, and reads it again before the next one: a whole reply spent looking.
+const shownOf = (request) => request.messages.filter((message) => message.role === "tool").map(wordsOf);
+const numbered = (count) => Array.from({ length: count }, (_, i) => `line ${i + 1}`).join("\n") + "\n";
+
+test("after an edit in the mode, the model is shown the file as it now is", async () => {
+  const { pi, read } = await project([
+    { says: "and begin", then: [{ edit: { path: "src/button.jsx", oldText: "Start", newText: "Begin" } }, { text: "" }] },
+    { says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "" }] },
+  ]);
+  await pi.prompt("/pablo");
+  await pi.prompt("say hello");
+  assert.equal(pi.requests().length, 1, "the run still ends at its edit");
+  await pi.prompt("and begin");
+  const shown = shownOf(pi.requests().at(-1)).at(-1);
+  assert.match(shown, /^Successfully replaced 1 block/, "pi's own line comes first");
+  assert.ok(shown.includes(read("src/page.jsx")), `the whole file, as it is after the edit, is in: ${shown}`);
+  assert.match(shown, /Hello/);
+});
+
+test("after an edit that could not be made, the model is shown pi's reason and the file as it is", async () => {
+  const { pi } = await project([
+    { says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "not there", newText: "x" } }, { edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "" }] },
+  ]);
+  await pi.prompt("/pablo");
+  const ran = await pi.prompt("say hello");
+  const shown = shownOf(pi.requests()[1]).at(-1);
+  assert.match(shown, /Could not/, "pi's own reason is kept");
+  assert.ok(shown.includes(PAGE), `the file, which the edit did not change, is in: ${shown}`);
+  assert.deepEqual(notices(ran.records), ["Changed src/page.jsx."], "and the failure is still counted as before");
+});
+
+test("after an edit to a long file, the model is shown the part around the change, and told which lines", async () => {
+  const { cwd, pi } = await project([
+    { says: "and begin", then: [{ edit: { path: "src/button.jsx", oldText: "Start", newText: "Begin" } }, { text: "" }] },
+    { says: "say hello", then: [{ edit: { path: "src/long.txt", oldText: "line 200\n", newText: "line two hundred\n" } }, { text: "" }] },
+  ]);
+  writeFileSync(join(cwd, "src/long.txt"), numbered(400));
+  await pi.prompt("/pablo");
+  await pi.prompt("say hello");
+  await pi.prompt("and begin");
+  const shown = shownOf(pi.requests().at(-1)).at(-1);
+  assert.match(shown, /Lines 160 to 240 of 400/);
+  assert.match(shown, /line two hundred/);
+  assert.match(shown, /line 160\n/);
+  assert.match(shown, /line 240(\n|$)/);
+  assert.doesNotMatch(shown, /line 159\n/, "nothing before the part around the change");
+  assert.doesNotMatch(shown, /line 241/, "and nothing after it");
+});
+
+test("edits far apart in a long file do not bring the whole file back", async () => {
+  const { cwd, pi } = await project([
+    { says: "and begin", then: [{ edit: { path: "src/button.jsx", oldText: "Start", newText: "Begin" } }, { text: "" }] },
+    { says: "say hello", then: [{ calls: [{ name: "edit", arguments: { path: "src/long.txt", edits: [{ oldText: "line 100\n", newText: "line one hundred\n" }, { oldText: "line 900\n", newText: "line nine hundred\n" }] } }] }, { text: "" }] },
+  ]);
+  writeFileSync(join(cwd, "src/long.txt"), numbered(1000));
+  await pi.prompt("/pablo");
+  await pi.prompt("say hello");
+  await pi.prompt("and begin");
+  const shown = shownOf(pi.requests().at(-1)).at(-1);
+  assert.match(shown, /line one hundred/);
+  assert.match(shown, /Lines 60 to 359 of 1000/, "it is told which lines it has, so it knows what it has not");
+  assert.ok(shown.split("\n").length < 320, `no more than a long file's worth of lines: ${shown.split("\n").length}`);
+});
+
+test("with the mode off, what the model is shown after an edit is pi's own, unchanged", async () => {
+  const { pi } = await project([{ says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "Done." }] }]);
+  await pi.prompt("say hello");
+  assert.deepEqual(shownOf(pi.requests()[1]), ["Successfully replaced 1 block(s) in src/page.jsx."]);
+});
+
+test("the role says the file is shown after an edit, so the model has no reason to read it again", async () => {
+  const { pi } = await project([]);
+  await pi.prompt("/pablo");
+  await pi.prompt("anything");
+  assert.match(systemOf(pi.requests()[0]), /shown the file as it now is/);
 });
