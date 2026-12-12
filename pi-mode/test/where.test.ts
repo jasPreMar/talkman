@@ -33,6 +33,12 @@ test("what changed is the lines of the file as it now is that differ", () => {
   assert.deepEqual(changed(FILE, FILE.replace("<h1>Welcome</h1>", "<h1>Welcome</h1>\n      <p>\n        New\n      </p>")), [[5, 7]]);
 });
 
+test("changes in two places far apart are two ranges, with nothing between them counted", () => {
+  const after = FILE.replace("Welcome", "Hello").replace("<button>Stop</button>", "<button>Stop</button>\n      <p>New</p>");
+  assert.deepEqual(changed(FILE, after), [[4, 4], [7, 7]]);
+  assert.deepEqual(changed(FILE, FILE.replace("Welcome", "Hello").replace("      <button>Stop</button>\n", "")), [[4, 4], [6, 6]]);
+});
+
 test("lines taken out leave the line where they were", () => {
   assert.deepEqual(changed(FILE, FILE.replace("      <button>Start</button>\n", "")), [[5, 5]]);
 });
