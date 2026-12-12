@@ -15,6 +15,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const STATUS = "voice";
+/** What Pablo mode says on pi's shared events when it is switched on or off: `{ on, ctx, until }`. */
+const MODE = "pablo:mode";
 /** What is kept in the session for each stretch of speech: its words and its times. */
 const HEARD = "voice-heard";
 /** What is kept each time words that waited are given to pi together: the pieces, and when. */
@@ -169,39 +171,49 @@ export default function voice(pi: ExtensionAPI): void {
     spawn("open", args, { stdio: "ignore", detached: true }).unref();
   }
 
+  /** Starts or stops listening. */
+  async function listen(next: boolean, ctx: ExtensionContext) {
+    if (!next) {
+      if (server) close();
+      ctx.ui.setStatus(STATUS, undefined);
+      ctx.ui.notify("No longer listening.", "info");
+      return;
+    }
+    if (!server) {
+      const made = createServer((request, response) => void answer(request, response));
+      key = randomBytes(16).toString("hex");
+      try {
+        await new Promise<void>((done, fail) => {
+          made.once("error", fail);
+          made.listen(PORT, "127.0.0.1", done);
+        });
+      } catch (error) {
+        key = "";
+        const busy = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
+        ctx.ui.notify(busy ? `Something is already using port ${PORT}. Another pi may be listening: switch it off there with /voice.` : `Could not start listening: ${error}`, "warning");
+        return;
+      }
+      server = made;
+    }
+    const at = server.address();
+    const address = `http://127.0.0.1:${typeof at === "object" && at ? at.port : PORT}/?t=${key}`;
+    ctx.ui.setStatus(STATUS, "voice · listening");
+    ctx.ui.notify(`Listening. Speak with the listening page open: ${address}`, "info");
+    if (ctx.mode === "tui") openPage(address);
+  }
+
   pi.registerCommand("voice", {
     description: "Listen through a page in the browser and give what is said to pi as messages (a trial)",
     handler: async (args, ctx: ExtensionContext) => {
       const asked = args.trim().toLowerCase();
-      const next = asked === "on" ? true : asked === "off" ? false : !server;
-      if (!next) {
-        if (server) close();
-        ctx.ui.setStatus(STATUS, undefined);
-        ctx.ui.notify("No longer listening.", "info");
-        return;
-      }
-      if (!server) {
-        const made = createServer((request, response) => void answer(request, response));
-        key = randomBytes(16).toString("hex");
-        try {
-          await new Promise<void>((done, fail) => {
-            made.once("error", fail);
-            made.listen(PORT, "127.0.0.1", done);
-          });
-        } catch (error) {
-          key = "";
-          const busy = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
-          ctx.ui.notify(busy ? `Something is already using port ${PORT}. Another pi may be listening: switch it off there with /voice.` : `Could not start listening: ${error}`, "warning");
-          return;
-        }
-        server = made;
-      }
-      const at = server.address();
-      const address = `http://127.0.0.1:${typeof at === "object" && at ? at.port : PORT}/?t=${key}`;
-      ctx.ui.setStatus(STATUS, "voice · listening");
-      ctx.ui.notify(`Listening. Speak with the listening page open: ${address}`, "info");
-      if (ctx.mode === "tui") openPage(address);
+      await listen(asked === "on" ? true : asked === "off" ? false : !server, ctx);
     },
+  });
+
+  // Pablo mode says when it is switched on or off, and listening goes with it. `/voice` still switches it alone.
+  pi.events.on(MODE, (data) => {
+    const { on, ctx, until } = data as { on: boolean; ctx: ExtensionContext; until: Promise<unknown>[] };
+    if (on !== Boolean(server)) until.push(listen(on, ctx));
   });
 
   pi.on("session_shutdown", async () => close());

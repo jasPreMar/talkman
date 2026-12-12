@@ -6,7 +6,7 @@
   "description": "Pablo as a mode of the pi coding agent: small changes to a running app, one undoable step for each thing asked.",
   "keywords": ["pi-package"],
   "pi": {
-    "extensions": ["./extension.ts"]
+    "extensions": ["./extension.ts", "../spikes/voice-in/extension.ts"]
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",

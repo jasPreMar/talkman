@@ -29,8 +29,8 @@ export async function start({ cwd, script, args = [], bin = piBin(), extension =
   const dir = home ?? made;
   const log = join(dir, "requests.jsonl");
   const model = script ? await serve(script, { log, delay }) : null;
-  // The channel to the page takes any free port unless a test names one, so pis run side by side never meet.
-  const env = { PABLO_PAGE_PORT: "0", ...process.env };
+  // The channel to the page and the listening page take any free port unless a test names one, so pis run side by side never meet.
+  const env = { PABLO_PAGE_PORT: "0", PABLO_VOICE_PORT: "0", ...process.env };
   const chosen = [];
   if (model) {
     // Nothing is fetched while the stand-in answers. A real model is run as pi is set up.

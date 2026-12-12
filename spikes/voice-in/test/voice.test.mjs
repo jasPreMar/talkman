@@ -5,10 +5,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { notices, start, status } from "../../../pi-mode/test/rpc.mjs";
 
-const SPIKE = join(dirname(dirname(fileURLToPath(import.meta.url))), "extension.ts");
 // Any free port, so a test never meets a pi that is really listening.
 process.env.PABLO_VOICE_PORT = "0";
 // How long a reply may have been in the writing and still be stopped. Short here, so the tests are quick.
@@ -25,7 +23,8 @@ async function project(script, options = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "pablo-voice-app-"));
   mkdirSync(join(cwd, "src"));
   writeFileSync(join(cwd, "src/page.jsx"), PAGE);
-  const pi = await start({ cwd, script, args: ["-e", SPIKE], ...options });
+  // The mode's package brings this trial with it, so pi is started with the package alone.
+  const pi = await start({ cwd, script, ...options });
   open.push(async () => {
     await pi.stop();
     rmSync(cwd, { recursive: true, force: true });
@@ -33,9 +32,9 @@ async function project(script, options = {}) {
   return { cwd, pi, read: (path) => readFileSync(join(cwd, path), "utf8") };
 }
 
-/** Switches listening on and gives the address of the listening page, taken from what pi said. */
+/** Makes sure pi is listening and gives the address of the listening page, taken from what pi said. */
 async function listen(pi) {
-  const turned = await pi.prompt("/voice");
+  const turned = await pi.prompt("/voice on");
   const said = notices(turned.records).join("\n");
   const address = said.match(/http:\/\/127\.0\.0\.1:\d+\/\?t=[0-9a-f]+/)?.[0];
   assert.ok(address, `no address in: ${said}`);
@@ -57,6 +56,46 @@ test("/voice says where the listening page is, and serves it only with its key",
   assert.match(await page.text(), /SpeechRecognition/);
   const without = await fetch(new URL("/", address));
   assert.equal(without.status, 403);
+});
+
+/** The address of the listening page in what pi said, or undefined. */
+const addressIn = (records) => notices(records).join("\n").match(/http:\/\/127\.0\.0\.1:\d+\/\?t=[0-9a-f]+/)?.[0];
+/** Waits until something is so. */
+async function eventually(test, ms = 5000) {
+  const until = Date.now() + ms;
+  for (;;) {
+    const found = await test();
+    if (found || Date.now() > until) return found;
+    await new Promise((done) => setTimeout(done, 25));
+  }
+}
+
+test("switching the mode on starts listening, and switching it off stops", async () => {
+  const { pi } = await project([]);
+  const turned = await pi.prompt("/pablo");
+  assert.equal(status(turned.records, "voice"), "voice · listening");
+  const address = addressIn(turned.records);
+  assert.ok(address, "pi said where the listening page is");
+  assert.equal((await fetch(address)).status, 200);
+  const left = await pi.prompt("/pablo");
+  assert.equal(status(left.records, "voice"), undefined);
+  await assert.rejects(fetch(address));
+});
+
+test("started in the mode, pi is listening from the start", async () => {
+  const { pi } = await project([], { args: ["--pablo"] });
+  assert.equal(await eventually(() => status(pi.records, "voice")), "voice · listening");
+});
+
+test("/voice stops listening and leaves the mode on", async () => {
+  const { pi, read } = await project([{ says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "" }] }]);
+  const turned = await pi.prompt("/pablo");
+  const address = addressIn(turned.records);
+  await pi.prompt("/voice");
+  await assert.rejects(fetch(address));
+  await pi.prompt("say hello");
+  assert.match(read("src/page.jsx"), /Hello/);
+  assert.ok(pi.requests()[0].tools.includes("undo"), "the mode is still on");
 });
 
 test("words the page heard reach pi as a message, and the change is made", async () => {
@@ -165,7 +204,7 @@ async function posting(script, event, n, pieces, options = {}) {
   // The helper learns the listening page's address from a file, written once /voice has said it.
   const where = join(dirname(helper), "address");
   writeFileSync(helper, POSTS(where, event, n, pieces));
-  const made = await project(script, { args: ["-e", SPIKE, "-e", helper], ...options });
+  const made = await project(script, { args: ["-e", helper], ...options });
   open.push(async () => rmSync(dirname(helper), { recursive: true, force: true }));
   await made.pi.prompt("/pablo");
   const { address } = await listen(made.pi);
@@ -246,7 +285,7 @@ test("words heard as a run ends start the next run together, as one message", as
       { says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "" }] },
       { says: "and the button\nshould say begin", then: [{ edit: { path: "src/page.jsx", oldText: "Start", newText: "Begin" } }, { text: "" }] },
     ],
-    { args: ["-e", SPIKE, "-e", helper] },
+    { args: ["-e", helper] },
   );
   open.push(async () => rmSync(dirname(helper), { recursive: true, force: true }));
   await pi.prompt("/pablo");

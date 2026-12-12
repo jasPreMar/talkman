@@ -9,8 +9,10 @@ This is stage one of `docs/superpowers/specs/2026-12-07-pablo-as-pi-mode-design.
 You need pi installed and signed in to a model: `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`, then start `pi` and type `/login` (pi's own quickstart has the other ways). Then, in the folder of an app whose dev server is running:
 
 ```bash
-pi -e /path/to/pablo/pi-mode --pablo
+/path/to/pablo/pablo
 ```
+
+That one command starts pi in the mode, with the page's channel open and listening for your voice. It is short for `pi -e /path/to/pablo/pi-mode --pablo`, and anything after it is passed on to pi (`--model ID`, `--continue`). Put the checkout's folder on your `PATH`, or make an alias, and it is just `pablo`.
 
 `-e` loads the package for that one run. To have `/pablo` in every pi session, install it once:
 
@@ -20,11 +22,14 @@ pi install /path/to/pablo/pi-mode
 
 | | |
 | --- | --- |
-| `/pablo` | Switch the mode on or off. `--pablo` starts with it on. |
+| `/pablo` | Switch the mode on or off, and listening with it. `--pablo` starts with it on. |
+| `/voice` | Stop or start listening by itself, with the mode as it is. |
 | `/undo`, or Alt+Z | Take back the last change, whole, without asking the model. |
 | `/redo`, or Shift+Alt+Z | Put it back. |
 
 Alt+Z needs a terminal that sends Option as Alt. `/undo` always works.
+
+Listening is the trial in `spikes/voice-in/`, which the package brings with it (`package.json`). The mode says on pi's shared events when it is switched (`pablo:mode`), and the trial starts and stops with it. The mode knows nothing of the trial and works the same without it.
 
 ## What the mode does
 

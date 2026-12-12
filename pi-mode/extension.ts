@@ -32,6 +32,11 @@ const STATUS = "pablo";
 const PAGE_STATUS = "pablo-page";
 /** What other extensions can listen for: everything a page says. */
 const PAGE_SAID = "pablo:page";
+/**
+ * What other extensions are told when the mode is switched on or off: `{ on, ctx, until }`. `ctx` is a way to
+ * pi's footer and notices. What one of them starts in answer it adds to `until`, and the switch waits for it.
+ */
+const MODE_SET = "pablo:mode";
 /** What is kept in the session: the steps, the mode with the tools pi had before it, and notes not yet given. */
 const HISTORY = "pablo-history";
 const MODE = "pablo-mode";
@@ -97,6 +102,13 @@ export default function pablo(pi: ExtensionAPI): void {
     if (on && line) channel.tell({ line });
   };
 
+  /** Tells other extensions the mode was switched, and waits for what they do about it. */
+  async function announce(ctx: ExtensionContext) {
+    const until: Promise<unknown>[] = [];
+    pi.events.emit(MODE_SET, { on, ctx, until });
+    await Promise.allSettled(until);
+  }
+
   /** The channel to the page is open while the mode is on, and only then. The mode works the same without it. */
   async function page(ctx: ExtensionContext) {
     ui = ctx.ui;
@@ -148,6 +160,7 @@ export default function pablo(pi: ExtensionAPI): void {
     if (on !== (mode?.on ?? false)) pi.appendEntry(MODE, { on, own } satisfies Mode);
     if (on || was) show(ctx);
     await page(ctx);
+    if (on !== was) await announce(ctx);
   }
 
   pi.on("session_start", async (event, ctx) => restore(ctx, event.reason));
@@ -174,6 +187,7 @@ export default function pablo(pi: ExtensionAPI): void {
         pi.appendEntry(MODE, { on, own } satisfies Mode);
         ctx.ui.setStatus(STATUS, on ? "pablo" : undefined);
         await page(ctx);
+        await announce(ctx);
       }
       ctx.ui.notify(on ? "Pablo mode is on. Say what to change. /undo and /redo move one change at a time, and /pablo leaves." : "Pablo mode is off.", "info");
     },
