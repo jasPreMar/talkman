@@ -23,7 +23,7 @@ test("against the stand-in it times every request, both ways, and says what chan
       assert.equal(way.rows.length, 6);
       const [heading, , , question, both] = way.rows;
       assert.deepEqual(heading.changed, ["components/Header.jsx"]);
-      assert.equal(heading.calls, 2);
+      assert.equal(heading.calls, way.name === "pablo" ? 1 : 2, "plain pi asks the model again after an edit; in the mode the run ends at the edit");
       assert.equal(heading.writes, 1);
       assert.ok(heading.firstWrite > 0 && heading.firstWrite <= heading.settled);
       assert.deepEqual(question.changed, []);
