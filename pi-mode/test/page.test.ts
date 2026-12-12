@@ -132,8 +132,8 @@ test("a page is told where in the file the edit is, and again when only that cha
 
 test("what finds an element's place in the code is served beside the page's script", async () => {
   const { at } = await channel();
-  const script = await fetch(`${at}/element-source.js`);
+  const script = await fetch(`${at}/source.js`);
   assert.equal(script.status, 200);
   assert.match(script.headers.get("content-type") ?? "", /javascript/);
-  assert.match(await script.text(), /ElementSource/);
+  assert.match(await script.text(), /__pabloSource/);
 });

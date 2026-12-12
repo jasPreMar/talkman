@@ -19,13 +19,28 @@ let app;
 let channel;
 let port;
 const heard = [];
+/** What the app's own server was asked about places in built code. */
+const asked = [];
 
 before(async () => {
   if (skip) return;
   channel = new Channel({ heard: (said) => heard.push(said), pages: () => {} });
   port = await channel.open(0);
   // Any app's page, with the one tag in it.
-  app = createServer((request, response) => {
+  app = createServer(async (request, response) => {
+    // A development server that turns places in built code back into lines, as Next.js does: here a line
+    // of built code is a hundred more than the line of the file, and only files in its build folder are known.
+    if (request.method === "POST" && request.url === "/__nextjs_original-stack-frames") {
+      let raw = "";
+      for await (const part of request) raw += part;
+      asked.push(JSON.parse(raw));
+      const answer = asked.at(-1).frames.map((frame) => {
+        const known = /^file:\/\/\/work\/app\/\.next\/dev\/(server|static)\/chunks\//.test(frame.file);
+        return { status: "fulfilled", value: { originalStackFrame: known ? { file: "src/page.jsx", line1: frame.line1 - 100, column1: 1, ignored: false } : { file: frame.file, line1: frame.line1, column1: frame.column1, ignored: false } } };
+      });
+      response.writeHead(200, { "Content-Type": "application/json" });
+      return response.end(JSON.stringify(answer));
+    }
     response.writeHead(200, { "Content-Type": "text/html" });
     const body = request.url === "/marks" ? MARKS : "<h1>Welcome</h1>";
     response.end(`<!doctype html><html><head><script src="http://127.0.0.1:${port}/pablo.js" async></script></head><body>${body}</body></html>`);
@@ -141,6 +156,33 @@ test("lines of a file already written are shown once the page has drawn them", {
   assert.deepEqual(await outlined(page), ["Welcome"]);
   await page.evaluate(() => document.querySelector("h1").insertAdjacentHTML("afterend", '<h2 data-at="/work/app/src/page.jsx:5" style="width:250px">New</h2>'));
   await outlines(page, ["New"]);
+  await page.close();
+});
+
+test("elements React drew are found by where React says they were written, asked of the app's own server", { skip }, async () => {
+  const page = await browser.newPage();
+  const origin = `http://localhost:${app.address().port}`;
+  await page.goto(`${origin}/marks`);
+  await page.waitForFunction(() => window.__pablo?.state);
+  // What React keeps on an element while developing: the stack of where it was written, in built code.
+  // The outermost element was drawn by the server, the heading by code sent to the browser, the paragraph
+  // by code swapped in after an edit.
+  await page.evaluate((origin) => {
+    const drawn = (element, name, place) => {
+      element.__reactFiber$test = { tag: 5, stateNode: element, _debugStack: { stack: `Error: react-stack-top-frame\n    at exports.jsxDEV (${origin}/_next/static/chunks/react.js:893:33)\n    at ${name} (${place})\n    at Object.react_stack_bottom_frame (${origin}/_next/static/chunks/react-dom.js:15013:24)` } };
+    };
+    drawn(document.documentElement, "Layout", "about://React/Server/file:///work/app/.next/dev/server/chunks/ssr/root.js?3:103:7");
+    drawn(document.querySelector("h1"), "Page", `${origin}/_next/static/chunks/page.js:104:378`);
+    drawn(document.querySelector("p"), "Page", `${origin}/_next/static/chunks/page.js?id=%255Bproject%255D/src/page.jsx+(ecmascript):107:20`);
+  }, origin);
+  asked.length = 0;
+  channel.tell({ working: true, file: "src/page.jsx", at: { path: "/work/app/src/page.jsx", lines: [[4, 4]], written: false } });
+  await outlines(page, ["Welcome"]);
+  channel.tell({ working: true, file: "src/page.jsx", at: { path: "/work/app/src/page.jsx", lines: [[7, 7]], written: false } });
+  await outlines(page, ["Words"]);
+  const files = asked.flatMap((body) => body.frames.map((frame) => frame.file));
+  assert.ok(files.includes("file:///work/app/.next/dev/static/chunks/page.js"), files.join("\n"));
+  assert.ok(files.includes("file:///work/app/.next/dev/static/chunks/page.js?id=%255Bproject%255D/src/page.jsx+(ecmascript)"), files.join("\n"));
   await page.close();
 });
 

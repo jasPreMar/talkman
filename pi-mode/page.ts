@@ -38,7 +38,7 @@ export type Said = { type: string; [more: string]: unknown };
 export const PORT = 3418;
 const HERE_DIR = dirname(fileURLToPath(import.meta.url));
 /** The scripts a page may fetch: the mode's own, and the one it uses to find where an element was written. */
-const SCRIPTS: Record<string, string> = { "/pablo.js": join(HERE_DIR, "overlay.js"), "/element-source.js": join(HERE_DIR, "vendor", "element-source.js") };
+const SCRIPTS: Record<string, string> = { "/pablo.js": join(HERE_DIR, "overlay.js"), "/source.js": join(HERE_DIR, "vendor", "bippy.js") };
 /** The most a page may say at once. */
 const MAX_BYTES = 100_000;
 /** A page on this machine, by its own address or the one it asks for. */

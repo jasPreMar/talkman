@@ -7,8 +7,10 @@
 // It draws two things. A small badge in a corner says whether pi is working and what changed last. And while
 // pi edits, an outline lies over whatever on the page is drawn from the lines being edited.
 //
-// Which element comes from which lines is asked of the framework that drew the page, through a small library
-// pi serves beside this file (vendor/element-source.js). Nothing is added to the app's build for it.
+// Which element comes from which lines is read from React, which while developing keeps for every element
+// the place in the built code where it was written. A small library pi serves beside this file
+// (vendor/bippy.js) reads that and turns it back into a line of the file, and where it cannot, the app's own
+// development server is asked. Nothing is added to the app's build for it.
 //
 // It touches nothing of the page's own: what it draws is in a shadow root on one element of its own, and
 // when pi is not there it draws nothing and quietly keeps trying.
@@ -30,8 +32,18 @@
      * Where in the code an element was written: gives a promise of { filePath, lineNumber }, or of null when
      * that is not known. It is the library's answer unless something else is put here.
      */
-    sourceOf(element) {
-      return window.ElementSource ? window.ElementSource.resolveSource(element) : Promise.resolve(null);
+    async sourceOf(element) {
+      const fiber = fiberOf(element);
+      if (!fiber) return null;
+      // A development server that knows its own built code is asked first: it is right about code it drew
+      // itself and code it swapped in after an edit, which a source map fetched from here is not.
+      const place = placeOf(fiber);
+      const asked = place && (await original(place));
+      if (asked || (place && unanswered === false)) return asked;
+      const library = window.__pabloSource;
+      const source = library ? await library.getSource(fiber) : null;
+      if (!source || !source.fileName || BUILT.test(source.fileName)) return null;
+      return { filePath: library.normalizeFileName(source.fileName), lineNumber: source.lineNumber };
     },
     /** Says something to pi: a kind, and whatever goes with it. */
     say(type, more = {}) {
@@ -52,10 +64,94 @@
   source.onmessage = (event) => set(JSON.parse(event.data));
   source.onerror = () => set(null);
 
-  // The library that knows where elements were written. Asking once about everything, when it has loaded,
+  // Where React says an element was written is a place in built code: an address, a line and a column.
+  const BUILT = /^(https?|about|rsc|file):/;
+  /** What React keeps on an element it drew, or null for an element React did not draw. */
+  function fiberOf(element) {
+    for (const key of Object.keys(element)) if (key.startsWith("__reactFiber$") || key.startsWith("__reactInternalInstance$")) return element[key];
+    return null;
+  }
+  /** The place a fiber's element was written, as React keeps it: the first step of its stack past React's own. */
+  function placeOf(fiber) {
+    const stack = fiber._debugStack && typeof fiber._debugStack.stack === "string" ? fiber._debugStack.stack.split("\n") : [];
+    const found = /^\s*at (?:(\S+) \()?((?:https?|about|rsc|file):.*):(\d+):(\d+)\)?$/.exec(stack[2] || "");
+    return found ? { name: found[1] || "<unknown>", file: found[2], line: Number(found[3]), column: Number(found[4]) } : null;
+  }
+
+  // The development server of Next.js turns such places back into lines of files, many at once, at this
+  // address. It wants each as a file in its own build folder. For code the server drew, React gives that
+  // file with its own words around it. For code the browser was sent, the folder is learned from the first.
+  // Where nothing answers here, the library's own way is used: the source maps the browser can fetch.
+  const ASK = "/__nextjs_original-stack-frames";
+  const SERVER = /^(?:about|rsc):\/\/React\/[^/]*\/(.*?)(?:\?\d+)?$/;
+  /** The server's build folder as an address ending in a slash, "" before it is known. */
+  let built = "";
+  /** Whether nothing answers at the address: null until it has been tried. */
+  let unanswered = null;
+  let answers = new Map();
+  let asking = [];
+  /** The file the server knows a place by, or "" when that cannot be said yet. */
+  function fileOf(place) {
+    const server = SERVER.exec(place.file);
+    if (server) {
+      const file = decodeURI(server[1]);
+      const folder = /^(file:\/\/.*?\/)server\//.exec(file);
+      if (folder) built = folder[1];
+      return file;
+    }
+    if (place.file.startsWith("file:")) return place.file;
+    if (!built) {
+      // The page itself always has something the server drew: its outermost elements.
+      for (const element of [document.documentElement, document.body]) {
+        const fiber = element && fiberOf(element);
+        const outer = fiber && placeOf(fiber);
+        if (outer && SERVER.test(outer.file)) fileOf(outer);
+      }
+    }
+    const url = new URL(place.file);
+    return built && url.pathname.startsWith("/_next/") ? built + url.pathname.slice("/_next/".length) + url.search : "";
+  }
+  function original(place) {
+    if (unanswered) return Promise.resolve(null);
+    const key = `${place.file}:${place.line}:${place.column}`;
+    if (!answers.has(key)) {
+      answers.set(key, new Promise((done) => {
+        if (!asking.length) setTimeout(ask, 0);
+        asking.push({ place, done });
+      }));
+    }
+    return answers.get(key);
+  }
+  async function ask() {
+    const all = asking.map((one) => ({ ...one, file: fileOf(one.place) }));
+    asking = [];
+    for (const server of [true, false]) {
+      const some = all.filter(({ place }) => SERVER.test(place.file) === server);
+      const sent = some.filter(({ file }) => file);
+      let results = [];
+      if (sent.length && !unanswered) {
+        try {
+          const frames = sent.map(({ place, file }) => ({ file, methodName: place.name, line1: place.line, column1: place.column, arguments: [] }));
+          const response = await fetch(ASK, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ frames, isServer: server, isEdgeServer: false, isAppDirectory: true }) });
+          unanswered = !response.ok;
+          if (response.ok) results = await response.json();
+        } catch {
+          unanswered = unanswered ?? true;
+        }
+      }
+      for (const { file, done } of some) {
+        const result = file ? results[sent.findIndex((one) => one.file === file && one.done === done)] : null;
+        const found = result && result.status === "fulfilled" && result.value ? result.value.originalStackFrame : null;
+        // A place it could not turn back comes back as it was sent.
+        done(found && found.file && found.line1 && !found.ignored && !BUILT.test(found.file) && !found.file.startsWith("/_next/") ? { filePath: found.file, lineNumber: found.line1 } : null);
+      }
+    }
+  }
+
+  // The library that reads where elements were written. Asking once about everything, when it has loaded,
   // means the first outline does not wait for what the library has to fetch.
   const library = document.createElement("script");
-  library.src = `${base}/element-source.js`;
+  library.src = `${base}/source.js`;
   library.async = true;
   library.onload = () => {
     for (const element of document.querySelectorAll("body *")) pablo.sourceOf(element).catch(() => {});
@@ -208,10 +304,15 @@
       clearTimeout(again);
       const first = !target;
       target = at;
+      // What the server answered before may be of code since changed by hand.
+      if (first) answers = new Map();
       if (first) watcher.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
       // Lines already written are of a file the page has not drawn yet: wait for it to change, though not for long.
-      if (at.written) again = setTimeout(look, DRAWN_WAIT);
-      else look();
+      if (at.written) {
+        // What the server answered was of the code as it was.
+        answers = new Map();
+        again = setTimeout(look, DRAWN_WAIT);
+      } else look();
     } else if (target) {
       clearTimeout(leave);
       leave = setTimeout(() => {
