@@ -1,0 +1,6 @@
+[
+  { "at": 0, "say": "light gray card" },
+  { "at": 3, "say": "wrap it" },
+  { "at": 6, "say": "say hello" },
+  { "at": 9, "say": "mend it" }
+]

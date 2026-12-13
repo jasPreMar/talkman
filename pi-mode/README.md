@@ -42,6 +42,14 @@ Listening is `voice/`, which the package brings with it (`package.json`). It nee
 - **Undo during a run** stops the run and takes back what it had written. If it had written nothing yet, it is only stopped, and the change before it stays until you undo again. The mode cannot be switched during a run.
 - **The mode, the history and the tools pi had before are kept with the session**, so a session carried on with `pi --continue` is as you left it and can still undo.
 
+## Editing by line (a trial)
+
+```bash
+PABLO_EDIT=lines /path/to/pablo/pablo
+```
+
+With this, while the mode is on, the model is shown files with each line's number in front (`12│`), and its edit tool says which lines to replace instead of typing the old code back to find its place (`lines.ts`, `linetools.ts`). An edit is made only when the file still holds what the model was last shown; when it does not, nothing is changed and the model is shown the file as it is. The write tool only makes a new file. Without `PABLO_EDIT=lines` nothing is different. The design, and what is still to be measured, is in `docs/superpowers/specs/2026-12-12-edit-by-line-design.md`.
+
 ## The page
 
 pi is in a terminal and the app is in a browser beside it (any browser; [terminal-browser](https://github.com/zenbu-labs/terminal-browser) keeps both in one terminal). While the mode is on, pi answers on this machine at port 3418 (`PABLO_PAGE_PORT` names another), and a page that brings in one script can listen to it and speak to it. Put the tag in the app's page, for development only:

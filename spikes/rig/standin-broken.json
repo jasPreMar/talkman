@@ -1,0 +1,6 @@
+[
+  { "says": "light gray card", "then": [{ "edit": { "path": "app/page.tsx", "oldText": "<main className=\"min-h-screen\" />", "newText": "<main className=\"min-h-screen flex items-center justify-center\">\n      <div className=\"w-80 h-40 rounded-3xl bg-neutral-100 p-6\">One</div>\n    </main>" } }] },
+  { "says": "wrap it", "then": [{ "edit": { "path": "app/page.tsx", "oldText": "One</div>\n    </main>", "newText": "One</div>\n      ))}\n    </main>" } }] },
+  { "says": "say hello", "then": [{ "text": "Hello." }] },
+  { "says": "mend it", "then": [{ "edit": { "path": "app/page.tsx", "oldText": "One</div>\n      ))}\n", "newText": "Two</div>\n" } }] }
+]
