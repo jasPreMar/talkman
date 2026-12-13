@@ -131,4 +131,25 @@ The 35-line card test at step pace, one run of each. Two runs of one set-up diff
 - **Whole-file rewrites stopped**: 4 by text on Sonnet, none by line.
 - **One thing the first run found and the second has fixed.** Left free, the model gave the path after the edits, so the page could not show where the edit was until it was over (outline while typing in 2 of 31 changes). The tool now holds the model to the order of its fields, as pi's own edit does: 27 of 30.
 
-So the card test neither proves nor disproves the gain. That is what the earlier design expected of it: its edits are small. The gain measured from Jason's sessions is in real work, on larger files and larger pieces, and that has not been run on the rig. Until it has, this stays off by default.
+So the card test neither proves nor disproves the gain. That is what the earlier design expected of it: its edits are small.
+
+## What a replay of real work showed (2026-12-12)
+
+The first 70 things Jason said in his session of the evening of 2026-12-12 (a message box built up from the blank app, with options weighed side by side), replayed on the rig on Sonnet at step pace, once each way. The words are in `spikes/latency/real-work-test.json`. The two runs do not show the same things on screen, since each model offers its own options, so some things said have something to act on in one run and nothing in the other. The fair comparison is the 42 things said that ended in a change both ways.
+
+| | By text | By line |
+|---|---|---|
+| Typical wait, words reaching pi to file written (the 42) | 3.0 s | 2.0 s |
+| Average wait (the 42) | 3.8 s | 3.0 s |
+| Tokens written, whole run | 26,664 | 20,356 |
+| Whole-file writes of a known file | 16 | 0 |
+| Failed edits | 1 | 0 |
+| Page errors | 0 | 0 |
+| Outline on the page while typing | 34 of 52 changes | 39 of 43 |
+| Cost | $0.69 | $0.56 |
+
+- **On real work it is faster: about a second off a typical change, a fifth to a third of the wait.** Most of it is the whole-file rewrites that no longer happen, and the rest the old text no longer typed.
+- By line made 43 changes and by text 52. Of the ten things only by text acted on, the ones checked ("not the microphone", "not avenir" and the like) named options that the by-line run had never shown, so there was nothing to take away. One ("not times") did name something on screen and was not acted on.
+- Both runs ended in the same place: the message box with five shadows to choose between.
+
+This is one run each way, on one session. It agrees with what was measured from the live sessions, and nothing went wrong in five real-model runs on two models. My recommendation is to make editing by line the default, after Jason has used it for one live session.
