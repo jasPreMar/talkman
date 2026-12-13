@@ -28,3 +28,15 @@ test("a tier that is not set is stood in for by the next one up, and only then b
   assert.equal(nearest(tiersFrom(JSON.stringify({ fast: a, standard: a })), "deep").name, "standard");
   assert.equal(nearest(tiersFrom(JSON.stringify({ fast: a })), "deep").name, "fast");
 });
+
+test("the tiers that come with the mode can be used, and are the ones Jason chose", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { DEFAULT_TIERS } = await import("../route/router.ts");
+  assert.deepEqual(tiersFrom(readFileSync(DEFAULT_TIERS, "utf8")), {
+    fast: { provider: "anthropic", model: "claude-haiku-5-5", effort: "low" },
+    standard: { provider: "anthropic", model: "claude-sonnet-5-5", effort: "low" },
+    deep: { provider: "anthropic", model: "claude-opus-5-5", effort: "medium" },
+  });
+  const { judgeFrom } = await import("../route/tiers.ts");
+  assert.deepEqual(judgeFrom(readFileSync(DEFAULT_TIERS, "utf8")), { provider: "openrouter", model: "typesafe/jev-1.14", within: 400 });
+});

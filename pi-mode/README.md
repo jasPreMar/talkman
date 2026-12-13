@@ -105,34 +105,46 @@ What it does not do, and what to know before trusting it:
 Most of what is asked is small, and a small, fast model is the natural one for it. A few asks need a larger model and more thought. With this, each ask goes to a model of the right size, and no model or host is named in the mode's code.
 
 ```bash
-PABLO_TIERS=/path/to/tiers.json /path/to/pablo/pablo --model pablo/auto
+/path/to/pablo/pablo --model pablo/auto
 ```
 
-Without `PABLO_TIERS`, or with another model chosen, nothing is different.
+With any other model chosen nothing is different.
 
-There are three tiers, and they are roles, not models: `fast` (one small change), `standard` (something new, several things at once, or a long ask) and `deep` (the whole thing thought over again). The settings file says which model plays each, as pi names it, and how hard it is to think:
+There are three tiers, and they are roles, not models: `fast` (one small change), `standard` (something new, several things at once, or a long ask) and `deep` (the whole thing thought over again). A settings file says which model plays each, as pi names it, and how hard it is to think. The one that comes with the mode is `route/tiers.json`, the only place in the mode a model is named:
+
+| Tier | Model | Thinking |
+| --- | --- | --- |
+| fast | Haiku 5.5 | low |
+| standard | Sonnet 5.5 | low |
+| deep | Opus 5.5 | medium |
+
+It also names the judge: Jev, a decision model, reached through OpenRouter and waited for 400 ms.
+
+`PABLO_TIERS=/path/to/tiers.json` names another file in its place, written the same way:
 
 ```json
 {
   "fast": { "provider": "…", "model": "…", "effort": "low" },
   "standard": { "provider": "…", "model": "…" },
-  "deep": { "provider": "…", "model": "…", "effort": "high" }
+  "deep": { "provider": "…", "model": "…", "effort": "high" },
+  "judge": { "provider": "…", "model": "…", "within": 400 }
 }
 ```
 
 A tier left out is played by the nearest one that is set: the next up first. Changing a model or a host is a change to this file and nothing else.
 
-It is in three parts, in `route/`:
+It is in four parts, in `route/`:
 
-- `rule.ts` judges an ask: words in, a tier out. It knows nothing of pi or of any model, so it goes to another harness as it is. Today it judges by plain rules (how long the ask is, and a few words that ask for something new or for a rethink), which takes no time and asks nothing of a model. It leans upward: what it cannot tell is small is not sent to the small model.
+- `rule.ts` judges an ask by its words alone: how long it is, and a few words that ask for something new or for a rethink. It takes no time and asks nothing of a model. It knows nothing of pi or of any model, and leans upward: what it cannot tell is small is not sent to the small model.
+- `judge.ts` puts the same question to a decision model: a model that does not chat, but says how likely each of a few answers is, quickly. It is shown the words and the change before them, since a thought is often a few words that only make sense beside what was just done. It knows nothing of pi either. When the judge cannot be reached, or has no answer within the time it is given, the rule answers in its place, so no ask is held up or lost for want of a judge.
 - `tiers.ts` reads the settings.
-- `router.ts` is the only part that knows pi: it makes `pablo/auto` a model that can be chosen (a virtual model, in pi's words), which sends the first request of each run to the model playing its tier. A run stays with the model it began on.
+- `router.ts` is the only part that knows pi: it makes `pablo/auto` a model that can be chosen (a virtual model, in pi's words), which sends the first request of each run to the model playing its tier, and asks the judge through pi. A run stays with the model it began on.
 
 What it is not yet:
 
-- **Not tried with a real model.** The tests run it with the stand-in playing three models. Whether a small model's changes are good enough, and what the first ask to a model that has been idle costs, are not known.
-- **The rule reads only the words, and the words say little.** In Jason's recorded sessions (`spikes/route`), of the asks the rule would send to the fast tier, a little over half turned out small. Many asks are a few words that lean on what was just on screen. A judge that sees more than the words, a decision model say, can take the rule's place: `routing(pi, judge)` takes any function that answers the same question.
-- **No race.** When the judge is a model, the plan is to start the fast model at once and let the judge decide beside it, moving the run up if it says so. The rule takes no time, so there is nothing to race yet. pi can stop a run (`ctx.abort()`), as taking back heard words already does; moving a stopped run up a tier needs its own short design.
+- **Not tried with real models.** The tests run it with the stand-in playing three models, and with a judge that is not there. Jev has not been asked anything. Whether a small model's changes are good enough, and what the first ask to a model that has been idle costs, are not known.
+- **The judge is waited for.** Every ask waits for the judge, up to 400 ms, before any model starts. The plan is a race: the fast model starts at once and the judge decides beside it, moving the run up if it says so. pi can stop a run (`ctx.abort()`), as taking back heard words already does; moving a stopped run up a tier needs its own short design.
+- **Size is not the same as hard.** What the judge is asked is how big the change will be. `spikes/route` has what was found about that from recorded sessions.
 
 ## Speed
 

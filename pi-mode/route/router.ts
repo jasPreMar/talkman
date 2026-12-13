@@ -2,15 +2,41 @@
 // playing its tier. This file is the only part of the routing that knows pi; the judging is in rule.ts and
 // the settings in tiers.ts, and neither knows any harness.
 //
-// It is there only when PABLO_TIERS names a settings file, and it does something only when pablo/auto is the
-// model chosen (`--model pablo/auto`, or /model). Otherwise nothing is different.
+// It does something only when pablo/auto is the model chosen (`--model pablo/auto`, or /model). Otherwise
+// nothing is different. Which model plays each tier is read from the file PABLO_TIERS names, and from the
+// settings that come with the mode (tiers.json, beside this file) when it names none.
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { type Classify, judged, lastChange, type Seen } from "./judge.ts";
 import { decide, type Decision } from "./rule.ts";
-import { EFFORTS, nearest, type Tiers, tiersFrom } from "./tiers.ts";
+import { EFFORTS, judgeFrom, type JudgeSetting, nearest, type Tiers, tiersFrom } from "./tiers.ts";
 
-/** What was asked, as a judge is given it. A judge may ask a model; the rule does not. */
-export type Judge = (asked: string) => Decision | Promise<Decision>;
+/** The settings that come with the mode: the only place in it a model is named. */
+export const DEFAULT_TIERS = join(dirname(fileURLToPath(import.meta.url)), "tiers.json");
+
+/** Who says which tier an ask is for. A judge may ask a model; the rule does not. */
+export type Judge = (seen: Seen, ctx: ExtensionContext) => Decision | Promise<Decision>;
+
+/**
+ * The judge the settings name: a decision model, asked through pi and waited for only so long. Where pi has
+ * no such model, or no key for it, or it has no answer in time, the rule says.
+ */
+export function decisionModel(setting: JudgeSetting): Judge {
+  return (seen, ctx) => {
+    const model = ctx.modelRegistry.findOfType("classifier", setting.provider, setting.model);
+    if (!model) return decide(seen.asked);
+    const classify: Classify = async (asking, signal) => {
+      const result = await ctx.modelRegistry.classify(model, asking, { signal });
+      const answer = result.stopReason === "stop" ? result.answers.size : undefined;
+      if (answer?.type !== "choice") return null;
+      const { small = 0, middle = 0, large = 0 } = answer.probabilities;
+      return { small, middle, large };
+    };
+    return judged(seen, classify, setting.within);
+  };
+}
 
 type Part = { type: string; text?: string };
 type Said = { role: string; content?: string | Part[] };
@@ -29,15 +55,19 @@ export function askedIn(messages: readonly Said[]): string {
 }
 
 /**
- * Makes pablo/auto a model that can be chosen, when PABLO_TIERS names settings that can be used. `judge` is
- * who says which tier an ask is for: the rule, unless another is given.
+ * Makes pablo/auto a model that can be chosen, when the tier settings can be used. `judge` is who says which
+ * tier an ask is for: the decision model the settings name, and the rule when they name none, unless
+ * another is given.
  */
-export function routing(pi: ExtensionAPI, judge: Judge = decide, env: NodeJS.ProcessEnv = process.env) {
-  const path = env.PABLO_TIERS;
-  if (!path) return;
+export function routing(pi: ExtensionAPI, judge?: Judge, env: NodeJS.ProcessEnv = process.env) {
+  const path = env.PABLO_TIERS || DEFAULT_TIERS;
   let tiers: Tiers;
+  let judges: Judge;
   try {
-    tiers = tiersFrom(readFileSync(path, "utf8"));
+    const text = readFileSync(path, "utf8");
+    tiers = tiersFrom(text);
+    const setting = judgeFrom(text);
+    judges = judge ?? (setting ? decisionModel(setting) : (seen) => decide(seen.asked));
   } catch (error) {
     // Said once, when there is someone to say it to. pi runs as it did.
     const why = error instanceof Error ? error.message : String(error);
@@ -61,7 +91,7 @@ export function routing(pi: ExtensionAPI, judge: Judge = decide, env: NodeJS.Pro
       const kept = request.reason === "retry" ? (request.failed ?? request.previous) : request.reason === "continuation" ? request.previous : undefined;
       if (kept) return { model: kept.model, thinkingLevel: kept.thinkingLevel ?? "medium" };
       // What is asked outside a run (a summary of a long conversation, say) is ordinary work.
-      const { tier } = request.reason === "user" ? await judge(askedIn(request.messages as readonly Said[])) : { tier: "standard" as const };
+      const { tier } = request.reason === "user" ? await judges({ asked: askedIn(request.messages as readonly Said[]), before: lastChange(request.messages as readonly Said[]) }, ctx) : { tier: "standard" as const };
       const player = nearest(tiers, tier);
       const model = ctx.modelRegistry.find(player.provider, player.model);
       if (!model) throw new Error(`The ${player.name} tier is set to ${player.provider}/${player.model}, which is not a model pi has. Check ${path}.`);

@@ -8,6 +8,13 @@
 //
 // `provider` and `model` are named as the harness names them. `effort` is how hard the model is to think,
 // "medium" unless said. A tier may be left out: the nearest one that is set stands in for it.
+//
+// Beside the tiers the settings may name a judge, a decision model that says which tier an ask is for:
+//
+//     "judge":    { "provider": "…", "model": "…", "within": 400 }
+//
+// `within` is how many milliseconds it is waited for, 400 unless said. Without a judge, or when it cannot be
+// reached or is late, the rule (rule.ts) says.
 import { TIERS, type Tier } from "./rule.ts";
 
 export const EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -31,6 +38,7 @@ export function tiersFrom(text: string): Tiers {
   if (!read || typeof read !== "object" || Array.isArray(read)) throw new Error(`The tier settings must name tiers: ${TIERS.join(", ")}.`);
   const tiers: Tiers = {};
   for (const [name, value] of Object.entries(read)) {
+    if (name === "judge") continue;
     if (!TIERS.includes(name as Tier)) throw new Error(`"${name}" is not a tier. The tiers are ${TIERS.join(", ")}.`);
     const { provider, model, effort = "medium" } = (value ?? {}) as Record<string, unknown>;
     if (typeof model !== "string" || !model) throw new Error(`The ${name} tier names no model.`);
@@ -50,4 +58,22 @@ export function nearest(tiers: Tiers, tier: Tier): Player & { name: Tier } {
     if (player) return { ...player, name };
   }
   throw new Error("No tier is set.");
+}
+
+export interface JudgeSetting {
+  provider: string;
+  model: string;
+  /** How long the judge is waited for, in milliseconds. */
+  within: number;
+}
+
+/** The judge these settings name, or null when they name none. Throws, saying what is wrong, when it cannot be used. */
+export function judgeFrom(text: string): JudgeSetting | null {
+  const read = JSON.parse(text) as { judge?: Record<string, unknown> };
+  if (!read?.judge) return null;
+  const { provider, model, within = 400 } = read.judge;
+  if (typeof model !== "string" || !model) throw new Error("The judge names no model.");
+  if (typeof provider !== "string" || !provider) throw new Error("The judge names no provider.");
+  if (typeof within !== "number" || !(within > 0)) throw new Error("The judge's within must be a number of milliseconds above 0.");
+  return { provider, model, within };
 }

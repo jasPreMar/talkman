@@ -66,6 +66,18 @@ test("a tier that is not set is played by the nearest one that is", async () => 
   }
 });
 
+test("a judge that pi cannot reach holds nothing up: the rule says in its place", async () => {
+  const { cwd, settings } = place({ ...TIERS, judge: { provider: "nowhere", model: "no-judge", within: 200 } });
+  const pi = await start({ cwd, script, models: MODELS, model: ["pablo", "auto"], args: ["--pablo"], env: { PABLO_TIERS: settings } });
+  try {
+    await pi.prompt("make it blue");
+    await pi.prompt("add a footer");
+    assert.deepEqual(pi.requests().map((request) => request.model), ["small", "middle"], pi.errors());
+  } finally {
+    await pi.stop();
+  }
+});
+
 test("a tier played by a model that is not there is said plainly, and nothing is asked of any model", async () => {
   const { cwd, settings } = place({ fast: { provider: "standin", model: "gone" } });
   const pi = await start({ cwd, script, models: MODELS, model: ["pablo", "auto"], args: ["--pablo"], env: { PABLO_TIERS: settings } });
@@ -90,7 +102,7 @@ test("settings that cannot be used are said once, and pi runs as it did", async 
   }
 });
 
-test("without tier settings nothing is different: the model chosen is the model asked", async () => {
+test("with another model chosen nothing is different: the model chosen is the model asked", async () => {
   const { cwd } = place();
   const pi = await start({ cwd, script, models: MODELS, model: ["standin", "middle"], args: ["--pablo"], env: { PABLO_TIERS: undefined } });
   try {

@@ -33,6 +33,23 @@ export function linesChanged(before, after) {
   return added + removed;
 }
 
+/** The lines a change took away (-) and put in (+), cut short: enough to see what kind of change it was. */
+export function diffOf(changes, most = 24, wide = 140) {
+  const lines = [];
+  for (const file of changes) {
+    const before = (file.before ?? "").split("\n");
+    const after = (file.after ?? "").split("\n");
+    const was = new Map();
+    for (const line of before) was.set(line, (was.get(line) ?? 0) + 1);
+    const is = new Map();
+    for (const line of after) is.set(line, (is.get(line) ?? 0) + 1);
+    for (const line of before) if ((is.get(line) ?? 0) > 0) is.set(line, is.get(line) - 1); else lines.push(`- ${line.trim().slice(0, wide)}`);
+    for (const line of after) if ((was.get(line) ?? 0) > 0) was.set(line, was.get(line) - 1); else lines.push(`+ ${line.trim().slice(0, wide)}`);
+  }
+  const kept = lines.filter((line) => line.length > 2);
+  return kept.length > most ? [...kept.slice(0, most), `… and ${kept.length - most} more lines`].join("\n") : kept.join("\n");
+}
+
 export function sizeOf(change) {
   if (change.lines > 80 || change.files >= 3 || change.tokens > 2000) return "large";
   if (change.files <= 1 && change.lines <= 12 && change.tokens <= 400 && change.looks === 0 && !change.whole) return "small";
@@ -86,7 +103,9 @@ export function changesIn(text) {
         thought: run.thought,
         model: run.model,
       };
-      changes.push({ ...change, size: sizeOf(change), tier: decide(change.asked).tier });
+      // What the change before this one was: what a judge could be shown beside the words.
+      const last = changes[changes.length - 1];
+      changes.push({ ...change, size: sizeOf(change), tier: decide(change.asked).tier, diff: diffOf(made), before: last ? { asked: last.asked, diff: last.diff } : null });
       run = fresh();
     }
   }
