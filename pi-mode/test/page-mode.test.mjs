@@ -1,0 +1,134 @@
+// The channel to the page, run through pi itself with the scripted stand-in: what a page is told as pi works.
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+import { freePort, listen } from "./listen.mjs";
+import { notices, start, status } from "./rpc.mjs";
+
+const PAGE = "export default function Page() {\n  return <main><h1>Welcome</h1></main>;\n}\n";
+const ORIGIN = "http://localhost:3400";
+const edit = (path, oldText, newText) => ({ name: "edit", arguments: { path, edits: [{ oldText, newText }] } });
+
+const open = [];
+afterEach(async () => {
+  for (const close of open.splice(0)) await close();
+  delete process.env.PABLO_PAGE_PORT;
+});
+
+/** A small project with pi started in it, and the address its channel will have: a port of the test's own. */
+async function project(script, options = {}) {
+  const port = options.port ?? (await freePort());
+  process.env.PABLO_PAGE_PORT = String(port);
+  const cwd = mkdtempSync(join(tmpdir(), "pablo-pi-app-"));
+  mkdirSync(join(cwd, "src"));
+  writeFileSync(join(cwd, "src/page.jsx"), PAGE);
+  writeFileSync(join(cwd, "src/button.jsx"), "export const Button = () => <button>Start</button>;\n");
+  const pi = await start({ cwd, script, ...options });
+  open.push(async () => {
+    await pi.stop();
+    rmSync(cwd, { recursive: true, force: true });
+  });
+  return { pi, at: `http://127.0.0.1:${port}`, port };
+}
+
+/** Whether anything answers at the address. */
+const answers = (at) => fetch(`${at}/pablo.js`).then((response) => response.status === 200, () => false);
+
+/** Waits until something is so. */
+async function eventually(test, ms = 5000) {
+  const until = Date.now() + ms;
+  for (;;) {
+    const found = await test();
+    if (found || Date.now() > until) return found;
+    await new Promise((done) => setTimeout(done, 25));
+  }
+}
+
+test("with the mode off nothing listens for a page", async () => {
+  const { pi, at } = await project([{ says: "hello", then: [{ text: "hi" }] }]);
+  await pi.prompt("hello");
+  assert.equal(await answers(at), false);
+});
+
+test("the channel is there while the mode is on, and gone when it is switched off", async () => {
+  const { pi, at } = await project([]);
+  await pi.prompt("/pablo");
+  assert.equal(await answers(at), true);
+  await pi.prompt("/pablo");
+  assert.equal(await answers(at), false);
+});
+
+test("started in the mode, the channel is there from the start", async () => {
+  const { at } = await project([], { args: ["--pablo"] });
+  assert.equal(await eventually(() => answers(at)), true);
+});
+
+test("a page is told when pi starts working, the file being edited, and what changed when it is done", async () => {
+  const { pi, at } = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }]);
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null });
+  await pi.prompt("greet");
+  assert.deepEqual(await page.next(), { working: true, file: null, line: null });
+  assert.deepEqual(await page.next(), { working: true, file: "src/page.jsx", line: null });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: "Changed src/page.jsx." });
+  page.close();
+});
+
+test("something asked while a run is under way: the page is told what the first part changed, and that pi is still working", async () => {
+  const { pi, at } = await project(
+    [
+      { says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }, { text: "" }] },
+      { says: "and begin", then: [{ calls: [edit("src/button.jsx", "Start", "Begin")] }, { text: "" }] },
+    ],
+    { delay: 300 },
+  );
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await page.next();
+  const started = pi.until((record) => record.type === "agent_start");
+  const first = pi.prompt("greet");
+  await started;
+  await pi.prompt("and begin", { streamingBehavior: "followUp" });
+  await first;
+  const told = [];
+  do told.push(await page.next());
+  while (told.at(-1).working);
+  assert.deepEqual(told.at(-1), { working: false, file: null, line: "Changed src/button.jsx." });
+  assert.ok(told.some((state) => state.working && state.line === "Changed src/page.jsx."), JSON.stringify(told));
+});
+
+test("a page is told of a change taken back", async () => {
+  const { pi, at } = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }]);
+  await pi.prompt("/pablo");
+  await pi.prompt("greet");
+  const page = await listen(`${at}/events`, ORIGIN);
+  assert.deepEqual(await page.next(), { working: false, file: null, line: "Changed src/page.jsx." });
+  await pi.prompt("/undo");
+  assert.deepEqual(await page.next(), { working: false, file: null, line: "Took back the last change: src/page.jsx." });
+  page.close();
+});
+
+test("a page that says hello is shown in pi's footer until it goes", async () => {
+  const { pi, at } = await project([]);
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await page.next();
+  const said = await fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type: "hello", url: `${ORIGIN}/pricing?x=1` }) });
+  assert.equal(said.status, 200);
+  assert.equal(await eventually(() => status(pi.records, "pablo-page")), "page · localhost:3400");
+  page.close();
+  assert.equal(await eventually(() => status(pi.records, "pablo-page") === undefined), true);
+});
+
+test("when another pi has the port, the mode still works and says the page will not be told", async () => {
+  const first = await project([]);
+  await first.pi.prompt("/pablo");
+  const second = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }], { port: first.port });
+  const turned = await second.pi.prompt("/pablo");
+  assert.match(notices(turned.records).join("\n"), new RegExp(`port ${first.port}`));
+  const run = await second.pi.prompt("greet");
+  assert.match(notices(run.records).join("\n"), /Changed src\/page\.jsx\./);
+});

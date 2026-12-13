@@ -4,7 +4,7 @@ Pablo is Jason's live design tool. He says what he wants and sees a good, simple
 
 ## Where things are
 
-- `pi-mode/` is the new Pablo: a pi package that adds a `/pablo` mode to the normal pi. This is what is being built now. Start with `pi-mode/README.md`.
+- `pi-mode/` is the new Pablo: a pi package that adds a `/pablo` mode to the normal pi. This is what is being built now. Start with `pi-mode/README.md`. `./pablo` starts it: pi in the mode, with voice.
 - `docs/superpowers/specs/2026-12-07-pablo-as-pi-mode-design.md` is the design Jason approved, and the plan beside it in `docs/superpowers/plans/` says how it was built and what was learned about pi.
 - `spikes/voice-in/` is a throwaway trial of voice: speech reaches pi as if typed. `spikes/voice-in/runs/` holds the saved test runs, and `runs/all-runs.html` ranks them.
 - `docs/superpowers/specs/2026-12-11-current-file-after-edit-design.md` and `2026-12-11-voice-take-back-design.md` are the newest designs.
