@@ -50,6 +50,15 @@ function likeness(a: Set<string>, b: Set<string>): number {
   return both / (a.size + b.size - both);
 }
 
+/**
+ * The name a line declares, where it begins with that: of a function, a class, a value or a type. A name is
+ * declared once where it stands. So a new line that declares what the next old line declares is that line,
+ * changed, and the old one cannot stay.
+ */
+export function declared(line: string): string | null {
+  return /^(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\s*\*\s*|(?:function|const|let|var|class|interface|type|enum)\s+)([A-Za-z_$][\w$]*)/.exec(line)?.[1] ?? null;
+}
+
 /** What it costs to read a new line as one the old text did not have, by whether it says anything. */
 const ADDED = 0.5;
 const ADDED_SLIGHT = 0.05;
@@ -91,6 +100,7 @@ function align(oldLines: string[], newText: string): Row[] {
   const M = old.length;
   const oldWords = old.map(words);
   const freshWords = fresh.map(words);
+  const oldDeclared = old.map(declared);
 
   // cost[i][j]: the least it costs to read the first i new lines as having done with the first j old lines.
   const cost = Array.from({ length: W + 1 }, () => new Float64Array(M + 1).fill(Infinity));
@@ -105,6 +115,7 @@ function align(oldLines: string[], newText: string): Row[] {
   for (let i = 0; i < W; i++) {
     const line = fresh[i];
     const weighty = significant(line);
+    const declares = declared(line);
     for (let j = 0; j <= M; j++) {
       const c = cost[i][j];
       if (c === Infinity) continue;
@@ -112,7 +123,9 @@ function align(oldLines: string[], newText: string): Row[] {
       if (j === M) continue;
       if (line === old[j]) take(i + 1, j + 1, c, { kind: "same", from: j });
       else if (weighty && significant(old[j])) {
-        const like = lead(line) === lead(old[j]) ? likeness(freshWords[i], oldWords[j]) : 0;
+        // The same thing declared again is the old line changed, however few of its words are left.
+        const again = declares !== null && declares === oldDeclared[j];
+        const like = again ? 1 : lead(line) === lead(old[j]) ? likeness(freshWords[i], oldWords[j]) : 0;
         if (like >= LIKE) take(i + 1, j + 1, c + changedCost(like), { kind: "swap", from: j });
       }
       // The same line further on: the old lines between are passed over. Only for a line that says something.
@@ -390,26 +403,32 @@ const component = (name: string | undefined) => /^[A-Z]/.test(name ?? "") || (na
  *  - among an element's children, or straight after a whole element;
  *  - between whole statements, at the depth the edit started at;
  *  - between the whole rows of a list of plain data.
- * And never anywhere inside a thing written out with its names (`{ label: ..., icon: ... }`) that is not
- * whole yet, however far inside: half of it is not it. Closed where it stands it lacks what was to come, and
- * what was to be made of it is not typed yet either, so the page would be handed the thing itself. A page
- * given a list of such things to show as its content does not draw: it fails.
+ * And never anywhere inside something written out to be handed on that is not whole yet, however far
+ * inside, since half of it is not it:
+ *  - a thing written out with its names (`{ label: ..., icon: ... }`). Closed where it stands it lacks what
+ *    was to come, and what was to be made of it is not typed yet either, so the page would be handed the
+ *    thing itself. A page given a list of such things to show as its content does not draw: it fails.
+ *  - a list written out, but for the whole rows above. It may be one row, read by its places.
+ *  - what a call is handed (`createPortal(<div>...</div>, where)`): the call would go without the rest.
+ *    What a function given to the call draws is the function's own, and grows as markup does.
  * `extra` is what is open at the cut beyond what the old lines to follow stand in, and `base` is the
  * innermost thing they stand in.
  */
 function grows(cut: Cut, extra: Frame[], base: Frame | undefined, lineEnd: boolean, before: string): boolean {
   if (extra.some((frame) => frame.t === "object")) return false;
+  // A block straight inside a call's parenthesis is the body of a function given to it.
+  if (extra.some((frame, k) => frame.call && extra[k + 1]?.t !== "fn" && extra[k + 1]?.t !== "brace")) return false;
   const inner = extra[extra.length - 1];
+  // One list of rows of plain data, grown a whole row at a time. A list of bare values is not grown: it may
+  // be one row itself, read by place, and half a row is not a row.
+  if (extra.some((frame) => frame.t === "bracket")) return extra.length === 1 && /[\]}]\s*,\s*$/.test(before);
   if (!inner) {
     // At the depth the edit started at: anywhere among an element's children, else only after a whole statement.
     if (base?.t === "el") return true;
     return cut.kind === "sep" || cut.kind === "closed" || cut.kind === "jsx" || (cut.kind === "end" && lineEnd);
   }
   if (inner.t === "el") return !(cut.kind === "opened" && component(inner.name));
-  if (cut.kind === "jsx") return true;
-  // One list of rows of plain data, grown a whole row at a time. A list of bare values is not grown: it may
-  // be one row itself, read by place, and half a row is not a row.
-  return cut.kind === "sep" && inner.t === "bracket" && extra.length === 1 && /[\]}]\s*,\s*$/.test(before);
+  return cut.kind === "jsx";
 }
 
 /** The old lines to stand after the new text at a cut: where they start, what is open there, and how many old lines are then done with. */

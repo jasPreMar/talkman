@@ -198,6 +198,83 @@ test("a whole file written again builds up from the top, and what is not reached
   assert.equal(read("app/page.tsx"), again);
 });
 
+/** A page with nothing on it yet, as a new app has it. */
+const EMPTY = `export default function Page() {\n  return <main className="min-h-screen" />;\n}\n`;
+/** A whole page, as it is written when one is asked for from nothing: what it draws from first, then its parts, then the page. */
+const WHOLE = `const TABS = [
+  { label: "All", count: 12 },
+  { label: "Open", count: 5 },
+  { label: "Done", count: 7 },
+];
+
+function Badge({ children }: { children: React.ReactNode }) {
+  return <span className="rounded bg-stone-100 px-2">{children}</span>;
+}
+
+export default function Page({ tab }: { tab: string }) {
+  return (
+    <main className="min-h-screen p-8">
+      <header className="flex items-center justify-between">
+        <h1 className="text-2xl">Tasks</h1>
+        <nav className="flex gap-2">
+          {[
+            { label: "Home", icon: <path d="M1 1" /> },
+            { label: "Search", icon: <path d="M2 2" /> },
+          ].map((item) => (
+            <button key={item.label}>
+              <svg>{item.icon}</svg>
+              {item.label}
+            </button>
+          ))}
+        </nav>
+      </header>
+      <section className="mt-6">
+        {TABS.map((each) => (
+          <button key={each.label} onClick={() => console.log(each.label)}>
+            {each.label} <Badge>{each.count}</Badge>
+          </button>
+        ))}
+      </section>
+      {tab === "All" ? (
+        <ul className="mt-4">
+          <li>First thing</li>
+          <li>Second thing</li>
+        </ul>
+      ) : (
+        <p>Nothing to show</p>
+      )}
+      <footer className="mt-8">Made today</footer>
+    </main>
+  );
+}
+`;
+
+test("a whole page written over one with nothing on it is drawn as it is typed, from the top down, and never with something half written out", { skip }, () => {
+  const { early, seen, read, truly, parses } = setup({ "app/page.tsx": EMPTY });
+  let now = 0;
+  for (let n = 0; n < WHOLE.length; n += 3) early.update("c1", "write", { path: "app/page.tsx", content: WHOLE.slice(0, n) }, false, (now += 200));
+  const texts = seen.map((write) => write.text!);
+  assert.ok(texts.length >= 20, `it was drawn in ${texts.length} parts`);
+  for (const text of texts) {
+    assert.ok(parses(text), `this was written, and does not parse:\n${text}`);
+    // The one line the page had is not typed again. It stays below the new page until that is whole, where the code never gets to it.
+    assert.ok(text.includes(`return <main className="min-h-screen" />;`), `the line the page had was lost on the way:\n${text}`);
+    // What is written out to be drawn from is never there without what draws it, and a list with a name is there by whole rows only.
+    assert.ok(!text.includes(`label: "Home"`) || text.includes("].map((item) => ("), `rows were written without what draws them:\n${text}`);
+    const rows = /const TABS = \[\n([^\]]*)\]/.exec(text)?.[1];
+    assert.ok(rows === undefined || /^(  \{ label: "\w+", count: \d+ \},\n?)+$/.test(rows), `a row of the list was written cut short:\n${text}`);
+  }
+  const has = (part: string, not: string) => texts.some((text) => text.includes(part) && !text.includes(not));
+  assert.ok(has(`<h1 className="text-2xl">Tasks</h1>`, "<nav"), "the heading was on the page before what comes after it was typed");
+  assert.ok(has("{item.label}", "<section"), "the bar was there, drawn from its rows, before the part below it");
+  assert.ok(has("<li>First thing</li>", "Nothing to show"), "of the either-or the first half was there before the second was typed");
+  assert.ok(texts.some((text) => /<li>Second thing<\/li>\s*<\/ul>\) : null\}/.test(text) && !text.includes("<footer")), "and was closed with nothing for the second");
+  // Until the tool runs the file is truly what it was, and then it is the new page.
+  assert.equal(truly("app/page.tsx"), EMPTY);
+  early.update("c1", "write", { path: "app/page.tsx", content: WHOLE }, true, (now += 200));
+  assert.equal(read("app/page.tsx"), WHOLE);
+});
+
 /** A title, and under it something the page has not brought in, with more rows in it than are ever tried at once. */
 const ROWS = Array.from({ length: 12 }, (_, row) => `        <p>Row ${row + 1}</p>`).join("\n");
 const WITH_CARD = `${TITLE}\n      <h2>New</h2>\n      <Card>\n${ROWS}\n      </Card>`;

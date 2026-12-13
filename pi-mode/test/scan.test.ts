@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { closer, closersTo, frames, scan } from "../stream/scan.ts";
 
 /** What is open at the end of the text, outermost first. */
-const open = (text: string) => frames(scan(text).end.stack).map((frame) => (frame.name === undefined ? frame.t : `${frame.t} ${frame.name}`));
+const open = (text: string) => frames(scan(text).end.stack).map((frame) => (frame.call ? "call" : frame.name === undefined ? frame.t : `${frame.t} ${frame.name}`));
 const cuts = (text: string) => scan(text).cuts.map((cut) => `${cut.pos} ${cut.kind}`);
 
 test("what is open is kept in the order it was opened", () => {
@@ -97,11 +97,45 @@ test("an either-or whose second half is not typed yet is open, and is closed wit
 });
 
 test("a question mark that is no either-or opens nothing", () => {
-  // Something that may not be there, asked for or given: `?.`, `??`, and `?:` in what a thing is said to be.
+  // Something that may not be there, asked for or given: `?.` and `??`. Looked at before anything closes:
+  // one taken for an either-or here would be closed with " : null", and that is no code.
+  assert.deepEqual(open("const a = b?.c"), []);
+  assert.deepEqual(open("const a = b ?? c"), []);
+  assert.deepEqual(open("<ul>{items?.map((item) => ("), ["el ul", "jsxExpr", "call", "fn", "paren"]);
+  // `?:` in what a thing is said to be: its own colon ends it.
+  assert.deepEqual(open("function f(a?: string"), ["call"]);
   assert.deepEqual(open("const a = b?.c ?? d;\nfunction f(a?: string, b?: number) {"), ["brace"]);
-  assert.deepEqual(open("const f = (a?, b?) => {"), ["brace"], "one left open by mistake is dropped where it could not go on");
+  // One opened by mistake is dropped where an either-or could not go on: at a comma, at a semicolon, and at whatever closes.
+  assert.deepEqual(open("const f = (a?, b"), ["paren"]);
+  assert.deepEqual(open("const f = (a?) =>"), []);
+  assert.deepEqual(open("interface A {\n  a?;\n  b"), ["brace"]);
+  assert.deepEqual(open("type A = { a? };\nconst b = ["), ["bracket"]);
+  assert.equal(scan("type A = { a? };").broken, false);
   assert.deepEqual(open("type A = B extends C ? D : E;\nconst g = [a ? 1 : 2, {"), ["bracket", "object"]);
   assert.equal(scan("const f = (a?, b?) => { return [a ? 1 : 2]; };\nconst g = { a: b ? 1 : 2 };").broken, false);
   // A decimal after it is the either-or's first half: `a ?.5 : 1`.
   assert.deepEqual(open("const a = b ?.5"), ["cond"]);
+});
+
+test("what is handed to a call is told from what a function given to the call draws", () => {
+  // A parenthesis after a name, or after something that closed, takes what a call is handed. After a word of
+  // the language, or anything else, it only groups.
+  for (const text of ["f(", "a.b(", "f(1)(", "list[0](", "new Thing(", "await load("]) assert.deepEqual(open(text), ["call"], text);
+  for (const text of ["return (", "const a = (", "a && (", "typeof (", "const f = async (", "export default (", "const f = function (", "a instanceof (", "a as (", "a satisfies ("]) assert.deepEqual(open(text), ["paren"], text);
+  for (const text of ["if (", "while (", "for (", "switch (", "with (", "try {} catch (", "class A extends ("]) assert.deepEqual(open(text).at(-1), "paren", text);
+  assert.deepEqual(open("createPortal(<div>"), ["call", "el div"]);
+  // A function written with an arrow and given to a call: what it draws is its own, up to the next comma or the end of the call.
+  assert.deepEqual(open("items.map((item) => <li>"), ["call", "fn", "el li"]);
+  assert.deepEqual(open("items.map((item) => ("), ["call", "fn", "paren"]);
+  assert.deepEqual(open("useEffect(() => {"), ["call", "fn", "brace"]);
+  assert.deepEqual(open("useMemo(() => <b>x</b>, ["), ["call", "bracket"]);
+  assert.deepEqual(open("items.map((item) => <li>{item}</li>);\nshow("), ["call"]);
+  assert.deepEqual(open("f(g((x) => <b>x</b>), <i>"), ["call", "el i"]);
+  // An arrow that is not given to a call opens nothing.
+  assert.deepEqual(open("const f = () => <b>"), ["el b"]);
+  assert.deepEqual(open("<button onClick={() => go("), ["tag button", "jsxExpr", "call"]);
+  // It is closed with nothing, and loses no track.
+  assert.equal(closer({ t: "fn", at: 0 }), "");
+  assert.equal(closersTo(scan("<ul>{items.map((item) => <li>a").end.stack, null), "</li>)}</ul>");
+  assert.equal(scan("f((a, b) => a, (c) => c);\nconst g = h((x) => (x ? [1] : { a: 2 }));").broken, false);
 });

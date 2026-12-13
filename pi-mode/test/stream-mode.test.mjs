@@ -79,35 +79,50 @@ const onRecord = (cwd) => (beside(cwd) ?? []).filter((name) => name.endsWith(".h
  * Reads a file every few milliseconds until told to stop, and gives each thing it held, in order. Null is
  * "not there". `seen.files` says for each which file on the disk held it: a file put in place whole is
  * another file under the same name, and one written over is the same file.
+ *
+ * The file that held what was last seen is kept open until something else is seen. A disk gives a file's
+ * number to the next file made once the file is gone, and a state too short-lived to be seen frees one: two
+ * files under one number would pass for one file written over.
  */
 function watch(file) {
   const seen = Object.assign([], { files: [] });
+  let held = null;
+  const letGo = () => {
+    if (held !== null) closeSync(held);
+    held = null;
+  };
   const look = () => {
     let text = null;
     let which = null;
+    let now = null;
     try {
-      const open = openSync(file, "r");
-      try {
-        which = fstatSync(open).ino;
-        text = readFileSync(open, "utf8");
-      } finally {
-        closeSync(open);
-      }
+      now = openSync(file, "r");
+      which = fstatSync(now).ino;
+      text = readFileSync(now, "utf8");
     } catch {
       // Not there.
     }
-    if (seen.length && seen[seen.length - 1] === text) return;
+    if (seen.length && seen[seen.length - 1] === text) {
+      if (now !== null) closeSync(now);
+      return;
+    }
     seen.push(text);
     seen.files.push(which);
+    letGo();
+    held = now;
   };
   look();
   const timer = setInterval(look, 3);
   // A test that fails before it stops watching must still end: the watching is stopped with the rest of what a test opened.
-  open.push(async () => clearInterval(timer));
+  open.push(async () => {
+    clearInterval(timer);
+    letGo();
+  });
   return () => {
     clearInterval(timer);
     // One last look: the reply can be over before the timer next fires.
     look();
+    letGo();
     return seen;
   };
 }

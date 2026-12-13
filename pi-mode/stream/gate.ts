@@ -8,6 +8,9 @@
 // 4. It still gives out everything the file gave out before: a page that loses its default export for a
 //    moment is a page that cannot be drawn.
 // 5. It declares nothing twice, and draws no element twice that a page has one of.
+// 6. What it gives out by default has the name it had. A dev server that redraws a changed component in
+//    place knows a component by its name. Under another name it is another component, and where that is
+//    what a page gives out, the page is loaded afresh instead: on a piece, which nothing has drawn yet.
 //
 // What stands where the code can never get to (below a `return`, in the same block) is not held against the
 // text under 2 and 5: it draws nothing and asks for no name. A line of the old text kept below the new
@@ -45,13 +48,15 @@ type Facts = {
   imports: Set<string>;
   /** What it gives out: its exports, and "*" when it passes another file's on. */
   exports: Set<string>;
+  /** The name of what it gives out by default: "" when that has no name, null when it gives out nothing by default. */
+  byDefault: string | null;
   /** What it takes from each module it imports. */
   wants: Map<string, Set<string>>;
   /** How often it draws each element a page has one of. */
   single: Map<string, number>;
 };
 
-const nothing = (broken = ""): Facts => ({ broken, missing: new Set(), twice: new Set(), grammar: new Map(), imports: new Set(), exports: new Set(), wants: new Map(), single: new Map() });
+const nothing = (broken = ""): Facts => ({ broken, missing: new Set(), twice: new Set(), grammar: new Map(), imports: new Set(), exports: new Set(), byDefault: null, wants: new Map(), single: new Map() });
 
 export type Verdict = { ok: boolean; why: string };
 
@@ -192,16 +197,18 @@ export class Gate {
     for (const s of source.statements) {
       if ((ts.isImportDeclaration(s) || ts.isExportDeclaration(s)) && s.moduleSpecifier && ts.isStringLiteral(s.moduleSpecifier)) found.imports.add(s.moduleSpecifier.text);
     }
-    const { exports, wants } = this.surface(source);
+    const { exports, byDefault, wants } = this.surface(source);
     found.exports = exports;
+    found.byDefault = byDefault;
     found.wants = wants;
     return found;
   }
 
   /** What a file gives out, and what it takes from each file it imports. */
-  private surface(source: any): { exports: Set<string>; wants: Map<string, Set<string>> } {
+  private surface(source: any): { exports: Set<string>; byDefault: string | null; wants: Map<string, Set<string>> } {
     const ts = this.ts;
     const exports = new Set<string>();
+    let byDefault: string | null = null;
     const wants = new Map<string, Set<string>>();
     const has = (node: any, kind: number) => node.modifiers?.some((m: any) => m.kind === kind) ?? false;
     const named = (name: any) => {
@@ -210,11 +217,17 @@ export class Gate {
     };
     for (const s of source.statements) {
       if (ts.isExportAssignment(s)) {
-        if (!s.isExportEquals) exports.add("default");
+        if (s.isExportEquals) continue;
+        exports.add("default");
+        byDefault = ts.isIdentifier(s.expression) ? s.expression.text : "";
       } else if (ts.isExportDeclaration(s)) {
         if (!s.exportClause) exports.add("*");
-        else if (ts.isNamedExports(s.exportClause)) for (const e of s.exportClause.elements) exports.add(e.name.text);
-        else exports.add(s.exportClause.name.text);
+        else if (ts.isNamedExports(s.exportClause)) {
+          for (const e of s.exportClause.elements) {
+            exports.add(e.name.text);
+            if (e.name.text === "default") byDefault = (e.propertyName ?? e.name).text;
+          }
+        } else exports.add(s.exportClause.name.text);
       } else if (ts.isImportDeclaration(s) && ts.isStringLiteral(s.moduleSpecifier)) {
         const names = wants.get(s.moduleSpecifier.text) ?? new Set<string>();
         const clause = s.importClause;
@@ -225,12 +238,14 @@ export class Gate {
         }
         wants.set(s.moduleSpecifier.text, names);
       } else if (has(s, ts.SyntaxKind.ExportKeyword)) {
-        if (has(s, ts.SyntaxKind.DefaultKeyword)) exports.add("default");
-        else if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) named(d.name);
+        if (has(s, ts.SyntaxKind.DefaultKeyword)) {
+          exports.add("default");
+          byDefault = s.name?.text ?? "";
+        } else if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) named(d.name);
         else if (s.name) exports.add(s.name.text);
       }
     }
-    return { exports, wants };
+    return { exports, byDefault, wants };
   }
 
   /** The first of `names` that the app's own file behind `specifier` does not give out, as it stands on disk. Null: none, or not ours to judge. */
@@ -284,7 +299,12 @@ export class Gate {
       if (!base.imports.has(specifier) && !this.resolves(path, specifier)) return { ok: false, why: `imports "${specifier}", which is not there yet` };
     }
     for (const name of base.exports) {
-      if (!now.exports.has(name) && !now.exports.has("*")) return { ok: false, why: `no longer gives out "${name}"` };
+      // What another file gives out is passed on by its names: its default is never among them.
+      if (!now.exports.has(name) && (name === "default" || !now.exports.has("*"))) return { ok: false, why: `no longer gives out "${name}"` };
+    }
+    if (base.byDefault !== null && now.byDefault !== base.byDefault) {
+      const called = (name: string) => (name ? `"${name}"` : "something with no name");
+      return { ok: false, why: `gives out by default ${called(now.byDefault!)} in place of ${called(base.byDefault)}` };
     }
     for (const [specifier, names] of now.wants) {
       const had = base.wants.get(specifier);

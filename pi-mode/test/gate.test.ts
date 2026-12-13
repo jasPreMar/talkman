@@ -84,6 +84,34 @@ test("a file that passes on what another gives out is not judged by its own word
 test("the file still gives out everything it gave out before", { skip }, () => {
   const { gate, page } = project();
   assert.deepEqual(gate.check(page, PAGE.replace("export default function", "function")), { ok: false, why: 'no longer gives out "default"' });
+  // What another file gives out is passed on by its names. Its default is not among them.
+  assert.deepEqual(gate.check(page, `export * from "./button";\n`), { ok: false, why: 'no longer gives out "default"' });
+});
+
+test("what the file gives out by default keeps its name: under another name the page would be loaded afresh", { skip }, () => {
+  const { gate, page } = project();
+  const why = { ok: false, why: 'gives out by default "Home" in place of "Page"' };
+  assert.deepEqual(gate.check(page, PAGE.replace("function Page()", "function Home()")), why);
+  assert.deepEqual(gate.check(page, PAGE.replace("export default function Page()", "function Home()").concat("export default Home;\n")), why, "named on a line of its own");
+  assert.deepEqual(gate.check(page, PAGE.replace("export default function Page()", "function Home()").concat("export { Home as default };\n")), why, "or given out under that word");
+  assert.deepEqual(gate.check(page, `export default class Home {\n  render() {\n    return null;\n  }\n}\n`), why, "a class too");
+  assert.deepEqual(gate.check(page, PAGE.replace("function Page()", "function ()")), { ok: false, why: 'gives out by default something with no name in place of "Page"' });
+  // The same name, however else the line has changed, is the same thing.
+  assert.equal(gate.check(page, PAGE.replace("function Page()", "async function Page({ tab }: { tab: string })")).ok, true);
+  assert.equal(gate.check(page, PAGE.replace("export default function Page()", "function Page()").concat("export default Page;\n")).ok, true);
+  assert.equal(gate.check(page, PAGE.replace("export default function Page()", "function Page()").concat("export { Page as default };\n")).ok, true);
+  // A file that gave out nothing by default, or was not there, may give out anything.
+  const button = join(page, "..", "button.tsx");
+  gate.remember(button, BUTTON);
+  assert.equal(gate.check(button, `${BUTTON}export default function Other() {\n  return null;\n}\n`).ok, true);
+  const fresh = join(page, "..", "fresh.tsx");
+  gate.remember(fresh, null);
+  assert.equal(gate.check(fresh, `export default function Fresh() {\n  return null;\n}\n`).ok, true);
+  // And one whose default had no name may come to have one, or stay without.
+  const bare = join(page, "..", "bare.tsx");
+  gate.remember(bare, `export default function () {\n  return null;\n}\n`);
+  assert.equal(gate.check(bare, `export default function () {\n  return <p />;\n}\n`).ok, true);
+  assert.deepEqual(gate.check(bare, `export default function Named() {\n  return null;\n}\n`), { ok: false, why: 'gives out by default "Named" in place of something with no name' });
 });
 
 test("the same thing is not declared twice", { skip }, () => {

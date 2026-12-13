@@ -1,7 +1,7 @@
 // What a file will most likely be when an edit that is still being typed is finished.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { guesses, locate } from "../stream/predict.ts";
+import { declared, guesses, locate } from "../stream/predict.ts";
 
 /** Every guess at the file, best first, for an edit that replaces `old` and has typed `typed` so far. */
 const all = (file: string, old: string, typed: string) => {
@@ -11,6 +11,12 @@ const all = (file: string, old: string, typed: string) => {
 };
 /** The best guess, or null when there is none: then nothing is written early. */
 const first = (file: string, old: string, typed: string) => all(file, old, typed)[0] ?? null;
+/** Every guess made at any moment while `typed` is typed in place of `old`, a character at a time. */
+const everyGuess = (file: string, old: string, typed: string) => {
+  const seen = new Set<string>();
+  for (let n = 1; n <= typed.length; n++) for (const guess of all(file, old, typed.slice(0, n))) seen.add(guess);
+  return [...seen];
+};
 /** The new text as far as it is typed when `mark` has just been typed. */
 const upTo = (text: string, mark: string) => text.slice(0, text.indexOf(mark) + mark.length);
 
@@ -64,6 +70,65 @@ const TWO = `export default function Page() {\n  return (\n    <main>\n      <h1
 const BOTH = `      <h1>Welcome</h1>\n      <p>Hello there</p>`;
 const WRAPPED = `      <header className="top">\n        <h1>Welcome</h1>\n        <p>Hello there</p>\n      </header>`;
 
+test("a line that declares what an old line declares is that line changed, however much of it is new", () => {
+  const file = `export default function Page() {\n  return <main />;\n}\n`;
+  // A whole page written in its place. Its function is given something now, and waits for it: all the same it
+  // is the page, and the old line is the one it is typed in place of. Kept, that line would make the page twice.
+  const typed = `function Badge() {\n  return <b>New</b>;\n}\n\nexport default async function Page({ tab }: { tab: Promise<string> }) {\n  return (\n    <main>\n      <h1>{await tab}</h1>\n`;
+  assert.equal(first(file, file, typed), `${typed}</main>)\n  return <main />;\n}\n`, "the old lines not reached yet stand below, and the old first line is gone");
+  for (const guess of everyGuess(file, file, typed)) assert.ok(guess.split("function Page(").length <= 2, `the page was there twice:\n${guess}`);
+  // The same holds where the name is not what the file gives out by default, and with other words before it.
+  const named = `const limit = 3;\n\nexport function Rows() {\n  return <ul />;\n}\n`;
+  const again = `const limit = Number(process.env.LIMIT ?? 12) * 2;\n\nexport async function Rows({ from, to }: { from: number; to: number }) {\n  return (\n    <ol>\n      <li>{from}</li>\n`;
+  assert.equal(first(named, named, again), `${again}</ol>)\n  return <ul />;\n}\n`);
+  // A line that declares something else is a new line: the old one stays.
+  const other = `export function Head() {\n  return <h1 />;\n}\n\n`;
+  assert.equal(first(named, named, other), `${other}${named}`);
+  // So is the page under another name, with other words: it is not this rule that reads the two as one.
+  const renamed = `export default async function Home({ tab }: { tab: Promise<string> }) {\n  return (\n    <main>\n      <h1>{await tab}</h1>\n`;
+  assert.equal(first(file, file, renamed), `${renamed}</main>)}\n${file}`);
+});
+
+test("the name a line declares is read from how it begins", () => {
+  const names: [string, string | null][] = [
+    ["function Rows() {", "Rows"],
+    ["async function load(id: string) {", "load"],
+    ["function* each() {", "each"],
+    ["function *each() {", "each"],
+    ["const limit = 3;", "limit"],
+    ["let count = 0;", "count"],
+    ["var old = true;", "old"],
+    ["class Store {", "Store"],
+    ["abstract class Shape {", "Shape"],
+    ["interface Props {", "Props"],
+    ["type Row = { name: string };", "Row"],
+    ["enum Side { Left, Right }", "Side"],
+    ["declare const __DEV__: boolean;", "__DEV__"],
+    ["export const $all$ = [", "$all$"],
+    ["export async function Rows({ from }: { from: number }) {", "Rows"],
+    ["export default function Page() {", "Page"],
+    ["export default async function Page({ params }: Props) {", "Page"],
+    ["export default class Board extends Component {", "Board"],
+    // No name declared: one is used, taken apart, given out, or the line only looks like one that declares.
+    ["export default function () {", null],
+    ["export default Page;", null],
+    ["export default () => (", null],
+    ["const { a, b } = props;", null],
+    ["const [open, setOpen] = useState(false);", null],
+    ["return <main />;", null],
+    ["type=\"button\"", null],
+    ["type: \"button\",", null],
+    ["functionality(1);", null],
+    ["constant = 2;", null],
+    ["export { Page };", null],
+    ["<Page />", null],
+    ["items.map(function each(item) {", null],
+    ["// export default function Page() {", null],
+    ["", null],
+  ];
+  for (const [line, expected] of names) assert.equal(declared(line), expected, line);
+});
+
 test("something typed around old lines takes each of them in as it reaches it", () => {
   const body = (text: string | null) => text?.split("\n").slice(3, -4).join("\n");
   assert.equal(body(first(TWO, BOTH, upTo(WRAPPED, `<header className="top">\n`))), `      <header className="top">\n</header>\n      <h1>Welcome</h1>\n      <p>Hello there</p>`, "empty at first, with the old lines after it");
@@ -112,13 +177,6 @@ test("an edit that starts inside a string is not guessed at", () => {
   assert.deepEqual(all(file, "Hello there", "Good mor"), []);
 });
 
-/** Every guess made at any moment while `typed` is typed in place of `old`, a character at a time. */
-const everyGuess = (file: string, old: string, typed: string) => {
-  const seen = new Set<string>();
-  for (let n = 1; n <= typed.length; n++) for (const guess of all(file, old, typed.slice(0, n))) seen.add(guess);
-  return [...seen];
-};
-
 test("data written out among an element's children is never shown without what draws it", () => {
   const old = `      <h1>Welcome</h1>`;
   const typed = `      <h1>Welcome</h1>\n      <nav>\n        {[\n          { label: "Home", icon: <path d="M1 1" /> },\n          { icon: <path d="M2 2" />, label: "Search" },\n        ].map((item) => (\n          <button key={item.label}>\n            <svg>{item.icon}</svg>\n            {item.label}\n          </button>\n        ))}\n      </nav>`;
@@ -148,6 +206,40 @@ test("something written out to be handed on is never cut short: not what a list 
   for (const text of everyGuess(PAGE, old, turned)) assert.ok(!text.includes("label:") || text.includes("</section> }))}"), `half of it was a guess:\n${text}`);
   const passed = `      <h1>Welcome</h1>\n      {table({ head: <b>Name</b>, foot: <i>Total</i>, rows })}`;
   for (const text of everyGuess(PAGE, old, passed)) assert.ok(!text.includes("head:") || text.includes("rows })}"), `half of it was a guess:\n${text}`);
+});
+
+test("a list written out is shown by whole rows or whole: half a row, read by its places, is not the row", () => {
+  // Among an element's children: closed where it stands, the rows themselves would be the content.
+  const among = `      <h1>Welcome</h1>\n      <nav>\n        {[\n          ["Home", <path d="M1 1" />, "/"],\n          ["Search", <path d="M2 2" />, "/search"],\n        ].map(([label, icon, href]) => (\n          <a key={label} href={href.trim()}>\n            <svg>{icon}</svg>\n            {label}\n          </a>\n        ))}\n      </nav>`;
+  const seen = everyGuess(PAGE, TITLE, among);
+  assert.ok(seen.some((text) => /\]\.map\(\(\[label, icon, href\]\) => \(\s*<a key=\{label\} href=\{href\.trim\(\)\}>\s*<\/a>\)\)\}/.test(text)), "the bar with its first link, empty, was a guess");
+  for (const text of seen) assert.ok(!text.includes(`["Home"`) || text.includes("].map(([label, icon, href]) => ("), `the rows were a guess without what draws them:\n${text}`);
+  // A list with a name of its own grows a whole row at a time, and a row is never cut short, though it holds an element.
+  const file = `const tabs = [\n  ["Home", <b>H</b>, "/"],\n];\n\nexport default function Page() {\n  return <main>{tabs.map(([label, icon, href]) => <a key={label} href={href.trim()}>{icon}{label}</a>)}</main>;\n}\n`;
+  const row = `  ["Home", <b>H</b>, "/"],`;
+  const typed = `${row}\n  ["Search", <b>S</b>, "/search"],\n  ["Profile", <b>P</b>, "/me"],`;
+  const rows = new Set(everyGuess(file, row, typed).map((guess) => guess.slice(guess.indexOf("[\n") + 2, guess.indexOf("];")).replace(/,?\n$/, "")));
+  assert.deepEqual([...rows], [`  ["Home", <b>H</b>, "/"]`, `  ["Home", <b>H</b>, "/"],\n  ["Search", <b>S</b>, "/search"]`, `  ["Home", <b>H</b>, "/"],\n  ["Search", <b>S</b>, "/search"],\n  ["Profile", <b>P</b>, "/me"]`]);
+  // A list the edit itself begins grows the same way: a whole row at a time.
+  const begun = `const rows = [\n  ["One", 1],\n  ["Two", 2],\n];\n\nexport default function Page() {`;
+  const lists = new Set(everyGuess(PAGE, "export default function Page() {", begun).map((guess) => guess.slice(0, guess.indexOf("export default")).replace(/\s/g, "")));
+  assert.deepEqual([...lists], [`constrows=[["One",1],]`, `constrows=[["One",1],["Two",2],]`, `constrows=[["One",1],["Two",2],];`]);
+  // A list of elements may be one row itself, read by its places: it is not grown.
+  const places = `      <h1>Welcome</h1>\n      {pair([<b>One</b>, <i>Two</i>])}`;
+  for (const text of everyGuess(PAGE, TITLE, places)) assert.ok(!text.includes("<b>One</b>") || text.includes("<i>Two</i>])}"), `half of it was a guess:\n${text}`);
+});
+
+test("what is handed to a call is never cut short, and what a function given to a call draws grows as markup does", () => {
+  // Closed where it stands, the call would go without what was to follow: here, where to put it.
+  const handed = `      <h1>Welcome</h1>\n      {createPortal(\n        <div className="modal">\n          <p>Hello</p>\n        </div>,\n        document.body,\n      )}`;
+  for (const text of everyGuess(PAGE, TITLE, handed)) assert.ok(!text.includes("createPortal(") || text.includes("document.body,\n      )}"), `the call was a guess without all it is handed:\n${text}`);
+  const either = `      <h1>Welcome</h1>\n      {show(wide ? <b>Wide</b> : <i>Narrow</i>, document.body)}`;
+  for (const text of everyGuess(PAGE, TITLE, either)) assert.ok(!text.includes("show(") || text.includes("document.body)}"), `the call was a guess without all it is handed:\n${text}`);
+  // What a function draws is not handed over: a row drawn from data is shown as far as it is typed.
+  const has = (typed: string, part: string) => assert.ok(everyGuess(PAGE, TITLE, typed).some((text) => text.includes(part)), `no guess had ${part}`);
+  has(`      <h1>Welcome</h1>\n      <ul>\n        {items.map((item) => <li key={item}><b>{item}</b> is here</li>)}\n      </ul>`, "{items.map((item) => <li key={item}><b>{item}</b></li>)}");
+  has(`      <h1>Welcome</h1>\n      <ul>\n        {items.map((item) => item.shown && <li key={item.name}><b>{item.name}</b> is here</li>)}\n      </ul>`, "{items.map((item) => item.shown && <li key={item.name}><b>{item.name}</b></li>)}");
+  has(`      <h1>Welcome</h1>\n      <ul>\n        {items.map(function (item) {\n          return <li key={item}><b>{item}</b> is here</li>;\n        })}\n      </ul>`, "return <li key={item}><b>{item}</b></li>})}");
 });
 
 const EITHER = `      <h1>Welcome</h1>\n      {full ? (\n        <>\n          <h2>All of it</h2>\n          <p>Every row</p>\n        </>\n      ) : (\n        <div>\n          <p>A short list</p>\n        </div>\n      )}`;

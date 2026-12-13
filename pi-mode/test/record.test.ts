@@ -82,6 +82,14 @@ test("every part that was written counts, not only the last", () => {
     assert.deepEqual(new Records(beside, dir).recover(), { back: [path], left: [] }, `the file held part ${left}`);
     assert.equal(readFileSync(path, "utf8"), OLD);
   }
+  // A part already on record is not written down a second time.
+  const { dir, path, beside } = folder();
+  const records = new Records(beside, dir, gone());
+  for (const part of ["one", "two"]) records.hold(path, OLD, `// ${part}\n`);
+  const record = join(beside, kept(beside)![0]);
+  const was = readFileSync(record, "utf8");
+  records.hold(path, OLD, "// one\n");
+  assert.equal(readFileSync(record, "utf8"), was);
 });
 
 test("a file that was not there before is taken away again, with the folders made for it and no others", () => {
@@ -159,6 +167,11 @@ test("this pi's own records are left alone: it is at work on those files", () =>
   assert.deepEqual(new Records(beside, dir).recover(), { back: [], left: [] }, "another part of the same process leaves it too");
   assert.equal(readFileSync(path, "utf8"), PART);
   assert.equal(kept(beside)!.length, 1);
+  // However its start compares with the machine's: a clock that was set, or a machine that slept, does not make this pi one that is gone.
+  const other = folder();
+  write(new Records(other.beside, other.dir, { pid: process.pid, started: 0 }), other.path, OLD, PART);
+  assert.deepEqual(new Records(other.beside, other.dir).recover(), { back: [], left: [] });
+  assert.equal(readFileSync(other.path, "utf8"), PART);
 });
 
 test("a record from before the machine was last started is of a pi that is gone, whatever runs under its number now", () => {
@@ -190,6 +203,8 @@ test("a file outside the app's folder is known by its whole path", () => {
   const path = join(outside, "notes.ts");
   writeFileSync(path, OLD);
   write(new Records(beside, dir, gone()), path, OLD, PART);
+  // Its place is not said from the app's folder: in a copy of the app it is still that one file.
+  assert.equal(JSON.parse(readFileSync(join(beside, kept(beside)![0]), "utf8").split("\n")[0]).path, path);
   assert.deepEqual(new Records(beside, dir).recover(), { back: [path], left: [] });
   assert.equal(readFileSync(path, "utf8"), OLD);
 });

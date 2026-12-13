@@ -1,6 +1,6 @@
 # The recorded edits, typed again
 
-A free test of the part of the mode that draws a change while the model types it (`pi-mode/stream`, switched on with `PABLO_STREAM=1`). Every edit and write a real model made in nine saved runs of the rig is given to it again, a piece at a time, as pi would give it. No model is asked.
+A free test of the part of the mode that draws a change while the model types it (`pi-mode/stream`, on with the mode unless `PABLO_STREAM=0` is set). Every edit and write a real model made in nine saved runs of the rig is given to it again, a piece at a time, as pi would give it. No model is asked.
 
 ```bash
 (cd spikes/blank-app && pnpm install --frozen-lockfile)   # once: what is drawn early is checked with the app's TypeScript
@@ -17,7 +17,7 @@ Each of the 287 is typed twice: at the pace the run recorded, and seven letters 
 - Whatever was written early is code that parses, and was in the file whole when it was said to be.
 - When the tool has run and the reply is over, the file is exactly what the tool left. No other file has changed, and nothing is left beside. For a call that failed, the file is as it was, at once.
 
-And over all of them, at least 4 in 10 are drawn before they are whole. Today it is 133 of 287 at the recorded pace and 141 of 287 a few letters at a time. That number is there to notice the drawing stop, since a module that drew nothing would pass everything else.
+And over all of them, at least 4 in 10 are drawn before they are whole. Today it is 140 of 287 at the recorded pace and 147 of 287 a few letters at a time. That number is there to notice the drawing stop, since a module that drew nothing would pass everything else.
 
 Ten ways of breaking `pi-mode/stream` on purpose were tried against this test when it had its first eight recordings, and each made it fail: the tool given the file as drawn, nothing taken back, nothing drawn, the check letting everything through, a write to another file, the tool's write forgotten, the file beside left lying, a failed call not taken back, the wrong truth told with a write, and a wait between tries so long that little is drawn.
 
@@ -35,9 +35,9 @@ All are of Claude Sonnet 5.5, one thing said at a time, on 13 December 2026 (by 
 | `later-lines` | the same | by line | 28 |
 | `large-text` | 30 things said to a page of 240 lines | by text | 14 |
 | `large-quiet` | the same, with the model's reasoning not sent as a summary | by text | 10 |
-| `work-drawn` | the 70 things of `work-text` again, each change drawn while it was typed (`PABLO_STREAM=1`) and the reasoning not sent as a summary | by text | 50 |
+| `work-drawn` | the 70 things of `work-text` again, each change drawn while it was typed and the reasoning not sent as a summary, both of them switches then | by text | 50 |
 
-`work-drawn` is the one run made with the switch on (`spikes/rig/README.md`, "The one run with a model"). That its 50 edits pass here says that what the tool left in that run, with pieces of each change written to the file before it, is what the calls leave when they are made on their own.
+`work-drawn` is the one run made with a model while changes were drawn early (`spikes/rig/README.md`, "The one run with a model"). That its 50 edits pass here says that what the tool left in that run, with pieces of each change written to the file before it, is what the calls leave when they are made on their own.
 
 Three of the calls failed when they were made (`cards-lines` r01, `work-text` r65, `later-lines` r22b), and are typed again as calls that fail. In `later-lines` the model's own edits by line left the page not parsing from r08b to r18. That is what the tool left, so it is what the test expects, and while the file does not parse nothing is drawn early.
 
@@ -63,7 +63,7 @@ It keeps an edit only when the call can be made again from the record and gives 
 
 ## What it does not show
 
-- That the page draws. Nothing here runs a browser or the app. The rig does, with the stand-in: `PABLO_STREAM=1 node spikes/rig/run.mjs --standin --script spikes/rig/standin-stream.json --say spikes/rig/standin-stream-say.json`.
+- That the page draws. Nothing here runs a browser or the app. The rig does, with the stand-in: `node spikes/rig/run.mjs --standin --script spikes/rig/standin-stream.json --say spikes/rig/standin-stream-say.json`.
 - pi's own tool. The file the tool leaves is made here from the record. pi's edit and write tools themselves run in `pi-mode/test/stream-mode.test.mjs`.
 - What each update held. A run keeps when each update of a call's typing came, not what it held, so the call's text is spread evenly over them.
 - An old text that differs a little from the file. pi's edit finds such a text; `made.mjs` does not, and `record.mjs` would leave such a call out. None of these 287 needed it.

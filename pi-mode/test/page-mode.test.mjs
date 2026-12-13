@@ -17,7 +17,12 @@ afterEach(async () => {
   delete process.env.PABLO_PAGE_PORT;
 });
 
-/** A small project with pi started in it, and the address its channel will have: a port of the test's own. */
+/**
+ * A small project with pi started in it, and the address its channel will have: a port of the test's own.
+ * Drawing a change while it is typed is switched off here, so that a page is told of the edits alone,
+ * whether or not a TypeScript can be found from the project. What a page is told of a change drawn early
+ * is in stream-mode.test.mjs.
+ */
 async function project(script, options = {}) {
   const port = options.port ?? (await freePort());
   process.env.PABLO_PAGE_PORT = String(port);
@@ -25,7 +30,7 @@ async function project(script, options = {}) {
   mkdirSync(join(cwd, "src"));
   writeFileSync(join(cwd, "src/page.jsx"), PAGE);
   writeFileSync(join(cwd, "src/button.jsx"), "export const Button = () => <button>Start</button>;\n");
-  const pi = await start({ cwd, script, ...options });
+  const pi = await start({ cwd, script, ...options, env: { PABLO_STREAM: "0", ...options.env } });
   open.push(async () => {
     await pi.stop();
     rmSync(cwd, { recursive: true, force: true });
