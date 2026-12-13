@@ -743,6 +743,142 @@ test("what is locked and drawn anew by the page, as another element that looks t
   await page.close();
 });
 
+// Pointing while a change is drawn a piece at a time. The file then holds code the model has not finished,
+// and pi takes the file to hold what it truly does: a line read off the page then is a line of neither.
+
+/** Waits for the page to have said it points at something that passes the test, and gives what it said. */
+async function pointedSo(test, why) {
+  const until = Date.now() + 3000;
+  let last;
+  do {
+    last = heard.filter((said) => said.type === "pointed").at(-1);
+    if (last && test(last.all ?? [])) return last.all;
+    await new Promise((done) => setTimeout(done, 25));
+  } while (Date.now() < until);
+  assert.fail(`${why}. Last said: ${JSON.stringify(last?.all)}`);
+}
+
+test("while a change is drawn a piece at a time, what is pointed at in that file is said without its line, and with its line again when the edit is made", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.click(...(await middle(page, "Words")));
+  await page.mouse.click(...(await middle(page, "Two")));
+  const before = await saidPointed("p Words", "button Two");
+  assert.deepEqual([before.all[0].file, before.all[0].line, before.all[1].line], ["/work/app/src/page.jsx", 7, 2]);
+  // A piece is written, and then drawn: a new element on line 5, and what was on line 7 is on line 8 of the piece.
+  channel.tell(drawing("src/page.jsx", [[4, 5]]));
+  await page.waitForFunction(() => window.__pablo.state.at?.early);
+  await page.evaluate(() => {
+    document.querySelector("p").setAttribute("data-at", "/work/app/src/page.jsx:8");
+    document.querySelector("h1").insertAdjacentHTML("afterend", '<h2 data-at="/work/app/src/page.jsx:5" style="width:250px">New</h2>');
+  });
+  const during = await pointedSo((all) => all.length === 2 && all[0].line !== 7, "what is locked was not said anew when the piece was drawn");
+  assert.deepEqual({ ...during[0], box: undefined }, { tag: "p", text: "Words", file: "/work/app/src/page.jsx", box: undefined }, "a line of the file being drawn was said");
+  // What is written in another file is where it was: its line is said, and which of the two it is.
+  assert.deepEqual({ ...during[1], box: undefined }, { tag: "button", text: "Two", file: "/work/app/src/button.jsx", line: 2, nth: 2, of: 2, box: undefined });
+  // Something pointed at meanwhile is said the same way: what it is, and its file.
+  await page.mouse.move(...(await middle(page, "New")));
+  const over = await pointedSo((all) => all.length === 3, "what the pointer came to rest on was not said");
+  assert.deepEqual({ ...over[2], box: undefined }, { tag: "h2", text: "New", file: "/work/app/src/page.jsx", hover: true, box: undefined });
+  // The edit is made, and the page does not change again: the piece was already the whole of it. The lines are said.
+  channel.tell(at("src/page.jsx", [[5, 5]], true));
+  const after = await pointedSo((all) => all.length === 3 && all[0].line !== undefined, "the line was not said once the edit was made");
+  assert.deepEqual(after.map((one) => one.line), [8, 2, 5]);
+  await page.close();
+});
+
+test("when what was drawn of a change is taken back, what is pointed at is said with its line as the page then has it", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.click(...(await middle(page, "Words")));
+  await saidPointed("p Words");
+  channel.tell(drawing("src/page.jsx", [[4, 5]]));
+  await page.waitForFunction(() => window.__pablo.state.at?.early);
+  await page.evaluate(() => {
+    document.querySelector("p").setAttribute("data-at", "/work/app/src/page.jsx:8");
+    document.querySelector("h1").insertAdjacentHTML("afterend", '<h2 data-at="/work/app/src/page.jsx:5">New</h2>');
+  });
+  await pointedSo((all) => all.length === 1 && all[0].line === undefined, "the line of a file being drawn was said");
+  // The page fails on the piece, say: pi takes it back, and the page is drawn from the file as it was.
+  await page.evaluate(() => {
+    document.querySelector("h2").remove();
+    document.querySelector("p").setAttribute("data-at", "/work/app/src/page.jsx:7");
+  });
+  channel.tell({ file: null, at: null });
+  const back = await pointedSo((all) => all.length === 1 && all[0].line !== undefined, "the line was not said once the piece was taken back");
+  assert.equal(back[0].line, 7);
+  await page.close();
+});
+
+/** Has the page wait, when it is next asked where elements are written, until `window.answer()` is called. `window.asking` counts the asks held. */
+const holdAnswers = (page) =>
+  page.evaluate(() => {
+    const ask = window.__pablo.sourceOf;
+    const held = new Promise((done) => (window.answer = done));
+    window.asking = 0;
+    window.__pablo.sourceOf = async (element) => {
+      window.asking += 1;
+      await held;
+      return ask(element);
+    };
+  });
+
+test("a line that was being found when the last piece went is not said: it may be a line of the piece", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.click(...(await middle(page, "Words")));
+  await saidPointed("p Words");
+  channel.tell(drawing("src/page.jsx", [[4, 5]]));
+  await page.waitForFunction(() => window.__pablo.state.at?.early);
+  await holdAnswers(page);
+  const from = heard.length;
+  // A piece is drawn, and where the locked thing is written is asked anew. The answer is slow.
+  await page.evaluate(() => {
+    document.querySelector("p").setAttribute("data-at", "/work/app/src/page.jsx:8");
+    document.querySelector("h1").insertAdjacentHTML("afterend", '<h2 data-at="/work/app/src/page.jsx:5">New</h2>');
+  });
+  await page.waitForFunction(() => window.asking > 0);
+  // Meanwhile the edit is made. Then the answer comes, read while the piece was on the page.
+  channel.tell(at("src/page.jsx", [[5, 5]], true));
+  await page.waitForFunction(() => window.__pablo.state.at?.written);
+  await page.evaluate(() => window.answer());
+  await pointedSo((all) => all[0]?.line === 8, "the line was not said in the end");
+  const lines = heard.slice(from).filter((said) => said.type === "pointed").map((said) => said.all[0].line ?? null);
+  assert.deepEqual(lines, [null, 8], "what was found while the piece was there was said as a line of the file");
+  await page.close();
+});
+
+test("nor is a line that was being found when the first piece came", { skip }, async () => {
+  const page = await pointingPage();
+  await holdAnswers(page);
+  await page.mouse.move(...(await middle(page, "Welcome")));
+  await page.waitForFunction(() => window.asking > 0);
+  channel.tell(drawing("src/page.jsx", [[4, 5]]));
+  await page.waitForFunction(() => window.__pablo.state.at?.early);
+  await page.evaluate(() => window.answer());
+  const said = await saidPointed("~h1 Welcome");
+  assert.deepEqual({ ...said.all[0], box: undefined }, { tag: "h1", text: "Welcome", file: "/work/app/src/page.jsx", hover: true, box: undefined });
+  await page.close();
+});
+
+test("only the end of such drawing has what is pointed at found anew: pi starting or ending a run does not", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.click(...(await middle(page, "Words")));
+  await saidPointed("p Words");
+  await page.evaluate(() => {
+    const ask = window.__pablo.sourceOf;
+    window.asks = 0;
+    window.__pablo.sourceOf = (element) => {
+      window.asks += 1;
+      return ask(element);
+    };
+  });
+  channel.tell({ working: true });
+  await page.waitForFunction(() => window.__pablo.state.working);
+  channel.tell({ working: false, line: "Nothing changed." });
+  await page.waitForFunction(() => window.__pablo.state.line);
+  await page.waitForTimeout(400);
+  assert.equal(await page.evaluate(() => window.asks), 0, "where what is pointed at is written was asked anew");
+  await page.close();
+});
+
 // The key. Pointing is on while a key is held: the left Option key, until others are recorded.
 
 /** The page of marked elements with pointing off and the pointer on these words, ready for the key. */

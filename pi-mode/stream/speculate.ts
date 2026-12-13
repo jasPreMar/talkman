@@ -115,8 +115,9 @@ export class Speculator {
   /** When each of the last few parts was written, and how long the last few took to be said drawn, in ms. */
   private writtenAt = new Map<number, number>();
   private took: number[] = [];
-  /** The time of the try under way. */
+  /** The time of the try under way, and when it began by the clock its own work is timed by. */
   private now = 0;
+  private began = 0;
 
   constructor(options: Options) {
     this.files = options.files;
@@ -213,6 +214,7 @@ export class Speculator {
     const path = named ? this.resolve(call.args.path as string) : null;
     if (!path || !this.gate.judges(path)) return null;
     const started = this.clock();
+    this.began = started;
     const shown = this.show(path);
     // A file that was waiting on this one (it takes a name this one did not give out yet) may go now.
     if (shown) for (const other of [...this.waiting]) if (other !== path && !this.off) this.show(other);
@@ -259,9 +261,12 @@ export class Speculator {
     }
     this.pieces += 1;
     if (this.hold > 0) {
-      // A page that has been slow to draw is waited for longer: twice as long as it has lately taken.
-      this.undrawn = { piece: this.pieces, until: this.now + Math.min(MOST_HOLD, Math.max(this.hold, 2 * Math.max(0, ...this.took))) };
-      this.writtenAt.set(this.pieces, this.now);
+      // The wait is for the page, so it counts from when the part was put in the file: checking it first
+      // took a while, most of all the first time. A page that has been slow to draw is waited for longer:
+      // twice as long as it has lately taken.
+      const written = this.now + (this.clock() - this.began);
+      this.undrawn = { piece: this.pieces, until: written + Math.min(MOST_HOLD, Math.max(this.hold, 2 * Math.max(0, ...this.took))) };
+      this.writtenAt.set(this.pieces, written);
       for (const old of this.writtenAt.keys()) if (old <= this.pieces - LATELY) this.writtenAt.delete(old);
     }
     const early = { path, truly, text: frame.text, piece: this.pieces };

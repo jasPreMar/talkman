@@ -847,6 +847,13 @@
   const hole = ([top, right, bottom, left], width, height) =>
     `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${left}px ${top}px, ${left}px ${height - bottom}px, ${width - right}px ${height - bottom}px, ${width - right}px ${top}px, ${left}px ${top}px)`;
 
+  // A file that a change is being drawn into a piece at a time holds code the model has not finished. pi
+  // takes the file to hold what it truly does until the edit is made, and so does the model: a line read
+  // off the page meanwhile is a line of neither. So of what is written in that file only the file is said,
+  // and its line again once the edit is made or the pieces are taken back.
+  /** The file a change is being drawn into a piece at a time, as pi tells of it, or null when none is. */
+  const drawnInto = () => (drawing() ? { file: pablo.state.file, ...pablo.state.at } : null);
+
   /** What is pointed at, as it is said to pi: what it is, its words, and where it is written when that is known. */
   async function recordOf(element) {
     const tag = element.tagName.toLowerCase();
@@ -855,10 +862,13 @@
     if (text) record.text = text;
     const name = componentName(element);
     if (name) record.component = name;
+    // Where it is written takes a moment to find: a piece may come, or the last one go, meanwhile.
+    const drawn = drawnInto();
     const source = await pablo.sourceOf(element).catch(() => null);
     if (source && source.filePath) {
       record.file = source.filePath;
-      if (source.lineNumber) {
+      const ahead = [drawn, drawnInto()].some((into) => into && sameFile(source.filePath, into));
+      if (source.lineNumber && !ahead) {
         record.line = source.lineNumber;
         // Others drawn from the same line, the items of a list: which of them this is.
         const same = [];
@@ -900,6 +910,14 @@
   // While pointing is on, the page is watched: an edit may move what is pointed at to another line, or take it away.
   const pointWatcher = new MutationObserver(() => {
     if (locks.length || aimed) tellSoon(250);
+  });
+  // When a change is no longer being drawn a piece at a time, the lines left out meanwhile are said. The page
+  // may not change again to prompt it: the last piece is often the whole change already.
+  let wasDrawn = false;
+  pablo.follow(() => {
+    const now = drawing();
+    if (wasDrawn && !now && (locks.length || aimed)) tellSoon(250);
+    wasDrawn = now;
   });
   pablo.follow((state) => {
     const on = Boolean(state && state.pointing);

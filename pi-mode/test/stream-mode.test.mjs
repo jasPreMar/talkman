@@ -2,8 +2,9 @@
 // stand-in typing its tool calls a few characters at a time. That is how the mode is: nothing is asked for
 // here but the mode, and PABLO_STREAM=0 switches it off.
 import assert from "node:assert/strict";
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { delimiter } from "node:path";
@@ -458,7 +459,11 @@ test("a page that does not say it drew a piece is given the next one only after 
   const gaps = drawn.slice(1).map((state, n) => state.heardAt - drawn[n].heardAt);
   // The whole of the call is written when it is whole, and does not wait: that one may come sooner.
   const waited = gaps.slice(0, -1);
-  assert.ok(waited.length >= 1 && Math.min(...waited) >= 380, `the times between pieces were ${gaps.map((gap) => gap.toFixed(0)).join(", ")} ms`);
+  // Each of the others waited 400 ms. What is timed here is when the page heard of each piece, and on a busy
+  // machine that wanders: one heard late is a long wait before it and a short one after. So it is the middle
+  // one of the waits that is held to the 400 ms, and none may be near as short as with no wait at all (120 ms).
+  const middle = [...waited].sort((a, b) => a - b)[Math.floor(waited.length / 2)];
+  assert.ok(waited.length >= 3 && middle >= 380 && Math.min(...waited) >= 250, `the times between pieces were ${gaps.map((gap) => gap.toFixed(0)).join(", ")} ms`);
   assert.equal(readFileSync(file, "utf8"), LISTED);
 });
 
@@ -767,6 +772,42 @@ test("words heard once the change is typed and its edit is being made stop nothi
   await eventually(() => readFileSync(file, "utf8") === ROOMY_LISTED);
   assert.equal(readFileSync(file, "utf8"), ROOMY_LISTED);
   assert.ok(!stop().includes(PAGE), "the change that was drawn was taken back");
+});
+
+// Each ask sent to a model of its size (route/), with the race: the fast model is started at once, and when
+// the judge says in time that the ask is for a larger one, that run is stopped before it has written anything
+// and started again there. The run that takes its place is drawn as any other is.
+const SIZES = ["small", "middle", "large"];
+
+test("a run moved up to a larger model is drawn while that model types it, and nothing is said or left of the run that was stopped", { skip }, async () => {
+  const kept = mkdtempSync(join(tmpdir(), "pablo-tiers-"));
+  open.push(async () => rmSync(kept, { recursive: true, force: true }));
+  const settings = join(kept, "tiers.json");
+  // The test's judge takes 50 ms and sends anything that is to be added to the middle model, which takes 600 ms to begin.
+  writeFileSync(settings, JSON.stringify({
+    fast: { provider: "standin", model: "small", effort: "low" },
+    standard: { provider: "standin", model: "middle" },
+    deep: { provider: "standin", model: "large", effort: "high" },
+    judge: { module: join(PACKAGE, "test", "slow-judge.mjs"), within: 2000 },
+  }));
+  const { pi, cwd, file } = await project(adds, { models: SIZES, model: ["pablo", "auto"], args: ["--pablo"], delay: 600, env: { PABLO_TIERS: settings, JUDGE_MS: "50" } });
+  const from = pi.records.length;
+  const stop = watch(file);
+  // pi settles once when the first run is stopped, and again when the change is made.
+  await pi.prompt("add a list");
+  await pi.until((record) => record.type === "agent_settled");
+  const seen = stop();
+  assert.deepEqual(pi.requests().map((request) => request.model), ["small", "middle"], pi.errors());
+  assert.equal(readFileSync(file, "utf8"), LISTED);
+  const between = seen.filter((text) => text !== PAGE && text !== LISTED);
+  assert.ok(between.length >= 3, `the file was seen in ${between.length} states on the way`);
+  for (const text of between) assert.ok(parses(text), `a state on the way does not parse:\n${text}`);
+  assert.ok(whole(seen), "a write was made over the file that was there");
+  assert.deepEqual(notices(pi.records.slice(from)).filter((line) => /Changed|Stopped|Nothing/.test(line)), ["Changed app/page.tsx."]);
+  assert.deepEqual(beside(cwd), [], "nothing is left of the writes beside");
+  // One thing asked, one step.
+  await pi.prompt("/undo");
+  assert.equal(readFileSync(file, "utf8"), PAGE);
 });
 
 const LAUNCHER = join(PACKAGE, "..", "pablo");

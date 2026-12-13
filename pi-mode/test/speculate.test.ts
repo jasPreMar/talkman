@@ -26,7 +26,7 @@ const upTo = (text: string, mark: string) => text.slice(0, text.indexOf(mark) + 
 const edit = (path: string, oldText: string, typed: string) => ({ path, edits: [{ oldText, newText: typed }] });
 
 /** An app, and the one who writes early into it. `seen` is every early write. */
-function setup(files: Record<string, string> = { "app/page.tsx": PAGE }, { typescript = true, ...more }: { typescript?: boolean; hold?: number; watched?: boolean } = {}) {
+function setup(files: Record<string, string> = { "app/page.tsx": PAGE }, { typescript = true, ...more }: { typescript?: boolean; hold?: number; watched?: boolean; clock?: () => number } = {}) {
   const dir = app(files, { typescript });
   const seen: Early[] = [];
   const at = (path: string) => join(dir, path);
@@ -505,6 +505,21 @@ test("it does not wait for ever: a part that changes nothing on the page is neve
   assert.equal(early.flush(1399), null);
   assert.ok(early.flush(1400), "then the next part is written, with no word of the last");
   assert.ok(read("app/page.tsx")?.includes("<li>Second</li>"));
+});
+
+test("the wait counts from when the part was put in the file: the time it took to check it first takes nothing off the wait", { skip }, () => {
+  // The clock a try's own work is timed by. Each look at it here is 50 ms after the last, so a part is in
+  // the file 50 ms after the try for it began.
+  let work = 0;
+  const { early } = setup(undefined, { hold: 400, clock: () => (work += 50) });
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[0]), false, 1000);
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[1]), false, 1200);
+  assert.equal(early.due(1200), 250, "the first part was in the file at 1050, and the wait for it is over at 1450");
+  // How long the page took to draw a part is counted from then as well: 700 ms here, so the next is waited for 1400 ms.
+  early.drawn(1, 1750);
+  assert.equal(early.flush(1750)?.piece, 2);
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[2]), false, 2000);
+  assert.equal(early.due(2000), 1200, "the second part was in the file at 1800, and the wait for it is over at 3200");
 });
 
 test("word of an older part is not word of the last one", { skip }, () => {
