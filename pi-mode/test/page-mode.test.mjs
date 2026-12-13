@@ -187,3 +187,78 @@ test("an edit that could not be made leaves the page shown nowhere", async () =>
   await run;
   page.close();
 });
+
+const say = (at, said) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify(said) });
+/** What the model was last asked: the words of the person, as it was given them. */
+const asked = (pi) => {
+  const users = pi.requests().at(-1).messages.filter((message) => message.role === "user");
+  const content = users.at(-1).content;
+  return typeof content === "string" ? content : content.map((part) => part.text ?? "").join("\n");
+};
+const BUTTON = { type: "pointed", tag: "button", text: "Start", component: "Button", file: "src/button.jsx", line: 1 };
+
+test("/point switches pointing on and off, and a page is told", async () => {
+  const { pi, at } = await project([]);
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  await pi.prompt("/point");
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pointing: true });
+  await pi.prompt("/point");
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  await pi.prompt("/point on");
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pointing: true });
+  page.close();
+});
+
+test("/point with the mode off says the mode is off, and switches nothing", async () => {
+  const { pi, at } = await project([]);
+  const { records } = await pi.prompt("/point");
+  assert.match(notices(records).join("\n"), /Pablo mode/);
+  assert.equal(await answers(at), false);
+});
+
+test("pointing switched from elsewhere is shown in pi", async () => {
+  const { pi, at } = await project([]);
+  await pi.prompt("/pablo");
+  const shown = pi.until((record) => record.type === "extension_ui_request" && record.method === "setStatus" && record.statusKey === "pablo-point" && Boolean(record.statusText));
+  await fetch(`${at}/point`, { method: "POST" });
+  assert.match((await shown).record.statusText, /pointing/);
+});
+
+test("what is pointed at is told to the model with what is asked, and only while it is pointed at", async () => {
+  const { pi, at } = await project([{ says: "bigger", then: [{ text: "" }] }]);
+  await pi.prompt("/pablo");
+  await pi.prompt("/point");
+  await say(at, BUTTON);
+  await pi.prompt("make this bigger");
+  assert.equal(asked(pi), 'Pointed at: <button> "Start" in Button (src/button.jsx:1)\nmake this bigger');
+  // Still pointed at, it is told again; let go, it is not.
+  await pi.prompt("and bigger still");
+  assert.match(asked(pi), /^Pointed at: <button> "Start"/);
+  await say(at, { type: "pointed", none: true });
+  await pi.prompt("bigger again");
+  assert.equal(asked(pi), "bigger again");
+});
+
+test("with pointing switched off, nothing is added to what is asked", async () => {
+  const { pi, at } = await project([{ says: "bigger", then: [{ text: "" }] }]);
+  await pi.prompt("/pablo");
+  await pi.prompt("/point");
+  await say(at, BUTTON);
+  await pi.prompt("/point");
+  await pi.prompt("make this bigger");
+  assert.equal(asked(pi), "make this bigger");
+});
+
+test("switching the mode off switches pointing off", async () => {
+  const { pi, at } = await project([{ says: "bigger", then: [{ text: "" }] }]);
+  await pi.prompt("/pablo");
+  await pi.prompt("/point");
+  await say(at, BUTTON);
+  await pi.prompt("/pablo");
+  await pi.prompt("/pablo");
+  assert.deepEqual(await (await fetch(`${at}/pointed`)).json(), { pointing: false, pointed: null, line: null });
+  await pi.prompt("make this bigger");
+  assert.equal(asked(pi), "make this bigger");
+});

@@ -137,3 +137,60 @@ test("what finds an element's place in the code is served beside the page's scri
   assert.match(script.headers.get("content-type") ?? "", /javascript/);
   assert.match(await script.text(), /__pabloSource/);
 });
+
+const post = (url: string, body?: unknown, origin = PAGE) => fetch(url, { method: "POST", headers: { Origin: origin }, body: body === undefined ? undefined : JSON.stringify(body) });
+
+test("pointing is switched on and off with a plain request, and every page is told", async () => {
+  const { made, heard, at } = await channel();
+  const page = await listen(`${at}/events`, PAGE);
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  // With nothing said, it is switched over.
+  assert.deepEqual(await (await post(`${at}/point`)).json(), { pointing: true });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pointing: true });
+  assert.equal(made.pointing, true);
+  // Said what it is to be, it is that, and saying what is already so changes nothing.
+  assert.deepEqual(await (await post(`${at}/point`, { on: true })).json(), { pointing: true });
+  assert.deepEqual(await (await post(`${at}/point`, { on: false })).json(), { pointing: false });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  // Something that is not a page of a browser, a tool or another harness, may switch it too.
+  assert.deepEqual(await (await fetch(`${at}/point`, { method: "POST" })).json(), { pointing: true });
+  assert.deepEqual(heard, [{ type: "point", on: true }, { type: "point", on: false }, { type: "point", on: true }]);
+  page.close();
+});
+
+test("a page from elsewhere cannot switch pointing", async () => {
+  const { made, at } = await channel();
+  assert.equal((await post(`${at}/point`, { on: true }, "https://example.com")).status, 403);
+  assert.equal(made.pointing, false);
+});
+
+test("what a page points at is kept, and given to anything that asks, with the line a model is told", async () => {
+  const { made, at } = await channel();
+  assert.deepEqual(await (await fetch(`${at}/pointed`)).json(), { pointing: false, pointed: null, line: null });
+  made.point(true);
+  await post(`${at}/say`, { type: "pointed", tag: "button", text: "Choose", component: "Plan", file: "app/page.tsx", line: 14, nth: 2, of: 3, box: [10, 20, 90, 40] });
+  const pointed = { tag: "button", text: "Choose", component: "Plan", file: "app/page.tsx", line: 14, nth: 2, of: 3, box: [10, 20, 90, 40] };
+  assert.deepEqual(made.pointed, pointed);
+  assert.deepEqual(await (await fetch(`${at}/pointed`)).json(), { pointing: true, pointed, line: 'Pointed at: <button> "Choose" in Plan (app/page.tsx:14, 2nd of 3 drawn from this line)' });
+  // Pointing at nothing, and pointing switched off, both let go of it.
+  await post(`${at}/say`, { type: "pointed", none: true });
+  assert.equal(made.pointed, null);
+  await post(`${at}/say`, { type: "pointed", tag: "h1" });
+  assert.deepEqual(made.pointed, { tag: "h1" });
+  made.point(false);
+  assert.equal(made.pointed, null);
+});
+
+test("with pointing off, what a page says it points at is not kept", async () => {
+  const { made, at } = await channel();
+  await post(`${at}/say`, { type: "pointed", tag: "button" });
+  assert.equal(made.pointed, null);
+});
+
+test("a channel closed and opened again is not pointing", async () => {
+  const { made } = await channel();
+  made.point(true);
+  made.close();
+  await made.open(0);
+  assert.equal(made.pointing, false);
+});

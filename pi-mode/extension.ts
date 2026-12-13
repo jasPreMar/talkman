@@ -19,6 +19,7 @@ import { join, relative } from "node:path";
 import { ended, note, went } from "./outcome.ts";
 import { Channel, PORT, type Said } from "./page.ts";
 import { fileOf } from "./paths.ts";
+import { describe } from "./pointed.ts";
 import { rangesOf } from "./lines.ts";
 import { lineTools } from "./linetools.ts";
 import { shown } from "./shown.ts";
@@ -50,6 +51,8 @@ const STATUS = "pablo";
 const PAGE_STATUS = "pablo-page";
 /** What other extensions can listen for: everything a page says. */
 const PAGE_SAID = "pablo:page";
+/** The footer slot that says pointing is on. */
+const POINT_STATUS = "pablo-point";
 /**
  * What other extensions are told when the mode is switched on or off: `{ on, ctx, until }`. `ctx` is a way to
  * pi's footer and notices. What one of them starts in answer it adds to `until`, and the switch waits for it.
@@ -108,6 +111,8 @@ export default function pablo(pi: ExtensionAPI): void {
       // Something went wrong on the page while a change is drawn early. Whatever the cause, what was written
       // early is taken back at once: the app is whole again, and the change is made when the tool makes it.
       if (said.type === "error" && early?.showing()) early.standDown();
+      // Pointing may be switched from the page or from another tool: pi shows how it stands either way.
+      if (said.type === "point") ui?.setStatus(POINT_STATUS, said.on ? "pointing" : undefined);
       pi.events.emit(PAGE_SAID, said);
     },
     pages(count) {
@@ -217,6 +222,7 @@ export default function pablo(pi: ExtensionAPI): void {
     ui = ctx.ui;
     if (!on) {
       channel.close();
+      ctx.ui.setStatus(POINT_STATUS, undefined);
       channel.tell({ working: false, file: null, line: null, at: null });
       return;
     }
@@ -354,6 +360,27 @@ export default function pablo(pi: ExtensionAPI): void {
       pi.appendEntry(NOTE, { text } satisfies Note);
     }
   }
+
+  // Pointing: the page shows what is under the pointer, and what is pointed at goes to the model with what
+  // is asked. The switch itself is the channel's, so a key on the page and any other tool flip the same one.
+  pi.registerCommand("point", {
+    description: "Switch pointing on or off: point at something on the page and say what to do with it (Pablo mode)",
+    handler: async (args, ctx) => {
+      ui = ctx.ui;
+      if (!on || !channel.isOpen) {
+        ctx.ui.notify("Pointing is part of Pablo mode. Switch the mode on with /pablo first.", "warning");
+        return;
+      }
+      const asked = args.trim().toLowerCase();
+      channel.point(asked === "on" ? true : asked === "off" ? false : undefined);
+    },
+  });
+  // What is pointed at is put ahead of what is asked, typed or spoken, at the start of a run or within one.
+  pi.on("input", async (event) => {
+    const line = on && channel.pointing ? describe(channel.pointed) : null;
+    if (!line || !event.text.trim() || event.text.startsWith("/")) return { action: "continue" as const };
+    return { action: "transform" as const, text: `${line}\n${event.text}` };
+  });
 
   pi.registerCommand("undo", { description: "Take back the last change Pablo mode made, without asking the model", handler: async (_args, ctx) => go("undo", ctx) });
   pi.registerCommand("redo", { description: "Put back the change last taken back, without asking the model", handler: async (_args, ctx) => go("redo", ctx) });

@@ -7,10 +7,14 @@
 //
 // It is plain HTTP: a page listens with EventSource and speaks with a POST, so nothing is installed.
 // This file knows nothing of pi. extension.ts opens it with the mode and tells it what pi is doing.
+//
+// It also keeps the one switch for pointing, and what is pointed at. Anything on this machine may flip the
+// switch (POST /point) and ask what is pointed at (GET /pointed): a page, pi, or another tool altogether.
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { describe, taken, type Pointed } from "./pointed.ts";
 
 /** How things stand: what every page is told, whole, each time any of it changes. */
 export type State = {
@@ -22,6 +26,8 @@ export type State = {
   line: string | null;
   /** Where in `file` the edit is, or null when that is not known. */
   at: At | null;
+  /** Pointing is switched on: the page shows what is under the pointer, and says what is pointed at. Not there when off. */
+  pointing?: true;
 };
 
 /**
@@ -72,6 +78,24 @@ export class Channel {
     return this.server !== null;
   }
 
+  /** Whether pointing is switched on. */
+  get pointing(): boolean {
+    return this.state.pointing === true;
+  }
+
+  /** What a page last said it points at, while pointing is on. */
+  pointed: Pointed | null = null;
+
+  /** Switches pointing on or off, or over when not told which. Off, nothing is pointed at any more. Gives how it now is. */
+  point(to?: boolean): boolean {
+    const next = to ?? !this.pointing;
+    if (next === this.pointing) return next;
+    if (!next) this.pointed = null;
+    this.tell({ pointing: next ? true : undefined });
+    this.on.heard({ type: "point", on: next });
+    return next;
+  }
+
   /** Starts answering on this machine only, and gives the port. 0 is any free port. Fails when the port is taken. */
   async open(port: number = PORT): Promise<number> {
     if (!this.server) {
@@ -92,6 +116,8 @@ export class Channel {
     this.server?.closeAllConnections();
     this.server?.close();
     this.server = null;
+    this.pointed = null;
+    this.state = { ...this.state, pointing: undefined };
     if (had) this.on.pages(0);
   }
 
@@ -129,6 +155,21 @@ export class Channel {
       });
       return;
     }
+    if (request.method === "GET" && url.pathname === "/pointed") return end(200, JSON.stringify({ pointing: this.pointing, pointed: this.pointed, line: describe(this.pointed) }), "application/json; charset=utf-8");
+    if (request.method === "POST" && url.pathname === "/point") {
+      let raw = "";
+      for await (const part of request) {
+        raw += part;
+        if (raw.length > MAX_BYTES) return end(400, "Too long.");
+      }
+      let to: unknown;
+      try {
+        to = raw.trim() ? JSON.parse(raw).on : undefined;
+      } catch {
+        return end(400, "Not understood.");
+      }
+      return end(200, JSON.stringify({ pointing: this.point(typeof to === "boolean" ? to : undefined) }), "application/json; charset=utf-8");
+    }
     if (request.method === "POST" && url.pathname === "/say") {
       let raw = "";
       for await (const part of request) {
@@ -142,6 +183,8 @@ export class Channel {
         return end(400, "Not understood.");
       }
       if (!said || typeof said !== "object" || typeof (said as Said).type !== "string") return end(400, "Not understood.");
+      // What a page points at is kept here, for whoever asks. With pointing off, a page points at nothing.
+      if ((said as Said).type === "pointed") this.pointed = this.pointing ? taken(said as Said) : null;
       this.on.heard(said as Said);
       return end(200, "ok");
     }
