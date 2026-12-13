@@ -18,6 +18,7 @@
 //   --out DIR         where the results go (default: spikes/rig/out/<time>-<model>)
 //   --wait MS         how long one thing may take (default: one minute for the stand-in, five for a model)
 //   --with FILE       another extension for pi to load beside the mode (may be given more than once)
+//   --long S          an edit made this many seconds or more after the words is a long wait (default 4)
 //
 // What pi is started with comes from here: PABLO_STREAM=1 before the command has changes drawn while they
 // are typed, and the report then says when each change could first be seen, when half of it was on the page,
@@ -33,7 +34,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { start } from "../../pi-mode/test/rpc.mjs";
 import { broken } from "./broken.mjs";
-import { share } from "./seen.mjs";
+import { gained, middle, share } from "./seen.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "..", "..");
@@ -54,6 +55,7 @@ const { values } = parseArgs({
     out: { type: "string" },
     wait: { type: "string" },
     with: { type: "string", multiple: true, default: [] },
+    long: { type: "string", default: "4" },
   },
 });
 
@@ -228,13 +230,17 @@ try {
         return null;
       })
       .catch(() => null);
-  /** Pictures are taken one at a time. */
+  /**
+   * Pictures are taken one at a time, and with the typing caret left as it is: to hide it the browser's
+   * driver sets a style on every input and takes it off again, and the page would be seen to change when
+   * only its picture was taken.
+   */
   let shooting = Promise.resolve();
   const shots = [];
   const shoot = (label) => {
     const file = `${String(step).padStart(2, "0")}-${label}.png`;
     shots.push({ step, label, file });
-    shooting = shooting.then(() => page.screenshot({ path: join(out, file) }).catch(() => {}));
+    shooting = shooting.then(() => page.screenshot({ path: join(out, file), caret: "initial" }).catch(() => {}));
     return shooting;
   };
   /** Which pictures this step has had. */
@@ -419,7 +425,7 @@ try {
     log(`Stopped: ${failed}`);
   }
   check();
-  await page.screenshot({ path: join(out, "final-page.png"), fullPage: true });
+  await page.screenshot({ path: join(out, "final-page.png"), fullPage: true, caret: "initial" });
 
   // 5. Work out what happened, run by run. A run is from pi starting on something to pi settling.
   const records = piRecords();
@@ -509,20 +515,13 @@ try {
     });
   }
 
-  const middle = (numbers) => {
-    const there = numbers.filter((number) => number != null).sort((a, b) => a - b);
-    if (!there.length) return null;
-    const half = Math.floor(there.length / 2);
-    return there.length % 2 ? there[half] : Math.round((there[half - 1] + there[half]) / 2);
-  };
   const wrote = runs.filter((run) => run.ms.fileWritten != null);
   const stages = ["modelOutput", "editTyping", "outlineShown", "firstShown", "halfShown", "fileWritten", "pageChanged", "outlineGreen", "settled"];
   // With PABLO_STREAM: the changes of which something could be seen, and of which half was on the page, before
-  // the edit was made. A change whose pieces were taken back because the page failed on one is not among
-  // them, whatever showed before that: it was on the page and then gone again.
-  const kept = wrote.filter((run) => run.pieces && !run.pageFailed.length && run.ms.pageChanged != null);
-  const seenEarly = kept.filter((run) => run.ms.firstShown != null);
-  const halfEarly = kept.filter((run) => run.ms.halfShown != null && run.ms.halfShown < run.ms.fileWritten);
+  // the edit was made, and how long before it. The edit being made is what they are held against, and not the
+  // page changing after it: a change that was drawn whole while it was typed changes nothing on the page when
+  // its edit is made. See `gained` in seen.mjs.
+  const drawn = gained(runs, Number(values.long) * 1000);
   const summary = {
     model: values.standin ? "stand-in" : `${values.provider}/${values.model}`,
     thinking: values.thinking ?? null,
@@ -534,11 +533,15 @@ try {
     badgeWorkingSeen: `${runs.filter((run) => run.badgeWorking).length} of ${runs.length} runs`,
     outlineSeen: `${wrote.filter((run) => run.ms.outlineShown != null).length} of ${wrote.length} changes`,
     outlineGreenSeen: `${wrote.filter((run) => run.ms.outlineGreen != null).length} of ${wrote.length} changes`,
-    // With PABLO_STREAM. Without it no change shows before its edit is made.
-    shownWhileTyped: `${seenEarly.length} of ${wrote.length} changes`,
-    middleMsSooner: middle(seenEarly.map((run) => run.ms.pageChanged - run.ms.firstShown)),
-    halfWhileTyped: `${halfEarly.length} of ${wrote.length} changes`,
-    middleMsHalfSooner: middle(halfEarly.map((run) => run.ms.pageChanged - run.ms.halfShown)),
+    // With PABLO_STREAM. Without it no change shows before its edit is made. "Sooner" is before the edit was made.
+    shownWhileTyped: `${drawn.seen} of ${drawn.changes} changes`,
+    middleMsSooner: drawn.middleMsSeen,
+    halfWhileTyped: `${drawn.half} of ${drawn.changes} changes`,
+    middleMsHalfSooner: drawn.middleMsHalf,
+    // How many changes brought something new that could be seen: only those have a half to speak of.
+    broughtSomethingNew: `${drawn.brought} of ${drawn.changes} changes`,
+    // The same of the edits made this long or longer after the words, and of how many something, and half, showed sooner than that.
+    longWaits: drawn.long,
     takenBackForThePage: runs.filter((run) => run.pageFailed.length).map((run) => ({ run: run.run, said: run.pageFailed[0] })),
     pageLoadedAfresh: `${runs.filter((run) => run.loadedAfresh).length} of ${runs.length} runs`,
     failedEdits: runs.reduce((total, run) => total + run.failedEdits, 0),
@@ -567,7 +570,7 @@ try {
 .run{margin:28px 0;border-top:1px solid #ddd;padding-top:12px}.shots{display:flex;gap:10px;flex-wrap:wrap}figure{margin:0}img{width:400px;border:1px solid #ccc;display:block}figcaption{color:#666;font-size:12px}pre{background:#f6f6f6;padding:10px;overflow:auto}</style>
 <h1>Pablo rig: ${esc(summary.model)}, ${esc(summary.pace)} pace</h1>
 <pre>${esc(JSON.stringify(summary, null, 1))}</pre>
-<p>Times are seconds from the words reaching pi. "(+)" marks words that were heard while the run was under way. "First shows" and "Pieces" are for changes drawn while they are typed (PABLO_STREAM=1): when something of the change could first be seen before the edit was made, and how many pieces were written before it. "Half shows" is when half of what the change brought was on the page, with the switch or without. Both go by the rig's reading of the page (each element's place, size, look and words), not by its pixels. A change whose pieces were taken back is not counted in the summary as one that showed early.</p>
+<p>Times are seconds from the words reaching pi. "(+)" marks words that were heard while the run was under way. "First shows" and "Pieces" are for changes drawn while they are typed (PABLO_STREAM=1): when something of the change could first be seen before the edit was made, and how many pieces were written before it. "Half shows" is when half of what the change brought was on the page, with the switch or without. Both go by the rig's reading of the page (each element's place, size, look and words), not by its pixels. In the summary, "sooner" is how long before the edit was made ("File written"), and a change whose pieces were taken back is not counted as one that showed early. "Page changed" is the first change to the page's elements after the edit was made: a change that was already drawn whole while it was typed has none.</p>
 <table><tr>${head.map((cell) => `<th>${cell}</th>`).join("")}</tr>${runs.map((run) => `<tr>${rowOf(run).map((cell) => `<td>${esc(cell)}</td>`).join("")}</tr>`).join("")}</table>
 ${runs.map((run) => `<div class="run"><b>Run ${run.run}.</b> ${esc([...run.said, ...run.joined].join(" / "))}<br><small>${esc(run.outcome ?? "")}</small><div class="shots">${picturesOf(run).map((shot) => `<figure><img src="${shot.file}"><figcaption>${shot.label}</figcaption></figure>`).join("")}</div></div>`).join("")}
 <h2>The page at the end</h2><img src="final-page.png" style="width:640px">`,
@@ -580,8 +583,13 @@ ${runs.map((run) => `<div class="run"><b>Run ${run.run}.</b> ${esc([...run.said,
   console.log(`\nmiddle of the ${wrote.length} runs that wrote a file:\n     ${" ".repeat(44)} ${stages.map((stage) => s(summary.middleMs[stage]).padStart(8)).join("")}`);
   console.log(`\nbadge "Working" seen in ${summary.badgeWorkingSeen}; outline while typing in ${summary.outlineSeen}; green outline in ${summary.outlineGreenSeen}.`);
   if (runs.some((run) => run.pieces)) {
-    console.log(`drawn while typed: something of ${summary.shownWhileTyped} could be seen before the edit was made, in the middle ${s(summary.middleMsSooner)} s sooner than the page changed after it.`);
-    console.log(`                   half of ${summary.halfWhileTyped} was on the page before the edit was made, in the middle ${s(summary.middleMsHalfSooner)} s sooner.`);
+    console.log(`drawn while typed: something of ${summary.shownWhileTyped} could be seen before the edit was made, in the middle ${s(summary.middleMsSooner)} s before it.`);
+    console.log(`                   half of ${summary.halfWhileTyped} was on the page before the edit was made, in the middle ${s(summary.middleMsHalfSooner)} s before it (${drawn.brought} brought something new to see).`);
+    const long = drawn.long;
+    if (long.changes) {
+      console.log(`                   edits made ${long.ms / 1000} s or more after the words: ${long.changes} (${long.brought} brought something new). Something of ${long.seen} could be seen before the edit, in the middle ${s(long.middleMsSeen)} s before it, and half of ${long.half}, ${s(long.middleMsHalf)} s before it.`);
+      console.log(`                   In under ${long.ms / 1000} s: something of ${long.seenUnder}, half of ${long.halfUnder}.`);
+    }
     console.log(`                   taken back because the page failed on a piece: ${summary.takenBackForThePage.length} (not counted above).`);
   }
   console.log(`the page was loaded afresh, not just redrawn, in ${summary.pageLoadedAfresh}.`);
