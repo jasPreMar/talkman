@@ -23,10 +23,11 @@
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { start } from "../../pi-mode/test/rpc.mjs";
+import { broken } from "./broken.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "..", "..");
@@ -34,6 +35,7 @@ const repo = resolve(here, "..", "..");
 const { values } = parseArgs({
   options: {
     standin: { type: "boolean", default: false },
+    script: { type: "string", default: join(here, "standin.json") },
     provider: { type: "string", default: "anthropic" },
     model: { type: "string" },
     thinking: { type: "string" },
@@ -108,6 +110,14 @@ function restore() {
   for (const file of strays) rmSync(join(app, file), { force: true });
 }
 
+// The app's own TypeScript reads each file after a change, to see that it still parses.
+let ts = null;
+try {
+  ts = createRequire(join(app, "package.json"))("typescript");
+} catch {
+  log("The app has no TypeScript, so files are not checked after each change.");
+}
+
 const closers = [];
 async function end(code) {
   for (const close of closers.reverse()) await close().catch(() => {});
@@ -145,7 +155,7 @@ try {
   if (values.thinking) chosen.push("--thinking", values.thinking);
   const pi = await start({
     cwd: app,
-    script: values.standin ? JSON.parse(readFileSync(join(here, "standin.json"), "utf8")) : undefined,
+    script: values.standin ? JSON.parse(readFileSync(values.script, "utf8")) : undefined,
     args: ["--pablo", "--session-dir", join(out, "session"), ...chosen],
     session: true,
     typing: values.standin ? 25 : 0,
@@ -166,6 +176,29 @@ try {
   if (warned) throw new Error(warned);
   const heardAt = voice.replace("/?t=", "/heard?t=");
 
+  // After every edit or write that worked, read the file as it now is and see that it parses.
+  const WRITES = new Set(["edit", "write"]);
+  const paths = new Map();
+  let read = 0;
+  const check = () => {
+    for (; read < pi.records.length; read++) {
+      const { record } = pi.records[read];
+      if (record.type === "tool_execution_start") paths.set(record.toolCallId, record.args?.path);
+      if (record.type !== "tool_execution_end" || !WRITES.has(record.toolName) || record.isError || !ts) continue;
+      const path = paths.get(record.toolCallId);
+      if (!path) continue;
+      let wrong = null;
+      try {
+        wrong = broken(ts, path, readFileSync(resolve(app, path), "utf8"));
+      } catch {
+        continue;
+      }
+      note("parsed", { path: relative(app, resolve(app, path)), wrong });
+    }
+  };
+  const checking = setInterval(check, 30);
+  closers.push(async () => clearInterval(checking));
+
   // 3. The page, in a real browser, telling the rig whenever the badge, the outlines or the page itself change.
   log("Opening the page…");
   const browser = await playwright.chromium.launch();
@@ -174,6 +207,17 @@ try {
   const problems = [];
   page.on("pageerror", (error) => problems.push(String(error)));
   let step = 0;
+  /** What the app's own build error says on the page, if it is showing one. */
+  const buildError = () =>
+    page
+      .evaluate(() => {
+        for (const portal of document.querySelectorAll("nextjs-portal")) {
+          const dialog = portal.shadowRoot?.querySelector("[data-nextjs-dialog], [role=dialog]");
+          if (dialog) return (dialog.innerText || dialog.textContent || "build error").trim().slice(0, 300);
+        }
+        return null;
+      })
+      .catch(() => null);
   /** Pictures are taken one at a time. */
   let shooting = Promise.resolve();
   const shots = [];
@@ -257,6 +301,7 @@ try {
         await sleep(1100);
         await shoot("done");
         await shooting;
+        note("screen", { step, buildError: await buildError() });
       }
     } else {
       const speed = Number(values.speed) || 1;
@@ -277,11 +322,13 @@ try {
       await sleep(1100);
       await shoot("done");
       await shooting;
+      note("screen", { step, buildError: await buildError() });
     }
   } catch (error) {
     failed = String(error.message ?? error).split("\n")[0];
     log(`Stopped: ${failed}`);
   }
+  check();
   await page.screenshot({ path: join(out, "final-page.png"), fullPage: true });
 
   // 5. Work out what happened, run by run. A run is from pi starting on something to pi settling.
@@ -298,8 +345,14 @@ try {
   }
   events.sort((a, b) => a.at - b.at);
 
-  const WRITES = new Set(["edit", "write"]);
   const runs = [];
+  const parsed = events.filter((event) => event.kind === "parsed");
+  /** The files that did not parse at a moment: each file as it was last read. */
+  const brokenAt = (at) => {
+    const last = new Map();
+    for (const event of parsed) if (event.at <= at) last.set(event.path, event.wrong);
+    return [...last].filter(([, wrong]) => wrong).map(([path, wrong]) => ({ path, ...wrong }));
+  };
   const starts = events.filter((event) => event.kind === "run-start");
   for (const [index, begin] of starts.entries()) {
     const until = events.find((event) => event.kind === "run-settled" && event.at >= begin.at)?.at ?? Infinity;
@@ -337,6 +390,9 @@ try {
       outlines: Math.max(0, ...overlay.map((event) => event.marks)),
       edits: inRun.filter((event) => event.kind === "tool-end" && WRITES.has(event.tool) && event.at <= until).length,
       failedEdits: inRun.filter((event) => event.kind === "tool-end" && WRITES.has(event.tool) && event.failed && event.at <= until).length,
+      // Files that do not parse when the run ends, whether this run broke them or an earlier one did. While there are any, the screen shows the page from before the break.
+      broken: brokenAt(Math.min(until + 200, after)),
+      buildError: inRun.filter((event) => event.kind === "screen").at(-1)?.buildError ?? null,
       modelAsked: replies.length,
       outcome: inRun.filter((event) => event.kind === "notice" && event.at >= begin.at).at(-1)?.text ?? null,
       tokens: { input: sum("input"), output: sum("output"), cacheRead: sum("cacheRead"), cacheWrite: sum("cacheWrite") },
@@ -369,14 +425,18 @@ try {
     seconds: Math.round((Date.now() - began) / 1000),
     failed,
     pageErrors: problems,
+    // A file that does not parse throws nothing in the page, so it is counted by itself.
+    brokenFiles: ts ? `${runs.filter((run) => run.broken.length).length} of ${runs.length} runs ended with a file that does not parse` : "not checked",
+    brokenRuns: runs.filter((run) => run.broken.length).map((run) => ({ run: run.run, ...run.broken[0] })),
+    buildErrorsSeen: runs.filter((run) => run.buildError).length,
   };
   writeFileSync(join(out, "results.json"), JSON.stringify({ summary, runs, shots, events }, null, 1));
 
   // 6. A page to read it by, and the same in the terminal.
   const s = (ms) => (ms == null ? "–" : (ms / 1000).toFixed(1));
   const esc = (text) => String(text ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
-  const head = ["Run", "Said", "Model starts", "Edit typing", "Outline", "File written", "Page changed", "Green", "Settled", "Badge", "Out tokens", "Cost"];
-  const rowOf = (run) => [run.run, [...run.said, ...run.joined.map((text) => `(+) ${text}`)].join(" / "), s(run.ms.modelOutput), s(run.ms.editTyping), s(run.ms.outlineShown), s(run.ms.fileWritten), s(run.ms.pageChanged), s(run.ms.outlineGreen), s(run.ms.settled), run.badgeWorking ? "yes" : "no", run.tokens.output, `$${run.cost.toFixed(3)}`];
+  const head = ["Run", "Said", "Model starts", "Edit typing", "Outline", "File written", "Page changed", "Green", "Settled", "Badge", "File parses", "Out tokens", "Cost"];
+  const rowOf = (run) => [run.run, [...run.said, ...run.joined.map((text) => `(+) ${text}`)].join(" / "), s(run.ms.modelOutput), s(run.ms.editTyping), s(run.ms.outlineShown), s(run.ms.fileWritten), s(run.ms.pageChanged), s(run.ms.outlineGreen), s(run.ms.settled), run.badgeWorking ? "yes" : "no", run.broken.length ? `NO: ${run.broken[0].path} line ${run.broken[0].line}` : "yes", run.tokens.output, `$${run.cost.toFixed(3)}`];
   const picturesOf = (run) => shots.filter((shot) => run.steps.includes(shot.step));
   writeFileSync(
     join(out, "report.html"),
@@ -397,6 +457,7 @@ ${runs.map((run) => `<div class="run"><b>Run ${run.run}.</b> ${esc([...run.said,
   for (const run of runs) console.log(`${String(run.run).padStart(3)}  ${cut([...run.said, ...run.joined].join(" / "), 44)} ${stages.map((stage) => s(run.ms[stage]).padStart(8)).join("")}  ${run.badgeWorking ? "yes  " : "no   "}  $${run.cost.toFixed(3)}`);
   console.log(`\nmiddle of the ${wrote.length} runs that wrote a file:\n     ${" ".repeat(44)} ${stages.map((stage) => s(summary.middleMs[stage]).padStart(8)).join("")}`);
   console.log(`\nbadge "Working" seen in ${summary.badgeWorkingSeen}; outline while typing in ${summary.outlineSeen}; green outline in ${summary.outlineGreenSeen}.`);
+  console.log(`files: ${summary.brokenFiles}${summary.brokenRuns.length ? ` (${summary.brokenRuns.map((run) => `run ${run.run}: ${run.path} line ${run.line}, ${run.says}`).join("; ")})` : ""}. The app's build error was on the page after ${summary.buildErrorsSeen} runs.`);
   console.log(`cost $${summary.cost.toFixed(2)}, ${summary.outputTokens} output tokens, ${summary.seconds} s${failed ? `; stopped early: ${failed}` : ""}.`);
   console.log(`\nresults: ${out}/report.html (pictures), results.json, session/ (pi's own record)`);
   const sessions = existsSync(join(out, "session")) ? readdirSync(join(out, "session"), { recursive: true }).filter((file) => String(file).endsWith(".jsonl")) : [];

@@ -34,6 +34,15 @@ In `spikes/rig/out/<time>-<model>/` (not kept in git):
 - `final-page.png`, `app-after/`: the page and the app's code at the end.
 - `session/`: pi's own record, which `spikes/voice-in/measure/run.cjs` and the latency tools read like a live session.
 
+After every edit or write that worked, the rig reads the file with the app's own TypeScript to see that it still parses (`broken.mjs`), and after each step looks for the app's build error on the page. A file that does not parse throws nothing in the page: the app's server keeps the last good screen up, so the pictures show the page from before the break. The report's "File parses" column, and `brokenFiles`, `brokenRuns` and `buildErrorsSeen` in the summary, say when that happened. To see the check itself work, free:
+
+```bash
+node spikes/rig/run.mjs --standin --script spikes/rig/standin-broken.json --say spikes/rig/standin-broken-say.json
+(cd spikes/rig && node --test)
+```
+
+The second of its four steps leaves a stray bracket, and the fourth mends it: two runs end with a file that does not parse. It finds mistakes in how the file is written, not a name that does not exist or an error thrown when the page draws.
+
 Times are seconds from the words reaching pi: the model's first output, the edit's arguments starting to arrive, the outline showing on the page, the file written, the page's first change after that, the outline turning green, and pi settling.
 
 ## What it does not cover
