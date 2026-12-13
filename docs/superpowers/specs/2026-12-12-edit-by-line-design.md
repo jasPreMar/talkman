@@ -197,3 +197,13 @@ The untested case, run on the rig. Both runs start from one 12 KB page (240 line
 - No change either way came near one second. The quickest were 1.1 s and 1.4 s, for a one-line change.
 
 **Conclusion: editing by line is not a speed cut.** Three tests from a shared or comparable start (cards, a small page, a large page) show no gain. It stays behind `PABLO_EDIT=lines`, off, as a record, and should not become the default. Jason's goal of a typical edit under one second cannot be met by changing what the model types: about 0.7 s passes before its first output and 2.4 s before the edit begins. It needs the change to show while the model is still typing, or a quicker path to the model's first words.
+
+## Correction: by line did break the page in two runs (2026-12-13)
+
+The tables above say "Page errors 0" for every run. That count is of errors thrown in the page, and it misses a file that does not compile: Next keeps the last good screen and shows a build error. Parsing the file the mode recorded after every change (found by the streaming-render thread, checked again here) shows:
+
+- **Same-start test, by line:** the file did not parse after 7 of its 27 changes. One edit made a wrap as two separate ranges and left a stray `))}`. The page stayed broken for the next six changes until a later edit mended it. Pictures taken in those runs show the page from before the break.
+- **Card test, Haiku, by line:** the file did not parse after 1 of 26 changes (a `section` left open), mended by the next one.
+- Every by-text run, and the by-line runs on Sonnet for the cards, the real-work replay and the large page, parsed after every change. All final files parse.
+
+So by line is not only no faster. A wrap or unwrap has to be given as one range, and a model that gives it as two breaks the file, where an edit by text would more often fail to match and be refused. This adds to the case for leaving it off. The rig should also parse the file after each write, or look for Next's build error, so that this is caught when it happens.
