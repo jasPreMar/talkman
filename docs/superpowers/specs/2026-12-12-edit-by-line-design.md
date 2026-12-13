@@ -173,3 +173,27 @@ Both runs start from one file: the message box as it stood before the 37th thing
 - So, on small files (1 to 3 KB), editing by line is as good as editing by text and no faster. What it does do is stop whole-file rewrites, which matter when a page is being built up quickly.
 
 What is still untested is the case the live measurements pointed at: a large page (Jason's was 18 KB that evening), where the old text typed back was a third of each edit. That needs a live session, or a replay starting from a large page. Until one shows a gain, this stays off by default.
+
+## The large-page test (2026-12-13)
+
+The untested case, run on the rig. Both runs start from one 12 KB page (240 lines): Jason's message box as it stood at the start of his later session that evening. Then the first 30 things heard in that session, on Sonnet, once each way. The page, its stylesheet and the words are in `spikes/latency/large-page/`.
+
+| | By text | By line |
+|---|---|---|
+| Typical wait (the 13 that changed a file both ways) | 3.8 s | 3.9 s |
+| Average wait (the 13) | 4.3 s | 5.8 s |
+| Quickest change | 1.1 s | 1.4 s |
+| By line was the quicker of the two | | 3 of 13 |
+| Tokens written, whole run | 8,825 | 10,212 |
+| Of them reasoning | 2,036 | 2,670 |
+| Whole-file writes of a known file | 0 | 0 |
+| Failed edits | 0 | 0 |
+| Page errors | 0 | 0 |
+| Cost | $0.63 | $0.67 |
+
+- **On a large page it is not faster either.** The old text is no longer typed (3,100 characters saved), but the model retypes whole lines to change part of one (7,900 characters of new text against 4,600), and reasons a little more. One by-line edit retyped 33 lines and took 12.9 s.
+- By text made no whole-file rewrites on a page this size, so the one thing by line does prevent did not come up.
+- The two final pages look the same.
+- No change either way came near one second. The quickest were 1.1 s and 1.4 s, for a one-line change.
+
+**Conclusion: editing by line is not a speed cut.** Three tests from a shared or comparable start (cards, a small page, a large page) show no gain. It stays behind `PABLO_EDIT=lines`, off, as a record, and should not become the default. Jason's goal of a typical edit under one second cannot be met by changing what the model types: about 0.7 s passes before its first output and 2.4 s before the edit begins. It needs the change to show while the model is still typing, or a quicker path to the model's first words.
