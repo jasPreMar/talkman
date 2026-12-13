@@ -78,3 +78,18 @@ export function describe(pointed: Partial<Pointed> | null): string | null {
   }
   return line;
 }
+
+/** The most things pointed at together that are kept. */
+const MOST_POINTED = 12;
+
+/** All a page says it points at: several under `all`, or one said by itself. What is no element is left out. */
+export function takenAll(said: Record<string, unknown>): Pointed[] {
+  const each = Array.isArray(said.all) ? said.all.slice(0, MOST_POINTED) : [said];
+  return each.map((one) => (one && typeof one === "object" ? taken(one as Record<string, unknown>) : null)).filter((one): one is Pointed => one !== null);
+}
+
+/** What a model is told of several things pointed at: a line for each. Null when there are none. */
+export function describeAll(pointed: Partial<Pointed>[]): string | null {
+  const lines = pointed.map(describe).filter((line): line is string => line !== null);
+  return lines.length ? lines.join("\n") : null;
+}

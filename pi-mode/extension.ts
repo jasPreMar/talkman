@@ -20,7 +20,6 @@ import { ended, note, went } from "./outcome.ts";
 import { settingsFile } from "./keys.ts";
 import { Channel, PORT, type Said } from "./page.ts";
 import { fileOf } from "./paths.ts";
-import { describe } from "./pointed.ts";
 import { rangesOf } from "./lines.ts";
 import { lineTools } from "./linetools.ts";
 import { shown } from "./shown.ts";
@@ -398,7 +397,7 @@ export default function pablo(pi: ExtensionAPI): void {
   });
   // What is pointed at is put ahead of what is asked, typed or spoken, at the start of a run or within one.
   pi.on("input", async (event) => {
-    const line = on && channel.pointing ? describe(channel.pointed) : null;
+    const line = on ? channel.told() : null;
     if (!line || !event.text.trim() || event.text.startsWith("/")) return { action: "continue" as const };
     return { action: "transform" as const, text: `${line}\n${event.text}` };
   });

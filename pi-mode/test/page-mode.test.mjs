@@ -275,6 +275,19 @@ test("what is pointed at is told to the model with what is asked, and only while
   assert.equal(asked(pi), "bigger again");
 });
 
+test("every locked thing and what the pointer is over are told, and still just after the key is let go on the page", async () => {
+  const { pi, at } = await project([{ says: "bigger", then: [{ text: "" }] }]);
+  await pi.prompt("/pablo");
+  await pi.prompt("/point on");
+  await say(at, { type: "pointed", all: [BUTTON, { tag: "h1", text: "Welcome" }, { tag: "p", hover: true }] });
+  await pi.prompt("make these bigger");
+  assert.equal(asked(pi), 'Pointed at: <button> "Start" in Button (src/button.jsx:1)\nPointed at: <h1> "Welcome"\nUnder the pointer: <p>\nmake these bigger');
+  // The key is let go as the words end: they reach pi a moment later, and are still about what was pointed at.
+  await fetch(`${at}/point`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ on: false }) });
+  await pi.prompt("and bigger still");
+  assert.match(asked(pi), /^Pointed at: <button> "Start".*\nPointed at: <h1> "Welcome"\nUnder the pointer: <p>\nand bigger still$/);
+});
+
 test("with pointing switched off, nothing is added to what is asked", async () => {
   const { pi, at } = await project([{ says: "bigger", then: [{ text: "" }] }]);
   await pi.prompt("/pablo");
@@ -292,7 +305,7 @@ test("switching the mode off switches pointing off", async () => {
   await say(at, BUTTON);
   await pi.prompt("/pablo");
   await pi.prompt("/pablo");
-  assert.deepEqual(await (await fetch(`${at}/pointed`)).json(), { pointing: false, pointed: null, line: null });
+  assert.deepEqual(await (await fetch(`${at}/pointed`)).json(), { pointing: false, pointed: [], line: null });
   await pi.prompt("make this bigger");
   assert.equal(asked(pi), "make this bigger");
 });

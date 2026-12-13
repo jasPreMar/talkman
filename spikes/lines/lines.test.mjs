@@ -168,13 +168,14 @@ for (const client of [true, false]) {
 }
 
 // What is pointed at is said with where it is written, and that has to stay true while the page is edited.
-test("what is held is said with its component, its line and which of a list it is, and the line follows an edit above it", { skip, timeout: 120_000 }, async () => {
+test("what is locked is said with its component, its line and which of a list it is, and the line follows an edit above it", { skip, timeout: 120_000 }, async () => {
   writeFileSync(pagePath, page(true, EDITS[0]));
   const tab = await browser.newPage();
   const pointed = async (test) => {
     const until = Date.now() + 5000;
-    while (Date.now() < until && !(channel.pointed && test(channel.pointed))) await tab.waitForTimeout(50);
-    return channel.pointed;
+    // Of all that is pointed at, the one asked for: each click locks one more.
+    while (Date.now() < until && !channel.pointed.some(test)) await tab.waitForTimeout(50);
+    return channel.pointed.find(test) ?? {};
   };
   try {
     await tab.goto(`http://localhost:${PORT}/`, { waitUntil: "load" });
@@ -185,7 +186,7 @@ test("what is held is said with its component, its line and which of a list it i
     await tab.getByText("Two", { exact: true }).click();
     const { box: _box, ...item } = await pointed((now) => now.tag === "li" && !now.hover);
     assert.deepEqual(item, { tag: "li", text: "Two", component: "Page", file: "app/page.tsx", line: Number(truth().item.split(":")[1]), nth: 2, of: 3 });
-    // Lines are added above it: the same element is still held, and is now said to be further down.
+    // Lines are added above it: the same element is still locked, and is now said to be further down.
     writeFileSync(pagePath, page(true, EDITS[1]));
     await tab.waitForSelector('[data-t="new1"]', { timeout: 20_000 });
     const after = Number(truth().item.split(":")[1]);

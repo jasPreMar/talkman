@@ -16,7 +16,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checked, DEFAULT_KEYS, type Keys, load, save } from "./keys.ts";
-import { describe, taken, type Pointed } from "./pointed.ts";
+import { describeAll, takenAll, type Pointed } from "./pointed.ts";
 
 /** How things stand: what every page is told, whole, each time any of it changes. */
 export type State = {
@@ -50,6 +50,8 @@ export type Said = { type: string; [more: string]: unknown };
 
 /** One port every time, so the tag in the app's page never changes. */
 export const PORT = 3418;
+/** How long what was pointed at is still told after the key is let go, in milliseconds: words spoken while pointing are heard a moment later. */
+export const LINGER = 1500;
 const HERE_DIR = dirname(fileURLToPath(import.meta.url));
 /** The scripts a page may fetch: the mode's own, and the one it uses to find where an element was written. */
 const SCRIPTS: Record<string, string> = { "/pablo.js": join(HERE_DIR, "overlay.js"), "/source.js": join(HERE_DIR, "vendor", "bippy.js") };
@@ -78,11 +80,14 @@ export class Channel {
   /** `heard` is given what a page says. `pages` is given how many pages are listening, each time that changes. */
   /** The settings file the keys held to point are kept in, or none: they are then kept only while this lives. */
   private keysFile: string | undefined;
+  /** How long after a page switches pointing off what was pointed at is still told, in milliseconds. */
+  private linger: number;
   /** The keys held to point: each one key, or several held together. */
   keys: Keys[];
 
-  constructor(on: { heard: (said: Said) => void; pages: (count: number) => void }, options: { keysFile?: string } = {}) {
+  constructor(on: { heard: (said: Said) => void; pages: (count: number) => void }, options: { keysFile?: string; linger?: number } = {}) {
     this.on = on;
+    this.linger = options.linger ?? LINGER;
     this.keysFile = options.keysFile;
     this.keys = this.keysFile ? load(this.keysFile) : DEFAULT_KEYS.map((one) => [...one]);
   }
@@ -118,14 +123,27 @@ export class Channel {
     return this.state.pointing === true;
   }
 
-  /** What a page last said it points at, while pointing is on. */
-  pointed: Pointed | null = null;
+  /** What a page last said it points at, while pointing is on: all that is locked, and what the pointer is over. */
+  pointed: Pointed[] = [];
+  /** What was pointed at when a page last switched pointing off, and when that was. */
+  private left: { line: string; at: number } | null = null;
+
+  /**
+   * What a model is to be told with what is asked now: a line for each thing pointed at. Words spoken while
+   * pointing reach pi a moment after they were said, and by then the key may have been let go, so for a
+   * short while after a page switches pointing off this is still what was pointed at.
+   */
+  told(): string | null {
+    if (this.pointing) return describeAll(this.pointed);
+    return this.left && Date.now() - this.left.at <= this.linger ? this.left.line : null;
+  }
 
   /** Switches pointing on or off, or over when not told which. Off, nothing is pointed at any more. Gives how it now is. */
   point(to?: boolean): boolean {
     const next = to ?? !this.pointing;
     if (next === this.pointing) return next;
-    if (!next) this.pointed = null;
+    if (next) this.left = null;
+    else this.pointed = [];
     this.tell({ pointing: next ? true : undefined });
     this.on.heard({ type: "point", on: next });
     return next;
@@ -151,7 +169,8 @@ export class Channel {
     this.server?.closeAllConnections();
     this.server?.close();
     this.server = null;
-    this.pointed = null;
+    this.pointed = [];
+    this.left = null;
     this.state = { ...this.state, pointing: undefined, recording: undefined };
     if (had) this.on.pages(0);
   }
@@ -190,7 +209,7 @@ export class Channel {
       });
       return;
     }
-    if (request.method === "GET" && url.pathname === "/pointed") return end(200, JSON.stringify({ pointing: this.pointing, pointed: this.pointed, line: describe(this.pointed) }), "application/json; charset=utf-8");
+    if (request.method === "GET" && url.pathname === "/pointed") return end(200, JSON.stringify({ pointing: this.pointing, pointed: this.pointed, line: this.told() }), "application/json; charset=utf-8");
     if (request.method === "GET" && url.pathname === "/keys") return end(200, JSON.stringify({ keys: this.keys }), "application/json; charset=utf-8");
     if (request.method === "POST" && ["/point", "/record", "/keys"].includes(url.pathname)) {
       let raw = "";
@@ -205,7 +224,13 @@ export class Channel {
         return end(400, "Not understood.");
       }
       const json = "application/json; charset=utf-8";
-      if (url.pathname === "/point") return end(200, JSON.stringify({ pointing: this.point(typeof sent.on === "boolean" ? sent.on : undefined) }), json);
+      if (url.pathname === "/point") {
+        // A page that switches it off was pointing with a key now let go.
+        const line = origin && sent.on === false && this.pointing ? describeAll(this.pointed) : null;
+        const now = this.point(typeof sent.on === "boolean" ? sent.on : undefined);
+        if (line && !now) this.left = { line, at: Date.now() };
+        return end(200, JSON.stringify({ pointing: now }), json);
+      }
       if (url.pathname === "/record") return end(200, JSON.stringify({ recording: this.record(sent.on === true) }), json);
       return this.setKeys(sent.keys) ? end(200, JSON.stringify({ keys: this.keys }), json) : end(400, "No keys.");
     }
@@ -223,7 +248,7 @@ export class Channel {
       }
       if (!said || typeof said !== "object" || typeof (said as Said).type !== "string") return end(400, "Not understood.");
       // What a page points at is kept here, for whoever asks. With pointing off, a page points at nothing.
-      if ((said as Said).type === "pointed") this.pointed = this.pointing ? taken(said as Said) : null;
+      if ((said as Said).type === "pointed") this.pointed = this.pointing ? takenAll(said as Said) : [];
       this.on.heard(said as Said);
       return end(200, "ok");
     }

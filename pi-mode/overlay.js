@@ -633,10 +633,13 @@
   // be understood.
   //
   // There are two ways to have it on. A key held on this page: pointing is on while it is held, and when it
-  // is let go, what was under the pointer stays pointed at, with its box, and the page is the app's again;
-  // Escape lets go of it. Or the switch (`state.pointing`) flipped from elsewhere, by pi or any other tool:
-  // then the box follows the pointer until it is switched off, and a click holds. The key uses that same
-  // switch, so whoever asks is told the same.
+  // is let go nothing is pointed at any more and the page is the app's again. Or the switch
+  // (`state.pointing`) flipped from elsewhere, by pi or any other tool: then it is on until it is switched
+  // off. The key uses that same switch, so whoever asks is told the same.
+  //
+  // While it is on, a click locks what is under the pointer, and a click on something locked lets it go, so
+  // several things can be locked. What is said to pi is every locked thing and what the pointer is over.
+  // Escape lets go of all that is locked. The up arrow takes what the pointed-at element lies in.
   //
   // Which keys: the left Option key (Alt, off a Mac) until others are recorded. pi opens the recorder
   // (`state.recording`); the keys are pressed here, where every key is seen, and kept by pi in a settings file.
@@ -651,22 +654,26 @@
   const REST = 120;
   const [marginBox, paddingBox, pointBox, label] = ["margin", "padding", "point", "label"].map((name) => root.querySelector(`.${name}`));
   let pointing = false;
-  /** Pointing was begun with the key on this page: the box then follows the pointer only while the key is held. */
+  /** Pointing was begun with the key on this page. */
   let keyed = false;
   /** A recorded key, or several recorded as one, is held now. */
   let aiming = false;
+  /** The key was let go and pi has yet to say pointing is off: nothing shows meanwhile. */
+  let ending = false;
   /** Where the pointer last was, or null before it has moved. */
   let lastAt = null;
   /** Pointing is on, or has been asked for from here and pi has yet to say so. */
-  const live = () => pointing || aiming || keyed;
-  /** The box follows the pointer. */
-  const following = () => aiming || (pointing && !keyed && !held);
+  const live = () => !ending && (pointing || aiming);
   /** What was last asked of the switch: what is said to pi waits for it, so pi hears them in order. */
   let switched = Promise.resolve();
   const turn = (on) => (switched = fetch(`${base}/point`, { method: "POST", body: JSON.stringify({ on }) }).catch(() => {}));
-  /** What the pointer is over, and what is held: chosen with a click, or left by the key. */
+  /** What the pointer is over. */
   let aimed = null;
-  let held = null;
+  /** What is locked with a click, in the order it was: the element, its box drawn, and what it was, to find it again. */
+  const locks = [];
+  const lockOf = (element) => locks.find((lock) => lock.element === element);
+  /** The arrow went up from what is under the pointer: what is pointed at is no longer the topmost thing there. */
+  let climbed = false;
   let pointFrame = 0;
   let resting = 0;
   /** Counts each telling, so that an older one that took longer says nothing. */
@@ -703,55 +710,93 @@
   const size = (value) => parseFloat(value) || 0;
   const escaped = (text) => text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
 
-  /** Draws the box, the tints and the label over what is held, or else what the pointer is over; every frame, since the page may scroll or move. */
+  /** Draws a box over each locked thing, and the box, the tints and the label over what the pointer is over; every frame, since the page may scroll or move. */
   function drawPoint() {
     cancelAnimationFrame(pointFrame);
-    if (held && !held.isConnected) {
-      held = heldAgain();
-      tell();
-    } else if (held) was.box = held.getBoundingClientRect();
+    let lost = false;
+    for (const lock of [...locks]) {
+      if (lock.element.isConnected) lock.box = lock.element.getBoundingClientRect();
+      else {
+        const again = lockAgain(lock);
+        if (again) lock.element = again;
+        else unlock(lock);
+        lost = true;
+      }
+    }
+    if (lost) tell();
     if (aimed && !aimed.isConnected) aimed = null;
-    const element = live() ? held || aimed : null;
     for (const box of [marginBox, paddingBox, pointBox, label]) box.style.display = "none";
-    if (!element) return;
+    for (const lock of locks) lock.mark.style.display = "none";
+    if (!live()) return;
+    for (const lock of locks) {
+      const rect = lock.element.getBoundingClientRect();
+      put(lock.mark, rect.left, rect.top, rect.width, rect.height);
+    }
+    const element = aimed;
+    if (!element) {
+      if (locks.length) pointFrame = requestAnimationFrame(drawPoint);
+      return;
+    }
     const rect = element.getBoundingClientRect();
     const style = getComputedStyle(element);
     const sides = ["Top", "Right", "Bottom", "Left"];
     const margin = sides.map((side) => Math.max(0, size(style[`margin${side}`])));
     const padding = sides.map((side) => size(style[`padding${side}`]));
     const inner = sides.map((side, i) => padding[i] + size(style[`border${side}Width`]));
-    // What the key left pointed at stays boxed while the page is used: the tints would be in the way.
-    const tinted = TINTS && !(keyed && !aiming);
-    if (tinted && margin.some(Boolean)) {
+    if (TINTS && margin.some(Boolean)) {
       put(marginBox, rect.left - margin[3], rect.top - margin[0], rect.width + margin[1] + margin[3], rect.height + margin[0] + margin[2]);
       marginBox.style.clipPath = hole(margin, rect.width + margin[1] + margin[3], rect.height + margin[0] + margin[2]);
     }
-    if (tinted && padding.some(Boolean)) {
+    if (TINTS && padding.some(Boolean)) {
       put(paddingBox, rect.left, rect.top, rect.width, rect.height);
       paddingBox.style.clipPath = hole(inner, rect.width, rect.height);
     }
     put(pointBox, rect.left, rect.top, rect.width, rect.height);
-    pointBox.classList.toggle("held", element === held);
+    pointBox.classList.toggle("held", Boolean(lockOf(element)));
     const name = componentName(element);
-    label.innerHTML = `<b>${escaped(element.tagName.toLowerCase())}</b>${name ? ` in ${escaped(name)}` : ""} <span>${Math.round(rect.width)} × ${Math.round(rect.height)}</span>${tinted && padding.some(Boolean) ? ` <span>padding ${padding.map(Math.round).join(" ")}</span>` : ""}`;
+    label.innerHTML = `<b>${escaped(element.tagName.toLowerCase())}</b>${name ? ` in ${escaped(name)}` : ""} <span>${Math.round(rect.width)} × ${Math.round(rect.height)}</span>${TINTS && padding.some(Boolean) ? ` <span>padding ${padding.map(Math.round).join(" ")}</span>` : ""}`;
     label.style.display = "block";
     label.style.left = `${Math.max(4, Math.min(rect.left, innerWidth - label.offsetWidth - 4))}px`;
     label.style.top = `${rect.top >= 24 ? rect.top - 22 : Math.min(rect.bottom + 4, innerHeight - 22)}px`;
     pointFrame = requestAnimationFrame(drawPoint);
   }
-  // An edit may have the page draw anew what it had, as another element that looks the same. What was held
+  // An edit may have the page draw anew what it had, as another element that looks the same. What was locked
   // is then looked for again: the same kind of element with the same words, and of several, the nearest.
-  /** What was held: its kind, its words, and where it last was. */
-  const was = { tag: "", text: "", box: null };
   const wordsOf = (element) => (element.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80);
-  function heldAgain() {
-    if (!was.tag || !was.box) return null;
+  function lockAgain(lock) {
     const far = (element) => {
       const box = element.getBoundingClientRect();
-      return Math.abs(box.left - was.box.left) + Math.abs(box.top - was.box.top);
+      return Math.abs(box.left - lock.box.left) + Math.abs(box.top - lock.box.top);
     };
-    const alike = [...document.querySelectorAll(was.tag)].filter((element) => !host.contains(element) && wordsOf(element) === was.text);
+    const alike = [...document.querySelectorAll(lock.tag)].filter((element) => !host.contains(element) && !lockOf(element) && wordsOf(element) === lock.text);
     return alike.sort((a, b) => far(a) - far(b))[0] || null;
+  }
+  function unlock(lock) {
+    lock.mark.remove();
+    locks.splice(locks.indexOf(lock), 1);
+  }
+  /** Locks an element, or lets it go when it is locked. */
+  function toggle(element) {
+    if (!element) return;
+    const lock = lockOf(element);
+    if (lock) unlock(lock);
+    else {
+      const mark = document.createElement("div");
+      mark.className = "point held lock";
+      root.appendChild(mark);
+      locks.push({ element, mark, tag: element.tagName.toLowerCase(), text: wordsOf(element), box: element.getBoundingClientRect() });
+    }
+    drawPoint();
+    tell();
+  }
+  /** Nothing is locked and nothing is under the pointer any more. */
+  function clear() {
+    for (const lock of [...locks]) unlock(lock);
+    aimed = null;
+    climbed = false;
+    descent.length = 0;
+    lastSaid = "";
+    clearTimeout(resting);
   }
   /** A shape that covers a box but for what is inside these edges of it: top, right, bottom, left. */
   const hole = ([top, right, bottom, left], width, height) =>
@@ -787,13 +832,15 @@
     record.box = [rect.left, rect.top, rect.width, rect.height].map(Math.round);
     return record;
   }
-  /** Says to pi what is now pointed at, if that is not what was last said. */
+  /** Says to pi what is now pointed at, if that is not what was last said: all that is locked, then what the pointer is over. */
   async function tell() {
     clearTimeout(resting);
     const mine = ++tellings;
-    const element = live() ? held || (HOVER_COUNTS ? aimed : null) : null;
-    const record = element && element.isConnected ? await recordOf(element) : { none: true };
-    if (element && element !== held) record.hover = true;
+    const over = live() && HOVER_COUNTS && aimed && aimed.isConnected && !lockOf(aimed) ? aimed : null;
+    const elements = live() ? locks.map((lock) => lock.element).filter((element) => element.isConnected) : [];
+    const all = await Promise.all([...elements, ...(over ? [over] : [])].map(recordOf));
+    if (over) all.at(-1).hover = true;
+    const record = all.length ? { all } : { none: true };
     const saying = JSON.stringify(record);
     await switched;
     if (mine !== tellings || !live() || saying === lastSaid) return;
@@ -804,29 +851,18 @@
     clearTimeout(resting);
     resting = setTimeout(tell, ms);
   };
-  /** Holds an element, or lets go with null. */
-  function hold(element) {
-    held = element;
-    if (element) Object.assign(was, { tag: element.tagName.toLowerCase(), text: wordsOf(element), box: element.getBoundingClientRect() });
-    drawPoint();
-    tell();
-  }
 
   // While pointing is on, the page is watched: an edit may move what is pointed at to another line, or take it away.
   const pointWatcher = new MutationObserver(() => {
-    if (held || aimed) tellSoon(250);
+    if (locks.length || aimed) tellSoon(250);
   });
   pablo.follow((state) => {
     const on = Boolean(state && state.pointing);
     if (on === pointing) return;
     pointing = on;
     // Switched off, from anywhere, nothing is pointed at. Switched on from elsewhere, it starts afresh.
-    if (!on) keyed = aiming = false;
-    if (!keyed) {
-      held = aimed = null;
-      lastSaid = "";
-      clearTimeout(resting);
-    }
+    if (!on) keyed = aiming = ending = false;
+    if (!keyed) clear();
     if (on) pointWatcher.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
     else pointWatcher.disconnect();
     drawPoint();
@@ -836,25 +872,30 @@
   const mine = (event) => event.target === host;
   addEventListener("pointermove", (event) => {
     lastAt = [event.clientX, event.clientY];
-    if (!following()) return;
+    if (!live()) return;
     const now = under(event.clientX, event.clientY);
-    if (now === aimed) return;
+    // Gone up to with the arrow, it stays pointed at while the pointer is inside it.
+    if (now === aimed || (climbed && aimed && now && aimed.contains(now))) return;
     aimed = now;
+    climbed = false;
+    descent.length = 0;
     drawPoint();
     if (HOVER_COUNTS) tellSoon();
   }, true);
-  // While the box follows the pointer, a click chooses and does nothing else: it does not reach the app.
+  // While pointing is on, a click locks or lets go and does nothing else: it does not reach the app.
   for (const kind of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "auxclick", "contextmenu"]) {
     addEventListener(kind, (event) => {
-      if (mine(event) || !(aiming || (pointing && !keyed))) return;
+      if (mine(event) || !live()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (kind !== "click") return;
-      aimed = under(event.clientX, event.clientY);
-      descent.length = 0;
-      // With the key held, what is clicked is what the key leaves pointed at. With the switch, a click holds.
-      if (aiming) drawPoint();
-      else hold(aimed);
+      const now = under(event.clientX, event.clientY);
+      if (!(climbed && aimed && now && aimed.contains(now))) {
+        aimed = now;
+        climbed = false;
+        descent.length = 0;
+      }
+      toggle(aimed);
     }, true);
   }
   /** The elements gone up from with the arrow, so that going down returns by the same way. */
@@ -878,27 +919,18 @@
   /** The key is down: pointing begins afresh, on what is under the pointer. */
   function begin() {
     aiming = keyed = true;
-    held = null;
-    descent.length = 0;
-    lastSaid = "";
+    ending = false;
+    clear();
     aimed = lastAt ? under(...lastAt) : null;
     turn(true);
     drawPoint();
     if (HOVER_COUNTS) tellSoon();
   }
-  /** The key is let go: what was under the pointer stays pointed at. Over nothing, pointing is off. */
-  function letGo() {
-    aiming = false;
-    const left = aimed;
-    aimed = null;
-    if (left && left.isConnected) return hold(left);
-    stop();
-  }
-  /** Pointing begun with the key is over, with nothing left pointed at. */
+  /** The key is let go: pointing is off, and nothing stays pointed at or locked. */
   function stop() {
     aiming = keyed = false;
-    held = aimed = null;
-    clearTimeout(resting);
+    ending = true;
+    clear();
     tellings += 1;
     turn(false);
     drawPoint();
@@ -912,6 +944,26 @@
   addEventListener("keydown", (event) => {
     if (recording) return recordDown(event);
     settle(event);
+    // While pointing, these three steer it, and are no part of the keys held.
+    if (live() && ["Escape", "ArrowUp", "ArrowDown"].includes(event.key)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.key === "Escape") {
+        // Escape lets go of all that is locked.
+        for (const lock of [...locks]) unlock(lock);
+        drawPoint();
+        return void tell();
+      }
+      if (!aimed) return;
+      // The arrows are for when what is wanted is what the element lies in, or back inside it.
+      const next = event.key === "ArrowUp" ? (aimed.parentElement && aimed.parentElement !== document.documentElement ? aimed.parentElement : aimed) : descent.pop() || aimed;
+      if (next === aimed) return;
+      if (event.key === "ArrowUp") descent.push(aimed);
+      aimed = next;
+      climbed = descent.length > 0;
+      drawPoint();
+      return void tell();
+    }
     if (!event.repeat) down.add(event.code);
     const match = matched();
     if (match && !aiming && !event.repeat) begin();
@@ -920,30 +972,19 @@
     if (match) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      return;
     }
-    if (!live() || !held) return;
-    // The arrows are for when what is wanted is what the held element lies in, or back inside it.
-    const next = event.key === "Escape" ? null : event.key === "ArrowUp" ? (held.parentElement && held.parentElement !== document.documentElement ? held.parentElement : held) : event.key === "ArrowDown" ? descent.pop() || held.firstElementChild || held : undefined;
-    if (next === undefined) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if (event.key === "ArrowUp" && next !== held) descent.push(held);
-    else if (event.key !== "ArrowDown") descent.length = 0;
-    if (next === null && keyed) stop();
-    else if (next !== held) hold(next);
   }, true);
   addEventListener("keyup", (event) => {
     if (recording) return recordUp(event);
     down.delete(event.code);
-    if (aiming && !matched()) letGo();
+    if (aiming && !matched()) stop();
   }, true);
   // Keys let go while the page is not looked at are not seen: all are taken as let go.
   addEventListener("blur", () => {
     down.clear();
     pressed.clear();
     chord.length = 0;
-    if (aiming) letGo();
+    if (aiming) stop();
   });
 
   // The recorder: the keys there are, each to be taken out; a place that shows what is being pressed, which

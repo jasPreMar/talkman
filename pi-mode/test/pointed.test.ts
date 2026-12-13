@@ -1,7 +1,7 @@
 // What the model is told of an element pointed at: one line, made only from what is known.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describe, taken } from "../pointed.ts";
+import { describe, describeAll, taken, takenAll } from "../pointed.ts";
 
 test("an element is named with its text, its component, and where it is written", () => {
   assert.equal(describe({ tag: "button", text: "Choose", component: "Plan", file: "app/page.tsx", line: 14 }), 'Pointed at: <button> "Choose" in Plan (app/page.tsx:14)');
@@ -48,4 +48,16 @@ test("what the pointer is only over, and was not chosen, is said to be so", () =
   assert.equal(describe({ tag: "h1", text: "Welcome", hover: true }), 'Under the pointer: <h1> "Welcome"');
   assert.equal(taken({ type: "pointed", tag: "h1", hover: true })?.hover, true);
   assert.equal(taken({ type: "pointed", tag: "h1", hover: "yes" })?.hover, undefined);
+});
+
+test("several things pointed at are each a line, and none is no line", () => {
+  assert.equal(describeAll([{ tag: "button", text: "Choose" }, { tag: "h1", hover: true }]), 'Pointed at: <button> "Choose"\nUnder the pointer: <h1>');
+  assert.equal(describeAll([]), null);
+});
+
+test("what a page says of several is taken one by one, at most twelve, and what is no element is left out", () => {
+  assert.deepEqual(takenAll({ all: [{ tag: "BUTTON" }, null, 3, { tag: "<script>" }, { tag: "p", hover: true }] }), [{ tag: "button" }, { tag: "p", hover: true }]);
+  assert.equal(takenAll({ all: Array.from({ length: 30 }, () => ({ tag: "li" })) }).length, 12);
+  assert.deepEqual(takenAll({ tag: "h1" }), [{ tag: "h1" }]);
+  assert.deepEqual(takenAll({ none: true }), []);
 });

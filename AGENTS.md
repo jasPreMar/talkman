@@ -23,7 +23,7 @@ Pablo is Jason's live design tool. He says what he wants and sees a good, simple
 
 1. Typing in pi with Pablo's rules, one instruction as one undo step, an outcome line worked out from the files, and a speed measurement. Built, and tried with real models by voice.
 2. Voice: the microphone is open while the mode is on, and what is said reaches pi close to word for word each time the speaker goes quiet. Built in `voice/` with a model on the machine (`docs/superpowers/specs/2026-12-13-terminal-voice-design.md`). Replies are text.
-3. Pointing: a thin layer over the designer's own page, with nothing showing unless asked for. The first part is built (`docs/superpowers/specs/2026-12-13-pointing-design.md`, and "Pointing" in `pi-mode/README.md`): a key held on the page, a box and label on what is under the pointer, `/point` to set the keys, and what is pointed at told to the model with what is asked. Measuring, and the check that a change drew on screen, are not designed yet.
+3. Pointing: a thin layer over the designer's own page, with nothing showing unless asked for. The first part is built (`docs/superpowers/specs/2026-12-13-pointing-design.md`, and "Pointing" in `pi-mode/README.md`): a key held on the page, a box and label on what is under the pointer, a click to lock one thing or several, `/point` to set the keys, and what is pointed at told to the model with what is asked. Measuring, and the check that a change drew on screen, are not designed yet.
 
 Each stage gets a short design that Jason approves before it is built.
 

@@ -167,27 +167,56 @@ test("a page from elsewhere cannot switch pointing", async () => {
   assert.equal(made.pointing, false);
 });
 
-test("what a page points at is kept, and given to anything that asks, with the line a model is told", async () => {
+test("what a page points at is kept, and given to anything that asks, with the lines a model is told", async () => {
   const { made, at } = await channel();
-  assert.deepEqual(await (await fetch(`${at}/pointed`)).json(), { pointing: false, pointed: null, line: null });
+  assert.deepEqual(await (await fetch(`${at}/pointed`)).json(), { pointing: false, pointed: [], line: null });
   made.point(true);
+  // One thing, said by itself.
   await post(`${at}/say`, { type: "pointed", tag: "button", text: "Choose", component: "Plan", file: "app/page.tsx", line: 14, nth: 2, of: 3, box: [10, 20, 90, 40] });
   const pointed = { tag: "button", text: "Choose", component: "Plan", file: "app/page.tsx", line: 14, nth: 2, of: 3, box: [10, 20, 90, 40] };
-  assert.deepEqual(made.pointed, pointed);
-  assert.deepEqual(await (await fetch(`${at}/pointed`)).json(), { pointing: true, pointed, line: 'Pointed at: <button> "Choose" in Plan (app/page.tsx:14, 2nd of 3 drawn from this line)' });
+  assert.deepEqual(made.pointed, [pointed]);
+  assert.deepEqual(await (await fetch(`${at}/pointed`)).json(), { pointing: true, pointed: [pointed], line: 'Pointed at: <button> "Choose" in Plan (app/page.tsx:14, 2nd of 3 drawn from this line)' });
+  // Several: those locked, and what the pointer is over. What is no element is left out.
+  await post(`${at}/say`, { type: "pointed", all: [{ tag: "button", text: "Choose" }, { tag: "h1", text: "Plans" }, { nonsense: 1 }, "x", { tag: "p", hover: true }] });
+  assert.deepEqual(made.pointed, [{ tag: "button", text: "Choose" }, { tag: "h1", text: "Plans" }, { tag: "p", hover: true }]);
+  assert.equal(made.told(), 'Pointed at: <button> "Choose"\nPointed at: <h1> "Plans"\nUnder the pointer: <p>');
   // Pointing at nothing, and pointing switched off, both let go of it.
   await post(`${at}/say`, { type: "pointed", none: true });
-  assert.equal(made.pointed, null);
+  assert.deepEqual(made.pointed, []);
+  assert.equal(made.told(), null);
   await post(`${at}/say`, { type: "pointed", tag: "h1" });
-  assert.deepEqual(made.pointed, { tag: "h1" });
+  assert.deepEqual(made.pointed, [{ tag: "h1" }]);
   made.point(false);
-  assert.equal(made.pointed, null);
+  assert.deepEqual(made.pointed, []);
+  assert.equal(made.told(), null);
 });
 
 test("with pointing off, what a page says it points at is not kept", async () => {
   const { made, at } = await channel();
   await post(`${at}/say`, { type: "pointed", tag: "button" });
-  assert.equal(made.pointed, null);
+  assert.deepEqual(made.pointed, []);
+});
+
+test("when a page switches pointing off, what was pointed at is still told for a short while, and then no more", async () => {
+  const made = new Channel({ heard: () => {}, pages: () => {} }, { linger: 150 });
+  open.push(made);
+  const at = `http://127.0.0.1:${await made.open(0)}`;
+  made.point(true);
+  await post(`${at}/say`, { type: "pointed", all: [{ tag: "button", text: "Choose" }, { tag: "h1", hover: true }] });
+  // The key is let go on the page.
+  await post(`${at}/point`, { on: false });
+  assert.equal(made.pointing, false);
+  assert.deepEqual(made.pointed, []);
+  assert.equal(made.told(), 'Pointed at: <button> "Choose"\nUnder the pointer: <h1>');
+  assert.equal((await (await fetch(`${at}/pointed`)).json()).line, 'Pointed at: <button> "Choose"\nUnder the pointer: <h1>');
+  await new Promise((done) => setTimeout(done, 250));
+  assert.equal(made.told(), null);
+  // Pointing begun again starts with nothing, at once.
+  made.point(true);
+  await post(`${at}/say`, { type: "pointed", tag: "p" });
+  await post(`${at}/point`, { on: false });
+  made.point(true);
+  assert.equal(made.told(), null);
 });
 
 test("a channel closed and opened again is not pointing", async () => {
