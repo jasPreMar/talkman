@@ -12,15 +12,17 @@
 // (vendor/bippy.js) reads that and turns it back into a line of the file, and where it cannot, the app's own
 // development server is asked. Nothing is added to the app's build for it.
 //
-// It touches nothing of the page's own: what it draws is in a shadow root on one element of its own, and
-// when pi is not there it draws nothing and quietly keeps trying.
+// And while pi draws a change a piece at a time, before the edit is made, it tells pi when the page fails.
+//
+// It touches nothing of the page's own: what it draws is in a shadow root on one element of its own, what
+// goes wrong on the page it only listens for, and when pi is not there it draws nothing and quietly keeps trying.
 (() => {
   if (window.__pablo) return;
   const base = new URL(document.currentScript.src).origin;
 
   const followers = new Set();
   const pablo = {
-    /** How things stand in pi, or null while pi is not there: { working, file, line }. */
+    /** How things stand in pi, or null while pi is not there: { working, file, line, at }. */
     state: null,
     /** Calls `fn(state)` now and each time the state changes. Gives a function that stops it. */
     follow(fn) {
@@ -63,6 +65,41 @@
   source.onopen = () => pablo.say("hello", { url: location.href });
   source.onmessage = (event) => set(JSON.parse(event.data));
   source.onerror = () => set(null);
+
+  // A change drawn a piece at a time (`at.early`) is code the model has not finished typing, put in the file
+  // for the page to draw. If the page fails on a piece, pi is told, and takes back what it drew: the edit is
+  // then made when it is whole. What counts as failing: an error no one caught, a promise that failed with
+  // no one to catch it, and the development server's own error dialog coming up, which Next.js shows for an
+  // error while drawing and Vite for code it cannot build. At any other time these are the app's own, and
+  // nothing is said of them.
+  const drawing = () => Boolean(pablo.state && pablo.state.at && pablo.state.at.early);
+  const failed = (message) => {
+    if (drawing()) pablo.say("error", { message: String(message).slice(0, 300) });
+  };
+  addEventListener("error", (event) => failed(event.message));
+  addEventListener("unhandledrejection", (event) => failed((event.reason && event.reason.message) || event.reason));
+  /** Whether the development server's error dialog is up. */
+  function dialog() {
+    const next = document.querySelector("nextjs-portal");
+    return Boolean((next && next.shadowRoot && next.shadowRoot.querySelector("[data-nextjs-dialog]")) || document.querySelector("vite-error-overlay"));
+  }
+  /** How often the dialog is looked for while a change is being drawn, in milliseconds. */
+  const DIALOG_EVERY = 100;
+  let watchingDialog = 0;
+  pablo.follow(() => {
+    if (!drawing()) {
+      clearInterval(watchingDialog);
+      watchingDialog = 0;
+    } else if (!watchingDialog) {
+      // One already up when the change began to be drawn is not this change's doing.
+      let up = dialog();
+      watchingDialog = setInterval(() => {
+        const now = dialog();
+        if (now && !up) failed("The development server is showing an error.");
+        up = now;
+      }, DIALOG_EVERY);
+    }
+  });
 
   // Where React says an element was written is a place in built code: an address, a line and a column.
   const BUILT = /^(https?|about|rsc|file):/;
@@ -207,6 +244,8 @@
   const EDGE = 6;
   const MOST_ELEMENTS = 6000;
   let target = null;
+  /** Counts each time pi says anew where to look. A piece of a change drawn early says nothing new of that. */
+  let aim = 0;
   /** The outlined elements, each with the outline drawn for it. */
   let marks = new Map();
   let looks = 0;
@@ -252,6 +291,7 @@
   async function look() {
     const mine = ++looks;
     const at = target;
+    const aimed = aim;
     if (!at || !document.body) return;
     const found = [];
     await Promise.all([...document.body.querySelectorAll("*")].slice(0, MOST_ELEMENTS).map(async (element) => {
@@ -264,7 +304,8 @@
         // Not known for this one.
       }
     }));
-    if (mine !== looks || at !== target) return;
+    // A going over begun before the first piece of a change was drawn still counts: it is of the page as it was.
+    if (mine !== looks || aimed !== aim) return;
     const surest = Math.max(0, ...found.map(([, , sure]) => sure));
     const chosen = new Set(pick(found.filter(([, , sure]) => sure === surest), at.lines));
     for (const [element, mark] of marks) if (!chosen.has(element)) drop(element, mark);
@@ -311,6 +352,7 @@
   // While there is a target, the page is looked at again whenever it changes: that is how a change just
   // written is found once it is drawn. What this script draws is in its own shadow root, which is not watched.
   const watcher = new MutationObserver(() => {
+    if (target && target.early) return;
     clearTimeout(again);
     again = setTimeout(look, SETTLE);
   });
@@ -336,6 +378,12 @@
       // What the server answered before may be of code since changed by hand.
       if (first) answers = new Map();
       if (first) watcher.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+      // A change being drawn a piece at a time: the outlines stay on what they are on, and move with it.
+      // The page is not gone over again until the edit is made. Each piece is built and drawn a moment
+      // after it is written, so where the server says an element is from would often be of another piece
+      // than the one on the page, and asking it of every element for every piece would slow the drawing.
+      if (at.early) return;
+      aim += 1;
       // Lines already written are of a file the page has not drawn yet: wait for it to change, though not for long.
       if (at.written) {
         // What the server answered was of the code as it was.
