@@ -49,10 +49,14 @@ Times are seconds from the words reaching pi: the model's first output, the edit
 
 `PABLO_STREAM=1` before the command starts pi with that switch on (`pi-mode/README.md`), and the rig then keeps more for each run:
 
-- "First shows" (`firstShown`): the page's first change after a piece of the change was written, before the edit was made. Without the switch there is none.
+- "First shows" (`firstShown`): the first time anything on the page looked different after a piece of the change was written, before the edit was made. Without the switch there is none. It can be little: room made for a list that has nothing in it yet moves what is under it, and counts.
+- "Half shows" (`halfShown`): the first time half of what the change brought was on the page. This one is kept with the switch off too, where it comes as the page changes after the edit, so the two ways can be set side by side. `built` holds the whole of it for each run: the share of the change on the page, each time what could be seen changed.
 - "Pieces" (`pieces`): how many pieces were written before the edit was made. "taken back" beside it, and `pageFailed`, when the page told pi that it failed on a piece and pi took the pieces back.
-- `NN-building.png`: the page at that first change.
-- In the summary: `shownWhileTyped`, `middleMsSooner` (how much sooner the first piece showed than the whole edit, in the middle run), and `takenBackForThePage`.
+- `loadedAfresh`: how many times the page was loaded anew during the run, and not just redrawn. The app's server does that to get over an error, and the page loses what it held.
+- `NN-building.png`: the page at that first sight of the change, while the rest was still being typed.
+- In the summary: `shownWhileTyped` and `middleMsSooner` (of how many changes something could be seen before the edit was made, and how much sooner than the page changed after the edit, in the middle one), `halfWhileTyped` and `middleMsHalfSooner` (the same for half of the change), `takenBackForThePage`, and `pageLoadedAfresh`. A change whose pieces were taken back is not counted among those that showed early: it was on the page and then gone again.
+
+What can be seen is read from the page, not from its pixels: a line for every element that takes up room, with where it is, how big, its own words and the styles that change how it looks (`run.mjs`, `sight`). "First shows" is any difference in that. "Half shows" leaves the places out, so that what a change only moves is not part of it, and asks how many of the lines the finished page has, and the page before did not, are there (`seen.mjs`, with its test). A change of a kind the reading does not hold would be missed.
 
 To see it work, free:
 
@@ -60,7 +64,13 @@ To see it work, free:
 PABLO_STREAM=1 node spikes/rig/run.mjs --standin --script spikes/rig/standin-stream.json --say spikes/rig/standin-stream-say.json
 ```
 
-Four scripted changes: a page with a heading and a card, a list of six under it, the card made three sections, and one written so that a piece of it fails on the page (its first edit draws from data that its second edit only then adds). On 13 December 2026 all four showed before their edit was made, about a second sooner in the middle, and the fourth was taken back when the page reported the error and was then made whole, with no error left on the page. The stand-in types at a steady pace, so these times are the wiring's and not a model's.
+Four scripted changes: a page with a heading and a card, a list of six under it, the card made three sections, and one written so that a piece of it fails on the page (its first edit draws from data that its second edit only then adds). On 13 December 2026, the same in seven runs:
+
+- The list and the three sections showed while they were typed: something could be seen 1.2 s before the page changed after the edit, and half of the change was there 0.4 s before.
+- The first change did not show early. It turns the empty page's one line into a whole page, and that old line can neither stand beside what replaces it nor be dropped before the new text has passed it (`pi-mode/README.md`).
+- The fourth was taken back when the page reported the error, and was then made whole, with nothing wrong left on the page. Before that the app's own error screen was up for 0.14 to 0.2 s, and the app's server then loaded the page afresh. In two runs of the seven the edit was made while the page was still loading, and that change then had no green outline.
+
+The stand-in types at a steady pace, so these times are the wiring's and not a model's. An earlier count here said all four showed early: it took the page's first change of any kind for the change showing, and a list with nothing in it is a change nobody can see.
 
 `--with FILE` has pi load another extension beside the mode. `spikes/latency/quiet-thinking.ts` is the one meant to go with the switch: it asks the model for no written summary of its reasoning, which was measured to hold an edit back by about a second and deliver it in a burst. The model reasons the same and costs the same. A run with a model that is to judge the switch has both (it spends money, and needs Jason's say):
 
