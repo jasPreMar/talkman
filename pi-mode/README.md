@@ -121,6 +121,55 @@ What it does not do, and what to know before trusting it:
 - The app is the folder pi was started in.
 - The outline can land on a neighbouring element after an earlier change. This is so without the switch too: React keeps the place an element was first written, and the development server answers with the lines of its newest build, so an element kept on the page while lines above it moved is taken for other lines. Drawing early adds cases, since an element first drawn from a piece is kept when the whole edit is made.
 
+## Sending each ask to the right size of model (a trial)
+
+Most of what is asked is small, and a small, fast model is the natural one for it. A few asks need a larger model and more thought. With this, each ask goes to a model of the right size, and no model or host is named in the mode's code.
+
+```bash
+/path/to/pablo/pablo --model pablo/auto
+```
+
+With any other model chosen nothing is different.
+
+There are three tiers, and they are roles, not models: `fast` (one small change), `standard` (something new, several things at once, or a long ask) and `deep` (the whole thing thought over again). A settings file says which model plays each, as pi names it, and how hard it is to think. The one that comes with the mode is `route/tiers.json`, the only place in the mode a model is named:
+
+| Tier | Model | Thinking |
+| --- | --- | --- |
+| fast | Haiku 5.5 | low |
+| standard | Sonnet 5.5 | low |
+| deep | Opus 5.5 | medium |
+
+It also names the judge: Jev, a decision model, reached through OpenRouter and waited for 400 ms.
+
+`PABLO_TIERS=/path/to/tiers.json` names another file in its place, written the same way:
+
+```json
+{
+  "fast": { "provider": "…", "model": "…", "effort": "low" },
+  "standard": { "provider": "…", "model": "…" },
+  "deep": { "provider": "…", "model": "…", "effort": "high" },
+  "judge": { "provider": "…", "model": "…", "within": 400, "race": true }
+}
+```
+
+A tier left out is played by the nearest one that is set: the next up first. Changing a model or a host is a change to this file and nothing else.
+
+It is in four parts, in `route/`:
+
+- `rule.ts` judges an ask by its words alone: how long it is, and a few words that ask for something new or for a rethink. It takes no time and asks nothing of a model. It knows nothing of pi or of any model, and leans upward: what it cannot tell is small is not sent to the small model.
+- `judge.ts` puts the same question to a decision model: a model that does not chat, but says how likely each of a few answers is, quickly. It is shown the words and the change before them, since a thought is often a few words that only make sense beside what was just done. It knows nothing of pi either. When the judge cannot be reached, or has no answer within the time it is given, the rule answers in its place, so no ask is held up or lost for want of a judge.
+- `tiers.ts` reads the settings.
+- `router.ts` is the only part that knows pi: it makes `pablo/auto` a model that can be chosen (a virtual model, in pi's words), which sends the first request of each run to the model playing its tier, and asks the judge through pi. A run stays with the model it began on.
+
+**The race.** A judge that takes time is not waited for. The fast tier's model is started at once and the judge decides beside it, so a small ask loses no time to being judged. When the judge says an ask is for a larger tier while the fast model has yet to write anything, that run is stopped, having changed nothing, and started again on the larger model: nothing is said of the stop, in pi or on the page. Once the fast model has begun to write its change the run is left alone, since a change half made is worse than a small model making it. `"race": false` on the judge has it waited for instead, and the rule, which takes no time, is never raced.
+
+What it is not yet:
+
+- **Not tried with real models.** The tests run it with the stand-in playing three models, a judge that is not there, and a judge that is a file and takes as long as the test says. Jev has been asked about recorded changes (`spikes/route`), but never while Pablo was running. Whether a small model's changes are good enough, and what the first ask to a model that has been idle costs, are not known.
+- **The race has not met the voice or a page.** Words heard while a run is being moved up, and a change being drawn while it is typed (`PABLO_STREAM=1`), are not tested with it.
+- **A run moved up costs the start of a fast one.** The fast model reads the conversation and is stopped. What it had read is thrown away.
+- **Size is not the same as hard.** What the judge is asked is how big the change will be. `spikes/route` has what was found about that from recorded sessions.
+
 ## Speed
 
 ```bash

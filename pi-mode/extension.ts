@@ -28,6 +28,7 @@ import { RULES, RULES_BY_LINE } from "./rules.ts";
 import { disk, type Entry, History, type Step } from "./steps.ts";
 import { type Early, Speculator } from "./stream/speculate.ts";
 import { swapping } from "./stream/swap.ts";
+import { routing } from "./route/router.ts";
 
 /** What the model may use while the mode is on: reading, searching, editing, and going back. */
 const READ_AND_EDIT = ["read", "grep", "find", "edit", "write"];
@@ -125,6 +126,9 @@ export default function pablo(pi: ExtensionAPI): void {
   }, { keysFile: settingsFile() });
 
   pi.registerFlag("pablo", { description: "Start in Pablo mode", type: "boolean", default: false });
+
+  // Sending each ask to the right size of model (a trial): it does something only when pablo/auto is the model chosen.
+  const route = routing(pi);
 
   // Writing early (the trial). While the model is still typing an edit, what its file will most likely hold
   // is written each time that is safe, so the app's own dev server shows the change building. pi's own tool
@@ -576,6 +580,14 @@ export default function pablo(pi: ExtensionAPI): void {
     running = false;
     const waiting = settling;
     settling = [];
+    // A run stopped only to be started again on a larger model is not over: it changed nothing, and
+    // nothing is said of it, here or on the page.
+    if (route.moving()) {
+      history.end();
+      run = fresh();
+      for (const done of waiting) done(null);
+      return;
+    }
     const step = on || history.writing ? close(ctx, event.aborted) : null;
     for (const done of waiting) done(step);
     channel.tell({ working: false, file: null, at: null });
