@@ -12,7 +12,7 @@ You need pi installed and signed in to a model: `npm install -g --ignore-scripts
 /path/to/pablo/pablo
 ```
 
-That one command starts pi in the mode, with the page's channel open and listening for your voice. It is short for `pi -e /path/to/pablo/pi-mode --pablo`, and anything after it is passed on to pi (`--model ID`, `--continue`). Put the checkout's folder on your `PATH`, or make an alias, and it is just `pablo`.
+That one command starts pi in the mode, with the page's channel open and listening for your voice. (Listening needs `sh /path/to/pablo/voice/setup.sh` run once: until then pi says so and works by typing.) It is short for `pi -e /path/to/pablo/pi-mode --pablo`, and anything after it is passed on to pi (`--model ID`, `--continue`). Put the checkout's folder on your `PATH`, or make an alias, and it is just `pablo`.
 
 `-e` loads the package for that one run. To have `/pablo` in every pi session, install it once:
 
@@ -29,7 +29,7 @@ pi install /path/to/pablo/pi-mode
 
 Alt+Z needs a terminal that sends Option as Alt. `/undo` always works.
 
-Listening is the trial in `spikes/voice-in/`, which the package brings with it (`package.json`). The mode says on pi's shared events when it is switched (`pablo:mode`), and the trial starts and stops with it. The mode knows nothing of the trial and works the same without it.
+Listening is `voice/`, which the package brings with it (`package.json`). It needs `sh voice/setup.sh` run once. The mode says on pi's shared events when it is switched (`pablo:mode`), and listening starts and stops with it. The mode knows nothing of it and works the same without it.
 
 ## What the mode does
 

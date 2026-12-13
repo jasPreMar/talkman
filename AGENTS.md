@@ -6,8 +6,9 @@ Pablo is Jason's live design tool. He says what he wants and sees a good, simple
 
 - `pi-mode/` is the new Pablo: a pi package that adds a `/pablo` mode to the normal pi. This is what is being built now. Start with `pi-mode/README.md`. `./pablo` starts it: pi in the mode, with voice.
 - `docs/superpowers/specs/2026-12-07-pablo-as-pi-mode-design.md` is the design Jason approved, and the plan beside it in `docs/superpowers/plans/` says how it was built and what was learned about pi.
-- `spikes/voice-in/` is a throwaway trial of voice: speech reaches pi as if typed. `spikes/voice-in/runs/` holds the saved test runs, and `runs/all-runs.html` ranks them.
-- `docs/superpowers/specs/2026-12-11-current-file-after-edit-design.md` and `2026-12-11-voice-take-back-design.md` are the newest designs.
+- `voice/` is Pablo's hearing: the microphone is heard from the terminal, a model on the machine turns it into words, and they reach pi as if typed. The mode's package brings it along. Start with `voice/README.md`. It needs `sh voice/setup.sh` run once.
+- `spikes/voice-in/` is the record of the first voice trial, which listened through a page in Chrome: `runs/` holds its saved test runs, `runs/all-runs.html` ranks them, and `measure/` measures a session.
+- `docs/superpowers/specs/2026-12-13-terminal-voice-design.md`, `2026-12-11-current-file-after-edit-design.md` and `2026-12-11-voice-take-back-design.md` are the newest designs.
 - `spikes/blank-app/` is an empty Next.js app on port 3400 for trying the mode on.
 
 ## Older directions: kept, not continued
@@ -21,7 +22,7 @@ Pablo is Jason's live design tool. He says what he wants and sees a good, simple
 ## The order of the work
 
 1. Typing in pi with Pablo's rules, one instruction as one undo step, an outcome line worked out from the files, and a speed measurement. Built, and tried with real models by voice.
-2. Voice: a full-duplex model listens with the microphone open, passes what was said to pi close to word for word, and never edits. Text replies unless voice is chosen. Not designed yet; `spikes/voice-in/` is a throwaway trial that uses Chrome's speech-to-text in its place.
+2. Voice: the microphone is open while the mode is on, and what is said reaches pi close to word for word each time the speaker goes quiet. Built in `voice/` with a model on the machine (`docs/superpowers/specs/2026-12-13-terminal-voice-design.md`). Replies are text.
 3. Pointing: a thin layer over the designer's own page, with nothing showing unless asked for. It also brings back the check that a change drew on screen. Not designed yet.
 
 Each stage gets a short design that Jason approves before it is built.
@@ -34,7 +35,7 @@ Each stage gets a short design that Jason approves before it is built.
 - **Code location stays invisible.** The designer is never asked to pick, open or name a file.
 - **Tests first.** Write the test, see it fail, then write the code. A test that passes at once proves nothing; change it until it can fail.
 - **No real model without Jason's say.** Tests use the scripted stand-in in `pi-mode/test/standin.mjs`. Asking a real model costs money.
-- **No `node_modules` inside `pi-mode/`.** pi supplies its own packages, and a second copy can get in the way.
+- **No `node_modules` inside `pi-mode/`.** pi supplies its own packages, and a second copy can get in the way. `voice/` has its own, for the two packages that hear, and nothing of pi's.
 - **Commit or push only when Jason asks.** Use the repository's own git identity and never set an author by hand.
 - Write to Jason in short, plain sentences. Put what you did first.
 
@@ -44,7 +45,7 @@ Each stage gets a short design that Jason approves before it is built.
 cd pi-mode && node --test
 ```
 
-This needs Node 24 and pi installed (the tests drive pi in its RPC mode against the stand-in; `PI_BIN` names a different pi to use). All tests should pass before and after a change.
+This needs Node 24 and pi installed (the tests drive pi in its RPC mode against the stand-in; `PI_BIN` names a different pi to use). All tests should pass before and after a change. The hearing has its own: `cd voice && node --test`.
 
 After changing the mode's code, `/reload` in pi loads the new version. `/pablo` switches the mode on and off. While the mode is on pi has no shell, so switch it off, or use a pi started without `--pablo`, to run the tests.
 
