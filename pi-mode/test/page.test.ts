@@ -1,5 +1,8 @@
 // The channel between pi and the page, by itself: no pi, no model, no browser.
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { Channel } from "../page.ts";
 import { listen } from "./listen.mjs";
@@ -136,4 +139,138 @@ test("what finds an element's place in the code is served beside the page's scri
   assert.equal(script.status, 200);
   assert.match(script.headers.get("content-type") ?? "", /javascript/);
   assert.match(await script.text(), /__pabloSource/);
+});
+
+const post = (url: string, body?: unknown, origin = PAGE) => fetch(url, { method: "POST", headers: { Origin: origin }, body: body === undefined ? undefined : JSON.stringify(body) });
+
+test("pointing is switched on and off with a plain request, and every page is told", async () => {
+  const { made, heard, at } = await channel();
+  const page = await listen(`${at}/events`, PAGE);
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  // With nothing said, it is switched over.
+  assert.deepEqual(await (await post(`${at}/point`)).json(), { pointing: true });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pointing: true });
+  assert.equal(made.pointing, true);
+  // Said what it is to be, it is that, and saying what is already so changes nothing.
+  assert.deepEqual(await (await post(`${at}/point`, { on: true })).json(), { pointing: true });
+  assert.deepEqual(await (await post(`${at}/point`, { on: false })).json(), { pointing: false });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  // Something that is not a page of a browser, a tool or another harness, may switch it too.
+  assert.deepEqual(await (await fetch(`${at}/point`, { method: "POST" })).json(), { pointing: true });
+  assert.deepEqual(heard, [{ type: "point", on: true }, { type: "point", on: false }, { type: "point", on: true }]);
+  page.close();
+});
+
+test("a page from elsewhere cannot switch pointing", async () => {
+  const { made, at } = await channel();
+  assert.equal((await post(`${at}/point`, { on: true }, "https://example.com")).status, 403);
+  assert.equal(made.pointing, false);
+});
+
+test("what a page points at is kept, and given to anything that asks, with the lines a model is told", async () => {
+  const { made, at } = await channel();
+  assert.deepEqual(await (await fetch(`${at}/pointed`)).json(), { pointing: false, pointed: [], line: null });
+  made.point(true);
+  // One thing, said by itself.
+  await post(`${at}/say`, { type: "pointed", tag: "button", text: "Choose", component: "Plan", file: "app/page.tsx", line: 14, nth: 2, of: 3, box: [10, 20, 90, 40] });
+  const pointed = { tag: "button", text: "Choose", component: "Plan", file: "app/page.tsx", line: 14, nth: 2, of: 3, box: [10, 20, 90, 40] };
+  assert.deepEqual(made.pointed, [pointed]);
+  assert.deepEqual(await (await fetch(`${at}/pointed`)).json(), { pointing: true, pointed: [pointed], line: 'Pointed at: <button> "Choose" in Plan (app/page.tsx:14, 2nd of 3 drawn from this line)' });
+  // Several: those locked, and what the pointer is over. What is no element is left out.
+  await post(`${at}/say`, { type: "pointed", all: [{ tag: "button", text: "Choose" }, { tag: "h1", text: "Plans" }, { nonsense: 1 }, "x", { tag: "p", hover: true }] });
+  assert.deepEqual(made.pointed, [{ tag: "button", text: "Choose" }, { tag: "h1", text: "Plans" }, { tag: "p", hover: true }]);
+  assert.equal(made.told(), 'Pointed at: <button> "Choose"\nPointed at: <h1> "Plans"\nUnder the pointer: <p>');
+  // Pointing at nothing, and pointing switched off, both let go of it.
+  await post(`${at}/say`, { type: "pointed", none: true });
+  assert.deepEqual(made.pointed, []);
+  assert.equal(made.told(), null);
+  await post(`${at}/say`, { type: "pointed", tag: "h1" });
+  assert.deepEqual(made.pointed, [{ tag: "h1" }]);
+  made.point(false);
+  assert.deepEqual(made.pointed, []);
+  assert.equal(made.told(), null);
+});
+
+test("with pointing off, what a page says it points at is not kept", async () => {
+  const { made, at } = await channel();
+  await post(`${at}/say`, { type: "pointed", tag: "button" });
+  assert.deepEqual(made.pointed, []);
+});
+
+test("when a page switches pointing off, what was pointed at is still told for a short while, and then no more", async () => {
+  const made = new Channel({ heard: () => {}, pages: () => {} }, { linger: 150 });
+  open.push(made);
+  const at = `http://127.0.0.1:${await made.open(0)}`;
+  made.point(true);
+  await post(`${at}/say`, { type: "pointed", all: [{ tag: "button", text: "Choose" }, { tag: "h1", hover: true }] });
+  // The key is let go on the page.
+  await post(`${at}/point`, { on: false });
+  assert.equal(made.pointing, false);
+  assert.deepEqual(made.pointed, []);
+  assert.equal(made.told(), 'Pointed at: <button> "Choose"\nUnder the pointer: <h1>');
+  assert.equal((await (await fetch(`${at}/pointed`)).json()).line, 'Pointed at: <button> "Choose"\nUnder the pointer: <h1>');
+  await new Promise((done) => setTimeout(done, 250));
+  assert.equal(made.told(), null);
+  // Pointing begun again starts with nothing, at once.
+  made.point(true);
+  await post(`${at}/say`, { type: "pointed", tag: "p" });
+  await post(`${at}/point`, { on: false });
+  made.point(true);
+  assert.equal(made.told(), null);
+});
+
+test("a channel closed and opened again is not pointing", async () => {
+  const { made } = await channel();
+  made.point(true);
+  made.close();
+  await made.open(0);
+  assert.equal(made.pointing, false);
+});
+
+test("the keys held to point are given to a page that asks, and are the left Option key until others are saved", async () => {
+  const { at } = await channel();
+  assert.deepEqual(await (await fetch(`${at}/keys`, { headers: { Origin: PAGE } })).json(), { keys: [["AltLeft"]] });
+});
+
+test("keys a page saves are kept in the settings file, and every page is told they changed", async () => {
+  const file = join(mkdtempSync(join(tmpdir(), "pablo-keys-")), "settings.json");
+  const heard: unknown[] = [];
+  const made = new Channel({ heard: (said) => heard.push(said), pages: () => {} }, { keysFile: file });
+  open.push(made);
+  const at = `http://127.0.0.1:${await made.open(0)}`;
+  const page = await listen(`${at}/events`, PAGE);
+  await page.next();
+  const saved = await post(`${at}/keys`, { keys: [["AltLeft"], ["ControlLeft", "KeyD"], ["<bad>"]] });
+  assert.deepEqual(await saved.json(), { keys: [["AltLeft"], ["ControlLeft", "KeyD"]] });
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).pointKeys, [["AltLeft"], ["ControlLeft", "KeyD"]]);
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, keysSaved: 1 });
+  assert.deepEqual(heard, [{ type: "keys", keys: [["AltLeft"], ["ControlLeft", "KeyD"]] }]);
+  // A channel opened later on the same file has them.
+  const later = new Channel({ heard: () => {}, pages: () => {} }, { keysFile: file });
+  open.push(later);
+  assert.deepEqual(later.keys, [["AltLeft"], ["ControlLeft", "KeyD"]]);
+  page.close();
+});
+
+test("saving no keys at all is refused, and the keys stay as they were", async () => {
+  const { made, at } = await channel();
+  assert.equal((await post(`${at}/keys`, { keys: [] })).status, 400);
+  assert.equal((await post(`${at}/keys`, { keys: [["AltRight"]] }, "https://example.com")).status, 403);
+  assert.deepEqual(made.keys, [["AltLeft"]]);
+});
+
+test("the recorder of keys is opened and closed for every page, and closing the channel closes it", async () => {
+  const { made, at } = await channel();
+  const page = await listen(`${at}/events`, PAGE);
+  await page.next();
+  made.record(true);
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, recording: true });
+  // A page closes it when the keys are saved or given up.
+  assert.deepEqual(await (await post(`${at}/record`, { on: false })).json(), { recording: false });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  made.record(true);
+  made.close();
+  await made.open(0);
+  assert.equal(made.recording, false);
+  page.close();
 });

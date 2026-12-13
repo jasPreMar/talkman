@@ -23,7 +23,7 @@ Pablo is Jason's live design tool. He says what he wants and sees a good, simple
 
 1. Typing in pi with Pablo's rules, one instruction as one undo step, an outcome line worked out from the files, and a speed measurement. Built, and tried with real models by voice.
 2. Voice: the microphone is open while the mode is on, and what is said reaches pi close to word for word each time the speaker goes quiet. Built in `voice/` with a model on the machine (`docs/superpowers/specs/2026-12-13-terminal-voice-design.md`). Replies are text.
-3. Pointing: a thin layer over the designer's own page, with nothing showing unless asked for. It also brings back the check that a change drew on screen. Not designed yet.
+3. Pointing: a thin layer over the designer's own page, with nothing showing unless asked for. The first part is built (`docs/superpowers/specs/2026-12-13-pointing-design.md`, and "Pointing" in `pi-mode/README.md`): a key held on the page, a box and label on what is under the pointer, a click to lock one thing or several, `/point` to set the keys, and what is pointed at told to the model with what is asked. Measuring, and the check that a change drew on screen, are not designed yet.
 
 Each stage gets a short design that Jason approves before it is built.
 
@@ -45,7 +45,7 @@ Each stage gets a short design that Jason approves before it is built.
 cd pi-mode && node --test
 ```
 
-This needs Node 24 and pi installed (the tests drive pi in its RPC mode against the stand-in; `PI_BIN` names a different pi to use). All tests should pass before and after a change. The hearing has its own: `cd voice && node --test`. What draws a change while it is typed (`pi-mode/stream`) has a second test, the recorded edits of real models typed again, to run after any change to that folder: `cd spikes/stream && node --test`.
+This needs Node 24 and pi installed (the tests drive pi in its RPC mode against the stand-in; `PI_BIN` names a different pi to use). All tests should pass before and after a change. The hearing has its own: `cd voice && node --test`. Where the page says each element is written has a test on a real development server, to run after any change to how `overlay.js` finds lines: `cd spikes/lines && node --test`. What draws a change while it is typed (`pi-mode/stream`) has a second test, the recorded edits of real models typed again, to run after any change to that folder: `cd spikes/stream && node --test`.
 
 After changing the mode's code, `/reload` in pi loads the new version. `/pablo` switches the mode on and off. While the mode is on pi has no shell, so switch it off, or use a pi started without `--pablo`, to run the tests.
 
