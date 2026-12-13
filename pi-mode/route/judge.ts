@@ -34,14 +34,16 @@ export function asking(seen: Seen) {
   return {
     state: { thought: seen.asked, ...(seen.before ? { thought_before: seen.before.asked, change_before: seen.before.change } : {}) },
     questions: {
+      // Asked as how much code there is to write, in lines: of the ways of asking tried on recorded changes
+      // (spikes/route), this found the most small ones for the same number of mistakes.
       size: {
         type: "choice" as const,
         instructions:
-          "A designer is looking at a user interface in their browser and thinking out loud. Each thought is turned into a change to the interface's code. How big a change to the code does `thought` need? It often carries on from `thought_before` and the change made for it, `change_before` (lines taken away are marked -, lines put in +).",
+          "A designer is looking at a user interface in their browser and thinking out loud. Each thought is turned into a change to the interface's code. How much code will have to be written to do what `thought` asks? It often carries on from `thought_before` and the change made for it, `change_before` (lines taken away are marked -, lines put in +).",
         criteria: {
-          small: "A tweak to one thing already there: a value, a colour, a size, a spacing, a word, showing or hiding one thing. Or nothing to be seen is asked for.",
-          middle: "More than a tweak: a new element or a few, several things changed at once, something rearranged, options side by side, a new behaviour.",
-          large: "A new section, page or component, or much of the screen reworked.",
+          small: "One to three lines changed",
+          middle: "Four to twenty lines",
+          large: "More than twenty lines",
         },
       },
     },

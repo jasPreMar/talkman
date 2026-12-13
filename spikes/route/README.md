@@ -85,3 +85,19 @@ Jev 1.14 through OpenRouter, the same 200 changes, sent to the fast tier when he
 - **How sure it is does carry something.** Of the asks it held 90% likely small or more (55 of the 200), 40 were small, 14 middle and 1 large; at 95% or more, 29 of 37 were small and none large. So the mode now sends an ask to the fast tier only at 90% or more. That is safer, and finds only half of the small ones.
 
 What "right" is measured against is rough too: a change's size is how much code changed, and the same few words can lead to a little or a lot.
+
+## Two tries at a better judge (2026-12-13)
+
+Two things were tried on Jev, each on the 200 changes above and then on 150 others it had not been tuned on (`JUDGE_ARMS` in `jev.ts`; about 10 cents for all of it). The measure: of the asks Jev was 90% sure were small, how many were, and how many of the small ones that finds.
+
+| | First 200: was small / finds | Other 150: was small / finds |
+| --- | --- | --- |
+| The first question (how big is the change) | 72% / 48% | 76% / 59% |
+| The same, shown the code being worked on | 74% / 52% | 76% / 56% |
+| Asked how many lines of code it will take | 77% / 50% | 81% / 49% |
+
+- **Showing it the code changed nothing worth having**, and doubled what it reads. Not adopted.
+- **Asking in lines of code is a little surer**, by about five points, and finds no more. Adopted: it is the question in `pi-mode/route/judge.ts` now.
+- Time to answer stayed at 0.11 s typically and 0.15 s at the slow end, whatever was asked or shown.
+
+**The measuring stick is the limit now, more than the judge.** Of 24 changes Jev was sure were small but that counted as middle, 11 changed a handful of lines and counted as middle only because the model wrote over 400 tokens doing it (it thought first). So about four in five of the asks Jev is sure of are small, and some of the rest are small too. What cannot be told from size is the ask that is short and hard ("I cannot even see it"): finding those needs a different question, or a real model's failure to learn from.

@@ -84,10 +84,10 @@ if (process.argv[1]?.endsWith("judge.mjs")) {
   const n = Number(option("--n", 200));
   const folder = args.find((arg, i) => !arg.startsWith("--") && !args[i - 1]?.startsWith("--"));
   const paths = statSync(folder).isDirectory() ? readdirSync(folder).filter((name) => name.endsWith(".jsonl")).sort().map((name) => join(folder, name)) : [folder];
-  const chosen = sample(paths.flatMap((path) => changesIn(readFileSync(path, "utf8"))), n);
+  const chosen = sample(paths.flatMap((path) => changesIn(readFileSync(path, "utf8"))), n, Number(option("--seed", 7)));
   // --dump FILE writes the sample and asks nothing: what another judge (see jev.ts) is then put to.
   if (option("--dump", null)) {
-    writeFileSync(option("--dump"), JSON.stringify(chosen.map((change) => ({ asked: change.asked.slice(-1500), size: change.size, rule: TIER_SIZE[change.tier], before: change.before ? { asked: change.before.asked.slice(-600), change: change.before.diff } : undefined }))));
+    writeFileSync(option("--dump"), JSON.stringify(chosen.map((change) => ({ asked: change.asked.slice(-1500), size: change.size, rule: TIER_SIZE[change.tier], before: change.before ? { asked: change.before.asked.slice(-600), change: change.before.diff, around: change.before.around } : undefined }))));
     process.exit(0);
   }
   const key = process.env.ANTHROPIC_API_KEY;

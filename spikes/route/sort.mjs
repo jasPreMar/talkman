@@ -50,6 +50,23 @@ export function diffOf(changes, most = 24, wide = 140) {
   return kept.length > most ? [...kept.slice(0, most), `… and ${kept.length - most} more lines`].join("\n") : kept.join("\n");
 }
 
+/** The part of the most-changed file around where it changed, as it stood after the change: what is being worked on. */
+export function aroundOf(changes, above = 40, below = 80, most = 6000) {
+  let chosen = null;
+  for (const file of changes) {
+    if (file.after === null || file.after === undefined) continue;
+    const lines = linesChanged(file.before, file.after);
+    if (!chosen || lines > chosen.lines) chosen = { file, lines };
+  }
+  if (!chosen) return "";
+  const before = (chosen.file.before ?? "").split("\n");
+  const after = chosen.file.after.split("\n");
+  let at = 0;
+  while (at < after.length && at < before.length && after[at] === before[at]) at += 1;
+  if (chosen.file.before === null) at = 0;
+  return after.slice(Math.max(0, at - above), at + below).join("\n").slice(0, most);
+}
+
 export function sizeOf(change) {
   if (change.lines > 80 || change.files >= 3 || change.tokens > 2000) return "large";
   if (change.files <= 1 && change.lines <= 12 && change.tokens <= 400 && change.looks === 0 && !change.whole) return "small";
@@ -105,7 +122,7 @@ export function changesIn(text) {
       };
       // What the change before this one was: what a judge could be shown beside the words.
       const last = changes[changes.length - 1];
-      changes.push({ ...change, size: sizeOf(change), tier: decide(change.asked).tier, diff: diffOf(made), before: last ? { asked: last.asked, diff: last.diff } : null });
+      changes.push({ ...change, size: sizeOf(change), tier: decide(change.asked).tier, diff: diffOf(made), around: aroundOf(made), before: last ? { asked: last.asked, diff: last.diff, around: last.around } : null });
       run = fresh();
     }
   }
