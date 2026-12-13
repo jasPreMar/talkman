@@ -152,4 +152,24 @@ The first 70 things Jason said in his session of the evening of 2026-12-12 (a me
 - By line made 43 changes and by text 52. Of the ten things only by text acted on, the ones checked ("not the microphone", "not avenir" and the like) named options that the by-line run had never shown, so there was nothing to take away. One ("not times") did name something on screen and was not acted on.
 - Both runs ended in the same place: the message box with five shadows to choose between.
 
-This is one run each way, on one session. It agrees with what was measured from the live sessions, and nothing went wrong in five real-model runs on two models. My recommendation is to make editing by line the default, after Jason has used it for one live session.
+This was one run each way, and each built its own message box from the blank app, so the later edits landed on two different pages. Jason noticed the two looked different, and asked for a fairer test. The recommendation first written here, to make editing by line the default, did not survive it.
+
+## The fairer test: the same finished page, the same later edits (2026-12-12)
+
+Both runs start from one file: the message box as it stood before the 37th thing said in the by-text run above. Then the next 34 things said (`spikes/latency/real-work-later-test.json`), on Sonnet, once each way.
+
+| | By text | By line |
+|---|---|---|
+| Typical wait (the 20 that changed a file both ways) | 3.6 s | 3.5 s |
+| Average wait (the 20) | 4.2 s | 4.5 s |
+| By line was the quicker of the two | | 7 of 20 |
+| Tokens written, whole run | 12,883 | 12,178 |
+| Whole-file writes of a known file | 1 | 0 |
+| Failed edits | 0 | 1 (after an undo, as designed) |
+| Page errors | 0 | 0 |
+
+- **From the same start there is no difference in speed.** The second saved in the first replay came from the from-scratch part of that run, where by text rewrote the whole file 16 times, and from the two runs drifting apart.
+- **There is no difference in looks either.** The two final pages are close to identical: the same box, with four shadows to choose between.
+- So, on small files (1 to 3 KB), editing by line is as good as editing by text and no faster. What it does do is stop whole-file rewrites, which matter when a page is being built up quickly.
+
+What is still untested is the case the live measurements pointed at: a large page (Jason's was 18 KB that evening), where the old text typed back was a third of each edit. That needs a live session, or a replay starting from a large page. Until one shows a gain, this stays off by default.
