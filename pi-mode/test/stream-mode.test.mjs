@@ -1,12 +1,14 @@
-// A change is written to the file while the model is still typing it (PABLO_STREAM=1), run through pi itself
-// with the scripted stand-in typing its tool calls a few characters at a time.
+// A change is written to the file while the model is still typing it, run through pi itself with the scripted
+// stand-in typing its tool calls a few characters at a time. That is how the mode is: nothing is asked for
+// here but the mode, and PABLO_STREAM=0 switches it off.
 import assert from "node:assert/strict";
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import { delimiter } from "node:path";
 import { freePort, listen } from "./listen.mjs";
-import { notices, start } from "./rpc.mjs";
+import { notices, PACKAGE, start, status } from "./rpc.mjs";
 import { app, noTypescript, TYPESCRIPT } from "./typescript.mjs";
 
 const skip = noTypescript;
@@ -27,13 +29,13 @@ afterEach(async () => {
 });
 
 /**
- * An app with TypeScript in it, and pi started there with early writing switched on. `stream: false` leaves
- * the switch out. The stand-in types slowly enough for several early writes.
+ * An app with TypeScript in it, and pi started there with nothing set: changes are drawn early. `stream: false`
+ * switches that off. The stand-in types slowly enough for several early writes.
  */
 async function project(script, { stream = true, files = {}, typescript = true, env = {}, ...options } = {}) {
   const port = await freePort();
   const cwd = app({ "app/page.tsx": PAGE, ...files }, { typescript });
-  const pi = await start({ cwd, script, typing: 30, env: { PABLO_PAGE_PORT: String(port), PABLO_STREAM: stream ? "1" : undefined, PABLO_EDIT: undefined, ...env }, ...options });
+  const pi = await start({ cwd, script, typing: 30, env: { PABLO_PAGE_PORT: String(port), PABLO_STREAM: stream ? undefined : "0", PABLO_EDIT: undefined, ...env }, ...options });
   open.push(async () => {
     await pi.stop();
     rmSync(cwd, { recursive: true, force: true });
@@ -41,6 +43,17 @@ async function project(script, { stream = true, files = {}, typescript = true, e
   const read = (path) => (existsSync(join(cwd, path)) ? readFileSync(join(cwd, path), "utf8") : null);
   return { pi, cwd, read, file: join(cwd, "app/page.tsx"), at: `http://127.0.0.1:${port}` };
 }
+
+/** Another pi started in an app that is already there, with a page port of its own. It is stopped before the app is taken away. */
+async function again(cwd, script = [], { env = {}, ...options } = {}) {
+  const port = await freePort();
+  const pi = await start({ cwd, script, typing: 30, env: { PABLO_PAGE_PORT: String(port), PABLO_STREAM: undefined, PABLO_EDIT: undefined, ...env }, ...options });
+  open.push(async () => pi.stop());
+  return pi;
+}
+
+/** The records kept beside of what files truly hold. */
+const onRecord = (cwd) => (beside(cwd) ?? []).filter((name) => name.endsWith(".held"));
 
 /**
  * Reads a file every few milliseconds until told to stop, and gives each thing it held, in order. Null is
@@ -105,6 +118,9 @@ async function told(at, ask) {
   return states;
 }
 
+/** Whether a notice is about changes being drawn early, or not being. */
+const aboutDrawing = (line) => /TypeScript|PABLO_STREAM|while they are typed/.test(line);
+
 /** What was left in the folder early writes are made beside in. */
 const beside = (cwd) => (existsSync(join(cwd, "node_modules/.cache/pablo")) ? readdirSync(join(cwd, "node_modules/.cache/pablo")) : null);
 
@@ -129,18 +145,28 @@ test("while the model types an edit the file grows, every state of it parses, an
   assert.deepEqual(beside(cwd), [], "nothing is left of the writes beside");
 });
 
-test("without PABLO_STREAM nothing is written before pi's own edit", { skip }, async () => {
+test("with PABLO_STREAM=0 nothing is written before pi's own edit, and nothing is kept beside the app's files", { skip }, async () => {
   const { pi, cwd, file } = await project(adds, { stream: false });
   await pi.prompt("/pablo");
   const stop = watch(file);
-  await pi.prompt("add a list");
+  const { records } = await pi.prompt("add a list");
   // pi's own write empties the file before it fills it, so a reader can catch it empty for a moment:
   // that is how it is without this, and not what this test is about.
   assert.deepEqual([...new Set(stop().filter((text) => text !== ""))], [PAGE, LISTED]);
   assert.equal(beside(cwd), null);
+  assert.deepEqual(notices(records), ["Changed app/page.tsx."]);
 });
 
-test("with the mode switched off again nothing is written early, though the switch is on: the tools are pi's own", { skip }, async () => {
+test("PABLO_STREAM=1 is the same as nothing set: the change is drawn early", { skip }, async () => {
+  const { pi, file } = await project(adds, { env: { PABLO_STREAM: "1" } });
+  const switched = await pi.prompt("/pablo");
+  const stop = watch(file);
+  await pi.prompt("add a list");
+  assert.ok(stop().filter((text) => text !== PAGE && text !== LISTED).length >= 3, "the edit was not drawn early");
+  assert.deepEqual(notices(switched.records).filter(aboutDrawing), [], "there is nothing to say of it");
+});
+
+test("with the mode switched off again nothing is written early: the tools are pi's own", { skip }, async () => {
   const { pi, cwd, file } = await project(adds);
   await pi.prompt("/pablo");
   await pi.prompt("/pablo");
@@ -150,8 +176,21 @@ test("with the mode switched off again nothing is written early, though the swit
   assert.equal(beside(cwd), null);
 });
 
-test("it does not go with the edit by line: with both switched on nothing is written early, and it says so once", { skip }, async () => {
-  const { pi, file } = await project([], { env: { PABLO_EDIT: "lines" } });
+const HELLO = `      <h1>Hello</h1>\n      <p>One more line</p>\n      <p>And another</p>`;
+const byLine = [{ says: "say hello", then: [{ calls: [{ name: "read", arguments: { path: "app/page.tsx" } }] }, { calls: [{ name: "edit", arguments: { path: "app/page.tsx", edits: [{ from: 4, to: 4, text: HELLO }] } }] }, { text: "" }] }];
+
+test("it does not go with the edit by line: with PABLO_EDIT=lines nothing is written early, and nothing is said of it", { skip }, async () => {
+  const { pi, cwd, file } = await project(byLine, { env: { PABLO_EDIT: "lines" } });
+  await pi.prompt("/pablo");
+  const stop = watch(file);
+  await pi.prompt("say hello");
+  assert.deepEqual([...new Set(stop().filter((text) => text !== ""))], [PAGE, PAGE.replace(OLD, HELLO)]);
+  assert.equal(beside(cwd), null);
+  assert.deepEqual(notices(pi.records).filter(aboutDrawing), []);
+});
+
+test("asked for by name together with the edit by line, it says once that nothing is drawn early", { skip }, async () => {
+  const { pi, file } = await project([], { env: { PABLO_EDIT: "lines", PABLO_STREAM: "1" } });
   await pi.prompt("/pablo");
   await pi.prompt("/pablo");
   await pi.prompt("/pablo");
@@ -406,8 +445,23 @@ test("the model is told of its edit just what it is told without: in a long file
   assert.deepEqual(results[0], results[1]);
 });
 
-test("in an app without TypeScript the mode works as it always did, and says once why nothing is drawn early", async () => {
-  const { pi, file } = await project(adds, { typescript: false });
+test("in an app without TypeScript the mode works as it always did: nothing is drawn early, and nothing is said of it", async () => {
+  const { pi, cwd, file } = await project(adds, { typescript: false });
+  const switched = await pi.prompt("/pablo");
+  const stop = watch(file);
+  const first = await pi.prompt("add a list");
+  assert.deepEqual([...new Set(stop().filter((text) => text !== ""))], [PAGE, LISTED]);
+  assert.deepEqual(notices(first.records), ["Changed app/page.tsx."]);
+  assert.equal(beside(cwd), null);
+  const undone = await pi.prompt("/undo");
+  assert.equal(readFileSync(file, "utf8"), PAGE);
+  assert.deepEqual(notices(undone.records), ["Took back the last change: app/page.tsx."]);
+  assert.deepEqual(notices(pi.records).filter(aboutDrawing), [], "nothing was asked for, so there is nothing to explain");
+  assert.ok(switched.records.length);
+});
+
+test("asked for by name in an app without TypeScript, it says once why nothing is drawn early", async () => {
+  const { pi, file } = await project(adds, { typescript: false, env: { PABLO_STREAM: "1" } });
   const switched = await pi.prompt("/pablo");
   const stop = watch(file);
   const first = await pi.prompt("add a list");
@@ -419,4 +473,196 @@ test("in an app without TypeScript the mode works as it always did, and says onc
   assert.equal(notices(switched.records).filter((line) => /TypeScript/.test(line)).length, 1, "it says so when the mode is switched on");
   assert.equal(notices(pi.records).filter((line) => /TypeScript/.test(line)).length, 1, "and only once");
   assert.ok(first.records.length);
+});
+
+// A pi that is killed outright cannot take back what it has drawn. What the file truly held is on record
+// beside the app's files (stream/record.ts), and the next pi to start there puts the file back.
+
+/** Starts a change being drawn in a new app, kills pi outright in the middle of it, and gives the app as it was left. */
+async function killedWhileDrawing(script = adds, says = "add a list", watched = "app/page.tsx") {
+  const made = await project(script, { typing: 60 });
+  const { pi, cwd, read } = made;
+  const was = read(watched);
+  await pi.prompt("/pablo");
+  const running = pi.prompt(says).catch(() => {});
+  assert.ok(await eventually(() => read(watched) !== was), "something was written early");
+  await pi.kill();
+  await running;
+  return { ...made, left: read(watched) };
+}
+
+/** Waits for a notice that says what was found of a pi that was stopped, and gives it. */
+const found = (pi) => eventually(() => notices(pi.records).find((line) => /pi was stopped in the middle of/.test(line)));
+
+test("pi killed outright while an edit is typed leaves a part of it in the file, and the next pi started in the mode puts the file back and says so", { skip }, async () => {
+  const { cwd, file, left } = await killedWhileDrawing();
+  assert.ok(left !== PAGE && left !== LISTED && parses(left), "killed, pi put nothing back: the file holds a part of the change");
+  assert.equal(onRecord(cwd).length, 1, "what the file truly held is on record");
+  const next = await again(cwd, adds, { args: ["--pablo"] });
+  assert.equal(await found(next), "Took back a change pi was stopped in the middle of: app/page.tsx.");
+  assert.equal(readFileSync(file, "utf8"), PAGE);
+  assert.deepEqual(beside(cwd), [], "the record is gone, and nothing else is left beside");
+  // And the mode is as it always is: the next change is drawn early, and made.
+  const stop = watch(file);
+  const { records } = await next.prompt("add a list");
+  assert.ok(stop().filter((text) => text !== PAGE && text !== LISTED).length >= 3, "the next edit was not drawn early");
+  assert.equal(readFileSync(file, "utf8"), LISTED);
+  assert.deepEqual(notices(records).slice(-1), ["Changed app/page.tsx."]);
+  assert.equal(notices(next.records).filter((line) => /pi was stopped/.test(line)).length, 1, "it is said once");
+});
+
+test("the file is put back by the next pi to start there though its mode is off, and though drawing early is switched off", { skip }, async () => {
+  for (const env of [{}, { PABLO_STREAM: "0" }]) {
+    const { cwd, file } = await killedWhileDrawing();
+    const next = await again(cwd, [], { env });
+    assert.equal(await found(next), "Took back a change pi was stopped in the middle of: app/page.tsx.");
+    assert.equal(readFileSync(file, "utf8"), PAGE);
+    assert.deepEqual(beside(cwd), []);
+  }
+});
+
+test("a pi that was already running puts the file back when its mode is switched on", { skip }, async () => {
+  // It started before the other was killed, so it found nothing then.
+  const first = await project(adds, { typing: 60 });
+  const waiting = await again(first.cwd);
+  await waiting.prompt("/undo");
+  await first.pi.prompt("/pablo");
+  const running = first.pi.prompt("add a list").catch(() => {});
+  assert.ok(await eventually(() => readFileSync(first.file, "utf8") !== PAGE), "something was written early");
+  await first.pi.kill();
+  await running;
+  assert.notEqual(readFileSync(first.file, "utf8"), PAGE);
+  const switched = await waiting.prompt("/pablo");
+  assert.deepEqual(notices(switched.records).slice(0, 1), ["Took back a change pi was stopped in the middle of: app/page.tsx."]);
+  assert.equal(readFileSync(first.file, "utf8"), PAGE);
+});
+
+test("a file someone changed after pi was killed is theirs: it is left as it is, and that is said", { skip }, async () => {
+  const { cwd, file } = await killedWhileDrawing();
+  const theirs = PAGE.replace("Welcome", "Put right by hand");
+  writeFileSync(file, theirs);
+  const next = await again(cwd, [], { args: ["--pablo"] });
+  assert.equal(await found(next), "Nothing was taken back of a change pi was stopped in the middle of. Left app/page.tsx alone: it was changed since.");
+  assert.equal(readFileSync(file, "utf8"), theirs);
+  assert.deepEqual(beside(cwd), []);
+});
+
+test("a new file half written when pi is killed is taken away by the next pi, with the folder made for it", { skip }, async () => {
+  const { cwd, left } = await killedWhileDrawing([{ says: "add a card", then: [{ calls: [card] }, { text: "" }] }], "add a card", "parts/card.tsx");
+  assert.ok(left !== null && left !== CARD, "killed, pi left the new file half written");
+  const next = await again(cwd, [], { args: ["--pablo"] });
+  assert.equal(await found(next), "Took back a change pi was stopped in the middle of: parts/card.tsx.");
+  assert.equal(existsSync(join(cwd, "parts")), false);
+  assert.deepEqual(beside(cwd), []);
+});
+
+test("a pi started while another is drawing a change leaves that change alone", { skip }, async () => {
+  // The whole change is drawn, and the model then goes quiet for a while before the edit is made.
+  const { pi, cwd, file } = await project(adds, { typing: 5, quiet: 4_000 });
+  await pi.prompt("/pablo");
+  const running = pi.prompt("add a list");
+  assert.ok(await eventually(() => readFileSync(file, "utf8") === LISTED), "the whole change was drawn early");
+  assert.equal(onRecord(cwd).length, 1);
+  const stop = watch(file);
+  const other = await again(cwd, [], { args: ["--pablo"] });
+  await other.prompt("/undo");
+  assert.equal(onRecord(cwd).length, 1, "the record is still the first pi's");
+  const { records } = await running;
+  assert.deepEqual([...stop()], [LISTED], "the file was never taken back");
+  assert.deepEqual(notices(other.records).filter((line) => /pi was stopped/.test(line)), []);
+  assert.deepEqual(notices(records), ["Changed app/page.tsx."]);
+  assert.deepEqual(beside(cwd), []);
+});
+
+// Drawing early is part of the mode, and works together with the rest of it: what the page's badge and pi's
+// footer are told, the words that are heard, and the command that starts it all.
+
+test("the page and pi's footer are told what they are told without it: working while the change is drawn, then the line that says what changed", { skip }, async () => {
+  const ends = [];
+  for (const stream of [true, false]) {
+    const { pi, at } = await project(adds, { stream });
+    await pi.prompt("/pablo");
+    let run;
+    const states = await told(at, async () => (run = await pi.prompt("add a list")));
+    const drawn = states.filter((state) => state.at?.early);
+    if (stream) assert.ok(drawn.length >= 3, `the page was told of ${drawn.length} parts drawn`);
+    else assert.equal(drawn.length, 0);
+    for (const state of drawn) assert.deepEqual([state.working, state.file], [true, "app/page.tsx"], "while a part is drawn pi is working, on that file");
+    ends.push({ last: states.at(-1), footer: status(run.records), said: notices(run.records) });
+  }
+  assert.deepEqual(ends[0].last, { working: false, file: null, line: "Changed app/page.tsx.", at: null });
+  assert.equal(ends[0].footer, "pablo · Changed app/page.tsx.");
+  assert.deepEqual(ends[0], ends[1]);
+});
+
+/** Switches listening on and gives the door words can be posted at, from what pi said. */
+async function door(pi) {
+  const turned = await pi.prompt("/voice on");
+  const address = notices(turned.records).join("\n").match(/http:\/\/127\.0\.0\.1:\d+\/\?t=[0-9a-f]+/)?.[0];
+  assert.ok(address, "pi said where the door for words is");
+  const at = new URL(address);
+  return (text) => fetch(new URL(`/heard?t=${at.searchParams.get("t")}`, at), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+}
+
+const ROOMY = { name: "edit", arguments: { path: "app/page.tsx", edits: [{ oldText: "p-8", newText: "p-12" }, { oldText: OLD, newText: NEW }] } };
+const ROOMY_LISTED = LISTED.replace("p-8", "p-12");
+
+test("words heard while a change is being drawn stop the reply: what was drawn is taken back, and the whole thought is drawn and made as one change", { skip }, async () => {
+  // A reply may be stopped however long it has been in the writing, so the test does not hang on its timing.
+  const script = [{ says: "and more room", then: [{ calls: [ROOMY] }, { text: "" }] }, ...adds];
+  const { pi, cwd, file } = await project(script, { typing: 60, env: { PABLO_VOICE_TAKE_BACK_MS: "60000" } });
+  await pi.prompt("/pablo");
+  const heard = await door(pi);
+  const settledTwice = pi.until((record) => record.type === "agent_settled" && pi.records.filter((entry) => entry.record.type === "agent_settled").length === 2);
+  await heard("add a list");
+  assert.ok(await eventually(() => readFileSync(file, "utf8") !== PAGE), "something of the first reply was drawn");
+  const stop = watch(file);
+  assert.equal((await (await heard("and more room")).json()).given, "stopped");
+  await settledTwice;
+  const seen = stop();
+  assert.equal(readFileSync(file, "utf8"), ROOMY_LISTED);
+  // What was drawn of the reply that was stopped is gone before anything of the next is drawn.
+  const back = seen.indexOf(PAGE);
+  assert.ok(back >= 0, "what was drawn of the stopped reply was not taken back");
+  const after = seen.slice(back + 1);
+  assert.ok(after.filter((text) => text !== ROOMY_LISTED).length >= 3, "the whole thought was not drawn early");
+  for (const text of after) assert.ok(text.includes("p-12") && parses(text), `after the reply was stopped the file held this:\n${text}`);
+  assert.deepEqual(notices(pi.records).filter((line) => /Changed|Stopped|Nothing/.test(line)), ["Changed app/page.tsx."]);
+  assert.deepEqual(beside(cwd), []);
+  // One thought, one step.
+  await pi.prompt("/undo");
+  assert.equal(readFileSync(file, "utf8"), PAGE);
+});
+
+test("words heard once the change is typed and its edit is being made stop nothing: the change is made, and they are answered next", { skip }, async () => {
+  const script = [{ says: "more room", then: [{ edit: { path: "app/page.tsx", oldText: "p-8", newText: "p-12" } }, { text: "" }] }, ...adds];
+  // The model goes quiet once the change is typed: the reply is not over, and the whole change is on the page.
+  const { pi, file } = await project(script, { typing: 5, quiet: 1_500, env: { PABLO_VOICE_TAKE_BACK_MS: "300" } });
+  await pi.prompt("/pablo");
+  const heard = await door(pi);
+  const settled = pi.until((record) => record.type === "agent_settled");
+  await heard("add a list");
+  assert.ok(await eventually(() => readFileSync(file, "utf8") === LISTED), "the whole change was drawn early");
+  await new Promise((done) => setTimeout(done, 400));
+  const stop = watch(file);
+  assert.notEqual((await (await heard("more room")).json()).given, "stopped");
+  await settled;
+  await eventually(() => readFileSync(file, "utf8") === ROOMY_LISTED);
+  assert.equal(readFileSync(file, "utf8"), ROOMY_LISTED);
+  assert.ok(!stop().includes(PAGE), "the change that was drawn was taken back");
+});
+
+const LAUNCHER = join(PACKAGE, "..", "pablo");
+/** The launcher starts the `pi` that is on the PATH. */
+const noPi = (process.env.PATH ?? "").split(delimiter).some((folder) => folder && existsSync(join(folder, "pi"))) ? false : "there is no pi on the PATH for the launcher to start";
+
+test("the pablo command starts pi in the mode with changes drawn early: nothing else is asked of whoever starts it", { skip: skip || noPi }, async () => {
+  const { pi, file } = await project(adds, { bin: LAUNCHER, extension: null });
+  const stop = watch(file);
+  const { records } = await pi.prompt("add a list");
+  assert.ok(stop().filter((text) => text !== PAGE && text !== LISTED).length >= 3, "the edit was not drawn early");
+  assert.equal(readFileSync(file, "utf8"), LISTED);
+  assert.deepEqual(notices(records).slice(-1), ["Changed app/page.tsx."]);
+  assert.ok(pi.requests()[0].tools.includes("undo"), "the mode is on");
+  assert.equal(await eventually(() => status(pi.records, "voice")), "voice · listening", "and it is listening");
 });

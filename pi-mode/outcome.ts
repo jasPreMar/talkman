@@ -51,6 +51,19 @@ export function went(kind: "undo" | "redo", moved: Moved | null, cwd: string): s
   return `${did}: ${listed(moved.restored, cwd)}.${left ? ` ${left}` : ""}`;
 }
 
+/**
+ * The line when a pi starts and finds a change that one before it was drawing when it was stopped: the files
+ * put back to what they held before it, and the ones left alone because they were changed since. "" when
+ * there was none.
+ */
+export function recovered(found: { back: string[]; left: string[] }, cwd: string): string {
+  if (!found.back.length && !found.left.length) return "";
+  const what = "a change pi was stopped in the middle of";
+  const left = found.left.length ? `Left ${listed(found.left, cwd)} alone: ${found.left.length > 1 ? "they were" : "it was"} changed since.` : "";
+  if (!found.back.length) return `Nothing was taken back of ${what}. ${left}`;
+  return `Took back ${what}: ${listed(found.back, cwd)}.${left ? ` ${left}` : ""}`;
+}
+
 /** What the model is told at its next turn, so it is at the same point as the designer. */
 export function note(kind: "undo" | "redo", moved: Moved, cwd: string): string {
   const files = moved.restored.map((path) => named(path, cwd)).join(", ");

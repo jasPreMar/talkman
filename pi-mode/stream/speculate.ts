@@ -26,10 +26,19 @@ type Frame = { text: string; exact: boolean; of: string | null };
  */
 export type Early = { path: string; truly: string | null; text: string | null };
 
+/**
+ * What keeps on record what a file truly holds while a part of a change is in it (record.ts keeps it on
+ * disk, for a pi that is killed in between). `hold` is called before each part is written, and fails when the
+ * record cannot be kept. `release` is called when the file is true again, or someone else's.
+ */
+export type Keeps = { hold(path: string, truly: string | null, text: string): void; release(path: string): void };
+
 export type Options = {
   /** The app's folder. Its own TypeScript checks what is written early. */
   appDir: string;
   files: Files;
+  /** Without one nothing is kept on record: a pi killed while a part is in a file leaves it there. */
+  record?: Keeps;
   /** A path as a tool is given it, made whole as pi's tools make it. */
   resolve: (path: string) => string;
   /** The least time between two tries, in ms. */
@@ -51,6 +60,7 @@ function stateOf(edit: unknown, last: boolean, callDone: boolean): { old: boolea
 
 export class Speculator {
   private readonly files: Files;
+  private readonly record?: Keeps;
   private readonly resolve: (path: string) => string;
   private readonly gate: Gate;
   private readonly gap: number;
@@ -78,6 +88,7 @@ export class Speculator {
 
   constructor(options: Options) {
     this.files = options.files;
+    this.record = options.record;
     this.resolve = options.resolve;
     this.gate = new Gate(options.appDir);
     this.gap = options.gap ?? 120;
@@ -164,12 +175,17 @@ export class Speculator {
     // Someone else has changed the file: it is theirs, and nothing more is written early in this reply.
     if (this.files.read(path) !== onDisk) {
       this.off = true;
+      this.record?.release(path);
       return null;
     }
     try {
+      // What the file truly holds is on record before a part of the change is in it, or the part is not written.
+      this.record?.hold(path, truly, frame.text);
       this.files.write(path, frame.text);
     } catch {
       this.off = true;
+      // A part written before this one is still in the file, and stays on record. Otherwise nothing is held.
+      if (!this.showing(path)) this.record?.release(path);
       return null;
     }
     this.last.set(path, frame.text);
@@ -323,6 +339,8 @@ export class Speculator {
   ran(id: string, path: string, text: string | null) {
     const call = this.calls.get(id);
     if (call) call.ran = true;
+    // What the file holds is the tool's own: it is true, and off the record.
+    this.record?.release(path);
     if (!this.was.has(path)) return;
     this.truth.set(path, text);
     this.last.set(path, text);
@@ -342,15 +360,21 @@ export class Speculator {
     const last = this.last.get(path) ?? null;
     const truly = this.truth.get(path) ?? null;
     // Nothing to take back, or someone else has changed the file since: then it is theirs.
-    if (last === truly || this.files.read(path) !== last) return false;
+    if (last === truly || this.files.read(path) !== last) {
+      this.record?.release(path);
+      return false;
+    }
     try {
       if (truly === null) this.files.remove(path);
       else this.files.write(path, truly);
     } catch {
+      // The part is still in the file, and stays on record: the next pi to start puts the file back.
       return false;
     }
     this.last.set(path, truly);
     this.grown.delete(path);
+    // The file is back before its record goes: killed in between, the record says what the file already holds.
+    this.record?.release(path);
     this.wrote?.({ path, truly, text: truly });
     return true;
   }

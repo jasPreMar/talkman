@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ended, note, went } from "../outcome.ts";
+import { ended, note, recovered, went } from "../outcome.ts";
 
 const cwd = "/work/app";
 const changed = (path: string) => ({ path, before: "old", after: "new" });
@@ -97,4 +97,18 @@ test("the model is told what a redo put back", () => {
   assert.match(told, /put back the change they had taken back/);
   assert.match(told, /hold it again: a\.tsx\./);
   assert.doesNotMatch(told, /left as it is/);
+});
+
+test("a change that a pi which was stopped left half drawn is said to be taken back, with its files", () => {
+  assert.equal(recovered({ back: ["/work/app/src/page.tsx"], left: [] }, cwd), "Took back a change pi was stopped in the middle of: src/page.tsx.");
+  assert.equal(recovered({ back: ["/work/app/a.tsx", "/elsewhere/b.tsx"], left: [] }, cwd), "Took back a change pi was stopped in the middle of: a.tsx and /elsewhere/b.tsx.");
+});
+
+test("a file of it that was changed since is said to be left alone", () => {
+  assert.equal(recovered({ back: ["/work/app/a.tsx"], left: ["/work/app/b.tsx"] }, cwd), "Took back a change pi was stopped in the middle of: a.tsx. Left b.tsx alone: it was changed since.");
+  assert.equal(recovered({ back: [], left: ["/work/app/a.tsx", "/work/app/b.tsx"] }, cwd), "Nothing was taken back of a change pi was stopped in the middle of. Left a.tsx and b.tsx alone: they were changed since.");
+});
+
+test("when nothing was left half drawn there is nothing to say", () => {
+  assert.equal(recovered({ back: [], left: [] }, cwd), "");
 });

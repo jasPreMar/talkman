@@ -46,6 +46,8 @@ export async function start({ cwd, script, args = [], bin = piBin(), extension =
   const child = spawn(bin, ["--mode", "rpc", ...(session ? [] : ["--no-session"]), ...(extension ? ["-e", extension] : []), ...chosen, ...args], { cwd, env });
   let errors = "";
   child.stderr.on("data", (data) => (errors += data));
+  // A pi that is gone no longer reads what it is sent: that is not an error of the test's.
+  child.stdin.on("error", () => {});
   const exited = new Promise((done) => child.on("exit", done));
 
   /** Every record pi wrote, with when it came. */
@@ -85,12 +87,20 @@ export async function start({ cwd, script, args = [], bin = piBin(), extension =
         over();
         done(entry);
       };
+      wait.gone = () => {
+        over();
+        fail(new Error(`pi is gone, and did not answer.\n${errors}`));
+      };
       cancel = over;
       waiting.push(wait);
     });
     found.cancel = cancel;
     return found;
   }
+  // Whoever is waiting for a pi that is gone is told so at once, and does not wait out its time.
+  child.on("exit", () => {
+    for (const wait of [...waiting]) wait.gone();
+  });
   let n = 0;
 
   /**
@@ -124,10 +134,18 @@ export async function start({ cwd, script, args = [], bin = piBin(), extension =
     if (made) rmSync(made, { recursive: true, force: true });
   }
 
+  /** Kills pi outright, as `kill -9` does: it is given no chance to put anything in order. Waits until it is gone. */
+  async function kill() {
+    child.kill("SIGKILL");
+    await exited;
+  }
+
   return {
     prompt,
     until,
     stop,
+    kill,
+    pid: child.pid,
     records,
     errors: () => errors,
     /** What the stand-in was asked, one entry for each request. */

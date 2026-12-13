@@ -450,3 +450,181 @@ test("in an app without TypeScript nothing is written early", () => {
   assert.deepEqual(seen, []);
   assert.equal(read("app/page.tsx"), PAGE);
 });
+
+// What a file truly holds is put on record before a part of a change is written to it, and taken off the
+// record when the file is true again (record.ts keeps it on disk, for a pi that is killed in between).
+
+/**
+ * An app and the one who writes early into it, with a record that only remembers. `did` is what was done to
+ * the record and to the files, in order. `on` is what is on record now. With `broken.record` the record
+ * cannot be kept, and with `broken.back` a file cannot be put back to `PAGE`.
+ */
+function recorded(files: Record<string, string> = { "app/page.tsx": PAGE }) {
+  const dir = app(files);
+  const at = (path: string) => join(dir, path);
+  const did: unknown[][] = [];
+  const on = new Map<string, string | null>();
+  const broken = { record: false, back: false };
+  const early = new Speculator({
+    appDir: dir,
+    resolve: at,
+    clock: () => 0,
+    files: {
+      read: disk.read,
+      write(path, text) {
+        if (broken.back && text === PAGE) throw new Error("cannot be written");
+        did.push(["write", path, text]);
+        disk.write(path, text);
+      },
+      remove(path) {
+        did.push(["remove", path]);
+        disk.remove(path);
+      },
+    },
+    record: {
+      hold(path, truly, text) {
+        if (broken.record) throw new Error("cannot be kept");
+        did.push(["hold", path, truly, text]);
+        if (!on.has(path)) on.set(path, truly);
+      },
+      release(path) {
+        if (on.delete(path)) did.push(["release", path]);
+      },
+    },
+  });
+  let clock = 0;
+  /** Types the new text of an edit a few characters at a time. */
+  const type = (id: string, path: string, oldText: string, newText: string) => {
+    for (let n = 0; n <= newText.length; n += 3) early.update(id, "edit", edit(path, oldText, newText.slice(0, n)), false, (clock += 200));
+  };
+  return { dir, at, early, did, on, broken, type, read: (path: string) => disk.read(at(path)) };
+}
+
+test("what a file truly holds is on record before each part of a change is written to it", { skip }, () => {
+  const { at, early, did, on, type } = recorded();
+  const page = at("app/page.tsx");
+  type("c1", "app/page.tsx", TITLE, WITH_LIST);
+  const writes = did.flatMap((entry, n) => (entry[0] === "write" ? [n] : []));
+  assert.ok(writes.length >= 3, `${writes.length} parts were written`);
+  for (const n of writes) assert.deepEqual(did[n - 1], ["hold", page, PAGE, did[n][2]], "a part was written that was not put on record first");
+  assert.deepEqual([...on], [[page, PAGE]]);
+  // The tool runs and writes the change: the file is true again, and off the record.
+  disk.write(page, LISTED);
+  early.ran("c1", page, LISTED);
+  assert.deepEqual(did.at(-1), ["release", page]);
+  assert.equal(on.size, 0);
+});
+
+test("a file is put back first and then taken off the record, however it comes to be put back", { skip }, () => {
+  const { at, early, did, on } = recorded();
+  const page = at("app/page.tsx");
+  const part = edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>First</li>\n"));
+  const ways: [string, () => unknown][] = [
+    ["the reply is over and its tool never ran", () => early.takeBack()],
+    ["the tool failed", () => early.failed("c1", page)],
+    ["told to stand down", () => early.standDown()],
+    ["the reply calls a tool that only looks", () => early.update("c2", "read", { path: "app/page.tsx" }, false, 5000)],
+  ];
+  for (const [way, put] of ways) {
+    did.length = 0;
+    early.update("c1", "edit", part, false, 1000);
+    assert.equal(on.get(page), PAGE, way);
+    put();
+    assert.deepEqual(did.slice(-2), [["write", page, PAGE], ["release", page]], way);
+    assert.equal(on.size, 0, way);
+    early.takeBack();
+  }
+});
+
+test("a new file drawn early is on record as a file that was not there", { skip }, () => {
+  const { at, early, did, on } = recorded();
+  const card = at("app/card.tsx");
+  early.update("c1", "write", { path: "app/card.tsx", content: upTo(CARD, "<p>Hello</p>\n") }, false, 1000);
+  assert.deepEqual(did[0].slice(0, 3), ["hold", card, null]);
+  assert.equal(did[1][0], "write");
+  early.takeBack();
+  assert.deepEqual(did.slice(-2), [["remove", card], ["release", card]]);
+  assert.equal(on.size, 0);
+});
+
+test("a file someone else changes is theirs, and goes off the record at once", { skip }, () => {
+  const { at, early, did, on, read } = recorded();
+  const page = at("app/page.tsx");
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>First</li>\n")), false, 1000);
+  const theirs = PAGE.replace("Welcome", "Saved by hand");
+  writeFileSync(page, theirs);
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>Second</li>\n")), false, 2000);
+  assert.deepEqual(did.at(-1), ["release", page]);
+  assert.equal(on.size, 0);
+  early.takeBack();
+  assert.equal(read("app/page.tsx"), theirs);
+});
+
+test("a file someone else changed is taken off the record when the reply is over, if it was not noticed before", { skip }, () => {
+  const { at, early, did, on, read } = recorded();
+  const page = at("app/page.tsx");
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>First</li>\n")), false, 1000);
+  const theirs = PAGE.replace("Welcome", "Saved by hand");
+  writeFileSync(page, theirs);
+  assert.deepEqual(early.takeBack(), []);
+  assert.deepEqual(did.at(-1), ["release", page]);
+  assert.equal(on.size, 0);
+  assert.equal(read("app/page.tsx"), theirs);
+});
+
+test("where the record cannot be kept nothing is written early: no part of a change is in a file without one", { skip }, () => {
+  const { at, early, did, on, broken, read } = recorded();
+  const page = at("app/page.tsx");
+  broken.record = true;
+  assert.equal(early.update("c1", "edit", edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>First</li>\n")), false, 1000), null);
+  assert.equal(read("app/page.tsx"), PAGE);
+  assert.deepEqual(did, []);
+  // Nothing more is tried in that reply, though the record could be kept again.
+  broken.record = false;
+  assert.equal(early.update("c1", "edit", edit("app/page.tsx", TITLE, WITH_LIST), true, 2000), null);
+  assert.equal(read("app/page.tsx"), PAGE);
+  early.takeBack();
+  // The next reply is drawn as usual.
+  assert.ok(early.update("c2", "edit", edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>First</li>\n")), false, 3000));
+  assert.equal(on.get(page), PAGE);
+  // A part already in the file stays on record when the next cannot be put there.
+  broken.record = true;
+  assert.equal(early.update("c2", "edit", edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>Second</li>\n")), false, 4000), null);
+  assert.equal(read("app/page.tsx"), ONE_ITEM);
+  assert.equal(on.get(page), PAGE);
+  early.takeBack();
+  assert.equal(read("app/page.tsx"), PAGE);
+  assert.equal(on.size, 0);
+});
+
+test("a part that could not be written leaves nothing on record", { skip }, () => {
+  const dir = app({ "app/page.tsx": PAGE });
+  const at = (path: string) => join(dir, path);
+  const on = new Set<string>();
+  const early = new Speculator({
+    appDir: dir,
+    resolve: at,
+    clock: () => 0,
+    files: {
+      read: disk.read,
+      write() {
+        throw new Error("cannot be written");
+      },
+      remove: disk.remove,
+    },
+    record: { hold: (path) => void on.add(path), release: (path) => void on.delete(path) },
+  });
+  assert.equal(early.update("c1", "edit", edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>First</li>\n")), false, 1000), null);
+  assert.equal(disk.read(at("app/page.tsx")), PAGE);
+  assert.equal(on.size, 0);
+});
+
+test("a part that cannot be taken back stays on record, for the next pi to put right", { skip }, () => {
+  const { at, early, on, broken, read } = recorded();
+  const page = at("app/page.tsx");
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>First</li>\n")), false, 1000);
+  broken.back = true;
+  assert.deepEqual(early.takeBack(), []);
+  assert.equal(read("app/page.tsx"), ONE_ITEM);
+  assert.equal(on.get(page), PAGE);
+});
