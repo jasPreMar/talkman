@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { delimiter } from "node:path";
-import { freePort, listen } from "./listen.mjs";
+import { freePort, listen, watcher } from "./listen.mjs";
 import { notices, PACKAGE, start, status } from "./rpc.mjs";
 import { app, noTypescript, TYPESCRIPT } from "./typescript.mjs";
 
@@ -29,27 +29,47 @@ afterEach(async () => {
 });
 
 /**
+ * pi with a page open beside it, as the designer has: a change is drawn early only while a page is
+ * listening that would say when it fails. The page here draws at once and never fails (`page` says how it is
+ * otherwise, and `page: false` is no page at all). It listens from when the mode is switched on.
+ */
+async function withPage(pi, at, how, args = []) {
+  if (how === false) return { pi, page: null };
+  const page = watcher(at, ORIGIN, how);
+  open.push(async () => page.close());
+  const prompt = async (message, more) => {
+    const result = await pi.prompt(message, more);
+    if (message === "/pablo") await page.join();
+    return result;
+  };
+  if (args.includes("--pablo")) await page.joined();
+  return { pi: { ...pi, prompt }, page };
+}
+
+/**
  * An app with TypeScript in it, and pi started there with nothing set: changes are drawn early. `stream: false`
  * switches that off. The stand-in types slowly enough for several early writes.
  */
-async function project(script, { stream = true, files = {}, typescript = true, env = {}, ...options } = {}) {
+async function project(script, { stream = true, files = {}, typescript = true, env = {}, page: how, ...options } = {}) {
   const port = await freePort();
   const cwd = app({ "app/page.tsx": PAGE, ...files }, { typescript });
-  const pi = await start({ cwd, script, typing: 30, env: { PABLO_PAGE_PORT: String(port), PABLO_STREAM: stream ? undefined : "0", PABLO_EDIT: undefined, ...env }, ...options });
+  const started = await start({ cwd, script, typing: 30, env: { PABLO_PAGE_PORT: String(port), PABLO_STREAM: stream ? undefined : "0", PABLO_EDIT: undefined, ...env }, ...options });
   open.push(async () => {
-    await pi.stop();
+    await started.stop();
     rmSync(cwd, { recursive: true, force: true });
   });
+  const at = `http://127.0.0.1:${port}`;
+  const { pi, page } = await withPage(started, at, how, options.args);
   const read = (path) => (existsSync(join(cwd, path)) ? readFileSync(join(cwd, path), "utf8") : null);
-  return { pi, cwd, read, file: join(cwd, "app/page.tsx"), at: `http://127.0.0.1:${port}` };
+  return { pi, page, cwd, read, file: join(cwd, "app/page.tsx"), at };
 }
 
 /** Another pi started in an app that is already there, with a page port of its own. It is stopped before the app is taken away. */
-async function again(cwd, script = [], { env = {}, ...options } = {}) {
+async function again(cwd, script = [], { env = {}, page: how, ...options } = {}) {
   const port = await freePort();
-  const pi = await start({ cwd, script, typing: 30, env: { PABLO_PAGE_PORT: String(port), PABLO_STREAM: undefined, PABLO_EDIT: undefined, ...env }, ...options });
-  open.push(async () => pi.stop());
-  return pi;
+  const started = await start({ cwd, script, typing: 30, env: { PABLO_PAGE_PORT: String(port), PABLO_STREAM: undefined, PABLO_EDIT: undefined, ...env }, ...options });
+  open.push(async () => started.stop());
+  return (await withPage(started, `http://127.0.0.1:${port}`, how, options.args)).pi;
 }
 
 /** The records kept beside of what files truly hold. */
@@ -82,6 +102,8 @@ function watch(file) {
   };
   look();
   const timer = setInterval(look, 3);
+  // A test that fails before it stops watching must still end: the watching is stopped with the rest of what a test opened.
+  open.push(async () => clearInterval(timer));
   return () => {
     clearInterval(timer);
     // One last look: the reply can be over before the timer next fires.
@@ -397,6 +419,86 @@ test("when the page says something went wrong while a change is drawn early, the
   assert.deepEqual(seen.slice(seen.lastIndexOf(PAGE)), [PAGE, LISTED]);
 });
 
+/** The pieces a page was told of, each once, with when it first heard of it. */
+const pieces = (page) => page.told.filter((state) => state.at?.early && state.at.piece).filter((state, n, all) => all.findIndex((other) => other.at.piece === state.at.piece) === n);
+
+test("the page is told the number of each piece, and a piece it says it drew is followed by the next as soon as that is typed", { skip }, async () => {
+  const { pi, page } = await project(adds);
+  await pi.prompt("/pablo");
+  await pi.prompt("add a list");
+  const drawn = pieces(page);
+  assert.ok(drawn.length >= 4, `${drawn.length} pieces`);
+  assert.deepEqual(drawn.map((state) => state.at.piece), drawn.map((_, n) => n + 1), "numbered from one, each one more than the last");
+  // The last may be the whole of the call, which waits for nothing: it is the others that show the page was heard.
+  const gaps = drawn.slice(1, -1).map((state, n) => state.heardAt - drawn[n].heardAt);
+  assert.ok(Math.min(...gaps) < 300, `the times between pieces were ${gaps.map((gap) => gap.toFixed(0)).join(", ")} ms`);
+});
+
+test("a page that does not say it drew a piece is given the next one only after a while: it may yet fail on the last", { skip }, async () => {
+  const { pi, page, file } = await project(adds, { page: { drawn: false }, typing: 60 });
+  await pi.prompt("/pablo");
+  await pi.prompt("add a list");
+  const drawn = pieces(page);
+  assert.ok(drawn.length >= 2, `${drawn.length} pieces`);
+  const gaps = drawn.slice(1).map((state, n) => state.heardAt - drawn[n].heardAt);
+  // The whole of the call is written when it is whole, and does not wait: that one may come sooner.
+  const waited = gaps.slice(0, -1);
+  assert.ok(waited.length >= 1 && Math.min(...waited) >= 380, `the times between pieces were ${gaps.map((gap) => gap.toFixed(0)).join(", ")} ms`);
+  assert.equal(readFileSync(file, "utf8"), LISTED);
+});
+
+test("while no page is listening nothing is written early: there is no one to say that the page failed", { skip }, async () => {
+  const { pi, cwd, file } = await project(adds, { page: false });
+  await pi.prompt("/pablo");
+  const stop = watch(file);
+  const { records } = await pi.prompt("add a list");
+  assert.deepEqual([...new Set(stop().filter((text) => text !== ""))], [PAGE, LISTED]);
+  assert.deepEqual(notices(records), ["Changed app/page.tsx."]);
+  assert.deepEqual(onRecord(cwd), []);
+});
+
+test("asked for by name with no page listening, it says once why nothing is drawn early", { skip }, async () => {
+  const twice = [adds[0], { says: "and a title", then: [{ edit: { path: "app/page.tsx", oldText: "<h1>Welcome</h1>", newText: "<h1>Welcome back</h1>" } }, { text: "" }] }];
+  const { pi } = await project(twice, { page: false, env: { PABLO_STREAM: "1" } });
+  await pi.prompt("/pablo");
+  await pi.prompt("add a list");
+  await pi.prompt("and a title");
+  assert.deepEqual(notices(pi.records).filter(aboutDrawing), ["No page that has Pablo's tag is open, so changes are not drawn while they are typed."]);
+});
+
+test("a page that comes to listen while a change is being typed is drawn on from then", { skip }, async () => {
+  const { pi, file, at } = await project(adds, { page: false, typing: 80 });
+  await pi.prompt("/pablo");
+  const stop = watch(file);
+  const running = pi.prompt("add a list");
+  // Long enough for the first items of the list to be typed.
+  await new Promise((done) => setTimeout(done, 1600));
+  assert.equal(readFileSync(file, "utf8"), PAGE, "nothing is drawn while no page listens");
+  const page = watcher(at, ORIGIN);
+  open.push(async () => page.close());
+  assert.ok(await page.joined());
+  await running;
+  assert.ok(stop().filter((text) => text !== PAGE && text !== LISTED).length >= 1, "nothing was drawn once the page was there");
+  assert.equal(readFileSync(file, "utf8"), LISTED);
+});
+
+test("a page that shows an error of its development server's is not drawn on, and is again once the error is gone", { skip }, async () => {
+  const twice = [adds[0], { says: "and more", then: [{ edit: { path: "app/page.tsx", oldText: "      </ul>", newText: `${ITEMS.map((item) => `        <li>${item} again</li>`).join("\n")}\n      </ul>` } }, { text: "" }] }];
+  const { pi, page, file } = await project(twice, { page: { failing: true } });
+  await pi.prompt("/pablo");
+  let stop = watch(file);
+  await pi.prompt("add a list");
+  assert.deepEqual([...new Set(stop().filter((text) => text !== ""))], [PAGE, LISTED], "the change was made whole");
+  // The change made, the server no longer shows its error, and the page says so.
+  assert.ok(await page.say({ type: "page", failing: false }));
+  stop = watch(file);
+  await pi.prompt("and more");
+  const between = stop().filter((text) => text !== LISTED && !text.includes("Sixth again"));
+  assert.ok(between.length >= 2, `the next change was seen in ${between.length} states on the way`);
+  // And when it shows one again, while a page that shows none is also listening: the last word counts.
+  assert.ok(await page.say({ type: "page", failing: true }));
+});
+
 test("an error the page reports when nothing is drawn early changes nothing", { skip }, async () => {
   const { pi, file, at } = await project(adds);
   await pi.prompt("/pablo");
@@ -657,7 +759,9 @@ const LAUNCHER = join(PACKAGE, "..", "pablo");
 const noPi = (process.env.PATH ?? "").split(delimiter).some((folder) => folder && existsSync(join(folder, "pi"))) ? false : "there is no pi on the PATH for the launcher to start";
 
 test("the pablo command starts pi in the mode with changes drawn early: nothing else is asked of whoever starts it", { skip: skip || noPi }, async () => {
-  const { pi, file } = await project(adds, { bin: LAUNCHER, extension: null });
+  const { pi, page, file } = await project(adds, { bin: LAUNCHER, extension: null });
+  // The command switches the mode on itself, and the page finds pi once it is there.
+  assert.ok(await page.joined());
   const stop = watch(file);
   const { records } = await pi.prompt("add a list");
   assert.ok(stop().filter((text) => text !== PAGE && text !== LISTED).length >= 3, "the edit was not drawn early");

@@ -364,6 +364,128 @@ test("a dialog that was already up when the change began to be drawn is not this
   await page.close();
 });
 
+/** A piece of a change being drawn, as pi numbers them. */
+const piece = (number) => ({ working: true, file: "src/page.jsx", at: { path: "/work/app/src/page.jsx", lines: [[4, 5]], written: false, early: true, piece: number } });
+const pieceShown = (page, number) => page.waitForFunction((n) => window.__pablo.state.at?.piece === n, number);
+/** The page draws something, as a development server has it do when a file changes. */
+const draws = (page, words = "New") => page.evaluate((text) => void document.body.appendChild(document.createElement("p")).append(text), words);
+
+test("the page says it drew a piece once it has changed after the piece came, and nothing failed", { skip }, async () => {
+  const page = await plainPage();
+  channel.tell(piece(3));
+  await pieceShown(page, 3);
+  assert.deepEqual(await heardOf("drawn", 250), [], "nothing has changed on the page yet");
+  await draws(page);
+  const said = await heardOf("drawn");
+  assert.deepEqual(said.map((one) => one.piece), [3]);
+  // It is said once for a piece, however much the page goes on changing.
+  await draws(page, "More");
+  await page.waitForTimeout(200);
+  assert.equal((await heardOf("drawn", 0)).length, 1);
+  // The next piece is said when the page has changed after that one came.
+  channel.tell(piece(4));
+  await pieceShown(page, 4);
+  await page.waitForTimeout(150);
+  assert.equal((await heardOf("drawn", 0)).length, 1, "the fourth has not been drawn yet");
+  await draws(page, "Still more");
+  assert.deepEqual(await eventuallyDrawn(2), [3, 4]);
+  await page.close();
+});
+
+/** The pieces said to be drawn, once there are `count` of them or time is up. */
+async function eventuallyDrawn(count, ms = 1000) {
+  const until = Date.now() + ms;
+  while (heard.filter((one) => one.type === "drawn").length < count && Date.now() < until) await new Promise((done) => setTimeout(done, 20));
+  return heard.filter((one) => one.type === "drawn").map((one) => one.piece);
+}
+
+test("a piece the page fails on is not said to be drawn", { skip }, async () => {
+  const page = await plainPage();
+  channel.tell(piece(5));
+  await pieceShown(page, 5);
+  // As a page fails while drawing: what it showed is taken away, and the error is given out, in one go.
+  await page.evaluate(() => {
+    document.body.appendChild(document.createElement("p")).append("This page could not load");
+    window.reportError(new Error("Objects are not valid as a React child"));
+  });
+  assert.equal((await heardOf("error")).length, 1);
+  await page.waitForTimeout(300);
+  assert.deepEqual(await heardOf("drawn", 0), []);
+  await page.close();
+});
+
+test("nor one that brings up the development server's error dialog, even where no error is given out", { skip }, async () => {
+  const page = await plainPage();
+  await page.evaluate(() => document.body.appendChild(document.createElement("nextjs-portal")).attachShadow({ mode: "open" }));
+  await page.waitForTimeout(150);
+  // More than once: the dialog is also looked for every so often, and that alone may find it in time.
+  for (const number of [6, 7, 8]) {
+    channel.tell(piece(number));
+    await pieceShown(page, number);
+    // The page changes, and the dialog comes up a moment after.
+    await page.evaluate(() => {
+      document.body.appendChild(document.createElement("p")).append("This page could not load");
+      setTimeout(() => document.querySelector("nextjs-portal").shadowRoot.appendChild(document.createElement("div")).setAttribute("data-nextjs-dialog", ""), 40);
+    });
+    await eventually(() => heard.filter((said) => said.type === "error").length === number - 5);
+    await page.waitForTimeout(200);
+    assert.deepEqual(await heardOf("drawn", 0), []);
+    await page.evaluate(() => document.querySelector("nextjs-portal").shadowRoot.replaceChildren());
+    await eventually(() => heard.findLast((said) => said.type === "page")?.failing === false);
+  }
+  assert.equal((await heardOf("error", 0)).length, 3);
+  await page.close();
+});
+
+test("what changes outside the page's body is not the page drawing, nor is anything when no piece is being drawn", { skip }, async () => {
+  const page = await plainPage();
+  channel.tell(piece(7));
+  await pieceShown(page, 7);
+  // A style sheet arrives before what it is for, and this script's own badge is not the page.
+  await page.evaluate(() => void document.head.appendChild(document.createElement("style")).append("p { color: red }"));
+  channel.tell({ line: "Changed the page" });
+  await page.waitForTimeout(300);
+  assert.deepEqual(await heardOf("drawn", 0), []);
+  // An edit that is only pointed at, or made, is no piece.
+  channel.tell(at("src/page.jsx", [[4, 4]]));
+  await page.waitForFunction(() => window.__pablo.state.at && !window.__pablo.state.at.early);
+  await draws(page);
+  await page.waitForTimeout(300);
+  assert.deepEqual(await heardOf("drawn", 0), []);
+  await page.close();
+});
+
+test("the page says when the development server comes to show an error, and when it no longer does", { skip }, async () => {
+  const page = await plainPage();
+  assert.equal((await heardOf("hello"))[0]?.failing, false, "none when it said hello");
+  // No change is being drawn: this is the app's own, and no error is told. But pi is to know it is there.
+  await page.evaluate(() => document.body.appendChild(document.createElement("nextjs-portal")).attachShadow({ mode: "open" }).appendChild(document.createElement("div")).setAttribute("data-nextjs-dialog", ""));
+  assert.deepEqual((await heardOf("page")).map((said) => said.failing), [true]);
+  await page.evaluate(() => document.querySelector("nextjs-portal").remove());
+  await eventually(() => heard.filter((said) => said.type === "page").length === 2);
+  assert.deepEqual(heard.filter((said) => said.type === "page").map((said) => said.failing), [true, false]);
+  assert.deepEqual(await heardOf("error", 0), []);
+  await page.close();
+});
+
+test("a page loaded while the development server shows an error says so with its hello", { skip }, async () => {
+  const page = await browser.newPage();
+  // The dialog is there before the script is.
+  await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => document.body.appendChild(document.createElement("vite-error-overlay"))));
+  await page.goto(`http://localhost:${app.address().port}/`);
+  await page.waitForFunction(() => window.__pablo?.state);
+  await eventually(() => heard.some((said) => said.type === "hello"));
+  assert.equal(heard.find((said) => said.type === "hello").failing, true);
+  await page.close();
+});
+
+/** Waits until something is so, or time is up. */
+async function eventually(test, ms = 2000) {
+  const until = Date.now() + ms;
+  while (!test() && Date.now() < until) await new Promise((done) => setTimeout(done, 20));
+  return test();
+}
+
 /** The badge as the page shows it: its state and its words, or null when it is not shown. */
 const badge = (page) =>
   page.evaluate(() => {
@@ -379,7 +501,7 @@ test("a page with the tag says hello, shows what pi is doing as it changes, and 
   await page.waitForFunction(() => window.__pablo?.state);
   assert.deepEqual(await badge(page), { state: "idle", words: "Pablo" });
   await page.waitForTimeout(100);
-  assert.deepEqual(heard, [{ type: "hello", url: address }]);
+  assert.deepEqual(heard, [{ type: "hello", url: address, failing: false }]);
 
   channel.tell({ working: true });
   await page.waitForFunction(() => window.__pablo.state.working);

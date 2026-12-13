@@ -26,11 +26,11 @@ const upTo = (text: string, mark: string) => text.slice(0, text.indexOf(mark) + 
 const edit = (path: string, oldText: string, typed: string) => ({ path, edits: [{ oldText, newText: typed }] });
 
 /** An app, and the one who writes early into it. `seen` is every early write. */
-function setup(files: Record<string, string> = { "app/page.tsx": PAGE }, { typescript = true } = {}) {
+function setup(files: Record<string, string> = { "app/page.tsx": PAGE }, { typescript = true, ...more }: { typescript?: boolean; hold?: number; watched?: boolean } = {}) {
   const dir = app(files, { typescript });
   const seen: Early[] = [];
   const at = (path: string) => join(dir, path);
-  const early = new Speculator({ appDir: dir, files: disk, resolve: at, clock: () => 0, wrote: (write) => seen.push(write) });
+  const early = new Speculator({ appDir: dir, files: disk, resolve: at, clock: () => 0, wrote: (write) => seen.push(write), ...more });
   const read = (path: string) => disk.read(at(path));
   /** What a tool that runs now would take the file to hold. */
   const truly = (path: string) => {
@@ -400,6 +400,98 @@ test("told to stand down, it takes back what it wrote and writes no more until t
   assert.equal(truly("app/page.tsx"), PAGE);
 });
 
+/** The edit as far as each item of the list, one after another. */
+const ITEMS = ["<li>First</li>\n", "<li>Second</li>\n", "<li>Third</li>\n"].map((mark) => upTo(WITH_LIST, mark));
+
+test("each part written early has a number, and the next part waits until the last is said to be drawn", { skip }, () => {
+  const { early, seen, read } = setup(undefined, { hold: 400 });
+  const first = early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[0]), false, 1000);
+  assert.equal(first?.piece, 1);
+  // The gap between writes is long past. The page has not said that it drew the first part: it may yet fail on it.
+  assert.equal(early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[1]), false, 1200), null);
+  assert.equal(read("app/page.tsx"), ONE_ITEM, "the file holds the first part still");
+  assert.equal(early.flush(1250), null, "nor when asked again");
+  early.drawn(1, 1260);
+  const second = early.flush(1260);
+  assert.equal(second?.piece, 2, "said to be drawn, the next part is written at once");
+  assert.ok(read("app/page.tsx")?.includes("<li>Second</li>"));
+  // What is taken back is no part, and has no number.
+  early.takeBack();
+  assert.deepEqual(seen.map((write) => write.piece), [1, 2, undefined]);
+});
+
+test("it does not wait for ever: a part that changes nothing on the page is never said to be drawn", { skip }, () => {
+  const { early, read } = setup(undefined, { hold: 400 });
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[0]), false, 1000);
+  assert.equal(early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[1]), false, 1200), null);
+  assert.equal(early.due(1200), 200, "the wait is over 400 ms after the part was written");
+  assert.equal(early.flush(1399), null);
+  assert.ok(early.flush(1400), "then the next part is written, with no word of the last");
+  assert.ok(read("app/page.tsx")?.includes("<li>Second</li>"));
+});
+
+test("word of an older part is not word of the last one", { skip }, () => {
+  const { early, read } = setup(undefined, { hold: 400 });
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[0]), false, 1000);
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[1]), false, 1400);
+  assert.ok(read("app/page.tsx")?.includes("<li>Second</li>"), "the second part, written when the wait for the first was over");
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[2]), false, 1600);
+  early.drawn(1, 1610);
+  assert.equal(early.flush(1610), null, "the first is drawn: the second may still fail");
+  early.drawn(2, 1620);
+  assert.ok(early.flush(1620));
+  assert.ok(read("app/page.tsx")?.includes("<li>Third</li>"));
+});
+
+test("a page that is slow to draw is waited for longer: twice as long as it has lately taken", { skip }, () => {
+  const { early } = setup(undefined, { hold: 400 });
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[0]), false, 1000);
+  // The first part took 700 ms to be drawn. By then the second was written, 400 ms after the first.
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[1]), false, 1400);
+  early.drawn(1, 1700);
+  early.drawn(2, 2050);
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[2]), false, 2100);
+  // The third part is waited for 1400 ms, not 400.
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, WITH_LIST.slice(0, -3)), false, 2600);
+  assert.equal(early.due(2600), 900);
+});
+
+test("the end of a call does not wait for the page", { skip }, () => {
+  const { early, read } = setup(undefined, { hold: 400 });
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[0]), false, 1000);
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, WITH_LIST), true, 1010);
+  assert.equal(read("app/page.tsx"), LISTED, "the whole edit is what the tool is about to write");
+});
+
+test("without a wait set, parts follow each other as fast as the gap between writes allows", { skip }, () => {
+  const { early, read } = setup();
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[0]), false, 1000);
+  assert.ok(early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[1]), false, 1120));
+  assert.ok(read("app/page.tsx")?.includes("<li>Second</li>"));
+});
+
+test("while no one is there who would say that the page failed, nothing is written early", { skip }, () => {
+  const { early, seen, read } = setup(undefined, { hold: 400, watched: false });
+  assert.equal(early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[0]), false, 1000), null);
+  assert.equal(early.due(1000), null, "and nothing is waited for");
+  assert.equal(early.flush(5000), null);
+  assert.deepEqual(seen, []);
+  // Someone is there now: what is typed so far is written when next asked.
+  early.watch(true);
+  assert.equal(early.due(5000), 0);
+  assert.ok(early.flush(5000));
+  assert.equal(read("app/page.tsx"), ONE_ITEM);
+  // And gone again: what is drawn stays as it is, and no more is added to it.
+  early.watch(false);
+  assert.equal(early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[1]), false, 9000), null);
+  assert.equal(read("app/page.tsx"), ONE_ITEM);
+  // Not the whole of a call either: the tool writes that itself a moment later.
+  assert.equal(early.update("c1", "edit", edit("app/page.tsx", TITLE, WITH_LIST), true, 9500), null);
+  assert.equal(read("app/page.tsx"), ONE_ITEM);
+  assert.deepEqual(early.takeBack().length, 1, "what was drawn is taken back when the reply is over, as ever");
+  assert.equal(read("app/page.tsx"), PAGE);
+});
+
 test("a call that has no id yet is not drawn: two such calls could not be told apart", { skip }, () => {
   const { early, seen, read } = setup();
   assert.equal(early.update("", "edit", edit("app/page.tsx", TITLE, WITH_LIST), true, 1000), null);
@@ -425,12 +517,12 @@ test("the one listening is told when what was written early is taken back: the f
   // Told to stand down.
   early.update("c2", "edit", part, false, 2000);
   early.standDown();
-  assert.deepEqual(seen.slice(2), [{ path: page, truly: PAGE, text: ONE_ITEM }, back]);
+  assert.deepEqual(seen.slice(2), [{ path: page, truly: PAGE, text: ONE_ITEM, piece: 2 }, back]);
   early.takeBack();
   // The reply over, and its tool never run.
   early.update("c3", "edit", part, false, 3000);
   early.takeBack();
-  assert.deepEqual(seen.slice(4), [{ path: page, truly: PAGE, text: ONE_ITEM }, back]);
+  assert.deepEqual(seen.slice(4), [{ path: page, truly: PAGE, text: ONE_ITEM, piece: 3 }, back]);
   // A new file is taken away: there is truly none.
   early.update("c4", "write", { path: "app/card.tsx", content: upTo(CARD, "<p>Hello</p>\n") }, false, 4000);
   assert.equal(seen.length, 7);
@@ -440,7 +532,7 @@ test("the one listening is told when what was written early is taken back: the f
   early.update("c5", "edit", edit("app/page.tsx", TITLE, WITH_LIST), true, 5000);
   early.ran("c5", page, LISTED);
   early.takeBack();
-  assert.deepEqual(seen.at(-1), { path: page, truly: PAGE, text: LISTED });
+  assert.deepEqual(seen.at(-1), { path: page, truly: PAGE, text: LISTED, piece: 5 });
 });
 
 test("in an app without TypeScript nothing is written early", () => {

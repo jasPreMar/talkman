@@ -9,6 +9,10 @@
 //    moment is a page that cannot be drawn.
 // 5. It declares nothing twice, and draws no element twice that a page has one of.
 //
+// What stands where the code can never get to (below a `return`, in the same block) is not held against the
+// text under 2 and 5: it draws nothing and asks for no name. A line of the old text kept below the new
+// `return` that takes its place is the case met.
+//
 // It cannot know that the code will run without throwing. That is what the page's own report is for.
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -151,21 +155,36 @@ export class Gate {
     // looked at without the browser's own types.
     // Two of an element a page has one of parse, and are an error when drawn: an old <head> kept beside the
     // new one being typed is the case met.
+    // What stands below a `return` or a `throw`, in the same block, is never got to: it draws nothing, and a
+    // name it uses is never asked for. A function there is the exception, since it can be called from above.
     const typeSpots = new Set<number>();
-    const walk = (node: any, inType: boolean) => {
+    const never: [number, number][] = [];
+    const leaves = (statement: any) => ts.isReturnStatement(statement) || ts.isThrowStatement(statement);
+    const walk = (node: any, inType: boolean, dead: boolean) => {
       const typed = inType || (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node);
       if (typed && ts.isIdentifier(node)) typeSpots.add(node.getStart(source));
-      if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      if (!dead && (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node))) {
         const name = node.tagName.getText(source);
         if (ONLY_ONE.has(name)) found.single.set(name, (found.single.get(name) ?? 0) + 1);
       }
-      ts.forEachChild(node, (child: any) => walk(child, typed));
+      const unreached = new Set<any>();
+      if (!dead && Array.isArray(node.statements)) {
+        let left = false;
+        for (const statement of node.statements) {
+          if (left && !ts.isFunctionDeclaration(statement)) {
+            unreached.add(statement);
+            never.push([statement.getStart(source), statement.getEnd()]);
+          } else if (leaves(statement)) left = true;
+        }
+      }
+      ts.forEachChild(node, (child: any) => walk(child, typed, dead || unreached.has(child)));
     };
-    walk(source, false);
+    walk(source, false, false);
+    const reached = (at: number) => !never.some(([from, to]) => at >= from && at < to);
     for (const d of program.getSemanticDiagnostics(source)) {
       if (d.start === undefined) continue;
       if (MISSING_NAME.has(d.code)) {
-        if (!typeSpots.has(d.start)) found.missing.add(text.slice(d.start, d.start + d.length));
+        if (!typeSpots.has(d.start) && reached(d.start)) found.missing.add(text.slice(d.start, d.start + d.length));
       } else if (DECLARED_TWICE.has(d.code)) found.twice.add(text.slice(d.start, d.start + d.length));
       // Errors of grammar the checker reports ("a const must be given a value") have numbers below 2000.
       else if (d.code < 2000) found.grammar.set(d.code, ts.flattenDiagnosticMessageText(d.messageText, " "));

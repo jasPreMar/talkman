@@ -390,10 +390,15 @@ const component = (name: string | undefined) => /^[A-Z]/.test(name ?? "") || (na
  *  - among an element's children, or straight after a whole element;
  *  - between whole statements, at the depth the edit started at;
  *  - between the whole rows of a list of plain data.
+ * And never anywhere inside a thing written out with its names (`{ label: ..., icon: ... }`) that is not
+ * whole yet, however far inside: half of it is not it. Closed where it stands it lacks what was to come, and
+ * what was to be made of it is not typed yet either, so the page would be handed the thing itself. A page
+ * given a list of such things to show as its content does not draw: it fails.
  * `extra` is what is open at the cut beyond what the old lines to follow stand in, and `base` is the
  * innermost thing they stand in.
  */
 function grows(cut: Cut, extra: Frame[], base: Frame | undefined, lineEnd: boolean, before: string): boolean {
+  if (extra.some((frame) => frame.t === "object")) return false;
   const inner = extra[extra.length - 1];
   if (!inner) {
     // At the depth the edit started at: anywhere among an element's children, else only after a whole statement.

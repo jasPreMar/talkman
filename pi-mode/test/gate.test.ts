@@ -96,6 +96,37 @@ test("an element a page has one of is not drawn twice", { skip }, () => {
   assert.deepEqual(gate.check(page, PAGE.replace("</main>", "</main><main />").replace("return ", "return <>").replace(";\n}", "</>;\n}")), { ok: false, why: "would draw <main> twice" });
 });
 
+/** The page with a new return typed above its own: what stood there is kept below until the new text gets to it. */
+const ABOVE = PAGE.replace("  return <main>", "  return (\n    <main>\n      <h1>New</h1>\n    </main>\n  )\n  return <main>");
+
+test("what stands after a return can never run: an element there is not one drawn twice", { skip }, () => {
+  const { gate, page } = project();
+  assert.deepEqual(gate.check(page, ABOVE), { ok: true, why: "" });
+  // After a throw it is the same.
+  assert.equal(gate.check(page, PAGE.replace("  return <main>", `  throw new Error("not yet");\n  return <><main /><main /></>;\n  return <main>`)).ok, true);
+});
+
+test("a name used only where the code can never get to is not waited for", { skip }, () => {
+  const { gate, page } = project();
+  // The import the kept line needed is gone: the new text did not type it again. Nothing asks for the name.
+  assert.deepEqual(gate.check(page, ABOVE.replace(`import { Button } from "./button";\n\n`, "")), { ok: true, why: "" });
+  // Where the code does get to, it is waited for as before.
+  assert.deepEqual(gate.check(page, PAGE.replace(`import { Button } from "./button";\n\n`, "")), { ok: false, why: 'uses "Button", which is not there yet' });
+});
+
+test("what can still run is held against the text as before", { skip }, () => {
+  const { gate, page } = project();
+  // A return taken only sometimes ends nothing.
+  assert.deepEqual(gate.check(page, PAGE.replace("  return <main>", "  if (window.innerWidth > 600) return <main />;\n  return <main>")), { ok: false, why: "would draw <main> twice" });
+  // A function below a return is called from above it.
+  const called = PAGE.replace("  return <main><h1>Welcome</h1><Button /></main>;", "  return <><main /><Extra /></>;\n  function Extra() {\n    return <main />;\n  }");
+  assert.deepEqual(gate.check(page, called), { ok: false, why: "would draw <main> twice" });
+  assert.deepEqual(gate.check(page, called.replace("return <main />;", "return <Missing />;")), { ok: false, why: 'uses "Missing", which is not there yet' });
+  // What a bundler stops at, it stops at wherever it stands.
+  assert.deepEqual(gate.check(page, PAGE.replace(";\n}", ";\n  const a = 1;\n  const a = 2;\n}")), { ok: false, why: 'declares "a" twice' });
+  assert.match(gate.check(page, PAGE.replace(";\n}", ";\n  return <main>;\n}")).why, /does not parse/);
+});
+
 test("what the file already lacked before is not held against it", { skip }, () => {
   const { gate, page, dir } = project();
   const other = join(dir, "app/other.tsx");

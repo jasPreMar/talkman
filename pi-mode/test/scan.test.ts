@@ -10,7 +10,7 @@ const cuts = (text: string) => scan(text).cuts.map((cut) => `${cut.pos} ${cut.ki
 test("what is open is kept in the order it was opened", () => {
   assert.deepEqual(open("<ul>\n  <li>a</li>\n  <li>b"), ["el ul", "el li"]);
   assert.deepEqual(open("function f() {\n  return (\n    <main className={x"), ["brace", "paren", "tag main", "jsxExpr"]);
-  assert.deepEqual(open("const rows = [\n  { a: 1 },\n  { a: (2"), ["bracket", "brace", "paren"]);
+  assert.deepEqual(open("const rows = [\n  { a: 1 },\n  { a: (2"), ["bracket", "object", "paren"]);
   assert.deepEqual(open("<p>{`a ${b"), ["el p", "jsxExpr", "tmpl", "tmplExpr"]);
 });
 
@@ -72,4 +72,36 @@ test("a closer that matches nothing is noticed", () => {
   assert.equal(scan("<ul><li>a</p>").broken, true);
   assert.equal(scan("const a = [1, 2);").broken, true);
   assert.equal(scan("<ul><li>a</li></ul>").broken, false);
+});
+
+test("a brace that opens an object written out is told from one that opens a block", () => {
+  const innermost = (text: string) => open(text).at(-1);
+  // A block: after a parenthesis, after an arrow, after a word that takes one, and where a statement starts.
+  for (const text of ["function f() {", "if (a) {", "const f = () => {", "items.map((item) =>\n  {", "if (a) {} else {", "try {", "class A {", "a = 1;\n{", "{", "function f() {\n  {"]) assert.equal(innermost(text), "brace", text);
+  // An object: wherever a value is expected.
+  for (const text of ["const a = {", "f({", "[{", "return {", "const f = () => ({", "x = y || {", "export default {", "const a = b >= {"]) assert.equal(innermost(text), "object", text);
+  assert.deepEqual(open("<p style={{"), ["tag p", "jsxExpr", "object"]);
+  assert.deepEqual(open("<p>{`${{"), ["el p", "jsxExpr", "tmpl", "tmplExpr", "object"]);
+  // Closed, either is gone, and both are closed the same way.
+  assert.deepEqual(open("const a = { b: 1 };\nif (a) { a.b = 2; }\nfor (;;) {"), ["brace"]);
+  assert.equal(closer({ t: "object", at: 0 }), "}");
+  assert.equal(scan("const a = { b: { c: [1] } };").broken, false);
+});
+
+test("an either-or whose second half is not typed yet is open, and is closed with nothing for that half", () => {
+  assert.deepEqual(open("<p>{wide ? ("), ["el p", "jsxExpr", "cond", "paren"]);
+  assert.deepEqual(open("<p>{wide ? (<b>Yes</b>) : ("), ["el p", "jsxExpr", "paren"], "the second half is typed: it is whole again");
+  assert.equal(closersTo(scan("<p>{wide ? (<b>Yes").end.stack, null), "</b>) : null}</p>");
+  assert.equal(closersTo(scan("<p>{a ? b ? <i>1").end.stack, null), "</i> : null : null}</p>", "one inside another");
+  assert.equal(closer({ t: "cond", at: 0 }), " : null");
+});
+
+test("a question mark that is no either-or opens nothing", () => {
+  // Something that may not be there, asked for or given: `?.`, `??`, and `?:` in what a thing is said to be.
+  assert.deepEqual(open("const a = b?.c ?? d;\nfunction f(a?: string, b?: number) {"), ["brace"]);
+  assert.deepEqual(open("const f = (a?, b?) => {"), ["brace"], "one left open by mistake is dropped where it could not go on");
+  assert.deepEqual(open("type A = B extends C ? D : E;\nconst g = [a ? 1 : 2, {"), ["bracket", "object"]);
+  assert.equal(scan("const f = (a?, b?) => { return [a ? 1 : 2]; };\nconst g = { a: b ? 1 : 2 };").broken, false);
+  // A decimal after it is the either-or's first half: `a ?.5 : 1`.
+  assert.deepEqual(open("const a = b ?.5"), ["cond"]);
 });

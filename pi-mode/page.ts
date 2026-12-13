@@ -29,9 +29,10 @@ export type State = {
  * project's folder, and ranges of lines, counted from 1, both ends in. Before the edit is `written` the lines
  * are of the file as it still is; after, of the file as it now is, which the page may take a moment to draw.
  * With `early` the edit is not written yet, but as much of it as is typed has been put in the file for the
- * page to draw: the lines are of that.
+ * page to draw: the lines are of that, and `piece` is the number of what was put there, counted through all
+ * that ever were. A page says `drawn` with that number when it has drawn the piece and nothing failed.
  */
-export type At = { path: string; lines: [from: number, to: number][]; written: boolean; early?: boolean };
+export type At = { path: string; lines: [from: number, to: number][]; written: boolean; early?: boolean; piece?: number };
 
 /** What a page says: a kind, and whatever goes with it. */
 export type Said = { type: string; [more: string]: unknown };

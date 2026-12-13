@@ -53,6 +53,11 @@ const BY_LINE = process.env.PABLO_EDIT === "lines";
 const STREAM = process.env.PABLO_STREAM !== "0";
 const STREAM_ASKED = process.env.PABLO_STREAM === "1";
 /**
+ * How long the next piece of a change waits for the page to say that it drew the last one, in ms, when the
+ * page says nothing: a piece that changes nothing to see is never said to be drawn.
+ */
+const HOLD = 400;
+/**
  * While the mode is on the model is asked for no summary of its reasoning (see quiet.ts). With PABLO_QUIET=0
  * it is asked as pi asks.
  */
@@ -107,6 +112,22 @@ export default function pablo(pi: ExtensionAPI): void {
   let ui: ExtensionContext["ui"] | undefined;
   /** The page last heard from, as the footer names it. */
   let pageName = "";
+  /** How many pages are listening, and whether the one last heard from shows an error of its development server's. */
+  let listening = 0;
+  let failing = false;
+  /**
+   * Whether a page is watching that would say when a piece of a change fails on it. Only then is anything
+   * drawn early. A page that shows an error already is not: its development server may load it afresh at
+   * the next change to a file, and a piece is no file to be loaded on.
+   */
+  const watched = () => listening > 0 && !failing;
+  /** The one that writes early is told whether a page is watching, and what waited for one goes on. */
+  function watch() {
+    if (!early) return;
+    early.watch(watched());
+    early.flush();
+    soon();
+  }
   const channel = new Channel({
     heard(said: Said) {
       if (said.type === "hello" && typeof said.url === "string") {
@@ -117,13 +138,25 @@ export default function pablo(pi: ExtensionAPI): void {
         }
         ui?.setStatus(PAGE_STATUS, pageName ? `page · ${pageName}` : "page");
       }
+      if (said.type === "hello" || said.type === "page") {
+        failing = said.failing === true;
+        watch();
+      }
+      // The page has drawn a piece and did not fail on it: the next piece need not wait any longer.
+      if (said.type === "drawn" && typeof said.piece === "number" && early) {
+        early.drawn(said.piece);
+        early.flush();
+        soon();
+      }
       // Something went wrong on the page while a change is drawn early. Whatever the cause, what was written
       // early is taken back at once: the app is whole again, and the change is made when the tool makes it.
       if (said.type === "error" && early?.showing()) early.standDown();
       pi.events.emit(PAGE_SAID, said);
     },
     pages(count) {
+      listening = count;
       if (count === 0) ui?.setStatus(PAGE_STATUS, undefined);
+      watch();
     },
   });
 
@@ -137,6 +170,8 @@ export default function pablo(pi: ExtensionAPI): void {
   /** The one that writes early, from when the mode is first on. Null when nothing is written early. */
   let early: Speculator | null = null;
   let asked = false;
+  /** Asked for by name, it has said that no page is there to draw a change on while it is typed. */
+  let saidNoPage = false;
   /** A folder beside the app's files that no dev server watches. */
   const beside = join(process.cwd(), "node_modules", ".cache", "pablo");
   /** Each write is made there and put in the file's place whole. */
@@ -172,12 +207,15 @@ export default function pablo(pi: ExtensionAPI): void {
       files,
       record: records,
       resolve: (path) => fileOf(path, cwd),
+      hold: HOLD,
+      watched: watched(),
       // The page is told that a change is being drawn early, with the lines drawn so far as they are in what
-      // was written. It keeps its outline where it is meanwhile, and listens for the page failing. When what
-      // was drawn is taken back it is told that nothing is being edited, and the outline goes.
+      // was written, and the number of the piece. It keeps its outline where it is meanwhile, listens for
+      // the page failing, and says when the piece is drawn. When what was drawn is taken back it is told
+      // that nothing is being edited, and the outline goes.
       wrote(write: Early) {
         const lines = write.text === null ? [] : changed(write.truly, write.text);
-        channel.tell(lines.length ? { file: relative(cwd, write.path), at: { path: write.path, lines, written: false, early: true } } : { at: null });
+        channel.tell(lines.length ? { file: relative(cwd, write.path), at: { path: write.path, lines, written: false, early: true, piece: write.piece } } : { at: null });
       },
     });
     if (made.available) early = made;
@@ -524,6 +562,10 @@ export default function pablo(pi: ExtensionAPI): void {
     early?.update(call.id, call.name, call.arguments, typed.type === "toolcall_end");
     soon();
     if (!WRITES.has(call.name)) return;
+    if (STREAM_ASKED && early && listening === 0 && !saidNoPage) {
+      saidNoPage = true;
+      ctx.ui.notify("No page that has Pablo's tag is open, so changes are not drawn while they are typed.", "warning");
+    }
     const path = pathOf(call.arguments, typed.type === "toolcall_end");
     const file = path ? fileOf(path, ctx.cwd) : "";
     // Once something of the change is drawn, the page has been told the lines as they are drawn.
