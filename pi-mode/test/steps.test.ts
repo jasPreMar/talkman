@@ -41,6 +41,17 @@ test("a file written twice in a run keeps what it held before the first write", 
   assert.deepEqual(history.end(), { changes: [{ path: "/a", before: "a1", after: "a3" }] });
 });
 
+test("a file can be touched with what it truly holds, when what is in it is ahead of that", () => {
+  // A change drawn while it is typed is in the file before the tool that makes it has run.
+  const { held, files } = memory({ "/a": "a1 with part of a2", "/new": "part of a new file" });
+  const history = new History(files);
+  history.touch("/a", "a1");
+  history.touch("/new", null);
+  held.set("/a", "a2");
+  held.set("/new", "new");
+  assert.deepEqual(history.end(), { changes: [{ path: "/a", before: "a1", after: "a2" }, { path: "/new", before: null, after: "new" }] });
+});
+
 test("a file touched and left the same is not part of the step", () => {
   const { held, files } = memory({ "/a": "a1", "/b": "b1" });
   const history = new History(files);

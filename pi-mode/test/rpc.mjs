@@ -22,15 +22,15 @@ export function piBin(env = process.env, has = existsSync) {
 /**
  * Starts pi in `cwd`. With `script`, the model is the stand-in; without, `args` must name a real one.
  * `home` is pi's settings folder (a new one by default, removed at the end unless it was given).
- * `delay` and `typing` slow the stand-in down: see standin.mjs.
+ * `delay`, `typing` and `quiet` slow the stand-in down: see standin.mjs.
  * `wait` is how long a prompt may take, in milliseconds, before it is given up on.
  * `env` is added to what pi is started with.
  */
-export async function start({ cwd, script, args = [], bin = piBin(), extension = PACKAGE, home, session = false, delay = 0, typing = 0, wait = 30_000, env: more = {} }) {
+export async function start({ cwd, script, args = [], bin = piBin(), extension = PACKAGE, home, session = false, delay = 0, typing = 0, quiet = 0, wait = 30_000, env: more = {} }) {
   const made = home ? null : mkdtempSync(join(tmpdir(), "pablo-pi-home-"));
   const dir = home ?? made;
   const log = join(dir, "requests.jsonl");
-  const model = script ? await serve(script, { log, delay, typing }) : null;
+  const model = script ? await serve(script, { log, delay, typing, quiet }) : null;
   // The channel to the page and the door for heard words take any free port unless a test names one, so pis run side by side never meet.
   const env = { PABLO_PAGE_PORT: "0", PABLO_VOICE_PORT: "0", ...process.env, ...more };
   // A name given as undefined is taken away, so a test can start pi without it.
