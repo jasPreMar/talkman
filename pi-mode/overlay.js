@@ -195,6 +195,8 @@
   // what was changed is seen once the page has drawn it, and then the outlines fade.
   /** How long the outlines stay once pi says nothing more of where, in milliseconds. */
   const STAY = 1600;
+  /** How long the outlines stay once the change is seen drawn: just long enough to be seen turned green. */
+  const SEEN = 250;
   /** How long lines already written wait for the page to draw them before they are looked for anyway. */
   const DRAWN_WAIT = 700;
   /** How long after the page last changed it is looked at again. */
@@ -210,6 +212,8 @@
   let looks = 0;
   let again = 0;
   let leave = 0;
+  /** The change has been seen drawn, and the outlines are on their way out. */
+  let seen = false;
   let frame = 0;
 
   /** A path as its parts, whichever way its slashes lean and wherever it claims to start. */
@@ -273,6 +277,11 @@
     }
     for (const mark of marks.values()) mark.classList.toggle("written", at.written);
     place();
+    if (at.written && marks.size && !seen) {
+      seen = true;
+      clearTimeout(leave);
+      leave = setTimeout(over, SEEN);
+    }
   }
 
   function drop(element, mark) {
@@ -306,11 +315,22 @@
     again = setTimeout(look, SETTLE);
   });
 
+  /** The outlines go, and the page is no longer watched. */
+  function over() {
+    target = null;
+    seen = false;
+    watcher.disconnect();
+    clearTimeout(again);
+    looks += 1;
+    for (const [element, mark] of marks) drop(element, mark);
+  }
+
   pablo.follow((state) => {
     const at = state && state.file && state.at ? { file: state.file, ...state.at } : null;
     if (at) {
       clearTimeout(leave);
       clearTimeout(again);
+      seen = false;
       const first = !target;
       target = at;
       // What the server answered before may be of code since changed by hand.
@@ -322,15 +342,9 @@
         answers = new Map();
         again = setTimeout(look, DRAWN_WAIT);
       } else look();
-    } else if (target) {
+    } else if (target && (!seen || !state)) {
       clearTimeout(leave);
-      leave = setTimeout(() => {
-        target = null;
-        watcher.disconnect();
-        clearTimeout(again);
-        looks += 1;
-        for (const [element, mark] of marks) drop(element, mark);
-      }, state ? STAY : 0);
+      leave = setTimeout(over, state ? STAY : 0);
     }
   });
 

@@ -172,6 +172,10 @@ test("lines of a file already written are shown once the page has drawn them", {
   assert.deepEqual(await outlined(page), ["Welcome"]);
   await page.evaluate(() => document.querySelector("h1").insertAdjacentHTML("afterend", '<h2 data-at="/work/app/src/page.jsx:5" style="width:250px">New</h2>'));
   await outlines(page, ["New"]);
+  // Once the change is seen drawn, the outline goes almost at once, without waiting for pi to finish.
+  const shown = Date.now();
+  await outlines(page, []);
+  assert.ok(Date.now() - shown < 800, `${Date.now() - shown} ms`);
   await page.close();
 });
 
