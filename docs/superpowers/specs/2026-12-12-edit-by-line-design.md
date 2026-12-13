@@ -1,0 +1,134 @@
+# Edit by line: the model points at lines and types no old code
+
+A short design for Jason to approve. Nothing here is built yet.
+
+## Why
+
+The wait for a change is mostly the model writing. Measured on 14 voice sessions (about 600 changes), the model's time for an edit is close to a straight line: about 1 second fixed, then 5.7 ms for every token it writes on Sonnet (7.3 on Opus, 3.8 on Haiku). So the way to shorten it, without changing the model or its reasoning, is to have it write less.
+
+Two things it writes today are not the change itself.
+
+**Old code, typed back.** pi's edit tool finds its place by exact text, so for every edit the model first types the code that is already there.
+
+| | Share of what an edit types | Time, typical edit | Time, slow end | Share of all model time |
+|---|---|---|---|---|
+| Card test runs (2026-12-11) | 24% | 0.3 s | 0.9 s | 10% |
+| Real work (evening of 2026-12-12) | 35% | 0.5 s | 2.4 s | 19% |
+
+**A whole file, written again.** The write tool is allowed on a file the model already knows, and it uses it: 16 times in the real-work sessions, 95 seconds, 14% of all model time there.
+
+The earlier design (`2026-12-11-current-file-after-edit-design.md`) set this aside as approach B, on a measured 0.2 to 0.3 s per edit on Sonnet. That number holds for the card test. It is about twice that on real work, where the pieces being changed are larger, and it is a fifth of everything the model does there. That design also said this needs the model to have a current picture of the file first. It now does.
+
+## The change
+
+In Pablo's mode only. With the mode off, pi's tools are exactly pi's own.
+
+1. **Lines are numbered where the model sees a file.** What the read tool gives, and what is shown after each edit, has each line's number in front of it, set apart by a mark that does not occur in code (`12│`).
+2. **An edit names lines.** The edit tool keeps its name and takes, for one file, a list of `{ from, to, text }`: put `text` in place of lines `from` to `to`. With `to` one less than `from`, `text` goes in before line `from` and nothing is taken out. Empty `text` takes the lines out. Every edit in one reply counts lines as the model was last shown them, the same way pi's edits all match the original file. They may not overlap.
+3. **A stale number never lands.** The mode keeps, for each file, the text the model was last shown. If the file on disk is not that text (Jason saved it, another tool changed it, an undo moved it), the edit is not made, and the model is shown the file as it is, to try again. The same when it has not seen the file at all.
+4. **Write makes new files only.** Write to a file that exists is not made; the model is told to change it with edit, and is shown the file. Replacing every line of a file is still possible, as one edit from line 1 to the last.
+5. **The rules say so**, in the two lines of `rules.ts` that speak of editing. Nothing else in the role changes.
+
+After an edit, the model is shown the file as it now is, with its new numbers, as today. The run still ends at its edits. Undo, the outcome line and the page's channel are untouched: they work from the files.
+
+## What the designer should notice
+
+- A typical change arrives a little sooner; a large one noticeably sooner.
+- Nothing else. No new words on screen.
+
+## The risk, and how it is met
+
+With old text, a wrong place fails loudly: the text does not match and the model is asked again. With numbers, a wrong number changes the wrong lines and nothing complains. Three things stand against that:
+
+- The model never counts. The number is printed on every line it is shown, and it is shown the file fresh after every edit.
+- The stale check above.
+- The test below counts edits that landed in the wrong place. If there are any that the old tool would have caught, each edit also gives the first few characters of its first line, checked before anything is changed. That costs a few tokens an edit, so it is added only if the test shows the need.
+
+The other known worry, from the earlier design: a model copies the line numbers into the code it writes. If every line of an edit's text begins with the number mark, the marks are taken off. This is tested with the stand-in, and looked for in the real runs.
+
+## How it is judged
+
+On the cloud rig (`spikes/rig/`), the 35-line card test at step pace, on Sonnet and on Haiku, so that it is shown to help a weaker and a stronger model both. Against the rig's run of the same test with pi's own edit tool:
+
+- Tokens written per change, and the time from the edit starting to arrive to the file written: both should fall by about a fifth.
+- Changes made out of 35: must not fall.
+- Failed edits, edits in the wrong place, page errors: must not rise. Wrong-place edits are counted by reading each change against what was said.
+- Whole-file writes of a known file: none.
+- The finished card, by eye, beside the baseline's.
+
+The card test understates the gain, because its edits are small. If it passes, Jason uses it for real work and the session is measured the same way as the table above.
+
+If changes made falls, or wrong-place edits appear and the check in the section above does not end them, it comes out.
+
+## What it costs
+
+- A tool the model has not met before, described in its prompt. Models are trained on text-matching edits; this is the main unknown, and the reason for testing Haiku.
+- A little more to read: about two tokens a line for the numbers, on a file shown after every edit. That is more to pay for, not more to wait for.
+- When the model tries write on a known file, one refused call and a second request. The rules tell it not to, so this should be rare; the rig counts it.
+
+## With streaming render
+
+The streaming-render spike draws an edit while the model is still typing it, by working out the finished file from the part of the edit that has arrived. Today it must wait for the old text to be typed before it knows where the change goes. With lines, the place is known from the first few tokens, so drawing can start sooner by the same 0.3 to 2.4 seconds. Both wrap the same edit tool, so whichever is built second is built on the first. That is to be agreed with the thread doing that work before either is merged.
+
+## Approaches considered
+
+- **A. Lines by number.** This design.
+- **B. Keep text matching, but ask for less of it** (only as much old text as makes the place unique). pi's tool already says this, and the model still types 24 to 35%. Asking again in the rules is the kind of fix that did not stop rereading.
+- **C. Lines by number with a check code on every line** (a short code printed beside each number, given back with the edit). Safest against wrong places, but more to read on every line and more for the model to copy exactly. Kept as the fallback described under the risk.
+- **D. Less reasoning before an edit.** Jason said no on 2026-12-12.
+
+## Not included
+
+- No change to reasoning, to the model, or to voice.
+- No change to what a run is, to undo, or to the outcome line.
+- Nothing about the fixed second before the model's first output: half of it is the model starting, and the size of the conversation makes no difference to it.
+
+## Tests, written first
+
+With the stand-in model, in the mode's own tests:
+
+- A read in the mode shows numbered lines; with the mode off it is pi's own.
+- An edit of lines 3 to 5 replaces exactly those lines; an insert before a line takes nothing out; empty text removes lines.
+- Two edits in one reply both count lines as last shown, and land right whichever order they are given in.
+- Overlapping edits are refused, and nothing is changed.
+- A file changed on disk since it was shown: the edit is refused, nothing is changed, the file is shown, and the run carries on for the model to try again.
+- An edit to a file never shown is refused in the same way.
+- Text whose every line begins with the number mark has the marks taken off.
+- Write to a new file works; write to a file that exists is refused and the file is shown.
+- One thing asked is still one undo step, and the outcome line still comes from the files.
+- With the mode off, edit and write are pi's own.
+
+## My calls, for Jason to check
+
+- The tool keeps the name `edit`, so the rules and the page's "file being edited" keep working.
+- Numbers only at first; the check on the first characters of a line is added only if the rig shows wrong-place edits.
+- Refusing write on a known file, and not quietly turning it into an edit: the model should learn from the refusal, and a quiet change would hide what it did from the measurements.
+
+## As built (2026-12-12)
+
+Built as above, with the stand-in tests listed, in `pi-mode/lines.ts` (the lines), `pi-mode/linetools.ts` (the three tools) and a few lines of wiring in `pi-mode/extension.ts`. Three things differ from the design or add to it:
+
+- **It is a trial behind a switch.** Editing by line is on only when pi is started with `PABLO_EDIT=lines`. Without it the mode is exactly as before, and every earlier test runs unchanged. This is so the two ways can be run side by side on the rig, and so nothing changes for Jason until it has been judged. Making it the default is a one-word change, and then the earlier tests that edit by text in the mode are moved over.
+- **The page is told where an edit is from its numbers**, as soon as both have arrived, which is before any of the new text. With text matching it has to wait for the old text to be typed.
+- **After an undo or redo, the next edit to that file is refused once and the file shown**, because the file is no longer what the model was last shown. That is one extra request after an undo. It could be saved by showing the model the file in the note it already gets about the undo; not done here.
+
+In the terminal, the result of an edit by line shows as plain text and not as pi's coloured diff. The designer is looking at the page, so this is left.
+
+## What the rig showed (2026-12-12)
+
+The 35-line card test at step pace, one run of each. Two runs of one set-up differ by about half a second on the typical wait, so a smaller gap means nothing.
+
+| | Changes | Tokens written | Characters in edits | Of those, old text | Time typing the edit | Typical wait to file written | Failed edits | Whole-file writes |
+|---|---|---|---|---|---|---|---|---|
+| Sonnet, by text | 32 | 15,076 | 17,679 | 4,565 | 1.06 s | 3.2 s | 0 | 4 |
+| Sonnet, by line | 30 | 13,603 | 14,955 | 0 | 0.50 s | 3.8 s | 1 | 0 |
+| Sonnet, by line, earlier run | 31 | 15,060 | 16,566 | 0 | 0.66 s | 3.0 s | 0 | 0 |
+| Haiku, by text | 28 | 21,502 | 17,222 | 4,611 | 0.46 s | 3.7 s | 1 | 0 |
+| Haiku, by line | 27 | 20,769 | 13,609 | 0 | 0.12 s | 3.5 s | 1 | 0 |
+
+- **It works.** Both models edited by line from the first try. All four cards came out whole and alike in quality, with no page errors and no sign of an edit in the wrong place. No line numbers were copied into the code. The one failed edit by line in each full run is the first edit of the session, made before the file had been read; it was refused, the file was shown, and the second try was made.
+- **It is not faster on this test.** The time spent typing the edit about halves. But the model reasons a little longer before it starts (Sonnet 3,900 reasoning tokens by text, 4,400 to 5,400 by line; Haiku 11,300 and 12,500), and an edit by line types whole lines again where one by text typed a few words of one. The wait to the file written is the same within the spread.
+- **Whole-file rewrites stopped**: 4 by text on Sonnet, none by line.
+- **One thing the first run found and the second has fixed.** Left free, the model gave the path after the edits, so the page could not show where the edit was until it was over (outline while typing in 2 of 31 changes). The tool now holds the model to the order of its fields, as pi's own edit does: 27 of 30.
+
+So the card test neither proves nor disproves the gain. That is what the earlier design expected of it: its edits are small. The gain measured from Jason's sessions is in real work, on larger files and larger pieces, and that has not been run on the rig. Until it has, this stays off by default.

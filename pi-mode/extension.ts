@@ -11,16 +11,18 @@
 // This file is only the wiring to pi. The history is in steps.ts, the words in outcome.ts, the rules in
 // rules.ts, how a tool's path is read in paths.ts, where in a file an edit is in where.ts, and the channel
 // to the page in page.ts.
-import { createEditToolDefinition, createWriteToolDefinition, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { readFileSync } from "node:fs";
+import { createEditToolDefinition, createReadToolDefinition, createWriteToolDefinition, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { readFileSync, writeFileSync } from "node:fs";
 import { Type } from "typebox";
 import { relative } from "node:path";
 import { ended, note, went } from "./outcome.ts";
 import { Channel, PORT, type Said } from "./page.ts";
 import { fileOf } from "./paths.ts";
+import { rangesOf } from "./lines.ts";
+import { lineTools } from "./linetools.ts";
 import { shown } from "./shown.ts";
 import { changed, found, pathOf } from "./where.ts";
-import { RULES } from "./rules.ts";
+import { RULES, RULES_BY_LINE } from "./rules.ts";
 import { disk, type Entry, History, type Step } from "./steps.ts";
 
 /** What the model may use while the mode is on: reading, searching, editing, and going back. */
@@ -29,6 +31,11 @@ const BACK = ["undo", "redo"];
 /** pi's own, for when what was active before the mode is not known. */
 const USUAL = ["read", "bash", "edit", "write"];
 const WRITES = new Set(["edit", "write"]);
+/**
+ * Edits are made by line and not by matching text (see lines.ts and linetools.ts). A trial, switched on with
+ * PABLO_EDIT=lines, so that the two ways can be measured side by side. Without it nothing here is different.
+ */
+const BY_LINE = process.env.PABLO_EDIT === "lines";
 const STATUS = "pablo";
 /** Where pi's footer says which page is listening. */
 const PAGE_STATUS = "pablo-page";
@@ -135,7 +142,9 @@ export default function pablo(pi: ExtensionAPI): void {
   function point(file: string, cwd: string, args: unknown) {
     const edits = (args as { edits?: unknown } | undefined)?.edits;
     const text = Array.isArray(edits) ? textOf(file) : null;
-    const lines = text === null ? [] : found(text, edits as { oldText?: unknown }[]);
+    // An edit by line says where it is by number; one by text is searched for.
+    const named = Array.isArray(edits) ? rangesOf(edits as { from?: unknown; to?: unknown }[]) : [];
+    const lines = named.length ? named : text === null ? [] : found(text, edits as { oldText?: unknown }[]);
     channel.tell({ file: relative(cwd, file), at: lines.length ? { path: file, lines, written: false } : null });
   }
   /** The mode's tools are active: only the mode makes undo and redo so. */
@@ -167,6 +176,7 @@ export default function pablo(pi: ExtensionAPI): void {
     const was = on;
     on = mode ? (flag && reason === "startup") || mode.on : flag && reason !== "tree";
     own = mode?.own ?? (modeTools() ? USUAL : pi.getActiveTools());
+    if (on !== was) changeOver();
     if (on) pi.setActiveTools([...READ_AND_EDIT, ...BACK]);
     else if (modeTools()) pi.setActiveTools(own);
     if (on !== (mode?.on ?? false)) pi.appendEntry(MODE, { on, own } satisfies Mode);
@@ -190,6 +200,7 @@ export default function pablo(pi: ExtensionAPI): void {
       const next = asked === "on" ? true : asked === "off" ? false : !on;
       if (next !== on) {
         on = next;
+        changeOver();
         if (on) {
           own = modeTools() ? USUAL : pi.getActiveTools();
           pi.setActiveTools([...READ_AND_EDIT, ...BACK]);
@@ -261,8 +272,9 @@ export default function pablo(pi: ExtensionAPI): void {
   //
   // In the mode an edit also shows the model the file as it now is (see shown.ts), made or not, so that it has
   // no reason to read the file again before its next edit. A whole file just written needs no showing.
+  const usual: unknown[] = [];
   for (const own of [createEditToolDefinition(process.cwd()), createWriteToolDefinition(process.cwd())]) {
-    pi.registerTool({
+    usual.push({
       ...own,
       async execute(id, input, signal, onUpdate, ctx) {
         if (!on) return own.execute(id, input as never, signal, onUpdate, ctx);
@@ -290,7 +302,26 @@ export default function pablo(pi: ExtensionAPI): void {
         const more = now === null ? "" : shown(before, now);
         return { ...result, content: more ? [...result.content, { type: "text" as const, text: more }] : result.content, terminate: true };
       },
-    } as never);
+    });
+  }
+  for (const tool of usual) pi.registerTool(tool as never);
+
+  // Editing by line (the trial): while the mode is on, read, edit and write are the ones in linetools.ts, and
+  // when it is off they are pi's own again, exactly. One tool answers to each name at a time, so they are
+  // changed over when the mode is switched.
+  const byLine = BY_LINE
+    ? lineTools(process.cwd(), {
+        read: textOf,
+        save: (file, text) => writeFileSync(file, text),
+        changed(file, cwd, was, made) {
+          const lines = changed(was, made);
+          if (lines.length) channel.tell({ file: relative(cwd, file), at: { path: file, lines, written: true } });
+        },
+      })
+    : [];
+  function changeOver() {
+    if (!BY_LINE) return;
+    for (const tool of on ? byLine : [createReadToolDefinition(process.cwd()), ...usual]) pi.registerTool(tool as never);
   }
 
   // The model goes back with a tool, so that going back is one undo and never old code typed in again.
@@ -319,7 +350,7 @@ export default function pablo(pi: ExtensionAPI): void {
       // The role opens the prompt in place of pi's own opening. pi's is for a coding assistant, and brings rules
       // with it that tell the model to reply and to name files, which is the opposite of the role.
       const options = event.systemPromptOptions;
-      options.customPrompt = RULES;
+      options.customPrompt = BY_LINE ? RULES_BY_LINE : RULES;
       // What pi says about using each tool the model has goes with its own opening, so it is given again here.
       const guidance = [...new Set(options.selectedTools.flatMap((name) => options.toolGuidelines[name] ?? []))];
       if (guidance.length) (options.sections ??= {}).editing = guidance.map((rule) => `- ${rule}`).join("\n");

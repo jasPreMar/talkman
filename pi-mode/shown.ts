@@ -22,13 +22,14 @@ function linesOf(text: string): string[] {
 /**
  * What to add to what pi says of an edit, or "" for nothing. `after` is the file as it is now. `before` is
  * the file as it was, when the edit was made: it says where the change is. Without it the edit was not made,
- * and only a file short enough to show whole is shown.
+ * and only a file short enough to show whole is shown. `show` is how the text is set out: when edits are
+ * made by line it puts each line's number in front, counting from `first`.
  */
-export function shown(before: string | null, after: string): string {
+export function shown(before: string | null, after: string, show: (text: string, first: number) => string = (text) => text): string {
   const now = linesOf(after);
   if (now.length <= LONG) {
     if (after.length > MOST) return "";
-    return `${before === null ? "The file, which was not changed, is:" : "The file is now:"}\n\n${after}`;
+    return `${before === null ? "The file, which was not changed, is:" : "The file is now:"}\n\n${show(after, 1)}`;
   }
   if (before === null) return "";
   const was = linesOf(before);
@@ -44,5 +45,5 @@ export function shown(before: string | null, after: string): string {
   const to = Math.min(now.length, last + AROUND, from + LONG - 1);
   const part = now.slice(from - 1, to).join("\n");
   if (part.length > MOST) return "";
-  return `Lines ${from} to ${to} of ${now.length} are now:\n\n${part}`;
+  return `Lines ${from} to ${to} of ${now.length} are now:\n\n${show(part, from)}`;
 }
