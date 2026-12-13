@@ -53,6 +53,8 @@ before(async () => {
 beforeEach(() => {
   channel?.tell({ working: false, file: null, line: null, at: null });
   channel?.point(false);
+  channel?.record(false);
+  channel?.setKeys([["AltLeft"]]);
   heard.length = 0;
 });
 
@@ -531,17 +533,6 @@ test("with something held, the up arrow takes its parent and the down arrow goes
   await page.close();
 });
 
-test("the key on the page switches pointing, the same switch as anywhere else", { skip }, async () => {
-  const page = await pointingPage(false);
-  await page.keyboard.press("Alt+KeyP");
-  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
-  assert.equal(channel.pointing, true);
-  await page.keyboard.press("Alt+KeyP");
-  await page.waitForFunction(() => !window.__pablo.state?.pointing);
-  assert.equal(channel.pointing, false);
-  await page.close();
-});
-
 test("pointing switched off: the box goes, and clicks reach the app again", { skip }, async () => {
   const page = await pointingPage();
   await page.mouse.click(...(await middle(page, "Two")));
@@ -581,5 +572,193 @@ test("what is held and drawn anew by the page, as another element that looks the
   const said = await saidPointed((last) => last.line === 3);
   assert.deepEqual([said.tag, said.text, said.hover], ["button", "Two", undefined]);
   assert.deepEqual(await boxed(page).then((shown) => [shown.over, shown.held]), ["Two", true]);
+  await page.close();
+});
+
+// The key. Pointing is on while a key is held: the left Option key, until others are recorded.
+
+/** The page of marked elements with pointing off and the pointer on these words, ready for the key. */
+async function keyPage(words = "Welcome") {
+  const page = await pointingPage(false);
+  await page.mouse.move(...(await middle(page, words)));
+  return page;
+}
+
+test("while the key is held, pointing is on and the box follows the pointer", { skip }, async () => {
+  const page = await keyPage();
+  await page.keyboard.down("AltLeft");
+  assert.equal((await boxIs(page, "Welcome")).held, false);
+  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  assert.equal(channel.pointing, true);
+  await page.mouse.move(...(await middle(page, "Words")));
+  await boxIs(page, "Words");
+  await saidPointed((last) => last.tag === "p" && last.hover);
+  await page.keyboard.up("AltLeft");
+  await page.close();
+});
+
+test("when the key is let go, what was under the pointer stays pointed at, and the page is the app's again", { skip }, async () => {
+  const page = await keyPage("Two");
+  await page.keyboard.down("AltLeft");
+  await boxIs(page, "Two");
+  await page.keyboard.up("AltLeft");
+  // It is said as chosen, so that what is said next is about it.
+  const said = await saidPointed((last) => last.tag === "button" && !last.hover);
+  assert.equal(said.text, "Two");
+  assert.equal(channel.pointing, true);
+  assert.deepEqual(channel.pointed && [channel.pointed.tag, channel.pointed.text, channel.pointed.hover], ["button", "Two", undefined]);
+  // The box stays on it while the pointer moves on, and a click is the app's.
+  await page.mouse.move(...(await middle(page, "Welcome")));
+  await page.waitForTimeout(250);
+  assert.deepEqual(await boxed(page).then((shown) => [shown.over, shown.held]), ["Two", true]);
+  await page.mouse.click(...(await middle(page, "Welcome")));
+  assert.equal(await page.evaluate(() => window.clicks), 1);
+  assert.equal((await boxed(page)).over, "Two");
+  await page.close();
+});
+
+test("Escape lets go of what the key left pointed at, and pointing is off", { skip }, async () => {
+  const page = await keyPage("Two");
+  await page.keyboard.down("AltLeft");
+  await boxIs(page, "Two");
+  await page.keyboard.up("AltLeft");
+  await saidPointed((last) => last.tag === "button" && !last.hover);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  assert.equal(await boxed(page), null);
+  assert.equal(channel.pointed, null);
+  await page.close();
+});
+
+test("holding the key again points afresh", { skip }, async () => {
+  const page = await keyPage("Two");
+  await page.keyboard.down("AltLeft");
+  await boxIs(page, "Two");
+  await page.keyboard.up("AltLeft");
+  await saidPointed((last) => last.tag === "button" && !last.hover);
+  await page.mouse.move(...(await middle(page, "Words")));
+  await page.keyboard.down("AltLeft");
+  assert.equal((await boxIs(page, "Words")).held, false);
+  await page.keyboard.up("AltLeft");
+  await saidPointed((last) => last.tag === "p" && !last.hover);
+  await page.close();
+});
+
+test("the key pressed with another key is not pointing: nothing is left pointed at", { skip }, async () => {
+  const page = await keyPage("Two");
+  await page.keyboard.down("AltLeft");
+  await boxIs(page, "Two");
+  await page.keyboard.down("KeyB");
+  await page.keyboard.up("KeyB");
+  await page.keyboard.up("AltLeft");
+  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  assert.equal(await boxed(page), null);
+  assert.equal(channel.pointed, null);
+  await page.close();
+});
+
+test("a key that was not recorded does nothing", { skip }, async () => {
+  const page = await keyPage();
+  await page.keyboard.down("AltRight");
+  await page.waitForTimeout(250);
+  assert.equal(await boxed(page), null);
+  assert.equal(channel.pointing, false);
+  await page.keyboard.up("AltRight");
+  await page.close();
+});
+
+test("several keys held together point when they were recorded as one, and no one of them alone does", { skip }, async () => {
+  channel.setKeys([["ControlLeft", "KeyD"]]);
+  const page = await keyPage();
+  await page.keyboard.down("ControlLeft");
+  await page.waitForTimeout(150);
+  assert.equal(await boxed(page), null);
+  await page.keyboard.down("KeyD");
+  await boxIs(page, "Welcome");
+  await page.keyboard.up("KeyD");
+  await page.keyboard.up("ControlLeft");
+  await saidPointed((last) => last.tag === "h1" && !last.hover);
+  await page.close();
+});
+
+// The recorder. pi opens it; the keys are pressed on the page, since a terminal is not told of every key.
+
+/** The recorder as the page shows it: the keys listed, and what is being pressed; null when it is closed. */
+const recorder = (page) =>
+  page.evaluate(() => {
+    const panel = document.querySelector("pablo-overlay").shadowRoot.querySelector(".recorder");
+    if (!panel || getComputedStyle(panel).display === "none") return null;
+    return { keys: [...panel.querySelectorAll(".key")].map((key) => key.firstChild.textContent.trim()), pressing: panel.querySelector(".pressing").textContent.trim() };
+  });
+const inRecorder = (page, selector) => page.locator("pablo-overlay").locator(selector);
+async function recorderPage() {
+  const page = await marksPage();
+  channel.record(true);
+  await page.waitForFunction(() => window.__pablo.state?.recording === true);
+  await page.waitForFunction(() => document.querySelector("pablo-overlay").shadowRoot.querySelectorAll(".recorder .key").length > 0);
+  return page;
+}
+
+test("the recorder shows the keys there are, takes a key pressed and several pressed together, and saves them all", { skip }, async () => {
+  const page = await recorderPage();
+  assert.match((await recorder(page)).keys.join(), /^Left (Alt|Option)$/);
+  // One key, pressed and let go, is added.
+  await page.keyboard.press("F8");
+  assert.equal((await recorder(page)).keys.at(-1), "F8");
+  // Several held together are one: they show while they are held, and are added when let go.
+  await page.keyboard.down("ControlLeft");
+  await page.keyboard.down("KeyD");
+  assert.match((await recorder(page)).pressing, /Left Ctrl.*D/);
+  await page.keyboard.up("KeyD");
+  await page.keyboard.up("ControlLeft");
+  assert.equal((await recorder(page)).keys.length, 3);
+  // Nothing is kept until it is saved.
+  assert.deepEqual(channel.keys, [["AltLeft"]]);
+  await inRecorder(page, ".save").click();
+  await page.waitForFunction(() => !window.__pablo.state?.recording);
+  assert.deepEqual(channel.keys, [["AltLeft"], ["F8"], ["ControlLeft", "KeyD"]]);
+  assert.equal(await recorder(page), null);
+  // And a key just recorded points.
+  await page.mouse.move(...(await middle(page, "Welcome")));
+  await page.keyboard.down("F8");
+  await boxIs(page, "Welcome");
+  await page.keyboard.up("F8");
+  await page.close();
+});
+
+test("a key listed in the recorder can be taken out, and Enter saves", { skip }, async () => {
+  const page = await recorderPage();
+  await page.keyboard.press("F8");
+  await inRecorder(page, ".key >> nth=0").locator("button").click();
+  assert.deepEqual((await recorder(page)).keys, ["F8"]);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => !window.__pablo.state?.recording);
+  assert.deepEqual(channel.keys, [["F8"]]);
+  await page.close();
+});
+
+test("Escape closes the recorder and keeps the keys as they were; the keys do not point while it is open", { skip }, async () => {
+  const page = await recorderPage();
+  await page.keyboard.press("F8");
+  await page.keyboard.down("AltLeft");
+  await page.waitForTimeout(150);
+  assert.equal(channel.pointing, false);
+  await page.keyboard.up("AltLeft");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !window.__pablo.state?.recording);
+  assert.equal(await recorder(page), null);
+  assert.deepEqual(channel.keys, [["AltLeft"]]);
+  await page.close();
+});
+
+test("the same keys pressed again are not listed twice, and with none listed nothing can be saved", { skip }, async () => {
+  const page = await recorderPage();
+  await page.keyboard.press("AltLeft");
+  assert.equal((await recorder(page)).keys.length, 1);
+  await inRecorder(page, ".key >> nth=0").locator("button").click();
+  assert.equal(await inRecorder(page, ".save").isDisabled(), true);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(150);
+  assert.equal(channel.recording, true);
   await page.close();
 });

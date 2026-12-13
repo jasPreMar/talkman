@@ -1,5 +1,8 @@
 // The channel between pi and the page, by itself: no pi, no model, no browser.
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { Channel } from "../page.ts";
 import { listen } from "./listen.mjs";
@@ -193,4 +196,52 @@ test("a channel closed and opened again is not pointing", async () => {
   made.close();
   await made.open(0);
   assert.equal(made.pointing, false);
+});
+
+test("the keys held to point are given to a page that asks, and are the left Option key until others are saved", async () => {
+  const { at } = await channel();
+  assert.deepEqual(await (await fetch(`${at}/keys`, { headers: { Origin: PAGE } })).json(), { keys: [["AltLeft"]] });
+});
+
+test("keys a page saves are kept in the settings file, and every page is told they changed", async () => {
+  const file = join(mkdtempSync(join(tmpdir(), "pablo-keys-")), "settings.json");
+  const heard: unknown[] = [];
+  const made = new Channel({ heard: (said) => heard.push(said), pages: () => {} }, { keysFile: file });
+  open.push(made);
+  const at = `http://127.0.0.1:${await made.open(0)}`;
+  const page = await listen(`${at}/events`, PAGE);
+  await page.next();
+  const saved = await post(`${at}/keys`, { keys: [["AltLeft"], ["ControlLeft", "KeyD"], ["<bad>"]] });
+  assert.deepEqual(await saved.json(), { keys: [["AltLeft"], ["ControlLeft", "KeyD"]] });
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).pointKeys, [["AltLeft"], ["ControlLeft", "KeyD"]]);
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, keysSaved: 1 });
+  assert.deepEqual(heard, [{ type: "keys", keys: [["AltLeft"], ["ControlLeft", "KeyD"]] }]);
+  // A channel opened later on the same file has them.
+  const later = new Channel({ heard: () => {}, pages: () => {} }, { keysFile: file });
+  open.push(later);
+  assert.deepEqual(later.keys, [["AltLeft"], ["ControlLeft", "KeyD"]]);
+  page.close();
+});
+
+test("saving no keys at all is refused, and the keys stay as they were", async () => {
+  const { made, at } = await channel();
+  assert.equal((await post(`${at}/keys`, { keys: [] })).status, 400);
+  assert.equal((await post(`${at}/keys`, { keys: [["AltRight"]] }, "https://example.com")).status, 403);
+  assert.deepEqual(made.keys, [["AltLeft"]]);
+});
+
+test("the recorder of keys is opened and closed for every page, and closing the channel closes it", async () => {
+  const { made, at } = await channel();
+  const page = await listen(`${at}/events`, PAGE);
+  await page.next();
+  made.record(true);
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, recording: true });
+  // A page closes it when the keys are saved or given up.
+  assert.deepEqual(await (await post(`${at}/record`, { on: false })).json(), { recording: false });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  made.record(true);
+  made.close();
+  await made.open(0);
+  assert.equal(made.recording, false);
+  page.close();
 });

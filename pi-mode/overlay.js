@@ -425,9 +425,31 @@
         border-radius: 3px; white-space: nowrap; max-width: 90vw; overflow: hidden; text-overflow: ellipsis; }
       .label b { font-weight: 600; }
       .label span { opacity: 0.8; margin-left: 3px; }
+      .recorder { display: none; position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); pointer-events: auto;
+        min-width: 300px; max-width: 80vw; padding: 14px 16px; border-radius: 12px; color: #fff; background: rgba(20, 20, 20, 0.94);
+        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35); font: 13px/1.5 ui-sans-serif, system-ui, sans-serif; }
+      .recorder.open { display: block; }
+      .recorder .title { font-weight: 600; margin-bottom: 8px; }
+      .recorder .keys { display: flex; flex-wrap: wrap; gap: 6px; min-height: 26px; }
+      .recorder .key { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 9px; border-radius: 6px; background: #3b82f6; }
+      .recorder .key button { all: unset; cursor: pointer; padding: 0 5px; border-radius: 4px; opacity: 0.8; }
+      .recorder .key button:hover { background: rgba(255, 255, 255, 0.2); opacity: 1; }
+      .recorder .pressing { margin: 10px 0; padding: 8px 10px; border: 1px dashed rgba(255, 255, 255, 0.35); border-radius: 8px; color: rgba(255, 255, 255, 0.6); }
+      .recorder .pressing.down { color: #fff; border-color: #3b82f6; }
+      .recorder .row { display: flex; align-items: center; gap: 8px; }
+      .recorder .hint { flex: 1; color: rgba(255, 255, 255, 0.5); font-size: 11px; }
+      .recorder .row button { all: unset; cursor: pointer; padding: 4px 12px; border-radius: 6px; background: rgba(255, 255, 255, 0.14); }
+      .recorder .row .save { background: #3b82f6; }
+      .recorder .row .save[disabled] { opacity: 0.4; cursor: default; }
       @media (prefers-reduced-motion: reduce) { .dot, .mark { animation: none !important; } }
     </style>
     <div class="margin"></div><div class="padding"></div><div class="point"></div><div class="label"></div>
+    <div class="recorder" role="dialog" aria-label="Keys to hold for pointing">
+      <div class="title">Keys to hold for pointing</div>
+      <div class="keys"></div>
+      <div class="pressing"></div>
+      <div class="row"><span class="hint">Enter saves, Escape closes</span><button class="cancel">Cancel</button><button class="save">Save</button></div>
+    </div>
     <div class="badge" part="badge"><span class="dot"></span><span class="words"></span></div>`;
   const badge = root.querySelector(".badge");
   const words = root.querySelector(".words");
@@ -605,11 +627,19 @@
     }
   });
 
-  // Pointing. Nothing of it shows, and nothing of the page's is touched, until it is switched on: the switch
-  // is pi's (`state.pointing`), and the key here only asks for it to be flipped, as anything else may. With
-  // it on, what is under the pointer has a box around it, tinted where its padding and margin are, and a
-  // label saying what it is. A click holds it; Escape lets go. What is held, or else what the pointer is
-  // over, is said to pi each time it changes, with where it is written, so that "this" can be understood.
+  // Pointing. Nothing of it shows, and nothing of the page's is touched, until it is on. What is under the
+  // pointer then has a box around it, tinted where its padding and margin are, and a label saying what it
+  // is. What is pointed at is said to pi each time it changes, with where it is written, so that "this" can
+  // be understood.
+  //
+  // There are two ways to have it on. A key held on this page: pointing is on while it is held, and when it
+  // is let go, what was under the pointer stays pointed at, with its box, and the page is the app's again;
+  // Escape lets go of it. Or the switch (`state.pointing`) flipped from elsewhere, by pi or any other tool:
+  // then the box follows the pointer until it is switched off, and a click holds. The key uses that same
+  // switch, so whoever asks is told the same.
+  //
+  // Which keys: the left Option key (Alt, off a Mac) until others are recorded. pi opens the recorder
+  // (`state.recording`); the keys are pressed here, where every key is seen, and kept by pi in a settings file.
   //
   // The part that finds what is under the pointer and draws the box needs only a page. Where the element is
   // written, and what component it is in, is asked of `sourceOf` and of React, and is left out where unknown.
@@ -617,13 +647,24 @@
   const HOVER_COUNTS = true;
   /** Whether padding and margin are tinted. */
   const TINTS = true;
-  /** The key that asks for pointing to be switched, with Alt held. */
-  const KEY = "KeyP";
   /** How long the pointer rests on something before it is said, in milliseconds. */
   const REST = 120;
   const [marginBox, paddingBox, pointBox, label] = ["margin", "padding", "point", "label"].map((name) => root.querySelector(`.${name}`));
   let pointing = false;
-  /** What the pointer is over, and what a click has held. */
+  /** Pointing was begun with the key on this page: the box then follows the pointer only while the key is held. */
+  let keyed = false;
+  /** A recorded key, or several recorded as one, is held now. */
+  let aiming = false;
+  /** Where the pointer last was, or null before it has moved. */
+  let lastAt = null;
+  /** Pointing is on, or has been asked for from here and pi has yet to say so. */
+  const live = () => pointing || aiming || keyed;
+  /** The box follows the pointer. */
+  const following = () => aiming || (pointing && !keyed && !held);
+  /** What was last asked of the switch: what is said to pi waits for it, so pi hears them in order. */
+  let switched = Promise.resolve();
+  const turn = (on) => (switched = fetch(`${base}/point`, { method: "POST", body: JSON.stringify({ on }) }).catch(() => {}));
+  /** What the pointer is over, and what is held: chosen with a click, or left by the key. */
   let aimed = null;
   let held = null;
   let pointFrame = 0;
@@ -670,7 +711,7 @@
       tell();
     } else if (held) was.box = held.getBoundingClientRect();
     if (aimed && !aimed.isConnected) aimed = null;
-    const element = pointing ? held || aimed : null;
+    const element = live() ? held || aimed : null;
     for (const box of [marginBox, paddingBox, pointBox, label]) box.style.display = "none";
     if (!element) return;
     const rect = element.getBoundingClientRect();
@@ -679,18 +720,20 @@
     const margin = sides.map((side) => Math.max(0, size(style[`margin${side}`])));
     const padding = sides.map((side) => size(style[`padding${side}`]));
     const inner = sides.map((side, i) => padding[i] + size(style[`border${side}Width`]));
-    if (TINTS && margin.some(Boolean)) {
+    // What the key left pointed at stays boxed while the page is used: the tints would be in the way.
+    const tinted = TINTS && !(keyed && !aiming);
+    if (tinted && margin.some(Boolean)) {
       put(marginBox, rect.left - margin[3], rect.top - margin[0], rect.width + margin[1] + margin[3], rect.height + margin[0] + margin[2]);
       marginBox.style.clipPath = hole(margin, rect.width + margin[1] + margin[3], rect.height + margin[0] + margin[2]);
     }
-    if (TINTS && padding.some(Boolean)) {
+    if (tinted && padding.some(Boolean)) {
       put(paddingBox, rect.left, rect.top, rect.width, rect.height);
       paddingBox.style.clipPath = hole(inner, rect.width, rect.height);
     }
     put(pointBox, rect.left, rect.top, rect.width, rect.height);
     pointBox.classList.toggle("held", element === held);
     const name = componentName(element);
-    label.innerHTML = `<b>${escaped(element.tagName.toLowerCase())}</b>${name ? ` in ${escaped(name)}` : ""} <span>${Math.round(rect.width)} × ${Math.round(rect.height)}</span>${TINTS && padding.some(Boolean) ? ` <span>padding ${padding.map(Math.round).join(" ")}</span>` : ""}`;
+    label.innerHTML = `<b>${escaped(element.tagName.toLowerCase())}</b>${name ? ` in ${escaped(name)}` : ""} <span>${Math.round(rect.width)} × ${Math.round(rect.height)}</span>${tinted && padding.some(Boolean) ? ` <span>padding ${padding.map(Math.round).join(" ")}</span>` : ""}`;
     label.style.display = "block";
     label.style.left = `${Math.max(4, Math.min(rect.left, innerWidth - label.offsetWidth - 4))}px`;
     label.style.top = `${rect.top >= 24 ? rect.top - 22 : Math.min(rect.bottom + 4, innerHeight - 22)}px`;
@@ -748,11 +791,12 @@
   async function tell() {
     clearTimeout(resting);
     const mine = ++tellings;
-    const element = pointing ? held || (HOVER_COUNTS ? aimed : null) : null;
+    const element = live() ? held || (HOVER_COUNTS ? aimed : null) : null;
     const record = element && element.isConnected ? await recordOf(element) : { none: true };
     if (element && element !== held) record.hover = true;
     const saying = JSON.stringify(record);
-    if (mine !== tellings || !pointing || saying === lastSaid) return;
+    await switched;
+    if (mine !== tellings || !live() || saying === lastSaid) return;
     lastSaid = saying;
     pablo.say("pointed", record);
   }
@@ -776,9 +820,13 @@
     const on = Boolean(state && state.pointing);
     if (on === pointing) return;
     pointing = on;
-    held = aimed = null;
-    lastSaid = "";
-    clearTimeout(resting);
+    // Switched off, from anywhere, nothing is pointed at. Switched on from elsewhere, it starts afresh.
+    if (!on) keyed = aiming = false;
+    if (!keyed) {
+      held = aimed = null;
+      lastSaid = "";
+      clearTimeout(resting);
+    }
     if (on) pointWatcher.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
     else pointWatcher.disconnect();
     drawPoint();
@@ -787,34 +835,94 @@
   /** Whether something that happened was in this script's own layer. */
   const mine = (event) => event.target === host;
   addEventListener("pointermove", (event) => {
-    if (!pointing || held) return;
+    lastAt = [event.clientX, event.clientY];
+    if (!following()) return;
     const now = under(event.clientX, event.clientY);
     if (now === aimed) return;
     aimed = now;
     drawPoint();
     if (HOVER_COUNTS) tellSoon();
   }, true);
-  // With pointing on, a click chooses and does nothing else: it does not reach the app.
+  // While the box follows the pointer, a click chooses and does nothing else: it does not reach the app.
   for (const kind of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "auxclick", "contextmenu"]) {
     addEventListener(kind, (event) => {
-      if (!pointing || mine(event)) return;
+      if (mine(event) || !(aiming || (pointing && !keyed))) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (kind !== "click") return;
-      const now = under(event.clientX, event.clientY);
-      aimed = now;
+      aimed = under(event.clientX, event.clientY);
       descent.length = 0;
-      hold(now);
+      // With the key held, what is clicked is what the key leaves pointed at. With the switch, a click holds.
+      if (aiming) drawPoint();
+      else hold(aimed);
     }, true);
   }
+  /** The elements gone up from with the arrow, so that going down returns by the same way. */
+  const descent = [];
+
+  // The keys held to point. Each is one key or several held together, known by their places on the keyboard:
+  // held with Option, a Mac types another letter for a key, but its place is the same.
+  let keys = [["AltLeft"]];
+  /** The keys that are down now. */
+  const down = new Set();
+  async function askKeys() {
+    try {
+      const got = await (await fetch(`${base}/keys`)).json();
+      if (Array.isArray(got.keys) && got.keys.length) keys = got.keys;
+    } catch {
+      // pi is not there: the keys stay as they are.
+    }
+  }
+  /** Whether the keys now down are exactly one of those recorded. */
+  const matched = () => keys.some((one) => one.length === down.size && one.every((key) => down.has(key)));
+  /** The key is down: pointing begins afresh, on what is under the pointer. */
+  function begin() {
+    aiming = keyed = true;
+    held = null;
+    descent.length = 0;
+    lastSaid = "";
+    aimed = lastAt ? under(...lastAt) : null;
+    turn(true);
+    drawPoint();
+    if (HOVER_COUNTS) tellSoon();
+  }
+  /** The key is let go: what was under the pointer stays pointed at. Over nothing, pointing is off. */
+  function letGo() {
+    aiming = false;
+    const left = aimed;
+    aimed = null;
+    if (left && left.isConnected) return hold(left);
+    stop();
+  }
+  /** Pointing begun with the key is over, with nothing left pointed at. */
+  function stop() {
+    aiming = keyed = false;
+    held = aimed = null;
+    clearTimeout(resting);
+    tellings += 1;
+    turn(false);
+    drawPoint();
+  }
+  /** A key that says it is held when it is not, since its letting go was not seen, is taken as let go. */
+  function settle(event) {
+    for (const [flag, name] of [["altKey", "Alt"], ["ctrlKey", "Control"], ["shiftKey", "Shift"], ["metaKey", "Meta"]]) {
+      if (!event[flag]) for (const side of ["Left", "Right"]) down.delete(name + side);
+    }
+  }
   addEventListener("keydown", (event) => {
-    if (event.altKey && !event.ctrlKey && !event.metaKey && event.code === KEY) {
+    if (recording) return recordDown(event);
+    settle(event);
+    if (!event.repeat) down.add(event.code);
+    const match = matched();
+    if (match && !aiming && !event.repeat) begin();
+    // Another key pressed with it means something else was meant: nothing is pointed at.
+    else if (!match && aiming) stop();
+    if (match) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      fetch(`${base}/point`, { method: "POST" }).catch(() => {});
       return;
     }
-    if (!pointing || !held) return;
+    if (!live() || !held) return;
     // The arrows are for when what is wanted is what the held element lies in, or back inside it.
     const next = event.key === "Escape" ? null : event.key === "ArrowUp" ? (held.parentElement && held.parentElement !== document.documentElement ? held.parentElement : held) : event.key === "ArrowDown" ? descent.pop() || held.firstElementChild || held : undefined;
     if (next === undefined) return;
@@ -822,10 +930,119 @@
     event.stopImmediatePropagation();
     if (event.key === "ArrowUp" && next !== held) descent.push(held);
     else if (event.key !== "ArrowDown") descent.length = 0;
-    if (next !== held) hold(next);
+    if (next === null && keyed) stop();
+    else if (next !== held) hold(next);
   }, true);
-  /** The elements gone up from with the arrow, so that going down returns by the same way. */
-  const descent = [];
+  addEventListener("keyup", (event) => {
+    if (recording) return recordUp(event);
+    down.delete(event.code);
+    if (aiming && !matched()) letGo();
+  }, true);
+  // Keys let go while the page is not looked at are not seen: all are taken as let go.
+  addEventListener("blur", () => {
+    down.clear();
+    pressed.clear();
+    chord.length = 0;
+    if (aiming) letGo();
+  });
+
+  // The recorder: the keys there are, each to be taken out; a place that shows what is being pressed, which
+  // is added when it is let go; and saving, which gives them to pi to keep. Nothing is kept until it is saved.
+  const panel = root.querySelector(".recorder");
+  const listed = panel.querySelector(".keys");
+  const pressing = panel.querySelector(".pressing");
+  const saveButton = panel.querySelector(".save");
+  let recording = false;
+  /** The keys as they will be saved. */
+  let draft = [];
+  /** The keys down now, and all that were down together since none were. */
+  const pressed = new Set();
+  const chord = [];
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || "");
+  const NAMES = { Alt: mac ? "Option" : "Alt", Control: "Ctrl", Shift: "Shift", Meta: mac ? "Command" : "Meta" };
+  /** A key as it is shown: by its name on the keyboard. */
+  function nameOf(code) {
+    const sided = /^(Alt|Control|Shift|Meta)(Left|Right)$/.exec(code);
+    if (sided) return `${sided[2]} ${NAMES[sided[1]]}`;
+    const plain = /^(?:Key|Digit)(.)$/.exec(code);
+    if (plain) return plain[1];
+    return code.replace(/^Arrow/, "").replace(/^Numpad/, "Numpad ");
+  }
+  const shown = (one) => one.map(nameOf).join(" + ");
+  const sameKeys = (a, b) => a.length === b.length && a.every((key) => b.includes(key));
+  function drawRecorder() {
+    panel.classList.toggle("open", recording);
+    listed.textContent = "";
+    draft.forEach((one, index) => {
+      const key = document.createElement("span");
+      key.className = "key";
+      key.append(shown(one));
+      const out = document.createElement("button");
+      out.textContent = "×";
+      out.setAttribute("aria-label", `Remove ${shown(one)}`);
+      out.addEventListener("click", () => {
+        draft.splice(index, 1);
+        drawRecorder();
+      });
+      key.append(out);
+      listed.append(key);
+    });
+    pressing.textContent = chord.length ? shown(chord) : "Press a key, or several together, to add it";
+    pressing.classList.toggle("down", chord.length > 0);
+    saveButton.disabled = draft.length === 0;
+  }
+  const closeRecorder = () => fetch(`${base}/record`, { method: "POST", body: JSON.stringify({ on: false }) }).catch(() => {});
+  async function saveKeys() {
+    if (!draft.length) return;
+    const saving = draft.map((one) => [...one]);
+    const kept = await fetch(`${base}/keys`, { method: "POST", body: JSON.stringify({ keys: saving }) }).then((response) => response.ok, () => false);
+    if (kept) keys = saving;
+    closeRecorder();
+  }
+  saveButton.addEventListener("click", saveKeys);
+  panel.querySelector(".cancel").addEventListener("click", closeRecorder);
+  function recordDown(event) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.repeat) return;
+    // By themselves these two close the recorder: saving, and giving up.
+    if (!pressed.size && event.code === "Enter") return void saveKeys();
+    if (!pressed.size && event.code === "Escape") return void closeRecorder();
+    pressed.add(event.code);
+    if (!chord.includes(event.code)) chord.push(event.code);
+    drawRecorder();
+  }
+  function recordUp(event) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    pressed.delete(event.code);
+    if (pressed.size || !chord.length) return;
+    const added = chord.splice(0);
+    if (!draft.some((one) => sameKeys(one, added))) draft.push(added);
+    drawRecorder();
+  }
+  /** What pi last said of the keys having been saved, and whether pi was there. */
+  let keysSaved;
+  let there = false;
+  pablo.follow((state) => {
+    // Keys saved from another page, and pi come back, perhaps with other keys.
+    if (state && (!there || state.keysSaved !== keysSaved)) askKeys();
+    there = Boolean(state);
+    keysSaved = state ? state.keysSaved : keysSaved;
+    const on = Boolean(state && state.recording);
+    if (on === recording) return;
+    recording = on;
+    pressed.clear();
+    chord.length = 0;
+    down.clear();
+    if (aiming) stop();
+    if (!on) return drawRecorder();
+    // It opens on the keys as pi has them.
+    askKeys().then(() => {
+      draft = keys.map((one) => [...one]);
+      drawRecorder();
+    });
+  });
 
   const mount = () => document.documentElement.appendChild(host);
   if (document.documentElement) mount();

@@ -10,10 +10,12 @@
 //
 // It also keeps the one switch for pointing, and what is pointed at. Anything on this machine may flip the
 // switch (POST /point) and ask what is pointed at (GET /pointed): a page, pi, or another tool altogether.
+// And it keeps the keys that are held to point (GET /keys, POST /keys), in a settings file when given one.
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checked, DEFAULT_KEYS, type Keys, load, save } from "./keys.ts";
 import { describe, taken, type Pointed } from "./pointed.ts";
 
 /** How things stand: what every page is told, whole, each time any of it changes. */
@@ -28,6 +30,10 @@ export type State = {
   at: At | null;
   /** Pointing is switched on: the page shows what is under the pointer, and says what is pointed at. Not there when off. */
   pointing?: true;
+  /** The recorder of the keys held to point is open on the page. Not there when closed. */
+  recording?: true;
+  /** How many times the keys held to point have been saved since the channel was made: a page that sees it change asks for them anew. Not there until they are. */
+  keysSaved?: number;
 };
 
 /**
@@ -70,8 +76,37 @@ export class Channel {
   private on: { heard: (said: Said) => void; pages: (count: number) => void };
 
   /** `heard` is given what a page says. `pages` is given how many pages are listening, each time that changes. */
-  constructor(on: { heard: (said: Said) => void; pages: (count: number) => void }) {
+  /** The settings file the keys held to point are kept in, or none: they are then kept only while this lives. */
+  private keysFile: string | undefined;
+  /** The keys held to point: each one key, or several held together. */
+  keys: Keys[];
+
+  constructor(on: { heard: (said: Said) => void; pages: (count: number) => void }, options: { keysFile?: string } = {}) {
     this.on = on;
+    this.keysFile = options.keysFile;
+    this.keys = this.keysFile ? load(this.keysFile) : DEFAULT_KEYS.map((one) => [...one]);
+  }
+
+  /** Whether the recorder of keys is open. */
+  get recording(): boolean {
+    return this.state.recording === true;
+  }
+
+  /** Opens or closes the recorder of keys on every page. */
+  record(to: boolean): boolean {
+    this.tell({ recording: to ? true : undefined });
+    return to;
+  }
+
+  /** Takes new keys to hold to point, keeps them, and tells every page. False when none of what was given is keys. */
+  setKeys(given: unknown): boolean {
+    const keys = checked(given);
+    if (!keys.length) return false;
+    this.keys = keys;
+    if (this.keysFile) save(this.keysFile, keys);
+    this.tell({ keysSaved: (this.state.keysSaved ?? 0) + 1 });
+    this.on.heard({ type: "keys", keys });
+    return true;
   }
 
   get isOpen(): boolean {
@@ -117,7 +152,7 @@ export class Channel {
     this.server?.close();
     this.server = null;
     this.pointed = null;
-    this.state = { ...this.state, pointing: undefined };
+    this.state = { ...this.state, pointing: undefined, recording: undefined };
     if (had) this.on.pages(0);
   }
 
@@ -156,19 +191,23 @@ export class Channel {
       return;
     }
     if (request.method === "GET" && url.pathname === "/pointed") return end(200, JSON.stringify({ pointing: this.pointing, pointed: this.pointed, line: describe(this.pointed) }), "application/json; charset=utf-8");
-    if (request.method === "POST" && url.pathname === "/point") {
+    if (request.method === "GET" && url.pathname === "/keys") return end(200, JSON.stringify({ keys: this.keys }), "application/json; charset=utf-8");
+    if (request.method === "POST" && ["/point", "/record", "/keys"].includes(url.pathname)) {
       let raw = "";
       for await (const part of request) {
         raw += part;
         if (raw.length > MAX_BYTES) return end(400, "Too long.");
       }
-      let to: unknown;
+      let sent: { on?: unknown; keys?: unknown } = {};
       try {
-        to = raw.trim() ? JSON.parse(raw).on : undefined;
+        if (raw.trim()) sent = JSON.parse(raw) ?? {};
       } catch {
         return end(400, "Not understood.");
       }
-      return end(200, JSON.stringify({ pointing: this.point(typeof to === "boolean" ? to : undefined) }), "application/json; charset=utf-8");
+      const json = "application/json; charset=utf-8";
+      if (url.pathname === "/point") return end(200, JSON.stringify({ pointing: this.point(typeof sent.on === "boolean" ? sent.on : undefined) }), json);
+      if (url.pathname === "/record") return end(200, JSON.stringify({ recording: this.record(sent.on === true) }), json);
+      return this.setKeys(sent.keys) ? end(200, JSON.stringify({ keys: this.keys }), json) : end(400, "No keys.");
     }
     if (request.method === "POST" && url.pathname === "/say") {
       let raw = "";

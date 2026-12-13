@@ -17,6 +17,7 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { Type } from "typebox";
 import { join, relative } from "node:path";
 import { ended, note, went } from "./outcome.ts";
+import { settingsFile } from "./keys.ts";
 import { Channel, PORT, type Said } from "./page.ts";
 import { fileOf } from "./paths.ts";
 import { describe } from "./pointed.ts";
@@ -96,6 +97,8 @@ export default function pablo(pi: ExtensionAPI): void {
 
   /** pi's footer and notices, as last given: what a page says arrives outside any of pi's own events. */
   let ui: ExtensionContext["ui"] | undefined;
+  /** How many pages are listening. */
+  let listening = 0;
   /** The page last heard from, as the footer names it. */
   let pageName = "";
   const channel = new Channel({
@@ -113,12 +116,14 @@ export default function pablo(pi: ExtensionAPI): void {
       if (said.type === "error" && early?.showing()) early.standDown();
       // Pointing may be switched from the page or from another tool: pi shows how it stands either way.
       if (said.type === "point") ui?.setStatus(POINT_STATUS, said.on ? "pointing" : undefined);
+      if (said.type === "keys" && Array.isArray(said.keys)) ui?.notify(`Hold to point: ${(said.keys as string[][]).map((one) => one.join(" + ")).join(", or ")}. Saved.`, "info");
       pi.events.emit(PAGE_SAID, said);
     },
     pages(count) {
+      listening = count;
       if (count === 0) ui?.setStatus(PAGE_STATUS, undefined);
     },
-  });
+  }, { keysFile: settingsFile() });
 
   pi.registerFlag("pablo", { description: "Start in Pablo mode", type: "boolean", default: false });
 
@@ -362,9 +367,11 @@ export default function pablo(pi: ExtensionAPI): void {
   }
 
   // Pointing: the page shows what is under the pointer, and what is pointed at goes to the model with what
-  // is asked. The switch itself is the channel's, so a key on the page and any other tool flip the same one.
+  // is asked. It is on while a key is held on the page. Which key is recorded on the page too, where every
+  // key is seen: a terminal is not told of a key such as Option pressed by itself. The switch and the keys
+  // are the channel's, so any other tool may use the same ones.
   pi.registerCommand("point", {
-    description: "Switch pointing on or off: point at something on the page and say what to do with it (Pablo mode)",
+    description: "Set the keys to hold for pointing at something on the page (Pablo mode). /point on and /point off switch pointing without a key",
     handler: async (args, ctx) => {
       ui = ctx.ui;
       if (!on || !channel.isOpen) {
@@ -372,7 +379,21 @@ export default function pablo(pi: ExtensionAPI): void {
         return;
       }
       const asked = args.trim().toLowerCase();
-      channel.point(asked === "on" ? true : asked === "off" ? false : undefined);
+      if (asked === "on" || asked === "off") {
+        channel.point(asked === "on");
+        return;
+      }
+      if (channel.recording) {
+        channel.record(false);
+        return;
+      }
+      if (!listening) {
+        ctx.ui.notify("No page is listening. Open the app's page in a browser, then /point again.", "warning");
+        return;
+      }
+      channel.record(true);
+      const now = channel.keys.map((one) => one.join(" + ")).join(", or ");
+      ctx.ui.notify(`Press the keys to hold for pointing on the page, then Save there. Now: ${now}.`, "info");
     },
   });
   // What is pointed at is put ahead of what is asked, typed or spoken, at the start of a run or within one.

@@ -70,17 +70,22 @@ What it cannot do yet: it knows a change reached the file, not that it drew on s
 
 ## Pointing
 
-Point at something on the page and say what to do with it. Nothing of it shows until it is switched on.
+Point at something on the page and say what to do with it. Nothing of it shows until a key is held.
 
-- **One switch**, kept by the channel, with three ways to flip it: `/point` in pi (`/point on`, `/point off`), Alt+P on the page, and a plain request from anything on this machine: `curl -X POST http://127.0.0.1:3418/point`, with `{"on": true}` to say which way. pi's footer says `pointing` while it is on. Switching the mode off switches it off.
-- **On the page**, what is under the pointer has a blue box around it, tinted where its padding and margin are, and a label: what it is, the component it is in, its size. No file and no line are shown. A click holds it, and does not reach the app; a click elsewhere holds that instead; Escape lets go. With something held, the up arrow takes what it lies in and the down arrow goes back.
-- **What is pointed at goes with what is asked.** The page says to pi what is held, or else what the pointer rests on, each time that changes: what it is, its words, its component, its file and line, and which one it is of several drawn from the same line. pi puts one line ahead of what is next typed or said, at the start of a run or within one: `Pointed at: <button> "Choose" in Plan (app/page.tsx:14, 2nd of 3 drawn from this line)`. What the pointer only rests on is told as `Under the pointer:`, since it may not be what is meant.
-- **For anything else that wants it**, `GET http://127.0.0.1:3418/pointed` gives `{ pointing, pointed, line }`: the record, and the same line, ready to be put ahead of a prompt by another harness's hook.
-- **Through an edit**, what is held stays held, and its line is said anew when the edit moves it. When the page draws it anew as another element, the one of the same kind with the same words is held instead.
+- **Hold a key on the page**: the left Option key (Alt, off a Mac) until others are set. While it is held, what is under the pointer has a blue box around it, tinted where its padding and margin are, and a label: what it is, the component it is in, its size. No file and no line are shown. Let the key go and what was under the pointer stays pointed at, with its box, and the page is the app's again. Escape lets go of it. Holding the key again points afresh. The key pressed together with another key is not pointing. With something pointed at, the up arrow takes what it lies in and the down arrow goes back.
+- **`/point` sets the keys.** It opens a recorder on the page, since a terminal is not told of a key such as Option pressed by itself. Press a key, or several together, and it is listed; press more to add more; × takes one out. Save, or Enter, keeps them; Escape, or `/point` again, closes it with nothing changed. Holding any one of the keys listed points. They are kept in `~/.pablo/settings.json` as `pointKeys` (`PABLO_SETTINGS` names another file), each by its place on the keyboard: `[["AltLeft"], ["ControlLeft", "KeyD"]]`.
+- **What is pointed at goes with what is asked.** The page says to pi what is pointed at each time that changes: what it is, its words, its component, its file and line, and which one it is of several drawn from the same line. pi puts one line ahead of what is next typed or said, at the start of a run or within one: `Pointed at: <button> "Choose" in Plan (app/page.tsx:14, 2nd of 3 drawn from this line)`. While the key is still held, what the pointer rests on is told as `Under the pointer:`, since it may not be what is meant.
+- **Through an edit**, what is pointed at stays so, and its line is said anew when the edit moves it. When the page draws it anew as another element, the one of the same kind with the same words is taken instead.
+- **For anything else that wants it**, all of it is plain requests to the channel on this machine, so another harness or tool can use the same:
+  - `POST /point` with `{"on": true}` or `{"on": false}` switches pointing without a key (with nothing sent, it is switched over); `/point on` and `/point off` in pi do the same. Switched on this way, the box follows the pointer until it is switched off, and a click holds what is under it and does not reach the app.
+  - `GET /pointed` gives `{ pointing, pointed, line }`: the record, and the same line, ready to be put ahead of a prompt.
+  - `GET /keys` and `POST /keys` with `{"keys": [...]}` read and set the keys; `POST /record` with `{"on": true}` opens the recorder.
 
-What can be changed in one place: whether resting the pointer counts or only a click (`HOVER_COUNTS`), the tints (`TINTS`) and the key (`KEY`), all at the top of the pointing part of `overlay.js`.
+pi's footer says `pointing` while something is or may be pointed at. Switching the mode off switches it off.
 
-What it does not do yet: measure between two elements; point at something that is not an element; work in a page inside a frame. The component and the line need React while developing; without them the box and label still show, and the model is told the element and its words. Tried in Chromium only. The record (`pointed.ts`) says nothing of how the page is made, so another kind of layer could send the same.
+What can be changed in one place, at the top of the pointing part of `overlay.js`: whether what the pointer rests on is told while the key is held (`HOVER_COUNTS`), and the tints (`TINTS`).
+
+What it does not do yet: measure between two elements; point at something that is not an element; work in a page inside a frame. The key is seen only while the page is the one being typed into: click the page once if the key does nothing. The component and the line need React while developing; without them the box and label still show, and the model is told the element and its words. Tried in Chromium only. The record (`pointed.ts`) says nothing of how the page is made, so another kind of layer could send the same.
 
 ## Drawing a change while it is typed (a trial)
 

@@ -23,9 +23,12 @@ A line told to a model has to be right, or the edit is made in the wrong place. 
 
 ## Hover and hold (SYM-13)
 
-- One switch, `pointing`, kept by the channel and told to every page. `/point` in pi, Alt+P on the page, and `POST /point` all flip the same one.
-- With it on, what is under the pointer has a box, tints for padding and margin, and a label: what it is, its component, its size. No file or line is shown.
-- A click holds; it does not reach the app. Escape lets go. Up and down arrows move to what the held element lies in, and back.
+First built as a switch flipped with a key. Jason tried it the same day and asked for a key that is held instead, and then for the keys to be his to set.
+
+- Pointing is on while a key is held on the page: the left Option key until others are recorded. What is under the pointer has a box, tints for padding and margin, and a label: what it is, its component, its size. No file or line is shown.
+- When the key is let go, what was under the pointer stays pointed at, so that what is said next is about it, and the page is the app's again. Escape lets go. The key with another key is not pointing.
+- `/point` opens a recorder on the page: press a key or several together, see it listed, add more, save. The keys are pressed on the page because a terminal is not told of a key such as Option by itself. They are kept in `~/.pablo/settings.json`, not in the browser.
+- The switch itself, `pointing`, is the channel's, and the key uses it. `POST /point`, and `/point on` in pi, flip it without a key, for any other harness: then the box follows the pointer and a click holds.
 - It is drawn in the same layer as the edit outline and the badge: blue for pointed at, amber for being edited, green for changed.
 
 ## What is pointed at goes with what is said (SYM-15)
@@ -36,9 +39,9 @@ A line told to a model has to be right, or the edit is made in the wrong place. 
 
 ## Chosen without being asked, and easy to change
 
-- The key is Alt+P.
-- Resting the pointer counts as pointing, told to the model as "Under the pointer" so it can weigh it. One constant makes it a click only.
-- Padding and margin tints are on from the start. One constant turns them off.
+- While the key is still held, what the pointer rests on is told to the model as "Under the pointer". One constant stops that.
+- Padding and margin tints show while the key is held, and not on what it leaves pointed at. One constant turns them off.
+- What is left pointed at stays so until Escape or the next hold of the key: it is not let go by itself after a run.
 - Tried in Chromium only.
 
 ## Not in this

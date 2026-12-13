@@ -15,6 +15,7 @@ const open = [];
 afterEach(async () => {
   for (const close of open.splice(0)) await close();
   delete process.env.PABLO_PAGE_PORT;
+  delete process.env.PABLO_SETTINGS;
 });
 
 /** A small project with pi started in it, and the address its channel will have: a port of the test's own. */
@@ -22,6 +23,8 @@ async function project(script, options = {}) {
   const port = options.port ?? (await freePort());
   process.env.PABLO_PAGE_PORT = String(port);
   const cwd = mkdtempSync(join(tmpdir(), "pablo-pi-app-"));
+  // The keys held to point are kept in a file of the test's own, never the person's.
+  process.env.PABLO_SETTINGS = join(cwd, "pablo-settings.json");
   mkdirSync(join(cwd, "src"));
   writeFileSync(join(cwd, "src/page.jsx"), PAGE);
   writeFileSync(join(cwd, "src/button.jsx"), "export const Button = () => <button>Start</button>;\n");
@@ -197,18 +200,49 @@ const asked = (pi) => {
 };
 const BUTTON = { type: "pointed", tag: "button", text: "Start", component: "Button", file: "src/button.jsx", line: 1 };
 
-test("/point switches pointing on and off, and a page is told", async () => {
+test("/point on and /point off switch pointing, and a page is told", async () => {
   const { pi, at } = await project([]);
   await pi.prompt("/pablo");
   const page = await listen(`${at}/events`, ORIGIN);
   assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
-  await pi.prompt("/point");
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pointing: true });
-  await pi.prompt("/point");
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
   await pi.prompt("/point on");
   assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pointing: true });
+  await pi.prompt("/point off");
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
   page.close();
+});
+
+test("/point opens the recorder of keys on the page, and says where to press them", async () => {
+  const { pi, at } = await project([]);
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await page.next();
+  const { records } = await pi.prompt("/point");
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, recording: true });
+  assert.match(notices(records).join("\n"), /on the page/);
+  // /point again closes it.
+  await pi.prompt("/point");
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  page.close();
+});
+
+test("/point with no page listening says so, and opens nothing", async () => {
+  const { pi, at } = await project([]);
+  await pi.prompt("/pablo");
+  const { records } = await pi.prompt("/point");
+  assert.match(notices(records).join("\n"), /No page/);
+  const page = await listen(`${at}/events`, ORIGIN);
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  page.close();
+});
+
+test("keys saved on the page are kept in the settings file, and pi says which", async () => {
+  const { pi, at, cwd } = await project([]);
+  await pi.prompt("/pablo");
+  const said = pi.until((record) => record.type === "extension_ui_request" && record.method === "notify" && /hold/i.test(record.message));
+  await fetch(`${at}/keys`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ keys: [["AltLeft"], ["ControlLeft", "KeyD"]] }) });
+  assert.match((await said).record.message, /AltLeft.*ControlLeft \+ KeyD/);
+  assert.deepEqual(JSON.parse(readFileSync(join(cwd, "pablo-settings.json"), "utf8")).pointKeys, [["AltLeft"], ["ControlLeft", "KeyD"]]);
 });
 
 test("/point with the mode off says the mode is off, and switches nothing", async () => {
@@ -229,7 +263,7 @@ test("pointing switched from elsewhere is shown in pi", async () => {
 test("what is pointed at is told to the model with what is asked, and only while it is pointed at", async () => {
   const { pi, at } = await project([{ says: "bigger", then: [{ text: "" }] }]);
   await pi.prompt("/pablo");
-  await pi.prompt("/point");
+  await pi.prompt("/point on");
   await say(at, BUTTON);
   await pi.prompt("make this bigger");
   assert.equal(asked(pi), 'Pointed at: <button> "Start" in Button (src/button.jsx:1)\nmake this bigger');
@@ -244,9 +278,9 @@ test("what is pointed at is told to the model with what is asked, and only while
 test("with pointing switched off, nothing is added to what is asked", async () => {
   const { pi, at } = await project([{ says: "bigger", then: [{ text: "" }] }]);
   await pi.prompt("/pablo");
-  await pi.prompt("/point");
+  await pi.prompt("/point on");
   await say(at, BUTTON);
-  await pi.prompt("/point");
+  await pi.prompt("/point off");
   await pi.prompt("make this bigger");
   assert.equal(asked(pi), "make this bigger");
 });
@@ -254,7 +288,7 @@ test("with pointing switched off, nothing is added to what is asked", async () =
 test("switching the mode off switches pointing off", async () => {
   const { pi, at } = await project([{ says: "bigger", then: [{ text: "" }] }]);
   await pi.prompt("/pablo");
-  await pi.prompt("/point");
+  await pi.prompt("/point on");
   await say(at, BUTTON);
   await pi.prompt("/pablo");
   await pi.prompt("/pablo");
