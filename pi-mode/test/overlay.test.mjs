@@ -52,6 +52,9 @@ before(async () => {
 // Each test starts with pi at rest and nothing heard.
 beforeEach(() => {
   channel?.tell({ working: false, file: null, line: null, at: null });
+  channel?.point(false);
+  channel?.record(false);
+  channel?.setKeys([["AltLeft"]]);
   heard.length = 0;
 });
 
@@ -527,5 +530,416 @@ test("a page with the tag says hello, shows what pi is doing as it changes, and 
   await channel.open(port);
   await page.waitForFunction(() => window.__pablo.state, null, { timeout: 15_000 });
   assert.deepEqual(await badge(page), { state: "done", words: "Changed src/page.jsx." });
+  await page.close();
+});
+
+// Pointing. Nothing of it shows until it is switched on; the switch is the channel's.
+
+/** The page of marked elements with pointing as told, counting the clicks that reach the page's own code. */
+async function pointingPage(on = true) {
+  const page = await marksPage();
+  await page.evaluate(() => {
+    window.clicks = 0;
+    document.addEventListener("click", () => (window.clicks += 1));
+  });
+  channel.point(on);
+  await page.waitForFunction((on) => Boolean(window.__pablo.state?.pointing) === on, on);
+  return page;
+}
+/** The middle of the element with these words. */
+async function middle(page, words) {
+  const box = await page.getByText(words, { exact: true }).boundingBox();
+  return [box.x + box.width / 2, box.y + box.height / 2];
+}
+/** What the box of pointing lies exactly over, by its first words, with the label's words; null when no box shows. */
+const boxed = (page) =>
+  page.evaluate(() => {
+    const root = document.querySelector("pablo-overlay").shadowRoot;
+    const box = root.querySelector(".point");
+    if (!box || getComputedStyle(box).display === "none") return null;
+    const round = (rect) => [rect.left, rect.top, rect.width, rect.height].map(Math.round).join();
+    const over = [...document.querySelectorAll("[data-at]")].find((element) => round(element.getBoundingClientRect()) === round(box.getBoundingClientRect()));
+    return { over: over ? over.firstChild.textContent.trim() : "?", label: root.querySelector(".label").textContent.replace(/\s+/g, " ").trim(), held: box.classList.contains("held") };
+  });
+async function boxIs(page, expected) {
+  const until = Date.now() + 3000;
+  let now;
+  do {
+    now = await boxed(page);
+    if ((now && now.over) === expected) return now;
+    await page.waitForTimeout(25);
+  } while (Date.now() < until);
+  assert.equal(now && now.over, expected);
+}
+/** What boxes of locked things lie over, by their first words, in the order they were locked. */
+const locked = (page) =>
+  page.evaluate(() => {
+    const root = document.querySelector("pablo-overlay").shadowRoot;
+    const round = (rect) => [rect.left, rect.top, rect.width, rect.height].map(Math.round).join();
+    return [...root.querySelectorAll(".lock")].filter((box) => getComputedStyle(box).display !== "none").map((box) => {
+      const over = [...document.querySelectorAll("[data-at]")].find((element) => round(element.getBoundingClientRect()) === round(box.getBoundingClientRect()));
+      return over ? over.firstChild.textContent.trim() : "?";
+    });
+  });
+/** What the page last said it points at, short: each thing's tag and words, with "~" before what the pointer is only over. */
+const short = (said) => (said.all || []).map((one) => `${one.hover ? "~" : ""}${one.tag} ${one.text ?? ""}`.trim());
+/** Waits for the page to have said it points at exactly these, as `short` gives them. */
+async function saidPointed(...expected) {
+  const until = Date.now() + 3000;
+  let last;
+  do {
+    last = heard.filter((said) => said.type === "pointed").at(-1);
+    if (last && JSON.stringify(short(last)) === JSON.stringify(expected)) return last;
+    await new Promise((done) => setTimeout(done, 25));
+  } while (Date.now() < until);
+  assert.deepEqual(last && short(last), expected);
+}
+
+test("with pointing off nothing shows under the pointer, and nothing is said of it", { skip }, async () => {
+  const page = await pointingPage(false);
+  await page.mouse.move(...(await middle(page, "Welcome")));
+  await page.waitForTimeout(400);
+  assert.equal(await boxed(page), null);
+  assert.deepEqual(heard.filter((said) => said.type === "pointed"), []);
+  await page.close();
+});
+
+test("with pointing on, what is under the pointer has a box around it and a label that says what it is and its size", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.move(...(await middle(page, "Welcome")));
+  const shown = await boxIs(page, "Welcome");
+  assert.match(shown.label, /^h1\b/);
+  assert.match(shown.label, /300 × \d+/);
+  assert.equal(shown.held, false);
+  // No file and no line are shown: where the code is stays out of sight.
+  assert.doesNotMatch(shown.label, /page\.jsx|:\d/);
+  await page.mouse.move(...(await middle(page, "Words")));
+  assert.match((await boxIs(page, "Words")).label, /^p\b/);
+  await page.close();
+});
+
+test("what the pointer is over is said, with where it is written, as only under the pointer", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.move(...(await middle(page, "Welcome")));
+  const said = await saidPointed("~h1 Welcome");
+  assert.deepEqual({ ...said.all[0], box: undefined }, { tag: "h1", text: "Welcome", file: "/work/app/src/page.jsx", line: 4, hover: true, box: undefined });
+  assert.equal(said.all[0].box.length, 4);
+  assert.deepEqual(channel.pointed, [{ tag: "h1", text: "Welcome", file: "/work/app/src/page.jsx", line: 4, hover: true, box: said.all[0].box }]);
+  await page.close();
+});
+
+test("a click locks what is under the pointer: it is said as chosen, its box stays when the pointer moves on, and the click does not reach the app", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.click(...(await middle(page, "Two")));
+  const said = await saidPointed("button Two");
+  // Two buttons are drawn from the one line: which of them it is, is said.
+  assert.deepEqual({ ...said.all[0], box: undefined }, { tag: "button", text: "Two", file: "/work/app/src/button.jsx", line: 2, nth: 2, of: 2, box: undefined });
+  assert.equal(await page.evaluate(() => window.clicks), 0);
+  // The pointer moves on: the locked thing keeps its box, and what the pointer is now over is said with it.
+  await page.mouse.move(...(await middle(page, "Welcome")));
+  assert.equal((await boxIs(page, "Welcome")).held, false);
+  assert.deepEqual(await locked(page), ["Two"]);
+  await saidPointed("button Two", "~h1 Welcome");
+  await page.close();
+});
+
+test("several things are locked, each with a click, and a click on a locked thing lets it go", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.click(...(await middle(page, "Two")));
+  await page.mouse.click(...(await middle(page, "Welcome")));
+  await saidPointed("button Two", "h1 Welcome");
+  assert.deepEqual(await locked(page), ["Two", "Welcome"]);
+  assert.deepEqual(channel.pointed.map((one) => [one.tag, one.hover]), [["button", undefined], ["h1", undefined]]);
+  await page.mouse.move(...(await middle(page, "Words")));
+  await saidPointed("button Two", "h1 Welcome", "~p Words");
+  // A click on what is locked lets go of it, and of it alone. The pointer is still over it.
+  await page.mouse.click(...(await middle(page, "Two")));
+  await saidPointed("h1 Welcome", "~button Two");
+  assert.deepEqual(await locked(page), ["Welcome"]);
+  assert.equal(await page.evaluate(() => window.clicks), 0);
+  await page.close();
+});
+
+test("Escape lets go of all that is locked, and pointing stays on", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.click(...(await middle(page, "Two")));
+  await page.mouse.click(...(await middle(page, "Welcome")));
+  await saidPointed("button Two", "h1 Welcome");
+  await page.keyboard.press("Escape");
+  await saidPointed("~h1 Welcome");
+  assert.deepEqual(await locked(page), []);
+  assert.equal(channel.pointing, true);
+  await page.close();
+});
+
+test("the up arrow takes what the pointed-at thing lies in, the down arrow goes back, and a click locks what the arrow took", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.move(...(await middle(page, "Words")));
+  await boxIs(page, "Words");
+  await page.keyboard.press("ArrowUp");
+  await boxIs(page, "Part");
+  await saidPointed("~section Part Words");
+  await page.keyboard.press("ArrowDown");
+  await boxIs(page, "Words");
+  await page.keyboard.press("ArrowUp");
+  await page.mouse.click(...(await middle(page, "Words")));
+  await saidPointed("section Part Words");
+  assert.deepEqual(await locked(page), ["Part"]);
+  await page.close();
+});
+
+test("pointing switched off: the boxes go, nothing is locked, and clicks reach the app again", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.click(...(await middle(page, "Two")));
+  await saidPointed("button Two");
+  channel.point(false);
+  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  assert.equal(await boxed(page), null);
+  assert.deepEqual(await locked(page), []);
+  await page.mouse.click(...(await middle(page, "Two")));
+  assert.equal(await page.evaluate(() => window.clicks), 1);
+  // Switched on again, it starts with nothing locked.
+  channel.point(true);
+  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  await page.mouse.move(...(await middle(page, "Welcome")));
+  await saidPointed("~h1 Welcome");
+  assert.deepEqual(await locked(page), []);
+  await page.close();
+});
+
+test("what is locked goes when the page no longer has it", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.click(...(await middle(page, "Two")));
+  await page.mouse.click(...(await middle(page, "Welcome")));
+  await saidPointed("button Two", "h1 Welcome");
+  await page.evaluate(() => [...document.querySelectorAll("button")].at(-1).remove());
+  await saidPointed("h1 Welcome");
+  assert.deepEqual(await locked(page), ["Welcome"]);
+  await page.close();
+});
+
+test("what is locked and drawn anew by the page, as another element that looks the same, is still locked", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.click(...(await middle(page, "Two")));
+  await saidPointed("button Two");
+  heard.length = 0;
+  await page.mouse.move(2, 2);
+  // The page takes the button away and puts one like it in its place, a line further down in the code.
+  await page.evaluate(() => {
+    const old = [...document.querySelectorAll("button")].at(-1);
+    const made = old.cloneNode(true);
+    made.setAttribute("data-at", "/work/app/src/button.jsx:3");
+    old.replaceWith(made);
+  });
+  const until = Date.now() + 3000;
+  let first;
+  do {
+    first = heard.filter((said) => said.type === "pointed").at(-1)?.all?.[0];
+    if (first?.line === 3) break;
+    await page.waitForTimeout(25);
+  } while (Date.now() < until);
+  assert.deepEqual([first?.tag, first?.text, first?.line, first?.hover], ["button", "Two", 3, undefined]);
+  assert.deepEqual(await locked(page), ["Two"]);
+  await page.close();
+});
+
+// The key. Pointing is on while a key is held: the left Option key, until others are recorded.
+
+/** The page of marked elements with pointing off and the pointer on these words, ready for the key. */
+async function keyPage(words = "Welcome") {
+  const page = await pointingPage(false);
+  await page.mouse.move(...(await middle(page, words)));
+  return page;
+}
+
+test("while the key is held, pointing is on and the box follows the pointer", { skip }, async () => {
+  const page = await keyPage();
+  await page.keyboard.down("AltLeft");
+  assert.equal((await boxIs(page, "Welcome")).held, false);
+  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  assert.equal(channel.pointing, true);
+  await page.mouse.move(...(await middle(page, "Words")));
+  await boxIs(page, "Words");
+  await saidPointed("~p Words");
+  await page.keyboard.up("AltLeft");
+  await page.close();
+});
+
+test("when the key is let go, pointing is off: nothing stays pointed at, no box stays, and the page is the app's again", { skip }, async () => {
+  const page = await keyPage("Two");
+  await page.keyboard.down("AltLeft");
+  await boxIs(page, "Two");
+  await saidPointed("~button Two");
+  await page.keyboard.up("AltLeft");
+  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  assert.equal(channel.pointing, false);
+  assert.deepEqual(channel.pointed, []);
+  assert.equal(await boxed(page), null);
+  await page.mouse.move(...(await middle(page, "Welcome")));
+  await page.waitForTimeout(250);
+  assert.equal(await boxed(page), null);
+  await page.mouse.click(...(await middle(page, "Welcome")));
+  assert.equal(await page.evaluate(() => window.clicks), 1);
+  await page.close();
+});
+
+test("with the key held, clicks lock several things, and letting the key go lets go of them all", { skip }, async () => {
+  const page = await keyPage("Two");
+  await page.keyboard.down("AltLeft");
+  await boxIs(page, "Two");
+  await page.mouse.click(...(await middle(page, "Two")));
+  await page.mouse.click(...(await middle(page, "Welcome")));
+  await page.mouse.move(...(await middle(page, "Words")));
+  await saidPointed("button Two", "h1 Welcome", "~p Words");
+  assert.deepEqual(await locked(page), ["Two", "Welcome"]);
+  assert.equal(await page.evaluate(() => window.clicks), 0);
+  await page.keyboard.up("AltLeft");
+  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  assert.deepEqual(await locked(page), []);
+  assert.equal(await boxed(page), null);
+  assert.deepEqual(channel.pointed, []);
+  // What was pointed at as the key was let go is still told for a moment: words spoken while pointing are heard a little later.
+  assert.match(channel.told() ?? "", /^Pointed at: <button> "Two".*\nPointed at: <h1> "Welcome".*\nUnder the pointer: <p> "Words"/);
+  // Held again, it starts with nothing locked.
+  await page.keyboard.down("AltLeft");
+  await saidPointed("~p Words");
+  assert.deepEqual(await locked(page), []);
+  await page.keyboard.up("AltLeft");
+  await page.close();
+});
+
+test("with the key held, the arrows and Escape steer pointing and do not end it", { skip }, async () => {
+  const page = await keyPage("Words");
+  await page.keyboard.down("AltLeft");
+  await boxIs(page, "Words");
+  await page.keyboard.press("ArrowUp");
+  await boxIs(page, "Part");
+  await page.mouse.click(...(await middle(page, "Words")));
+  assert.deepEqual(await locked(page), ["Part"]);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
+  assert.deepEqual(await locked(page), []);
+  assert.equal(channel.pointing, true);
+  await page.keyboard.up("AltLeft");
+  await page.close();
+});
+
+test("the key pressed with another key is not pointing: nothing is pointed at", { skip }, async () => {
+  const page = await keyPage("Two");
+  await page.keyboard.down("AltLeft");
+  await boxIs(page, "Two");
+  await page.keyboard.down("KeyB");
+  await page.keyboard.up("KeyB");
+  await page.keyboard.up("AltLeft");
+  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  assert.equal(await boxed(page), null);
+  assert.deepEqual(channel.pointed, []);
+  await page.close();
+});
+
+test("a key that was not recorded does nothing", { skip }, async () => {
+  const page = await keyPage();
+  await page.keyboard.down("AltRight");
+  await page.waitForTimeout(250);
+  assert.equal(await boxed(page), null);
+  assert.equal(channel.pointing, false);
+  await page.keyboard.up("AltRight");
+  await page.close();
+});
+
+test("several keys held together point when they were recorded as one, and no one of them alone does", { skip }, async () => {
+  channel.setKeys([["ControlLeft", "KeyD"]]);
+  const page = await keyPage();
+  await page.keyboard.down("ControlLeft");
+  await page.waitForTimeout(150);
+  assert.equal(await boxed(page), null);
+  await page.keyboard.down("KeyD");
+  await boxIs(page, "Welcome");
+  await saidPointed("~h1 Welcome");
+  await page.keyboard.up("KeyD");
+  await page.keyboard.up("ControlLeft");
+  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  await page.close();
+});
+
+// The recorder. pi opens it; the keys are pressed on the page, since a terminal is not told of every key.
+
+/** The recorder as the page shows it: the keys listed, and what is being pressed; null when it is closed. */
+const recorder = (page) =>
+  page.evaluate(() => {
+    const panel = document.querySelector("pablo-overlay").shadowRoot.querySelector(".recorder");
+    if (!panel || getComputedStyle(panel).display === "none") return null;
+    return { keys: [...panel.querySelectorAll(".key")].map((key) => key.firstChild.textContent.trim()), pressing: panel.querySelector(".pressing").textContent.trim() };
+  });
+const inRecorder = (page, selector) => page.locator("pablo-overlay").locator(selector);
+async function recorderPage() {
+  const page = await marksPage();
+  channel.record(true);
+  await page.waitForFunction(() => window.__pablo.state?.recording === true);
+  await page.waitForFunction(() => document.querySelector("pablo-overlay").shadowRoot.querySelectorAll(".recorder .key").length > 0);
+  return page;
+}
+
+test("the recorder shows the keys there are, takes a key pressed and several pressed together, and saves them all", { skip }, async () => {
+  const page = await recorderPage();
+  assert.match((await recorder(page)).keys.join(), /^Left (Alt|Option)$/);
+  // One key, pressed and let go, is added.
+  await page.keyboard.press("F8");
+  assert.equal((await recorder(page)).keys.at(-1), "F8");
+  // Several held together are one: they show while they are held, and are added when let go.
+  await page.keyboard.down("ControlLeft");
+  await page.keyboard.down("KeyD");
+  assert.match((await recorder(page)).pressing, /Left Ctrl.*D/);
+  await page.keyboard.up("KeyD");
+  await page.keyboard.up("ControlLeft");
+  assert.equal((await recorder(page)).keys.length, 3);
+  // Nothing is kept until it is saved.
+  assert.deepEqual(channel.keys, [["AltLeft"]]);
+  await inRecorder(page, ".save").click();
+  await page.waitForFunction(() => !window.__pablo.state?.recording);
+  assert.deepEqual(channel.keys, [["AltLeft"], ["F8"], ["ControlLeft", "KeyD"]]);
+  assert.equal(await recorder(page), null);
+  // And a key just recorded points.
+  await page.mouse.move(...(await middle(page, "Welcome")));
+  await page.keyboard.down("F8");
+  await boxIs(page, "Welcome");
+  await page.keyboard.up("F8");
+  await page.close();
+});
+
+test("a key listed in the recorder can be taken out, and Enter saves", { skip }, async () => {
+  const page = await recorderPage();
+  await page.keyboard.press("F8");
+  await inRecorder(page, ".key >> nth=0").locator("button").click();
+  assert.deepEqual((await recorder(page)).keys, ["F8"]);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => !window.__pablo.state?.recording);
+  assert.deepEqual(channel.keys, [["F8"]]);
+  await page.close();
+});
+
+test("Escape closes the recorder and keeps the keys as they were; the keys do not point while it is open", { skip }, async () => {
+  const page = await recorderPage();
+  await page.keyboard.press("F8");
+  await page.keyboard.down("AltLeft");
+  await page.waitForTimeout(150);
+  assert.equal(channel.pointing, false);
+  await page.keyboard.up("AltLeft");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !window.__pablo.state?.recording);
+  assert.equal(await recorder(page), null);
+  assert.deepEqual(channel.keys, [["AltLeft"]]);
+  await page.close();
+});
+
+test("the same keys pressed again are not listed twice, and with none listed nothing can be saved", { skip }, async () => {
+  const page = await recorderPage();
+  await page.keyboard.press("AltLeft");
+  assert.equal((await recorder(page)).keys.length, 1);
+  await inRecorder(page, ".key >> nth=0").locator("button").click();
+  assert.equal(await inRecorder(page, ".save").isDisabled(), true);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(150);
+  assert.equal(channel.recording, true);
   await page.close();
 });

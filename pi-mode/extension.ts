@@ -20,6 +20,7 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { Type } from "typebox";
 import { join, relative } from "node:path";
 import { ended, note, recovered, went } from "./outcome.ts";
+import { settingsFile } from "./keys.ts";
 import { Channel, PORT, type Said } from "./page.ts";
 import { fileOf } from "./paths.ts";
 import { rangesOf } from "./lines.ts";
@@ -32,6 +33,7 @@ import { disk, type Entry, History, type Step } from "./steps.ts";
 import { Records } from "./stream/record.ts";
 import { type Early, Speculator } from "./stream/speculate.ts";
 import { swapping } from "./stream/swap.ts";
+import { routing } from "./route/router.ts";
 
 /** What the model may use while the mode is on: reading, searching, editing, and going back. */
 const READ_AND_EDIT = ["read", "grep", "find", "edit", "write"];
@@ -67,6 +69,8 @@ const STATUS = "pablo";
 const PAGE_STATUS = "pablo-page";
 /** What other extensions can listen for: everything a page says. */
 const PAGE_SAID = "pablo:page";
+/** The footer slot that says pointing is on. */
+const POINT_STATUS = "pablo-point";
 /**
  * What other extensions are told when the mode is switched on or off: `{ on, ctx, until }`. `ctx` is a way to
  * pi's footer and notices. What one of them starts in answer it adds to `until`, and the switch waits for it.
@@ -110,11 +114,11 @@ export default function pablo(pi: ExtensionAPI): void {
 
   /** pi's footer and notices, as last given: what a page says arrives outside any of pi's own events. */
   let ui: ExtensionContext["ui"] | undefined;
-  /** The page last heard from, as the footer names it. */
-  let pageName = "";
   /** How many pages are listening, and whether the one last heard from shows an error of its development server's. */
   let listening = 0;
   let failing = false;
+  /** The page last heard from, as the footer names it. */
+  let pageName = "";
   /**
    * Whether a page is watching that would say when a piece of a change fails on it. Only then is anything
    * drawn early. A page that shows an error already is not: its development server may load it afresh at
@@ -151,6 +155,9 @@ export default function pablo(pi: ExtensionAPI): void {
       // Something went wrong on the page while a change is drawn early. Whatever the cause, what was written
       // early is taken back at once: the app is whole again, and the change is made when the tool makes it.
       if (said.type === "error" && early?.showing()) early.standDown();
+      // Pointing may be switched from the page or from another tool: pi shows how it stands either way.
+      if (said.type === "point") ui?.setStatus(POINT_STATUS, said.on ? "pointing" : undefined);
+      if (said.type === "keys" && Array.isArray(said.keys)) ui?.notify(`Hold to point: ${(said.keys as string[][]).map((one) => one.join(" + ")).join(", or ")}. Saved.`, "info");
       pi.events.emit(PAGE_SAID, said);
     },
     pages(count) {
@@ -158,9 +165,12 @@ export default function pablo(pi: ExtensionAPI): void {
       if (count === 0) ui?.setStatus(PAGE_STATUS, undefined);
       watch();
     },
-  });
+  }, { keysFile: settingsFile() });
 
   pi.registerFlag("pablo", { description: "Start in Pablo mode", type: "boolean", default: false });
+
+  // Sending each ask to the right size of model (a trial): it does something only when pablo/auto is the model chosen.
+  const route = routing(pi);
 
   // Writing early. While the model is still typing an edit, what its file will most likely hold is written
   // each time that is safe, so the app's own dev server shows the change building. pi's own tool then runs
@@ -290,6 +300,7 @@ export default function pablo(pi: ExtensionAPI): void {
     ui = ctx.ui;
     if (!on) {
       channel.close();
+      ctx.ui.setStatus(POINT_STATUS, undefined);
       channel.tell({ working: false, file: null, line: null, at: null });
       return;
     }
@@ -431,6 +442,43 @@ export default function pablo(pi: ExtensionAPI): void {
       pi.appendEntry(NOTE, { text } satisfies Note);
     }
   }
+
+  // Pointing: the page shows what is under the pointer, and what is pointed at goes to the model with what
+  // is asked. It is on while a key is held on the page. Which key is recorded on the page too, where every
+  // key is seen: a terminal is not told of a key such as Option pressed by itself. The switch and the keys
+  // are the channel's, so any other tool may use the same ones.
+  pi.registerCommand("point", {
+    description: "Set the keys to hold for pointing at something on the page (Pablo mode). /point on and /point off switch pointing without a key",
+    handler: async (args, ctx) => {
+      ui = ctx.ui;
+      if (!on || !channel.isOpen) {
+        ctx.ui.notify("Pointing is part of Pablo mode. Switch the mode on with /pablo first.", "warning");
+        return;
+      }
+      const asked = args.trim().toLowerCase();
+      if (asked === "on" || asked === "off") {
+        channel.point(asked === "on");
+        return;
+      }
+      if (channel.recording) {
+        channel.record(false);
+        return;
+      }
+      if (!listening) {
+        ctx.ui.notify("No page is listening. Open the app's page in a browser, then /point again.", "warning");
+        return;
+      }
+      channel.record(true);
+      const now = channel.keys.map((one) => one.join(" + ")).join(", or ");
+      ctx.ui.notify(`Press the keys to hold for pointing on the page, then Save there. Now: ${now}.`, "info");
+    },
+  });
+  // What is pointed at is put ahead of what is asked, typed or spoken, at the start of a run or within one.
+  pi.on("input", async (event) => {
+    const line = on ? channel.told() : null;
+    if (!line || !event.text.trim() || event.text.startsWith("/")) return { action: "continue" as const };
+    return { action: "transform" as const, text: `${line}\n${event.text}` };
+  });
 
   pi.registerCommand("undo", { description: "Take back the last change Pablo mode made, without asking the model", handler: async (_args, ctx) => go("undo", ctx) });
   pi.registerCommand("redo", { description: "Put back the change last taken back, without asking the model", handler: async (_args, ctx) => go("redo", ctx) });
@@ -613,6 +661,14 @@ export default function pablo(pi: ExtensionAPI): void {
     running = false;
     const waiting = settling;
     settling = [];
+    // A run stopped only to be started again on a larger model is not over: it changed nothing, and
+    // nothing is said of it, here or on the page.
+    if (route.moving()) {
+      history.end();
+      run = fresh();
+      for (const done of waiting) done(null);
+      return;
+    }
     const step = on || history.writing ? close(ctx, event.aborted) : null;
     for (const done of waiting) done(step);
     channel.tell({ working: false, file: null, at: null });

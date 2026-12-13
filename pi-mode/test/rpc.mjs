@@ -25,8 +25,10 @@ export function piBin(env = process.env, has = existsSync) {
  * `delay`, `typing` and `quiet` slow the stand-in down: see standin.mjs.
  * `wait` is how long a prompt may take, in milliseconds, before it is given up on.
  * `env` is added to what pi is started with.
+ * `models` are the names the stand-in answers to, as models that can be told how hard to think, and `model`
+ * is the one pi starts with, as [provider, name]: by default the stand-in's first.
  */
-export async function start({ cwd, script, args = [], bin = piBin(), extension = PACKAGE, home, session = false, delay = 0, typing = 0, quiet = 0, wait = 30_000, env: more = {} }) {
+export async function start({ cwd, script, args = [], bin = piBin(), extension = PACKAGE, home, session = false, delay = 0, typing = 0, quiet = 0, wait = 30_000, env: more = {}, models = ["scripted"], model: starts = ["standin", models[0]] }) {
   const made = home ? null : mkdtempSync(join(tmpdir(), "pablo-pi-home-"));
   const dir = home ?? made;
   const log = join(dir, "requests.jsonl");
@@ -39,9 +41,9 @@ export async function start({ cwd, script, args = [], bin = piBin(), extension =
   if (model) {
     // Nothing is fetched while the stand-in answers. A real model is run as pi is set up.
     env.PI_OFFLINE = "1";
-    writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { standin: { baseUrl: model.url, api: "openai-completions", apiKey: "none", models: [{ id: "scripted" }] } } }));
+    writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { standin: { baseUrl: model.url, api: "openai-completions", apiKey: "none", models: models.map((id) => (models.length > 1 ? { id, reasoning: true } : { id })) } } }));
     env.PI_CODING_AGENT_DIR = dir;
-    chosen.push("--provider", "standin", "--model", "scripted");
+    chosen.push("--provider", starts[0], "--model", starts[1]);
   }
   const child = spawn(bin, ["--mode", "rpc", ...(session ? [] : ["--no-session"]), ...(extension ? ["-e", extension] : []), ...chosen, ...args], { cwd, env });
   let errors = "";

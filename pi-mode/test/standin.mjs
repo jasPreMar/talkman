@@ -63,7 +63,7 @@ export function serve(script, { log, delay = 0, typing = 0, quiet = 0 } = {}) {
     for await (const part of request) raw += part;
     const body = JSON.parse(raw);
     const reply = answer(script, body.messages ?? []);
-    if (log) appendFileSync(log, `${JSON.stringify({ model: body.model, tools: (body.tools ?? []).map((tool) => tool.function?.name), messages: body.messages, reply })}\n`);
+    if (log) appendFileSync(log, `${JSON.stringify({ model: body.model, effort: body.reasoning_effort, tools: (body.tools ?? []).map((tool) => tool.function?.name), messages: body.messages, reply })}\n`);
     if (delay) await new Promise((done) => setTimeout(done, delay));
     response.writeHead(200, { "Content-Type": "text/event-stream" });
     const calls = callsOf(reply);

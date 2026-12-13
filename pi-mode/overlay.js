@@ -7,10 +7,14 @@
 // It draws two things. A small badge in a corner says whether pi is working and what changed last. And while
 // pi edits, an outline lies over whatever on the page is drawn from the lines being edited.
 //
-// Which element comes from which lines is read from React, which while developing keeps for every element
-// the place in the built code where it was written. A small library pi serves beside this file
-// (vendor/bippy.js) reads that and turns it back into a line of the file, and where it cannot, the app's own
-// development server is asked. Nothing is added to the app's build for it.
+// Which element comes from which lines is read on the page where it can be: from the code of the component
+// that writes the element, which a build for development marks with the file and line of each. Where that
+// cannot be had, React is asked for the place in the built code where the element was written, and the
+// app's own development server, or a small library pi serves beside this file (vendor/bippy.js), turns it
+// back into a line of the file. Nothing is added to the app's build for it.
+//
+// And with pointing switched on, what is under the pointer has a box and a label, a click holds it, and
+// what is pointed at is said to pi, to go with what is next asked.
 //
 // And while pi draws a change a piece at a time, before the edit is made, it tells pi when the page fails,
 // and when the page has drawn a piece without failing: pi waits for that before it writes the next one.
@@ -36,13 +40,19 @@
      * that is not known. It is the library's answer unless something else is put here.
      */
     async sourceOf(element) {
-      const fiber = fiberOf(element);
-      if (!fiber) return null;
-      // A development server that knows its own built code is asked first: it is right about code it drew
-      // itself and code it swapped in after an edit, which a source map fetched from here is not.
-      const place = placeOf(fiber);
-      const asked = place && (await original(place));
-      if (asked || (place && unanswered === false)) return asked;
+      const held = fiberOf(element);
+      if (!held) return null;
+      const fiber = latest(held);
+      // First what can be read on the page itself, which is of the code as it now is.
+      const read = readOf(fiber);
+      if (read.found) return read.found;
+      // Then a development server that knows its own built code: it is right about code it drew itself,
+      // which is not on the page to be read, and which a source map fetched from here is wrong about.
+      const place = placeOf(read.kept);
+      const asked = place && read.kept && (await original(place, read.kept));
+      // Where the component's code says what lines it writes elements on, an answer that is none of them is wrong.
+      if (asked && read.lines && !read.lines.includes(asked.lineNumber)) return null;
+      if (asked || (place && unanswered === false) || read.lines) return asked || null;
       const library = window.__pabloSource;
       const source = library ? await library.getSource(fiber) : null;
       if (!source || !source.fileName || BUILT.test(source.fileName)) return null;
@@ -153,9 +163,185 @@
     for (const key of Object.keys(element)) if (key.startsWith("__reactFiber$") || key.startsWith("__reactInternalInstance$")) return element[key];
     return null;
   }
-  /** The place a fiber's element was written, as React keeps it: the first step of its stack past React's own. */
-  function placeOf(fiber) {
-    const stack = fiber._debugStack && typeof fiber._debugStack.stack === "string" ? fiber._debugStack.stack.split("\n") : [];
+  /**
+   * The fiber as it now is. React keeps two of each, the page as drawn and the one before, and an element
+   * may hold either. Which is which is sure only at the top, so it is found from there down: the one of
+   * the two that is among the children of its parent as that now is.
+   */
+  function latest(fiber) {
+    if (!fiber.alternate) return fiber;
+    if (!fiber.return) return fiber.stateNode && fiber.stateNode.current === fiber.alternate ? fiber.alternate : fiber;
+    for (let child = latest(fiber.return).child; child; child = child.sibling) if (child === fiber || child === fiber.alternate) return child;
+    return fiber;
+  }
+
+  // React keeps, for an element, the place it was written at when it was FIRST drawn, and does not renew it
+  // when the code is edited and the element is kept on the page. Asked later, that place is of built code
+  // that is no longer there, and turns back into a wrong line. Two things on the page are always of the
+  // code as it now is, and are looked at first: what the element's parent was last given to draw, and the
+  // code of the component that drew it.
+  const FRAGMENT = Symbol.for("react.fragment");
+  const LAZY = Symbol.for("react.lazy");
+  /** How deep into lists within lists a parent's children are searched. */
+  const DEEP = 6;
+  /** Among what a parent was given to draw, the one this fiber is drawn from: it has the fiber's own properties. */
+  function given(children, props, deep = 0) {
+    if (!children || typeof children !== "object" || deep > DEEP) return null;
+    if (Array.isArray(children)) {
+      for (const child of children) {
+        const found = given(child, props, deep + 1);
+        if (found) return found;
+      }
+      return null;
+    }
+    // What a server sent may still be wrapped, as something that arrives later.
+    if (children.$$typeof === LAZY) return children._payload && children._payload.status === "fulfilled" ? given(children._payload.value, props, deep + 1) : null;
+    if (!children.props) return null;
+    if (children.props === props) return children;
+    return children.type === FRAGMENT ? given(children.props.children, props, deep + 1) : null;
+  }
+
+  // A build for development writes, beside every element in a component's code, the file and line it is
+  // on. React no longer reads them, but they are there in the component's code, which is new after every
+  // edit, and the code is on the page to be read. So where an element is written can be read here, with no
+  // server asked: among the elements the component's code writes, it is the one that begins with this
+  // element's name, and, where several do, the one written as far down the code as React says this element
+  // was made. React counts lines from the top of the built file and the code from its own top; how far
+  // apart those are is one number for a component, found from all of its elements on the page together.
+  const WRITTEN = /\{\s*fileName:\s*"((?:[^"\\]|\\.)*)"\s*,\s*lineNumber:\s*(\d+)\s*,\s*columnNumber:\s*\d+\s*\}/y;
+  /** The most of a component's code that is read, and the most of the page gone over for one component. */
+  const MOST_CODE = 400_000;
+  const MOST_FIBERS = 3000;
+  const writes = new WeakMap();
+  /** The elements a component's code writes: for each, what it begins with, how many lines down the code, how deeply nested, its file and line. */
+  function writesOf(component) {
+    if (writes.has(component)) return writes.get(component);
+    const all = [];
+    try {
+      const code = Function.prototype.toString.call(component);
+      /** Where each bracket still open began, and the line it began on. */
+      const open = [];
+      let down = 0;
+      for (let i = 0; i < code.length && code.length <= MOST_CODE; i++) {
+        const c = code[i];
+        if (c === "\n") down += 1;
+        else if (c === '"' || c === "'" || c === "`") {
+          // Words in quotes are passed over whole.
+          for (i++; i < code.length && code[i] !== c; i++) {
+            if (code[i] === "\\") i++;
+            if (code[i] === "\n") down += 1;
+          }
+        } else if (c === "/" && (code[i + 1] === "*" || code[i + 1] === "/")) {
+          const end = code[i + 1] === "*" ? code.indexOf("*/", i + 2) + 1 : code.indexOf("\n", i) - 1;
+          const to = end <= 0 ? code.length : end;
+          for (let at = i; at <= to && at < code.length; at++) if (code[at] === "\n") down += 1;
+          i = to;
+        } else if (c === "{") {
+          WRITTEN.lastIndex = i;
+          const here = WRITTEN.exec(code);
+          // The file and line are among what an element is made with: it began at the bracket still open.
+          if (here && open.length) {
+            const [began, line] = open.at(-1);
+            all.push({ deep: open.length, down: line, begins: code.slice(began + 1, began + 400).trimStart(), filePath: JSON.parse(`"${here[1]}"`).replace(/^\[project\]\//, ""), lineNumber: Number(here[2]) });
+            for (const within of here[0]) if (within === "\n") down += 1;
+            i += here[0].length - 1;
+          } else open.push([i, down]);
+        } else if (c === "(" || c === "[") open.push([i, down]);
+        else if (c === ")" || c === "]" || c === "}") open.pop();
+      }
+    } catch {
+      // Code that cannot be read says nothing.
+    }
+    writes.set(component, all);
+    return all;
+  }
+  /** The function a fiber's component is, or null: some are wrapped. */
+  function componentOf(fiber) {
+    const type = fiber && fiber.type;
+    if (typeof type === "function") return type;
+    if (!type || typeof type !== "object") return null;
+    return typeof type.render === "function" ? type.render : typeof type.type === "function" ? type.type : null;
+  }
+  /** Those of the written elements that begin as this fiber's element does. */
+  function fitting(written, fiber) {
+    const mine = fiber.type;
+    const name = typeof mine === "string" ? mine : mine && (mine.displayName || mine.name || (mine.render && mine.render.name) || (mine.type && mine.type.name));
+    if (!name) return [];
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // An element of the page is begun with its name in quotes; a component with its name as the code knows it.
+    const begun = typeof mine === "string" ? new RegExp(`^["']${escaped}["']\\s*,`) : new RegExp(`^[^,]*(?<![\\w$])${escaped}(?![\\w$])[^,]*,`);
+    return written.filter((one) => begun.test(one.begins));
+  }
+  /** What a fiber is drawn from as its parent was last given it, or null; and the fiber of the component that wrote it. */
+  function madeOf(fiber) {
+    const parent = fiber.return && latest(fiber.return);
+    // A list within a list has a fiber of its own, which is given the list itself.
+    const fresh = parent && parent.memoizedProps ? given(Array.isArray(parent.memoizedProps) ? parent.memoizedProps : parent.memoizedProps.children, fiber.memoizedProps) : null;
+    const owner = fresh ? fresh._owner : fiber._debugOwner;
+    return { fresh, kept: (fresh && fresh._debugStack) || fiber._debugStack || null, owner: owner && owner.memoizedProps !== undefined ? latest(owner) : null };
+  }
+  /** How many lines the top of a component's code is down its built file, by its function: only once it is sure. */
+  const tops = new WeakMap();
+  /** When it was last looked for and not found, so that a page of many elements is not gone over for each. */
+  const unsure = new WeakMap();
+  const UNSURE_FOR = 300;
+  function topOf(owner, component, written) {
+    if (tops.has(component)) return tops.get(component);
+    if (performance.now() - (unsure.get(component) ?? -Infinity) < UNSURE_FOR) return null;
+    // Every element of the component's on the page says what the number may be: one for each written
+    // element it may be. The number most say is it, if no other is said as much.
+    const said = new Map();
+    let gone = 0;
+    const over = (fiber) => {
+      for (let child = fiber.child; child && gone < MOST_FIBERS; child = child.sibling) {
+        gone += 1;
+        const made = madeOf(child);
+        if (made.owner === owner || (made.owner && made.owner.alternate === owner)) {
+          const place = placeOf(made.kept);
+          if (place) for (const down of new Set(fitting(written, child).map((one) => one.down))) said.set(place.line - down, (said.get(place.line - down) || 0) + 1);
+        }
+        over(child);
+      }
+    };
+    over(owner);
+    const most = [...said].sort((a, b) => b[1] - a[1]);
+    if (!most.length || (most[1] && most[1][1] === most[0][1])) {
+      unsure.set(component, performance.now());
+      return null;
+    }
+    tops.set(component, most[0][0]);
+    return most[0][0];
+  }
+  /**
+   * What can be read on the page of where a fiber's element is written: `found`, the file and line, when
+   * that is sure; `kept`, what React keeps of it, to ask a server with; and `lines`, when the component's
+   * code says them, the lines it may be on.
+   */
+  function readOf(fiber) {
+    const made = madeOf(fiber);
+    const component = componentOf(made.owner);
+    const written = component ? writesOf(component) : [];
+    if (!written.length) return { found: null, kept: made.kept, lines: null };
+    let fits = fitting(written, fiber);
+    // The outermost element a component draws is nested in no other. React may keep an old place for it,
+    // since nothing was given it by a parent to tell the new one from.
+    if (!made.fresh && fiber.return && (fiber.return === made.owner || fiber.return.alternate === made.owner)) {
+      const least = Math.min(...written.map((one) => one.deep));
+      const outer = fits.filter((one) => one.deep === least);
+      if (outer.length === 1) fits = outer;
+    }
+    const lines = fits.map((one) => one.lineNumber);
+    if (fits.length > 1) {
+      const place = placeOf(made.kept);
+      const top = place ? topOf(made.owner, component, written) : null;
+      fits = top === null ? [] : fits.filter((one) => one.down + top === place.line);
+    }
+    return { found: fits.length === 1 ? { filePath: fits[0].filePath, lineNumber: fits[0].lineNumber } : null, kept: made.kept, lines: lines.length ? lines : null };
+  }
+
+  /** The place an element was written, from what React keeps of it: the first step of its stack past React's own. */
+  function placeOf(kept) {
+    const stack = kept && typeof kept.stack === "string" ? kept.stack.split("\n") : [];
     const found = /^\s*at (?:(\S+) \()?((?:https?|about|rsc|file):.*):(\d+):(\d+)\)?$/.exec(stack[2] || "");
     return found ? { name: found[1] || "<unknown>", file: found[2], line: Number(found[3]), column: Number(found[4]) } : null;
   }
@@ -186,15 +372,23 @@
       // The page itself always has something the server drew: its outermost elements.
       for (const element of [document.documentElement, document.body]) {
         const fiber = element && fiberOf(element);
-        const outer = fiber && placeOf(fiber);
+        const outer = fiber && placeOf(fiber._debugStack);
         if (outer && SERVER.test(outer.file)) fileOf(outer);
       }
     }
     const url = new URL(place.file);
     return built && url.pathname.startsWith("/_next/") ? built + url.pathname.slice("/_next/".length) + url.search : "";
   }
-  function original(place) {
+  /**
+   * What the server answered, for each thing React keeps. The same place in built code is another line of
+   * the file after an edit, so an answer is good only for what was asked about: an element written again
+   * by an edit is kept by React anew, and is asked about anew.
+   */
+  const told = new WeakMap();
+  function original(place, kept) {
     if (unanswered) return Promise.resolve(null);
+    if (told.has(kept)) return told.get(kept);
+    // Many elements written at one place, the items of a list, are asked about once at a time.
     const key = `${place.file}:${place.line}:${place.column}`;
     if (!answers.has(key)) {
       answers.set(key, new Promise((done) => {
@@ -202,11 +396,16 @@
         asking.push({ place, done });
       }));
     }
-    return answers.get(key);
+    const answer = answers.get(key);
+    told.set(kept, answer);
+    // No answer this time is not an answer: it is asked again.
+    answer.then((found) => { if (!found && told.get(kept) === answer) told.delete(kept); });
+    return answer;
   }
   async function ask() {
     const all = asking.map((one) => ({ ...one, file: fileOf(one.place) }));
     asking = [];
+    answers = new Map();
     for (const server of [true, false]) {
       const some = all.filter(({ place }) => SERVER.test(place.file) === server);
       const sent = some.filter(({ file }) => file);
@@ -262,8 +461,40 @@
       .mark.written { outline-color: #22c55e; box-shadow: 0 0 0 5px rgba(34, 197, 94, 0.22); animation: none; }
       .mark.out { opacity: 0; }
       @keyframes glow { 50% { box-shadow: 0 0 0 9px rgba(245, 158, 11, 0.08); } }
+      .margin, .padding, .point, .label { position: fixed; box-sizing: border-box; display: none; }
+      .margin { background: rgba(246, 178, 107, 0.3); }
+      .padding { background: rgba(147, 196, 125, 0.35); }
+      .point { outline: 1.5px solid #3b82f6; border-radius: 2px; }
+      .point.held { outline-width: 2px; box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.25); }
+      .label { font: 11px/1.5 ui-sans-serif, system-ui, sans-serif; color: #fff; background: #3b82f6; padding: 1px 6px;
+        border-radius: 3px; white-space: nowrap; max-width: 90vw; overflow: hidden; text-overflow: ellipsis; }
+      .label b { font-weight: 600; }
+      .label span { opacity: 0.8; margin-left: 3px; }
+      .recorder { display: none; position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); pointer-events: auto;
+        min-width: 300px; max-width: 80vw; padding: 14px 16px; border-radius: 12px; color: #fff; background: rgba(20, 20, 20, 0.94);
+        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35); font: 13px/1.5 ui-sans-serif, system-ui, sans-serif; }
+      .recorder.open { display: block; }
+      .recorder .title { font-weight: 600; margin-bottom: 8px; }
+      .recorder .keys { display: flex; flex-wrap: wrap; gap: 6px; min-height: 26px; }
+      .recorder .key { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 9px; border-radius: 6px; background: #3b82f6; }
+      .recorder .key button { all: unset; cursor: pointer; padding: 0 5px; border-radius: 4px; opacity: 0.8; }
+      .recorder .key button:hover { background: rgba(255, 255, 255, 0.2); opacity: 1; }
+      .recorder .pressing { margin: 10px 0; padding: 8px 10px; border: 1px dashed rgba(255, 255, 255, 0.35); border-radius: 8px; color: rgba(255, 255, 255, 0.6); }
+      .recorder .pressing.down { color: #fff; border-color: #3b82f6; }
+      .recorder .row { display: flex; align-items: center; gap: 8px; }
+      .recorder .hint { flex: 1; color: rgba(255, 255, 255, 0.5); font-size: 11px; }
+      .recorder .row button { all: unset; cursor: pointer; padding: 4px 12px; border-radius: 6px; background: rgba(255, 255, 255, 0.14); }
+      .recorder .row .save { background: #3b82f6; }
+      .recorder .row .save[disabled] { opacity: 0.4; cursor: default; }
       @media (prefers-reduced-motion: reduce) { .dot, .mark { animation: none !important; } }
     </style>
+    <div class="margin"></div><div class="padding"></div><div class="point"></div><div class="label"></div>
+    <div class="recorder" role="dialog" aria-label="Keys to hold for pointing">
+      <div class="title">Keys to hold for pointing</div>
+      <div class="keys"></div>
+      <div class="pressing"></div>
+      <div class="row"><span class="hint">Enter saves, Escape closes</span><button class="cancel">Cancel</button><button class="save">Save</button></div>
+    </div>
     <div class="badge" part="badge"><span class="dot"></span><span class="words"></span></div>`;
   const badge = root.querySelector(".badge");
   const words = root.querySelector(".words");
@@ -439,6 +670,464 @@
       clearTimeout(leave);
       leave = setTimeout(over, state ? STAY : 0);
     }
+  });
+
+  // Pointing. Nothing of it shows, and nothing of the page's is touched, until it is on. What is under the
+  // pointer then has a box around it, tinted where its padding and margin are, and a label saying what it
+  // is. What is pointed at is said to pi each time it changes, with where it is written, so that "this" can
+  // be understood.
+  //
+  // There are two ways to have it on. A key held on this page: pointing is on while it is held, and when it
+  // is let go nothing is pointed at any more and the page is the app's again. Or the switch
+  // (`state.pointing`) flipped from elsewhere, by pi or any other tool: then it is on until it is switched
+  // off. The key uses that same switch, so whoever asks is told the same.
+  //
+  // While it is on, a click locks what is under the pointer, and a click on something locked lets it go, so
+  // several things can be locked. What is said to pi is every locked thing and what the pointer is over.
+  // Escape lets go of all that is locked. The up arrow takes what the pointed-at element lies in.
+  //
+  // Which keys: the left Option key (Alt, off a Mac) until others are recorded. pi opens the recorder
+  // (`state.recording`); the keys are pressed here, where every key is seen, and kept by pi in a settings file.
+  //
+  // The part that finds what is under the pointer and draws the box needs only a page. Where the element is
+  // written, and what component it is in, is asked of `sourceOf` and of React, and is left out where unknown.
+  /** Whether what the pointer is only over counts as pointed at. With false, only a click does. */
+  const HOVER_COUNTS = true;
+  /** Whether padding and margin are tinted. */
+  const TINTS = true;
+  /** How long the pointer rests on something before it is said, in milliseconds. */
+  const REST = 120;
+  const [marginBox, paddingBox, pointBox, label] = ["margin", "padding", "point", "label"].map((name) => root.querySelector(`.${name}`));
+  let pointing = false;
+  /** Pointing was begun with the key on this page. */
+  let keyed = false;
+  /** A recorded key, or several recorded as one, is held now. */
+  let aiming = false;
+  /** The key was let go and pi has yet to say pointing is off: nothing shows meanwhile. */
+  let ending = false;
+  /** Where the pointer last was, or null before it has moved. */
+  let lastAt = null;
+  /** Pointing is on, or has been asked for from here and pi has yet to say so. */
+  const live = () => !ending && (pointing || aiming);
+  /** What was last asked of the switch: what is said to pi waits for it, so pi hears them in order. */
+  let switched = Promise.resolve();
+  const turn = (on) => (switched = fetch(`${base}/point`, { method: "POST", body: JSON.stringify({ on }) }).catch(() => {}));
+  /** What the pointer is over. */
+  let aimed = null;
+  /** What is locked with a click, in the order it was: the element, its box drawn, and what it was, to find it again. */
+  const locks = [];
+  const lockOf = (element) => locks.find((lock) => lock.element === element);
+  /** The arrow went up from what is under the pointer: what is pointed at is no longer the topmost thing there. */
+  let climbed = false;
+  let pointFrame = 0;
+  let resting = 0;
+  /** Counts each telling, so that an older one that took longer says nothing. */
+  let tellings = 0;
+  let lastSaid = "";
+
+  /** The topmost thing at a place that is of the page and can be seen. */
+  function under(x, y) {
+    for (const element of document.elementsFromPoint(x, y)) {
+      if (element === host || element === document.documentElement) continue;
+      const style = getComputedStyle(element);
+      if (style.visibility === "hidden" || style.opacity === "0") continue;
+      // Something clear that lies over the whole page is not what is pointed at.
+      const box = element.getBoundingClientRect();
+      const clear = style.backgroundColor === "rgba(0, 0, 0, 0)" && style.backgroundImage === "none" && !element.childElementCount && !element.textContent.trim();
+      if (clear && box.width >= innerWidth * 0.95 && box.height >= innerHeight * 0.95) continue;
+      return element;
+    }
+    return null;
+  }
+  /** The name of the component an element is in, as React knows it, or "". */
+  function componentName(element) {
+    const fiber = fiberOf(element);
+    if (!fiber) return "";
+    let owner = madeOf(latest(fiber)).owner || fiber._debugOwner;
+    for (let up = 0; owner && up < 50; up++, owner = owner._debugOwner || owner.owner) {
+      const component = componentOf(owner);
+      const name = component ? component.displayName || component.name : typeof owner.name === "string" ? owner.name : "";
+      if (name && /^[A-Z]/.test(name)) return name;
+    }
+    return "";
+  }
+  const put = (box, left, top, width, height) => Object.assign(box.style, { display: "block", left: `${left}px`, top: `${top}px`, width: `${Math.max(0, width)}px`, height: `${Math.max(0, height)}px` });
+  const size = (value) => parseFloat(value) || 0;
+  const escaped = (text) => text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+
+  /** Draws a box over each locked thing, and the box, the tints and the label over what the pointer is over; every frame, since the page may scroll or move. */
+  function drawPoint() {
+    cancelAnimationFrame(pointFrame);
+    let lost = false;
+    for (const lock of [...locks]) {
+      if (lock.element.isConnected) lock.box = lock.element.getBoundingClientRect();
+      else {
+        const again = lockAgain(lock);
+        if (again) lock.element = again;
+        else unlock(lock);
+        lost = true;
+      }
+    }
+    if (lost) tell();
+    if (aimed && !aimed.isConnected) aimed = null;
+    for (const box of [marginBox, paddingBox, pointBox, label]) box.style.display = "none";
+    for (const lock of locks) lock.mark.style.display = "none";
+    if (!live()) return;
+    for (const lock of locks) {
+      const rect = lock.element.getBoundingClientRect();
+      put(lock.mark, rect.left, rect.top, rect.width, rect.height);
+    }
+    const element = aimed;
+    if (!element) {
+      if (locks.length) pointFrame = requestAnimationFrame(drawPoint);
+      return;
+    }
+    const rect = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    const sides = ["Top", "Right", "Bottom", "Left"];
+    const margin = sides.map((side) => Math.max(0, size(style[`margin${side}`])));
+    const padding = sides.map((side) => size(style[`padding${side}`]));
+    const inner = sides.map((side, i) => padding[i] + size(style[`border${side}Width`]));
+    if (TINTS && margin.some(Boolean)) {
+      put(marginBox, rect.left - margin[3], rect.top - margin[0], rect.width + margin[1] + margin[3], rect.height + margin[0] + margin[2]);
+      marginBox.style.clipPath = hole(margin, rect.width + margin[1] + margin[3], rect.height + margin[0] + margin[2]);
+    }
+    if (TINTS && padding.some(Boolean)) {
+      put(paddingBox, rect.left, rect.top, rect.width, rect.height);
+      paddingBox.style.clipPath = hole(inner, rect.width, rect.height);
+    }
+    put(pointBox, rect.left, rect.top, rect.width, rect.height);
+    pointBox.classList.toggle("held", Boolean(lockOf(element)));
+    const name = componentName(element);
+    label.innerHTML = `<b>${escaped(element.tagName.toLowerCase())}</b>${name ? ` in ${escaped(name)}` : ""} <span>${Math.round(rect.width)} × ${Math.round(rect.height)}</span>${TINTS && padding.some(Boolean) ? ` <span>padding ${padding.map(Math.round).join(" ")}</span>` : ""}`;
+    label.style.display = "block";
+    label.style.left = `${Math.max(4, Math.min(rect.left, innerWidth - label.offsetWidth - 4))}px`;
+    label.style.top = `${rect.top >= 24 ? rect.top - 22 : Math.min(rect.bottom + 4, innerHeight - 22)}px`;
+    pointFrame = requestAnimationFrame(drawPoint);
+  }
+  // An edit may have the page draw anew what it had, as another element that looks the same. What was locked
+  // is then looked for again: the same kind of element with the same words, and of several, the nearest.
+  const wordsOf = (element) => (element.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  function lockAgain(lock) {
+    const far = (element) => {
+      const box = element.getBoundingClientRect();
+      return Math.abs(box.left - lock.box.left) + Math.abs(box.top - lock.box.top);
+    };
+    const alike = [...document.querySelectorAll(lock.tag)].filter((element) => !host.contains(element) && !lockOf(element) && wordsOf(element) === lock.text);
+    return alike.sort((a, b) => far(a) - far(b))[0] || null;
+  }
+  function unlock(lock) {
+    lock.mark.remove();
+    locks.splice(locks.indexOf(lock), 1);
+  }
+  /** Locks an element, or lets it go when it is locked. */
+  function toggle(element) {
+    if (!element) return;
+    const lock = lockOf(element);
+    if (lock) unlock(lock);
+    else {
+      const mark = document.createElement("div");
+      mark.className = "point held lock";
+      root.appendChild(mark);
+      locks.push({ element, mark, tag: element.tagName.toLowerCase(), text: wordsOf(element), box: element.getBoundingClientRect() });
+    }
+    drawPoint();
+    tell();
+  }
+  /** Nothing is locked and nothing is under the pointer any more. */
+  function clear() {
+    for (const lock of [...locks]) unlock(lock);
+    aimed = null;
+    climbed = false;
+    descent.length = 0;
+    lastSaid = "";
+    clearTimeout(resting);
+  }
+  /** A shape that covers a box but for what is inside these edges of it: top, right, bottom, left. */
+  const hole = ([top, right, bottom, left], width, height) =>
+    `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${left}px ${top}px, ${left}px ${height - bottom}px, ${width - right}px ${height - bottom}px, ${width - right}px ${top}px, ${left}px ${top}px)`;
+
+  /** What is pointed at, as it is said to pi: what it is, its words, and where it is written when that is known. */
+  async function recordOf(element) {
+    const tag = element.tagName.toLowerCase();
+    const record = { tag };
+    const text = wordsOf(element);
+    if (text) record.text = text;
+    const name = componentName(element);
+    if (name) record.component = name;
+    const source = await pablo.sourceOf(element).catch(() => null);
+    if (source && source.filePath) {
+      record.file = source.filePath;
+      if (source.lineNumber) {
+        record.line = source.lineNumber;
+        // Others drawn from the same line, the items of a list: which of them this is.
+        const same = [];
+        await Promise.all([...document.querySelectorAll(tag)].slice(0, MOST_ELEMENTS).map(async (other) => {
+          const theirs = other === element ? source : await pablo.sourceOf(other).catch(() => null);
+          if (theirs && theirs.filePath === source.filePath && theirs.lineNumber === source.lineNumber) same.push(other);
+        }));
+        if (same.length > 1) {
+          same.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+          record.nth = same.indexOf(element) + 1;
+          record.of = same.length;
+        }
+      }
+    }
+    const rect = element.getBoundingClientRect();
+    record.box = [rect.left, rect.top, rect.width, rect.height].map(Math.round);
+    return record;
+  }
+  /** Says to pi what is now pointed at, if that is not what was last said: all that is locked, then what the pointer is over. */
+  async function tell() {
+    clearTimeout(resting);
+    const mine = ++tellings;
+    const over = live() && HOVER_COUNTS && aimed && aimed.isConnected && !lockOf(aimed) ? aimed : null;
+    const elements = live() ? locks.map((lock) => lock.element).filter((element) => element.isConnected) : [];
+    const all = await Promise.all([...elements, ...(over ? [over] : [])].map(recordOf));
+    if (over) all.at(-1).hover = true;
+    const record = all.length ? { all } : { none: true };
+    const saying = JSON.stringify(record);
+    await switched;
+    if (mine !== tellings || !live() || saying === lastSaid) return;
+    lastSaid = saying;
+    pablo.say("pointed", record);
+  }
+  const tellSoon = (ms = REST) => {
+    clearTimeout(resting);
+    resting = setTimeout(tell, ms);
+  };
+
+  // While pointing is on, the page is watched: an edit may move what is pointed at to another line, or take it away.
+  const pointWatcher = new MutationObserver(() => {
+    if (locks.length || aimed) tellSoon(250);
+  });
+  pablo.follow((state) => {
+    const on = Boolean(state && state.pointing);
+    if (on === pointing) return;
+    pointing = on;
+    // Switched off, from anywhere, nothing is pointed at. Switched on from elsewhere, it starts afresh.
+    if (!on) keyed = aiming = ending = false;
+    if (!keyed) clear();
+    if (on) pointWatcher.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+    else pointWatcher.disconnect();
+    drawPoint();
+  });
+
+  /** Whether something that happened was in this script's own layer. */
+  const mine = (event) => event.target === host;
+  addEventListener("pointermove", (event) => {
+    lastAt = [event.clientX, event.clientY];
+    if (!live()) return;
+    const now = under(event.clientX, event.clientY);
+    // Gone up to with the arrow, it stays pointed at while the pointer is inside it.
+    if (now === aimed || (climbed && aimed && now && aimed.contains(now))) return;
+    aimed = now;
+    climbed = false;
+    descent.length = 0;
+    drawPoint();
+    if (HOVER_COUNTS) tellSoon();
+  }, true);
+  // While pointing is on, a click locks or lets go and does nothing else: it does not reach the app.
+  for (const kind of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "auxclick", "contextmenu"]) {
+    addEventListener(kind, (event) => {
+      if (mine(event) || !live()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (kind !== "click") return;
+      const now = under(event.clientX, event.clientY);
+      if (!(climbed && aimed && now && aimed.contains(now))) {
+        aimed = now;
+        climbed = false;
+        descent.length = 0;
+      }
+      toggle(aimed);
+    }, true);
+  }
+  /** The elements gone up from with the arrow, so that going down returns by the same way. */
+  const descent = [];
+
+  // The keys held to point. Each is one key or several held together, known by their places on the keyboard:
+  // held with Option, a Mac types another letter for a key, but its place is the same.
+  let keys = [["AltLeft"]];
+  /** The keys that are down now. */
+  const down = new Set();
+  async function askKeys() {
+    try {
+      const got = await (await fetch(`${base}/keys`)).json();
+      if (Array.isArray(got.keys) && got.keys.length) keys = got.keys;
+    } catch {
+      // pi is not there: the keys stay as they are.
+    }
+  }
+  /** Whether the keys now down are exactly one of those recorded. */
+  const matched = () => keys.some((one) => one.length === down.size && one.every((key) => down.has(key)));
+  /** The key is down: pointing begins afresh, on what is under the pointer. */
+  function begin() {
+    aiming = keyed = true;
+    ending = false;
+    clear();
+    aimed = lastAt ? under(...lastAt) : null;
+    turn(true);
+    drawPoint();
+    if (HOVER_COUNTS) tellSoon();
+  }
+  /** The key is let go: pointing is off, and nothing stays pointed at or locked. */
+  function stop() {
+    aiming = keyed = false;
+    ending = true;
+    clear();
+    tellings += 1;
+    turn(false);
+    drawPoint();
+  }
+  /** A key that says it is held when it is not, since its letting go was not seen, is taken as let go. */
+  function settle(event) {
+    for (const [flag, name] of [["altKey", "Alt"], ["ctrlKey", "Control"], ["shiftKey", "Shift"], ["metaKey", "Meta"]]) {
+      if (!event[flag]) for (const side of ["Left", "Right"]) down.delete(name + side);
+    }
+  }
+  addEventListener("keydown", (event) => {
+    if (recording) return recordDown(event);
+    settle(event);
+    // While pointing, these three steer it, and are no part of the keys held.
+    if (live() && ["Escape", "ArrowUp", "ArrowDown"].includes(event.key)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.key === "Escape") {
+        // Escape lets go of all that is locked.
+        for (const lock of [...locks]) unlock(lock);
+        drawPoint();
+        return void tell();
+      }
+      if (!aimed) return;
+      // The arrows are for when what is wanted is what the element lies in, or back inside it.
+      const next = event.key === "ArrowUp" ? (aimed.parentElement && aimed.parentElement !== document.documentElement ? aimed.parentElement : aimed) : descent.pop() || aimed;
+      if (next === aimed) return;
+      if (event.key === "ArrowUp") descent.push(aimed);
+      aimed = next;
+      climbed = descent.length > 0;
+      drawPoint();
+      return void tell();
+    }
+    if (!event.repeat) down.add(event.code);
+    const match = matched();
+    if (match && !aiming && !event.repeat) begin();
+    // Another key pressed with it means something else was meant: nothing is pointed at.
+    else if (!match && aiming) stop();
+    if (match) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+  addEventListener("keyup", (event) => {
+    if (recording) return recordUp(event);
+    down.delete(event.code);
+    if (aiming && !matched()) stop();
+  }, true);
+  // Keys let go while the page is not looked at are not seen: all are taken as let go.
+  addEventListener("blur", () => {
+    down.clear();
+    pressed.clear();
+    chord.length = 0;
+    if (aiming) stop();
+  });
+
+  // The recorder: the keys there are, each to be taken out; a place that shows what is being pressed, which
+  // is added when it is let go; and saving, which gives them to pi to keep. Nothing is kept until it is saved.
+  const panel = root.querySelector(".recorder");
+  const listed = panel.querySelector(".keys");
+  const pressing = panel.querySelector(".pressing");
+  const saveButton = panel.querySelector(".save");
+  let recording = false;
+  /** The keys as they will be saved. */
+  let draft = [];
+  /** The keys down now, and all that were down together since none were. */
+  const pressed = new Set();
+  const chord = [];
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || "");
+  const NAMES = { Alt: mac ? "Option" : "Alt", Control: "Ctrl", Shift: "Shift", Meta: mac ? "Command" : "Meta" };
+  /** A key as it is shown: by its name on the keyboard. */
+  function nameOf(code) {
+    const sided = /^(Alt|Control|Shift|Meta)(Left|Right)$/.exec(code);
+    if (sided) return `${sided[2]} ${NAMES[sided[1]]}`;
+    const plain = /^(?:Key|Digit)(.)$/.exec(code);
+    if (plain) return plain[1];
+    return code.replace(/^Arrow/, "").replace(/^Numpad/, "Numpad ");
+  }
+  const shown = (one) => one.map(nameOf).join(" + ");
+  const sameKeys = (a, b) => a.length === b.length && a.every((key) => b.includes(key));
+  function drawRecorder() {
+    panel.classList.toggle("open", recording);
+    listed.textContent = "";
+    draft.forEach((one, index) => {
+      const key = document.createElement("span");
+      key.className = "key";
+      key.append(shown(one));
+      const out = document.createElement("button");
+      out.textContent = "×";
+      out.setAttribute("aria-label", `Remove ${shown(one)}`);
+      out.addEventListener("click", () => {
+        draft.splice(index, 1);
+        drawRecorder();
+      });
+      key.append(out);
+      listed.append(key);
+    });
+    pressing.textContent = chord.length ? shown(chord) : "Press a key, or several together, to add it";
+    pressing.classList.toggle("down", chord.length > 0);
+    saveButton.disabled = draft.length === 0;
+  }
+  const closeRecorder = () => fetch(`${base}/record`, { method: "POST", body: JSON.stringify({ on: false }) }).catch(() => {});
+  async function saveKeys() {
+    if (!draft.length) return;
+    const saving = draft.map((one) => [...one]);
+    const kept = await fetch(`${base}/keys`, { method: "POST", body: JSON.stringify({ keys: saving }) }).then((response) => response.ok, () => false);
+    if (kept) keys = saving;
+    closeRecorder();
+  }
+  saveButton.addEventListener("click", saveKeys);
+  panel.querySelector(".cancel").addEventListener("click", closeRecorder);
+  function recordDown(event) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.repeat) return;
+    // By themselves these two close the recorder: saving, and giving up.
+    if (!pressed.size && event.code === "Enter") return void saveKeys();
+    if (!pressed.size && event.code === "Escape") return void closeRecorder();
+    pressed.add(event.code);
+    if (!chord.includes(event.code)) chord.push(event.code);
+    drawRecorder();
+  }
+  function recordUp(event) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    pressed.delete(event.code);
+    if (pressed.size || !chord.length) return;
+    const added = chord.splice(0);
+    if (!draft.some((one) => sameKeys(one, added))) draft.push(added);
+    drawRecorder();
+  }
+  /** What pi last said of the keys having been saved, and whether pi was there. */
+  let keysSaved;
+  let there = false;
+  pablo.follow((state) => {
+    // Keys saved from another page, and pi come back, perhaps with other keys.
+    if (state && (!there || state.keysSaved !== keysSaved)) askKeys();
+    there = Boolean(state);
+    keysSaved = state ? state.keysSaved : keysSaved;
+    const on = Boolean(state && state.recording);
+    if (on === recording) return;
+    recording = on;
+    pressed.clear();
+    chord.length = 0;
+    down.clear();
+    if (aiming) stop();
+    if (!on) return drawRecorder();
+    // It opens on the keys as pi has them.
+    askKeys().then(() => {
+      draft = keys.map((one) => [...one]);
+      drawRecorder();
+    });
   });
 
   const mount = () => document.documentElement.appendChild(host);

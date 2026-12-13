@@ -7,10 +7,16 @@
 //
 // It is plain HTTP: a page listens with EventSource and speaks with a POST, so nothing is installed.
 // This file knows nothing of pi. extension.ts opens it with the mode and tells it what pi is doing.
+//
+// It also keeps the one switch for pointing, and what is pointed at. Anything on this machine may flip the
+// switch (POST /point) and ask what is pointed at (GET /pointed): a page, pi, or another tool altogether.
+// And it keeps the keys that are held to point (GET /keys, POST /keys), in a settings file when given one.
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checked, DEFAULT_KEYS, type Keys, load, save } from "./keys.ts";
+import { describeAll, takenAll, type Pointed } from "./pointed.ts";
 
 /** How things stand: what every page is told, whole, each time any of it changes. */
 export type State = {
@@ -22,6 +28,12 @@ export type State = {
   line: string | null;
   /** Where in `file` the edit is, or null when that is not known. */
   at: At | null;
+  /** Pointing is switched on: the page shows what is under the pointer, and says what is pointed at. Not there when off. */
+  pointing?: true;
+  /** The recorder of the keys held to point is open on the page. Not there when closed. */
+  recording?: true;
+  /** How many times the keys held to point have been saved since the channel was made: a page that sees it change asks for them anew. Not there until they are. */
+  keysSaved?: number;
 };
 
 /**
@@ -39,6 +51,8 @@ export type Said = { type: string; [more: string]: unknown };
 
 /** One port every time, so the tag in the app's page never changes. */
 export const PORT = 3418;
+/** How long what was pointed at is still told after the key is let go, in milliseconds: words spoken while pointing are heard a moment later. */
+export const LINGER = 1500;
 const HERE_DIR = dirname(fileURLToPath(import.meta.url));
 /** The scripts a page may fetch: the mode's own, and the one it uses to find where an element was written. */
 const SCRIPTS: Record<string, string> = { "/pablo.js": join(HERE_DIR, "overlay.js"), "/source.js": join(HERE_DIR, "vendor", "bippy.js") };
@@ -65,12 +79,75 @@ export class Channel {
   private on: { heard: (said: Said) => void; pages: (count: number) => void };
 
   /** `heard` is given what a page says. `pages` is given how many pages are listening, each time that changes. */
-  constructor(on: { heard: (said: Said) => void; pages: (count: number) => void }) {
+  /** The settings file the keys held to point are kept in, or none: they are then kept only while this lives. */
+  private keysFile: string | undefined;
+  /** How long after a page switches pointing off what was pointed at is still told, in milliseconds. */
+  private linger: number;
+  /** The keys held to point: each one key, or several held together. */
+  keys: Keys[];
+
+  constructor(on: { heard: (said: Said) => void; pages: (count: number) => void }, options: { keysFile?: string; linger?: number } = {}) {
     this.on = on;
+    this.linger = options.linger ?? LINGER;
+    this.keysFile = options.keysFile;
+    this.keys = this.keysFile ? load(this.keysFile) : DEFAULT_KEYS.map((one) => [...one]);
+  }
+
+  /** Whether the recorder of keys is open. */
+  get recording(): boolean {
+    return this.state.recording === true;
+  }
+
+  /** Opens or closes the recorder of keys on every page. */
+  record(to: boolean): boolean {
+    this.tell({ recording: to ? true : undefined });
+    return to;
+  }
+
+  /** Takes new keys to hold to point, keeps them, and tells every page. False when none of what was given is keys. */
+  setKeys(given: unknown): boolean {
+    const keys = checked(given);
+    if (!keys.length) return false;
+    this.keys = keys;
+    if (this.keysFile) save(this.keysFile, keys);
+    this.tell({ keysSaved: (this.state.keysSaved ?? 0) + 1 });
+    this.on.heard({ type: "keys", keys });
+    return true;
   }
 
   get isOpen(): boolean {
     return this.server !== null;
+  }
+
+  /** Whether pointing is switched on. */
+  get pointing(): boolean {
+    return this.state.pointing === true;
+  }
+
+  /** What a page last said it points at, while pointing is on: all that is locked, and what the pointer is over. */
+  pointed: Pointed[] = [];
+  /** What was pointed at when a page last switched pointing off, and when that was. */
+  private left: { line: string; at: number } | null = null;
+
+  /**
+   * What a model is to be told with what is asked now: a line for each thing pointed at. Words spoken while
+   * pointing reach pi a moment after they were said, and by then the key may have been let go, so for a
+   * short while after a page switches pointing off this is still what was pointed at.
+   */
+  told(): string | null {
+    if (this.pointing) return describeAll(this.pointed);
+    return this.left && Date.now() - this.left.at <= this.linger ? this.left.line : null;
+  }
+
+  /** Switches pointing on or off, or over when not told which. Off, nothing is pointed at any more. Gives how it now is. */
+  point(to?: boolean): boolean {
+    const next = to ?? !this.pointing;
+    if (next === this.pointing) return next;
+    if (next) this.left = null;
+    else this.pointed = [];
+    this.tell({ pointing: next ? true : undefined });
+    this.on.heard({ type: "point", on: next });
+    return next;
   }
 
   /** Starts answering on this machine only, and gives the port. 0 is any free port. Fails when the port is taken. */
@@ -93,6 +170,9 @@ export class Channel {
     this.server?.closeAllConnections();
     this.server?.close();
     this.server = null;
+    this.pointed = [];
+    this.left = null;
+    this.state = { ...this.state, pointing: undefined, recording: undefined };
     if (had) this.on.pages(0);
   }
 
@@ -130,6 +210,31 @@ export class Channel {
       });
       return;
     }
+    if (request.method === "GET" && url.pathname === "/pointed") return end(200, JSON.stringify({ pointing: this.pointing, pointed: this.pointed, line: this.told() }), "application/json; charset=utf-8");
+    if (request.method === "GET" && url.pathname === "/keys") return end(200, JSON.stringify({ keys: this.keys }), "application/json; charset=utf-8");
+    if (request.method === "POST" && ["/point", "/record", "/keys"].includes(url.pathname)) {
+      let raw = "";
+      for await (const part of request) {
+        raw += part;
+        if (raw.length > MAX_BYTES) return end(400, "Too long.");
+      }
+      let sent: { on?: unknown; keys?: unknown } = {};
+      try {
+        if (raw.trim()) sent = JSON.parse(raw) ?? {};
+      } catch {
+        return end(400, "Not understood.");
+      }
+      const json = "application/json; charset=utf-8";
+      if (url.pathname === "/point") {
+        // A page that switches it off was pointing with a key now let go.
+        const line = origin && sent.on === false && this.pointing ? describeAll(this.pointed) : null;
+        const now = this.point(typeof sent.on === "boolean" ? sent.on : undefined);
+        if (line && !now) this.left = { line, at: Date.now() };
+        return end(200, JSON.stringify({ pointing: now }), json);
+      }
+      if (url.pathname === "/record") return end(200, JSON.stringify({ recording: this.record(sent.on === true) }), json);
+      return this.setKeys(sent.keys) ? end(200, JSON.stringify({ keys: this.keys }), json) : end(400, "No keys.");
+    }
     if (request.method === "POST" && url.pathname === "/say") {
       let raw = "";
       for await (const part of request) {
@@ -143,6 +248,8 @@ export class Channel {
         return end(400, "Not understood.");
       }
       if (!said || typeof said !== "object" || typeof (said as Said).type !== "string") return end(400, "Not understood.");
+      // What a page points at is kept here, for whoever asks. With pointing off, a page points at nothing.
+      if ((said as Said).type === "pointed") this.pointed = this.pointing ? takenAll(said as Said) : [];
       this.on.heard(said as Said);
       return end(200, "ok");
     }

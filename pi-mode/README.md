@@ -61,11 +61,32 @@ pi is in a terminal and the app is in a browser beside it (any browser; [termina
 - **pi tells the page how things stand** (`page.ts`): whether it is working, the file being edited and the lines the edit is on, and the last line the mode showed. Each change is sent whole, and a page that joins late is told at once.
 - **The page can speak** to pi. What it says is given to other extensions as the `pablo:page` event. When it says hello, pi's footer names the page.
 - **On the page** (`overlay.js`), `window.__pablo` has `state`, `follow(fn)` and `say(type, more)`. Anything to be drawn on the page is built on those, in a shadow root of its own. It draws a small badge in the corner, and an outline over what is being edited.
-- **What is being edited is outlined** on the page. While the model is still typing an edit, pi finds the lines it will replace (`where.ts`) and the page outlines every element drawn from them, in amber. Once the edit is written, pi sends the lines that changed, and the outline turns green on what the page then draws, and fades. Which element comes from which lines is read from React, which while developing keeps for every element the place it was written: [bippy](https://www.npmjs.com/package/bippy), kept in `vendor/` and served beside the script, reads it, and where it cannot turn built code back into a line (code the server drew, and code swapped in after an edit) the app's development server is asked, which Next.js answers. Nothing is added to the app's build. A page not drawn by React is outlined nowhere yet. An edit to something that is not an element, such as a stylesheet, outlines nothing.
+- **What is being edited is outlined** on the page. While the model is still typing an edit, pi finds the lines it will replace (`where.ts`) and the page outlines every element drawn from them, in amber. Once the edit is written, pi sends the lines that changed, and the outline turns green on what the page then draws, and fades. A page not drawn by React is outlined nowhere yet. An edit to something that is not an element, such as a stylesheet, outlines nothing.
+- **Which element comes from which lines** is read on the page itself where it can be. A build for development writes, beside every element in a component's code, the file and line it is on, and the component's code is on the page and is new after every edit. So an element is found among the elements its component's code writes: the one of its kind, and where there are several, the one written as far down the code as React says the element was made. For what the server drew, whose code is not on the page, the app's development server is asked, which Next.js answers; and last, [bippy](https://www.npmjs.com/package/bippy), kept in `vendor/` and served beside the script, reads the source maps. React keeps for an element the place it was first drawn from and does not renew it when the element stays on the page through an edit, so the place is taken from what the element's parent was last given to draw, which is always of the code as it now is. Nothing is added to the app's build. `spikes/lines` checks this on a real development server: every element, after every edit.
 
 Only pages on this machine are answered. With the mode off nothing listens, and without the tag, or when the port is taken, the mode works as before.
 
-What it cannot do yet: it knows a change reached the file, not that it drew on screen. That comes back with pointing.
+What it cannot do yet: it knows a change reached the file, not that it drew on screen.
+
+## Pointing
+
+Point at something on the page and say what to do with it. Nothing of it shows until a key is held.
+
+- **Hold a key on the page**: the left Option key (Alt, off a Mac) until others are set. While it is held, what is under the pointer has a blue box around it, tinted where its padding and margin are, and a label: what it is, the component it is in, its size. No file and no line are shown. Let the key go and pointing is over: no box stays, nothing stays pointed at, and the page is the app's again. The key pressed together with another key is not pointing.
+- **A click locks.** While pointing, a click on something locks it, with a box that stays, and a click on it again lets it go. Several things can be locked. The clicks do not reach the app. Escape lets go of all that is locked. The up arrow takes what the pointed-at thing lies in, the down arrow goes back, and a click then locks that. All that is locked is let go when the key is.
+- **`/point` sets the keys.** It opens a recorder on the page, since a terminal is not told of a key such as Option pressed by itself. Press a key, or several together, and it is listed; press more to add more; × takes one out. Save, or Enter, keeps them; Escape, or `/point` again, closes it with nothing changed. Holding any one of the keys listed points. They are kept in `~/.pablo/settings.json` as `pointKeys` (`PABLO_SETTINGS` names another file), each by its place on the keyboard: `[["AltLeft"], ["ControlLeft", "KeyD"]]`.
+- **What is pointed at goes with what is asked.** The page says to pi what is pointed at each time that changes: every locked thing, and what the pointer is over. Of each: what it is, its words, its component, its file and line, and which one it is of several drawn from the same line. pi puts a line for each ahead of whatever is typed or said while pointing, at the start of a run or within one: `Pointed at: <button> "Choose" in Plan (app/page.tsx:14, 2nd of 3 drawn from this line)` for what is locked, and `Under the pointer: ...` for what the pointer rests on. Words spoken while pointing reach pi a moment after they were said, so for 1.5 s after the key is let go what was pointed at is still told (`LINGER` in `page.ts`). After that, nothing is.
+- **Through an edit**, what is locked stays so, and its line is said anew when the edit moves it. When the page draws it anew as another element, the one of the same kind with the same words is taken instead.
+- **For anything else that wants it**, all of it is plain requests to the channel on this machine, so another harness or tool can use the same:
+  - `POST /point` with `{"on": true}` or `{"on": false}` switches pointing without a key (with nothing sent, it is switched over); `/point on` and `/point off` in pi do the same. Switched on this way, it is as if the key were held until it is switched off.
+  - `GET /pointed` gives `{ pointing, pointed, line }`: the records, as a list, and the same lines, ready to be put ahead of a prompt. A page says them as `{"type": "pointed", "all": [...]}`.
+  - `GET /keys` and `POST /keys` with `{"keys": [...]}` read and set the keys; `POST /record` with `{"on": true}` opens the recorder.
+
+pi's footer says `pointing` while the key is held or the switch is on. Switching the mode off switches it off.
+
+What can be changed in one place, at the top of the pointing part of `overlay.js`: whether what the pointer rests on is told while the key is held (`HOVER_COUNTS`), and the tints (`TINTS`).
+
+What it does not do yet: measure between two elements; point at something that is not an element; work in a page inside a frame. The key is seen only while the page is the one being typed into: click the page once if the key does nothing. The component and the line need React while developing; without them the box and label still show, and the model is told the element and its words. Tried in Chromium only. The record (`pointed.ts`) says nothing of how the page is made, so another kind of layer could send the same.
 
 ## Drawing a change while it is typed
 
@@ -110,6 +131,55 @@ What it does not do, and what to know before trusting it:
 - An app that already throws errors as it runs will rarely be drawn early: the first one heard while a piece is drawn takes the change back.
 - The app is the folder pi was started in.
 - The outline can land on a neighbouring element after an earlier change. This is so with drawing switched off too: React keeps the place an element was first written, and the development server answers with the lines of its newest build, so an element kept on the page while lines above it moved is taken for other lines. Drawing early adds cases, since an element first drawn from a piece is kept when the whole edit is made.
+
+## Sending each ask to the right size of model (a trial)
+
+Most of what is asked is small, and a small, fast model is the natural one for it. A few asks need a larger model and more thought. With this, each ask goes to a model of the right size, and no model or host is named in the mode's code.
+
+```bash
+/path/to/pablo/pablo --model pablo/auto
+```
+
+With any other model chosen nothing is different.
+
+There are three tiers, and they are roles, not models: `fast` (one small change), `standard` (something new, several things at once, or a long ask) and `deep` (the whole thing thought over again). A settings file says which model plays each, as pi names it, and how hard it is to think. The one that comes with the mode is `route/tiers.json`, the only place in the mode a model is named:
+
+| Tier | Model | Thinking |
+| --- | --- | --- |
+| fast | Haiku 5.5 | low |
+| standard | Sonnet 5.5 | low |
+| deep | Opus 5.5 | medium |
+
+It also names the judge: Jev, a decision model, reached through OpenRouter and waited for 400 ms.
+
+`PABLO_TIERS=/path/to/tiers.json` names another file in its place, written the same way:
+
+```json
+{
+  "fast": { "provider": "…", "model": "…", "effort": "low" },
+  "standard": { "provider": "…", "model": "…" },
+  "deep": { "provider": "…", "model": "…", "effort": "high" },
+  "judge": { "provider": "…", "model": "…", "within": 400, "race": true }
+}
+```
+
+A tier left out is played by the nearest one that is set: the next up first. Changing a model or a host is a change to this file and nothing else.
+
+It is in four parts, in `route/`:
+
+- `rule.ts` judges an ask by its words alone: how long it is, and a few words that ask for something new or for a rethink. It takes no time and asks nothing of a model. It knows nothing of pi or of any model, and leans upward: what it cannot tell is small is not sent to the small model.
+- `judge.ts` puts the same question to a decision model: a model that does not chat, but says how likely each of a few answers is, quickly. It is shown the words and the change before them, since a thought is often a few words that only make sense beside what was just done. It knows nothing of pi either. When the judge cannot be reached, or has no answer within the time it is given, the rule answers in its place, so no ask is held up or lost for want of a judge.
+- `tiers.ts` reads the settings.
+- `router.ts` is the only part that knows pi: it makes `pablo/auto` a model that can be chosen (a virtual model, in pi's words), which sends the first request of each run to the model playing its tier, and asks the judge through pi. A run stays with the model it began on.
+
+**The race.** A judge that takes time is not waited for. The fast tier's model is started at once and the judge decides beside it, so a small ask loses no time to being judged. When the judge says an ask is for a larger tier while the fast model has yet to write anything, that run is stopped, having changed nothing, and started again on the larger model: nothing is said of the stop, in pi or on the page. Once the fast model has begun to write its change the run is left alone, since a change half made is worse than a small model making it. `"race": false` on the judge has it waited for instead, and the rule, which takes no time, is never raced.
+
+What it is not yet:
+
+- **Not tried with real models.** The tests run it with the stand-in playing three models, a judge that is not there, and a judge that is a file and takes as long as the test says. Jev has been asked about recorded changes (`spikes/route`), but never while Pablo was running. Whether a small model's changes are good enough, and what the first ask to a model that has been idle costs, are not known.
+- **The race has not met the voice or a page.** Words heard while a run is being moved up, and a change being drawn while it is typed (`PABLO_STREAM=1`), are not tested with it.
+- **A run moved up costs the start of a fast one.** The fast model reads the conversation and is stopped. What it had read is thrown away.
+- **Size is not the same as hard.** What the judge is asked is how big the change will be. `spikes/route` has what was found about that from recorded sessions.
 
 ## Speed
 
