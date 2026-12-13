@@ -100,6 +100,40 @@ What it does not do, and what to know before trusting it:
 - The app is the folder pi was started in.
 - The outline can land on a neighbouring element after an earlier change. This is so without the switch too: React keeps the place an element was first written, and the development server answers with the lines of its newest build, so an element kept on the page while lines above it moved is taken for other lines. Drawing early adds cases, since an element first drawn from a piece is kept when the whole edit is made.
 
+## Sending each ask to the right size of model (a trial)
+
+Most of what is asked is small, and a small, fast model is the natural one for it. A few asks need a larger model and more thought. With this, each ask goes to a model of the right size, and no model or host is named in the mode's code.
+
+```bash
+PABLO_TIERS=/path/to/tiers.json /path/to/pablo/pablo --model pablo/auto
+```
+
+Without `PABLO_TIERS`, or with another model chosen, nothing is different.
+
+There are three tiers, and they are roles, not models: `fast` (one small change), `standard` (something new, several things at once, or a long ask) and `deep` (the whole thing thought over again). The settings file says which model plays each, as pi names it, and how hard it is to think:
+
+```json
+{
+  "fast": { "provider": "…", "model": "…", "effort": "low" },
+  "standard": { "provider": "…", "model": "…" },
+  "deep": { "provider": "…", "model": "…", "effort": "high" }
+}
+```
+
+A tier left out is played by the nearest one that is set: the next up first. Changing a model or a host is a change to this file and nothing else.
+
+It is in three parts, in `route/`:
+
+- `rule.ts` judges an ask: words in, a tier out. It knows nothing of pi or of any model, so it goes to another harness as it is. Today it judges by plain rules (how long the ask is, and a few words that ask for something new or for a rethink), which takes no time and asks nothing of a model. It leans upward: what it cannot tell is small is not sent to the small model.
+- `tiers.ts` reads the settings.
+- `router.ts` is the only part that knows pi: it makes `pablo/auto` a model that can be chosen (a virtual model, in pi's words), which sends the first request of each run to the model playing its tier. A run stays with the model it began on.
+
+What it is not yet:
+
+- **Not tried with a real model.** The tests run it with the stand-in playing three models. Whether a small model's changes are good enough, and what the first ask to a model that has been idle costs, are not known.
+- **The rule reads only the words, and the words say little.** In Jason's recorded sessions (`spikes/route`), of the asks the rule would send to the fast tier, a little over half turned out small. Many asks are a few words that lean on what was just on screen. A judge that sees more than the words, a decision model say, can take the rule's place: `routing(pi, judge)` takes any function that answers the same question.
+- **No race.** When the judge is a model, the plan is to start the fast model at once and let the judge decide beside it, moving the run up if it says so. The rule takes no time, so there is nothing to race yet. pi can stop a run (`ctx.abort()`), as taking back heard words already does; moving a stopped run up a tier needs its own short design.
+
 ## Speed
 
 ```bash
