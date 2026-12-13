@@ -1,0 +1,63 @@
+[
+ {
+  "says": "heading and a card",
+  "then": [
+   {
+    "edit": {
+     "path": "app/page.tsx",
+     "oldText": "export default function Page() {\n  return <main className=\"min-h-screen\" />;\n}",
+     "newText": "const plan = { name: \"Today\" };\n\nexport default function Page() {\n  return (\n    <main className=\"min-h-screen bg-neutral-50 p-10\">\n      <h1 className=\"text-3xl font-semibold text-neutral-900\">{plan.name}</h1>\n      <div className=\"mt-6 w-96 rounded-3xl bg-white p-6 shadow-sm\">\n        <p className=\"text-sm text-neutral-500\">Nothing planned yet</p>\n        <p className=\"mt-2 text-neutral-900\">Say what to add</p>\n      </div>\n    </main>\n  );\n}"
+    }
+   }
+  ]
+ },
+ {
+  "says": "list of six",
+  "then": [
+   {
+    "edit": {
+     "path": "app/page.tsx",
+     "oldText": "      <div className=\"mt-6 w-96 rounded-3xl bg-white p-6 shadow-sm\">\n        <p className=\"text-sm text-neutral-500\">Nothing planned yet</p>\n        <p className=\"mt-2 text-neutral-900\">Say what to add</p>\n      </div>",
+     "newText": "      <div className=\"mt-6 w-96 rounded-3xl bg-white p-6 shadow-sm\">\n        <p className=\"text-sm text-neutral-500\">Nothing planned yet</p>\n        <p className=\"mt-2 text-neutral-900\">Say what to add</p>\n      </div>\n      <ul className=\"mt-6 w-96 space-y-2\">\n        <li className=\"rounded-xl bg-white px-4 py-3 text-neutral-800 shadow-sm\">Write the outline</li>\n        <li className=\"rounded-xl bg-white px-4 py-3 text-neutral-800 shadow-sm\">Sketch the first screen</li>\n        <li className=\"rounded-xl bg-white px-4 py-3 text-neutral-800 shadow-sm\">Pick the colours</li>\n        <li className=\"rounded-xl bg-white px-4 py-3 text-neutral-800 shadow-sm\">Try it with a friend</li>\n        <li className=\"rounded-xl bg-white px-4 py-3 text-neutral-800 shadow-sm\">Mend what was confusing</li>\n        <li className=\"rounded-xl bg-white px-4 py-3 text-neutral-800 shadow-sm\">Show it on Friday</li>\n      </ul>"
+    }
+   }
+  ]
+ },
+ {
+  "says": "three sections",
+  "then": [
+   {
+    "edit": {
+     "path": "app/page.tsx",
+     "oldText": "      <div className=\"mt-6 w-96 rounded-3xl bg-white p-6 shadow-sm\">\n        <p className=\"text-sm text-neutral-500\">Nothing planned yet</p>\n        <p className=\"mt-2 text-neutral-900\">Say what to add</p>\n      </div>",
+     "newText": "      <div className=\"mt-6 w-96 rounded-3xl bg-white shadow-sm\">\n        <section className=\"border-b border-neutral-200 p-6\">\n          <p className=\"text-sm text-neutral-500\">Morning</p>\n          <p className=\"mt-2 text-neutral-900\">Two things to finish</p>\n        </section>\n        <section className=\"border-b border-neutral-200 p-6\">\n          <p className=\"text-sm text-neutral-500\">Afternoon</p>\n          <p className=\"mt-2 text-neutral-900\">One long meeting</p>\n        </section>\n        <section className=\"p-6\">\n          <p className=\"text-sm text-neutral-500\">Evening</p>\n          <p className=\"mt-2 text-neutral-900\">Nothing yet</p>\n        </section>\n      </div>"
+    }
+   }
+  ]
+ },
+ {
+  "says": "steps of the plan",
+  "then": [
+   {
+    "calls": [
+     {
+      "name": "edit",
+      "arguments": {
+       "path": "app/page.tsx",
+       "edits": [
+        {
+         "oldText": "      <h1 className=\"text-3xl font-semibold text-neutral-900\">{plan.name}</h1>",
+         "newText": "      <h1 className=\"text-3xl font-semibold text-neutral-900\">{plan.name}</h1>\n      <ol className=\"mt-4 flex gap-2\">\n        {plan.steps.map((step) => (\n          <li key={step} className=\"rounded-full bg-neutral-900 px-3 py-1 text-sm text-white\">{step}</li>\n        ))}\n      </ol>"
+        },
+        {
+         "oldText": "const plan = { name: \"Today\" };",
+         "newText": "const plan = { name: \"Today\", steps: [\"Plan\", \"Make\", \"Show\"] };"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  ]
+ }
+]

@@ -17,6 +17,10 @@
 //   --port N          the app's port (default 3400)
 //   --out DIR         where the results go (default: spikes/rig/out/<time>-<model>)
 //   --wait MS         how long one thing may take (default: one minute for the stand-in, five for a model)
+//   --with FILE       another extension for pi to load beside the mode (may be given more than once)
+//
+// What pi is started with comes from here: PABLO_STREAM=1 before the command has changes drawn while they
+// are typed, and the report then says when each change first showed and how many pieces it was drawn in.
 //
 // Needs: pi installed, the app's packages installed (pnpm install in it), and Playwright with Chromium
 // (found through NODE_PATH). Ports 3417-free, 3418 and the app's port must be free.
@@ -47,6 +51,7 @@ const { values } = parseArgs({
     port: { type: "string", default: "3400" },
     out: { type: "string" },
     wait: { type: "string" },
+    with: { type: "string", multiple: true, default: [] },
   },
 });
 
@@ -156,7 +161,7 @@ try {
   const pi = await start({
     cwd: app,
     script: values.standin ? JSON.parse(readFileSync(values.script, "utf8")) : undefined,
-    args: ["--pablo", "--session-dir", join(out, "session"), ...chosen],
+    args: ["--pablo", "--session-dir", join(out, "session"), ...values.with.flatMap((file) => ["-e", resolve(file)]), ...chosen],
     session: true,
     typing: values.standin ? 25 : 0,
     delay: values.standin ? 300 : 0,
@@ -230,8 +235,13 @@ try {
   /** Which pictures this step has had. */
   let taken = new Set();
   let lastOverlay = { marks: 0 };
+  /** A piece of a change was written before the edit was made, and the page has not been seen to draw one yet. */
+  let pieceWritten = false;
   await page.exposeBinding("__rigTell", (_source, told) => {
     note(told.kind, told);
+    if (told.kind === "early") pieceWritten = true;
+    // The first piece of a change on the page, while the rest is still being typed.
+    if (told.kind === "dom" && pieceWritten && !taken.has("building")) (taken.add("building"), shoot("building"));
     if (told.kind !== "overlay") return;
     lastOverlay = told;
     if (told.marks > 0 && told.written === 0 && !taken.has("editing")) (taken.add("editing"), shoot("editing"));
@@ -249,6 +259,24 @@ try {
       if (key !== last) window.__rigTell(now);
       last = key;
     }, 25);
+    // What pi tells the page of a change it draws before the edit is made (each piece written), and what the
+    // page tells pi went wrong while it did.
+    const found = setInterval(() => {
+      const pablo = window.__pablo;
+      if (!pablo) return;
+      clearInterval(found);
+      let lines = "";
+      pablo.follow((state) => {
+        const now = state?.at?.early ? JSON.stringify(state.at.lines) : "";
+        if (now && now !== lines) window.__rigTell({ kind: "early", lines: state.at.lines });
+        lines = now;
+      });
+      const say = pablo.say;
+      pablo.say = (type, more) => {
+        if (type === "error") window.__rigTell({ kind: "page-failed", message: more?.message });
+        return say(type, more);
+      };
+    }, 20);
     // The page's own changes: the first after a file is written is the change reaching the screen.
     let quiet = true;
     const watch = () =>
@@ -293,6 +321,7 @@ try {
         for (let waited = 0; lastOverlay.marks > 0 && waited < 3000; waited += 50) await sleep(50);
         step = index + 1;
         taken = new Set();
+        pieceWritten = false;
         log(`${step}/${said.length}  ${say.slice(0, 90)}`);
         const settled = settledAfter(pi.records.length);
         await hear(say);
@@ -310,6 +339,7 @@ try {
         if (due > Date.now()) await sleep(due - Date.now());
         step = index + 1;
         taken = new Set();
+        pieceWritten = false;
         log(`${step}/${said.length}  ${say.slice(0, 90)}`);
         await hear(say);
         void sleep(2500).then(() => shoot("after"));
@@ -368,6 +398,8 @@ try {
       return found ? found.at - from : null;
     };
     const write = inRun.find((event) => event.kind === "tool-end" && WRITES.has(event.tool) && !event.failed && event.at <= until);
+    // With PABLO_STREAM: the pieces of the change written before the edit was made, and the page drawing the first.
+    const pieces = inRun.filter((event) => event.kind === "early" && event.at <= (write?.at ?? until));
     const overlay = inRun.filter((event) => event.kind === "overlay");
     const replies = inRun.filter((event) => event.kind === "reply" && event.at <= until);
     const sum = (key) => replies.reduce((total, reply) => total + (reply.usage[key] ?? 0), 0);
@@ -380,6 +412,7 @@ try {
         modelOutput: till((event) => event.kind === "model-output" || event.kind === "tool-typing"),
         editTyping: till((event) => event.kind === "tool-typing"),
         outlineShown: till((event) => event.kind === "overlay" && event.marks > 0 && event.written === 0),
+        firstShown: pieces.length ? till((event) => event.kind === "dom" && event.at >= pieces[0].at && event.at < (write?.at ?? until)) : null,
         fileWritten: write ? write.at - from : null,
         pageChanged: write ? till((event) => event.kind === "dom" && event.at >= write.at) : null,
         outlineGreen: write ? till((event) => event.kind === "overlay" && event.written > 0 && event.at >= write.at) : null,
@@ -388,6 +421,9 @@ try {
       badgeWorking: overlay.some((event) => event.badge === "working"),
       badgeAfter: overlay.filter((event) => event.badge && event.badge !== "working").at(-1)?.words ?? null,
       outlines: Math.max(0, ...overlay.map((event) => event.marks)),
+      pieces: pieces.length,
+      // What the page told pi went wrong while pieces were on it: pi then takes them back until the edit is made.
+      pageFailed: inRun.filter((event) => event.kind === "page-failed").map((event) => event.message),
       edits: inRun.filter((event) => event.kind === "tool-end" && WRITES.has(event.tool) && event.at <= until).length,
       failedEdits: inRun.filter((event) => event.kind === "tool-end" && WRITES.has(event.tool) && event.failed && event.at <= until).length,
       // Files that do not parse when the run ends, whether this run broke them or an earlier one did. While there are any, the screen shows the page from before the break.
@@ -407,7 +443,7 @@ try {
     return there.length % 2 ? there[half] : Math.round((there[half - 1] + there[half]) / 2);
   };
   const wrote = runs.filter((run) => run.ms.fileWritten != null);
-  const stages = ["modelOutput", "editTyping", "outlineShown", "fileWritten", "pageChanged", "outlineGreen", "settled"];
+  const stages = ["modelOutput", "editTyping", "outlineShown", "firstShown", "fileWritten", "pageChanged", "outlineGreen", "settled"];
   const summary = {
     model: values.standin ? "stand-in" : `${values.provider}/${values.model}`,
     thinking: values.thinking ?? null,
@@ -419,6 +455,10 @@ try {
     badgeWorkingSeen: `${runs.filter((run) => run.badgeWorking).length} of ${runs.length} runs`,
     outlineSeen: `${wrote.filter((run) => run.ms.outlineShown != null).length} of ${wrote.length} changes`,
     outlineGreenSeen: `${wrote.filter((run) => run.ms.outlineGreen != null).length} of ${wrote.length} changes`,
+    // With PABLO_STREAM. Without it no change shows before its edit is made.
+    shownWhileTyped: `${wrote.filter((run) => run.ms.firstShown != null).length} of ${wrote.length} changes`,
+    middleMsSooner: middle(wrote.filter((run) => run.ms.firstShown != null && run.ms.pageChanged != null).map((run) => run.ms.pageChanged - run.ms.firstShown)),
+    takenBackForThePage: runs.filter((run) => run.pageFailed.length).map((run) => ({ run: run.run, said: run.pageFailed[0] })),
     failedEdits: runs.reduce((total, run) => total + run.failedEdits, 0),
     outputTokens: runs.reduce((total, run) => total + run.tokens.output, 0),
     cost: Number(runs.reduce((total, run) => total + run.cost, 0).toFixed(4)),
@@ -435,8 +475,8 @@ try {
   // 6. A page to read it by, and the same in the terminal.
   const s = (ms) => (ms == null ? "–" : (ms / 1000).toFixed(1));
   const esc = (text) => String(text ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
-  const head = ["Run", "Said", "Model starts", "Edit typing", "Outline", "File written", "Page changed", "Green", "Settled", "Badge", "File parses", "Out tokens", "Cost"];
-  const rowOf = (run) => [run.run, [...run.said, ...run.joined.map((text) => `(+) ${text}`)].join(" / "), s(run.ms.modelOutput), s(run.ms.editTyping), s(run.ms.outlineShown), s(run.ms.fileWritten), s(run.ms.pageChanged), s(run.ms.outlineGreen), s(run.ms.settled), run.badgeWorking ? "yes" : "no", run.broken.length ? `NO: ${run.broken[0].path} line ${run.broken[0].line}` : "yes", run.tokens.output, `$${run.cost.toFixed(3)}`];
+  const head = ["Run", "Said", "Model starts", "Edit typing", "Outline", "First shows", "Pieces", "File written", "Page changed", "Green", "Settled", "Badge", "File parses", "Out tokens", "Cost"];
+  const rowOf = (run) => [run.run, [...run.said, ...run.joined.map((text) => `(+) ${text}`)].join(" / "), s(run.ms.modelOutput), s(run.ms.editTyping), s(run.ms.outlineShown), s(run.ms.firstShown), run.pageFailed.length ? `${run.pieces}, taken back` : run.pieces, s(run.ms.fileWritten), s(run.ms.pageChanged), s(run.ms.outlineGreen), s(run.ms.settled), run.badgeWorking ? "yes" : "no", run.broken.length ? `NO: ${run.broken[0].path} line ${run.broken[0].line}` : "yes", run.tokens.output, `$${run.cost.toFixed(3)}`];
   const picturesOf = (run) => shots.filter((shot) => run.steps.includes(shot.step));
   writeFileSync(
     join(out, "report.html"),
@@ -445,7 +485,7 @@ try {
 .run{margin:28px 0;border-top:1px solid #ddd;padding-top:12px}.shots{display:flex;gap:10px;flex-wrap:wrap}figure{margin:0}img{width:400px;border:1px solid #ccc;display:block}figcaption{color:#666;font-size:12px}pre{background:#f6f6f6;padding:10px;overflow:auto}</style>
 <h1>Pablo rig: ${esc(summary.model)}, ${esc(summary.pace)} pace</h1>
 <pre>${esc(JSON.stringify(summary, null, 1))}</pre>
-<p>Times are seconds from the words reaching pi. "(+)" marks words that were heard while the run was under way.</p>
+<p>Times are seconds from the words reaching pi. "(+)" marks words that were heard while the run was under way. "First shows" and "Pieces" are for changes drawn while they are typed (PABLO_STREAM=1): when the page first drew a piece, and how many were written before the edit was made.</p>
 <table><tr>${head.map((cell) => `<th>${cell}</th>`).join("")}</tr>${runs.map((run) => `<tr>${rowOf(run).map((cell) => `<td>${esc(cell)}</td>`).join("")}</tr>`).join("")}</table>
 ${runs.map((run) => `<div class="run"><b>Run ${run.run}.</b> ${esc([...run.said, ...run.joined].join(" / "))}<br><small>${esc(run.outcome ?? "")}</small><div class="shots">${picturesOf(run).map((shot) => `<figure><img src="${shot.file}"><figcaption>${shot.label}</figcaption></figure>`).join("")}</div></div>`).join("")}
 <h2>The page at the end</h2><img src="final-page.png" style="width:640px">`,
@@ -453,10 +493,11 @@ ${runs.map((run) => `<div class="run"><b>Run ${run.run}.</b> ${esc([...run.said,
 
   const cut = (words, width) => (words.length > width ? `${words.slice(0, width - 1)}…` : words.padEnd(width));
   console.log(`\n${summary.model}, ${summary.pace} pace. Seconds from the words reaching pi.\n`);
-  console.log(`${"#".padStart(3)}  ${cut("said", 44)} ${["model", "typing", "outline", "written", "page", "green", "settled"].map((word) => word.padStart(8)).join("")}  badge  cost`);
+  console.log(`${"#".padStart(3)}  ${cut("said", 44)} ${["model", "typing", "outline", "shows", "written", "page", "green", "settled"].map((word) => word.padStart(8)).join("")}  badge  cost`);
   for (const run of runs) console.log(`${String(run.run).padStart(3)}  ${cut([...run.said, ...run.joined].join(" / "), 44)} ${stages.map((stage) => s(run.ms[stage]).padStart(8)).join("")}  ${run.badgeWorking ? "yes  " : "no   "}  $${run.cost.toFixed(3)}`);
   console.log(`\nmiddle of the ${wrote.length} runs that wrote a file:\n     ${" ".repeat(44)} ${stages.map((stage) => s(summary.middleMs[stage]).padStart(8)).join("")}`);
   console.log(`\nbadge "Working" seen in ${summary.badgeWorkingSeen}; outline while typing in ${summary.outlineSeen}; green outline in ${summary.outlineGreenSeen}.`);
+  if (runs.some((run) => run.pieces)) console.log(`drawn while typed: ${summary.shownWhileTyped} showed before the edit was made, in the middle ${s(summary.middleMsSooner)} s sooner than the page changed after it; taken back because the page failed in ${summary.takenBackForThePage.length} runs.`);
   console.log(`files: ${summary.brokenFiles}${summary.brokenRuns.length ? ` (${summary.brokenRuns.map((run) => `run ${run.run}: ${run.path} line ${run.line}, ${run.says}`).join("; ")})` : ""}. The app's build error was on the page after ${summary.buildErrorsSeen} runs.`);
   console.log(`cost $${summary.cost.toFixed(2)}, ${summary.outputTokens} output tokens, ${summary.seconds} s${failed ? `; stopped early: ${failed}` : ""}.`);
   console.log(`\nresults: ${out}/report.html (pictures), results.json, session/ (pi's own record)`);

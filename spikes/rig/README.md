@@ -45,6 +45,29 @@ The second of its four steps leaves a stray bracket, and the fourth mends it: tw
 
 Times are seconds from the words reaching pi: the model's first output, the edit's arguments starting to arrive, the outline showing on the page, the file written, the page's first change after that, the outline turning green, and pi settling.
 
+## A change drawn while it is typed
+
+`PABLO_STREAM=1` before the command starts pi with that switch on (`pi-mode/README.md`), and the rig then keeps more for each run:
+
+- "First shows" (`firstShown`): the page's first change after a piece of the change was written, before the edit was made. Without the switch there is none.
+- "Pieces" (`pieces`): how many pieces were written before the edit was made. "taken back" beside it, and `pageFailed`, when the page told pi that it failed on a piece and pi took the pieces back.
+- `NN-building.png`: the page at that first change.
+- In the summary: `shownWhileTyped`, `middleMsSooner` (how much sooner the first piece showed than the whole edit, in the middle run), and `takenBackForThePage`.
+
+To see it work, free:
+
+```bash
+PABLO_STREAM=1 node spikes/rig/run.mjs --standin --script spikes/rig/standin-stream.json --say spikes/rig/standin-stream-say.json
+```
+
+Four scripted changes: a page with a heading and a card, a list of six under it, the card made three sections, and one written so that a piece of it fails on the page (its first edit draws from data that its second edit only then adds). On 13 December 2026 all four showed before their edit was made, about a second sooner in the middle, and the fourth was taken back when the page reported the error and was then made whole, with no error left on the page. The stand-in types at a steady pace, so these times are the wiring's and not a model's.
+
+`--with FILE` has pi load another extension beside the mode. `spikes/latency/quiet-thinking.ts` is the one meant to go with the switch: it asks the model for no written summary of its reasoning, which was measured to hold an edit back by about a second and deliver it in a burst. The model reasons the same and costs the same. A run with a model that is to judge the switch has both (it spends money, and needs Jason's say):
+
+```bash
+PABLO_STREAM=1 node spikes/rig/run.mjs --model claude-sonnet-5-5 --with spikes/latency/quiet-thinking.ts
+```
+
 ## What it does not cover
 
 - Hearing. There is no microphone, so the 1.2 to 1.7 s Chrome takes to settle on the words is not in these times.
