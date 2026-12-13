@@ -28,8 +28,10 @@ export type State = {
  * Where an edit is: the file by its whole path, since a page may know its code by that and not from the
  * project's folder, and ranges of lines, counted from 1, both ends in. Before the edit is `written` the lines
  * are of the file as it still is; after, of the file as it now is, which the page may take a moment to draw.
+ * With `early` the edit is not written yet, but as much of it as is typed has been put in the file for the
+ * page to draw: the lines are of that.
  */
-export type At = { path: string; lines: [from: number, to: number][]; written: boolean };
+export type At = { path: string; lines: [from: number, to: number][]; written: boolean; early?: boolean };
 
 /** What a page says: a kind, and whatever goes with it. */
 export type Said = { type: string; [more: string]: unknown };

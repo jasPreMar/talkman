@@ -67,6 +67,39 @@ Only pages on this machine are answered. With the mode off nothing listens, and 
 
 What it cannot do yet: it knows a change reached the file, not that it drew on screen. That comes back with pointing.
 
+## Drawing a change while it is typed (a trial)
+
+```bash
+PABLO_STREAM=1 /path/to/pablo/pablo
+```
+
+With this, while the mode is on, a change shows on the page as the model types it, a piece at a time, and not all at once when the edit is made. Without `PABLO_STREAM=1` nothing is different. It works with pi's own edit and write tools, and needs nothing from the page but the tag above.
+
+- **A guess at the file, from the part typed so far** (`stream/predict.ts`, `stream/scan.ts`). The new text typed so far goes where the old text is, whatever it leaves open is closed (elements, brackets, quotes), and the old lines it has not reached yet are kept, so nothing on the page goes away before its replacement is typed.
+- **Checked before it is written** (`stream/gate.ts`), with the app's own TypeScript: it parses, it uses no name that is not there yet, it brings in nothing that does not exist, the file still gives out what it gave out, and nothing that a page has once (`html`, `head`, `body`, `main`) is drawn twice. A guess that does not pass is not written, and the next piece is tried. There is at most one try every 120 ms.
+- **Written whole** (`stream/swap.ts`): the text is written beside, in `node_modules/.cache/pablo`, and put under the file's name in one step, so the app's server never reads a file half written.
+- **pi's own edit is still what changes the file** (`stream/speculate.ts`). When the call is whole the tool runs as always, and is given the file as it truly is, not as it is drawn. So a run leaves exactly what it would leave without the switch, the model is shown the same, and undo keeps the same.
+- **Taken back** when the run is stopped, when the edit cannot be made, and when the reply also calls a tool that only looks, which would otherwise see the guess. If something else saves the file meanwhile, the file is theirs and nothing more is drawn in that reply.
+- **The page says when it fails** (`overlay.js`). While pieces are being drawn, an error nobody caught, a promise that failed, or the development server's error dialog coming up (Next.js, Vite) is told to pi, which takes the pieces back at once. The edit is then made when it is whole. The failure itself is seen first (below).
+- **The outline stays where it is** while pieces are drawn, on what the edit is replacing, and moves with it. It turns green on what changed when the edit is made, as before.
+
+What it does not do, and what to know before trusting it:
+
+- It has been run with a real model once, in the rig, and not yet in a live session. On 13 December 2026 the first 70 things said in a session of real work were said to Sonnet 5.5 with the switch on (49 changes, $0.57). Nothing was taken back, the page had no error, no file was left broken, and every edit left what it would have left without the switch. Of the 27 changes that brought something new to see, half was on the page before the edit was made in 16, 0.9 s before it in the middle one and 2.1 s at most. Of the 11 edits made 4 s or more after the words, nine brought something new, and all nine showed half of it before the edit. `spikes/rig/README.md` has the whole of it, and how it is counted.
+- A small edit shows no sooner: most of its wait passes before the model types any new code, and an edit of some lines is made about 0.65 s after its typing begins, before a piece of it can be on the page. Long changes gain, and most of all a file written out whole: in that run half showed early in 13 of 19 of those, and in 3 of the 30 changes made by an edit alone. Of the recorded edits about half are drawn before they are whole.
+- What is on the page while a change is typed is not always a part of the finished change: old lines the new text has not reached yet stand beside the new ones. In that run a label first stood beside the box it was to end up above, and eight labels stood over the one old box for 0.6 s before each had a box of its own.
+- When the last piece drawn is already the whole change, making the edit changes nothing on the page, and the green outline comes 0.7 s after the edit and not with it: it waits that long for the page to change before it looks anyway. That was so for 7 of the 49 changes.
+- A piece that passes the check and still fails when the page draws it is seen before it is taken back. The check reads the code and does not run it: a piece that draws from data a later edit of the same call adds passes, and throws on the page. In the rig's free run, which has one such piece on purpose, the app's own error screen was up for 0.14 to 0.2 s, and the app's server (Next.js) then loaded the page afresh, which loses what the page was holding, such as where it was scrolled. When the edit is made while the page is still loading, that change gets no green outline. In the trial before this build 229 recorded changes of a real model were played again in a browser with their pieces drawn, and the page had no error. Neither had it in the run with a model: none of its 49 changes was taken back.
+- An old line that says something is never dropped to make a piece fit, and cannot always stand beside what replaces it. An edit that turns a line into something of another shape (an empty page's one line into a whole page) is then not drawn until it is whole.
+- Text inside quotes is not drawn in part, so a long piece of words appears whole. Neither is a condition (`a ? b : c`), nor data typed before the elements that use it. A file written out whole again looks taken apart and rebuilt.
+- Only code is drawn early (`.tsx`, `.ts`, `.jsx`, `.js` and their kin), and only where the app has TypeScript installed; the mode says so once when it has none. A stylesheet is written when it is whole, as before.
+- Not together with `PABLO_EDIT=lines`: the mode says so once, and nothing is drawn early. `stream/` does understand edits by line, and the recorded ones are typed again in the test, but the two switches are not wired together.
+- If pi is killed outright while a piece is in the file (`kill -9`, a crash, the power), the file is left holding the piece: code that parses, but not the change that was asked for, and not what the file held before. What it truly held was only in pi's memory. Closing pi in the usual way takes the piece back. A record on disk would cover this, and is not built.
+- A formatter or a watcher that rewrites the file when it is saved counts as something else saving it: drawing stops for that reply.
+- An app that already throws errors as it runs will rarely be drawn early: the first one heard while a piece is drawn takes the change back.
+- The app is the folder pi was started in.
+- The outline can land on a neighbouring element after an earlier change. This is so without the switch too: React keeps the place an element was first written, and the development server answers with the lines of its newest build, so an element kept on the page while lines above it moved is taken for other lines. Drawing early adds cases, since an element first drawn from a piece is kept when the whole edit is made.
+
 ## Speed
 
 ```bash
@@ -86,5 +119,11 @@ node --test
 ```
 
 from this folder, with Node 24 or later. `steps`, `outcome`, `standin`, `measure`, `where` and `page` are tested by themselves. `overlay` runs the page's script in a real browser, and is skipped where Playwright is not installed. `mode`, `page-mode` and `speed` run the real pi (the one named in `PI_BIN`, else a copy in `agent/pi` if this checkout has one, else the `pi` you have installed) in its RPC mode against the scripted stand-in in `test/standin.mjs`. No model is asked and pi's own settings are not touched.
+
+What draws a change while it is typed has its parts tested by themselves (`scan`, `predict`, `gate`, `swap`, `speculate`) and through pi (`stream-mode`). The parts that check with TypeScript borrow the one in `spikes/blank-app`, and are skipped where there is none (`test/typescript.mjs`). After a change to `stream/`, also run the recorded edits, which live outside this folder because they are of one app:
+
+```bash
+(cd ../spikes/stream && node --test)
+```
 
 This folder has no `node_modules` on purpose: pi supplies its own packages to an extension, and a second copy here could get in their way.

@@ -1,0 +1,18 @@
+[
+ {
+  "at": 0,
+  "say": "make a page with a heading and a card"
+ },
+ {
+  "at": 6,
+  "say": "under the card add a list of six things to do"
+ },
+ {
+  "at": 12,
+  "say": "make the card three sections"
+ },
+ {
+  "at": 18,
+  "say": "under the heading show the steps of the plan"
+ }
+]

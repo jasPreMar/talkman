@@ -66,9 +66,12 @@ export class History {
     this.at = this.steps.length;
   }
 
-  /** Before a write: keep what the file holds. Only the first time in a run counts. */
-  touch(path: string) {
-    if (!this.kept.has(path)) this.kept.set(path, this.files.read(path));
+  /**
+   * Before a write: keep what the file holds. Only the first time in a run counts. `truly` is what it holds
+   * when what is in it now is not that: a change drawn while it is typed is in the file before it is made.
+   */
+  touch(path: string, truly?: string | null) {
+    if (!this.kept.has(path)) this.kept.set(path, truly === undefined ? this.files.read(path) : truly);
   }
 
   /** A run has touched something and has not ended. */
