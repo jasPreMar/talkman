@@ -33,7 +33,7 @@ test("a page that starts listening is told how things stand at once", async () =
   const { made, at } = await channel();
   made.tell({ working: true, file: "src/page.jsx" });
   const page = await listen(`${at}/events`, PAGE);
-  assert.deepEqual(await page.next(), { working: true, file: "src/page.jsx", line: null });
+  assert.deepEqual(await page.next(), { working: true, file: "src/page.jsx", line: null, at: null });
   page.close();
 });
 
@@ -47,9 +47,9 @@ test("every page listening is told each change, whole", async () => {
   made.tell({ file: "src/button.jsx" });
   made.tell({ working: false, file: null, line: "Changed src/button.jsx." });
   for (const page of [one, two]) {
-    assert.deepEqual(await page.next(), { working: true, file: null, line: null });
-    assert.deepEqual(await page.next(), { working: true, file: "src/button.jsx", line: null });
-    assert.deepEqual(await page.next(), { working: false, file: null, line: "Changed src/button.jsx." });
+    assert.deepEqual(await page.next(), { working: true, file: null, line: null, at: null });
+    assert.deepEqual(await page.next(), { working: true, file: "src/button.jsx", line: null, at: null });
+    assert.deepEqual(await page.next(), { working: false, file: null, line: "Changed src/button.jsx.", at: null });
     page.close();
   }
 });
@@ -60,7 +60,7 @@ test("telling what is already so tells nothing", async () => {
   await page.next();
   made.tell({ working: false });
   made.tell({ working: true });
-  assert.deepEqual(await page.next(), { working: true, file: null, line: null });
+  assert.deepEqual(await page.next(), { working: true, file: null, line: null, at: null });
   page.close();
 });
 
@@ -116,4 +116,24 @@ test("a port something else has is said to be busy", async () => {
   const second = new Channel({ heard: () => {}, pages: () => {} });
   open.push(second);
   await assert.rejects(second.open(Number(new URL(at).port)), { code: "EADDRINUSE" });
+});
+
+test("a page is told where in the file the edit is, and again when only that changes", async () => {
+  const { made, at } = await channel();
+  const page = await listen(`${at}/events`, PAGE);
+  await page.next();
+  made.tell({ working: true, file: "src/page.jsx", at: { path: "/app/src/page.jsx", lines: [[4, 5]], written: false } });
+  assert.deepEqual(await page.next(), { working: true, file: "src/page.jsx", line: null, at: { path: "/app/src/page.jsx", lines: [[4, 5]], written: false } });
+  made.tell({ at: { path: "/app/src/page.jsx", lines: [[4, 5]], written: false } });
+  made.tell({ at: { path: "/app/src/page.jsx", lines: [[4, 6]], written: true } });
+  assert.deepEqual(await page.next(), { working: true, file: "src/page.jsx", line: null, at: { path: "/app/src/page.jsx", lines: [[4, 6]], written: true } });
+  page.close();
+});
+
+test("what finds an element's place in the code is served beside the page's script", async () => {
+  const { at } = await channel();
+  const script = await fetch(`${at}/source.js`);
+  assert.equal(script.status, 200);
+  assert.match(script.headers.get("content-type") ?? "", /javascript/);
+  assert.match(await script.text(), /__pabloSource/);
 });

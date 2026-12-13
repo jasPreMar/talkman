@@ -4,8 +4,13 @@
 //   <script src="http://127.0.0.1:3418/pablo.js" async></script>
 //
 // It listens to pi, says hello back, and keeps how things stand where anything drawn on the page can read it.
-// For now it draws one thing: a small badge in a corner that says whether pi is working and what changed
-// last. That is a stand-in to show the channel works; what is really to be shown is built on `pablo` below.
+// It draws two things. A small badge in a corner says whether pi is working and what changed last. And while
+// pi edits, an outline lies over whatever on the page is drawn from the lines being edited.
+//
+// Which element comes from which lines is read from React, which while developing keeps for every element
+// the place in the built code where it was written. A small library pi serves beside this file
+// (vendor/bippy.js) reads that and turns it back into a line of the file, and where it cannot, the app's own
+// development server is asked. Nothing is added to the app's build for it.
 //
 // It touches nothing of the page's own: what it draws is in a shadow root on one element of its own, and
 // when pi is not there it draws nothing and quietly keeps trying.
@@ -22,6 +27,23 @@
       followers.add(fn);
       fn(pablo.state);
       return () => followers.delete(fn);
+    },
+    /**
+     * Where in the code an element was written: gives a promise of { filePath, lineNumber }, or of null when
+     * that is not known. It is the library's answer unless something else is put here.
+     */
+    async sourceOf(element) {
+      const fiber = fiberOf(element);
+      if (!fiber) return null;
+      // A development server that knows its own built code is asked first: it is right about code it drew
+      // itself and code it swapped in after an edit, which a source map fetched from here is not.
+      const place = placeOf(fiber);
+      const asked = place && (await original(place));
+      if (asked || (place && unanswered === false)) return asked;
+      const library = window.__pabloSource;
+      const source = library ? await library.getSource(fiber) : null;
+      if (!source || !source.fileName || BUILT.test(source.fileName)) return null;
+      return { filePath: library.normalizeFileName(source.fileName), lineNumber: source.lineNumber };
     },
     /** Says something to pi: a kind, and whatever goes with it. */
     say(type, more = {}) {
@@ -42,7 +64,103 @@
   source.onmessage = (event) => set(JSON.parse(event.data));
   source.onerror = () => set(null);
 
-  // The stand-in: one badge, bottom right.
+  // Where React says an element was written is a place in built code: an address, a line and a column.
+  const BUILT = /^(https?|about|rsc|file):/;
+  /** What React keeps on an element it drew, or null for an element React did not draw. */
+  function fiberOf(element) {
+    for (const key of Object.keys(element)) if (key.startsWith("__reactFiber$") || key.startsWith("__reactInternalInstance$")) return element[key];
+    return null;
+  }
+  /** The place a fiber's element was written, as React keeps it: the first step of its stack past React's own. */
+  function placeOf(fiber) {
+    const stack = fiber._debugStack && typeof fiber._debugStack.stack === "string" ? fiber._debugStack.stack.split("\n") : [];
+    const found = /^\s*at (?:(\S+) \()?((?:https?|about|rsc|file):.*):(\d+):(\d+)\)?$/.exec(stack[2] || "");
+    return found ? { name: found[1] || "<unknown>", file: found[2], line: Number(found[3]), column: Number(found[4]) } : null;
+  }
+
+  // The development server of Next.js turns such places back into lines of files, many at once, at this
+  // address. It wants each as a file in its own build folder. For code the server drew, React gives that
+  // file with its own words around it. For code the browser was sent, the folder is learned from the first.
+  // Where nothing answers here, the library's own way is used: the source maps the browser can fetch.
+  const ASK = "/__nextjs_original-stack-frames";
+  const SERVER = /^(?:about|rsc):\/\/React\/[^/]*\/(.*?)(?:\?\d+)?$/;
+  /** The server's build folder as an address ending in a slash, "" before it is known. */
+  let built = "";
+  /** Whether nothing answers at the address: null until it has been tried. */
+  let unanswered = null;
+  let answers = new Map();
+  let asking = [];
+  /** The file the server knows a place by, or "" when that cannot be said yet. */
+  function fileOf(place) {
+    const server = SERVER.exec(place.file);
+    if (server) {
+      const file = decodeURI(server[1]);
+      const folder = /^(file:\/\/.*?\/)server\//.exec(file);
+      if (folder) built = folder[1];
+      return file;
+    }
+    if (place.file.startsWith("file:")) return place.file;
+    if (!built) {
+      // The page itself always has something the server drew: its outermost elements.
+      for (const element of [document.documentElement, document.body]) {
+        const fiber = element && fiberOf(element);
+        const outer = fiber && placeOf(fiber);
+        if (outer && SERVER.test(outer.file)) fileOf(outer);
+      }
+    }
+    const url = new URL(place.file);
+    return built && url.pathname.startsWith("/_next/") ? built + url.pathname.slice("/_next/".length) + url.search : "";
+  }
+  function original(place) {
+    if (unanswered) return Promise.resolve(null);
+    const key = `${place.file}:${place.line}:${place.column}`;
+    if (!answers.has(key)) {
+      answers.set(key, new Promise((done) => {
+        if (!asking.length) setTimeout(ask, 0);
+        asking.push({ place, done });
+      }));
+    }
+    return answers.get(key);
+  }
+  async function ask() {
+    const all = asking.map((one) => ({ ...one, file: fileOf(one.place) }));
+    asking = [];
+    for (const server of [true, false]) {
+      const some = all.filter(({ place }) => SERVER.test(place.file) === server);
+      const sent = some.filter(({ file }) => file);
+      let results = [];
+      if (sent.length && !unanswered) {
+        try {
+          const frames = sent.map(({ place, file }) => ({ file, methodName: place.name, line1: place.line, column1: place.column, arguments: [] }));
+          const response = await fetch(ASK, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ frames, isServer: server, isEdgeServer: false, isAppDirectory: true }) });
+          // Only an address that is not there means no such server. Anything else may pass: it is tried again.
+          if (response.ok) results = await response.json();
+          if (response.ok || response.status === 404 || response.status === 405) unanswered = !response.ok;
+        } catch {
+          // No answer this time.
+        }
+      }
+      for (const { file, done } of some) {
+        const result = file ? results[sent.findIndex((one) => one.file === file && one.done === done)] : null;
+        const found = result && result.status === "fulfilled" && result.value ? result.value.originalStackFrame : null;
+        // A place it could not turn back comes back as it was sent.
+        done(found && found.file && found.line1 && !found.ignored && !BUILT.test(found.file) && !found.file.startsWith("/_next/") ? { filePath: found.file, lineNumber: found.line1 } : null);
+      }
+    }
+  }
+
+  // The library that reads where elements were written. Asking once about everything, when it has loaded,
+  // means the first outline does not wait for what the library has to fetch.
+  const library = document.createElement("script");
+  library.src = `${base}/source.js`;
+  library.async = true;
+  library.onload = () => {
+    for (const element of document.querySelectorAll("body *")) pablo.sourceOf(element).catch(() => {});
+    library.remove();
+  };
+  (document.head || document.documentElement).appendChild(library);
+
+  // One badge, bottom right, and the outlines, which lie wherever their elements are.
   const host = document.createElement("pablo-overlay");
   host.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:2147483647;pointer-events:none;";
   const root = host.attachShadow({ mode: "open" });
@@ -56,7 +174,13 @@
       [data-state="working"] .dot { background: #f59e0b; animation: pulse 0.9s ease-in-out infinite; }
       [data-state="done"] .dot { background: #22c55e; }
       @keyframes pulse { 50% { opacity: 0.25; } }
-      @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } }
+      .mark { position: fixed; box-sizing: border-box; border-radius: 4px; outline: 2px solid #f59e0b; outline-offset: 2px;
+        box-shadow: 0 0 0 5px rgba(245, 158, 11, 0.22); opacity: 1; transition: opacity 0.35s ease-out, outline-color 0.2s, box-shadow 0.2s;
+        animation: glow 1.1s ease-in-out infinite; }
+      .mark.written { outline-color: #22c55e; box-shadow: 0 0 0 5px rgba(34, 197, 94, 0.22); animation: none; }
+      .mark.out { opacity: 0; }
+      @keyframes glow { 50% { box-shadow: 0 0 0 9px rgba(245, 158, 11, 0.08); } }
+      @media (prefers-reduced-motion: reduce) { .dot, .mark { animation: none !important; } }
     </style>
     <div class="badge" part="badge"><span class="dot"></span><span class="words"></span></div>`;
   const badge = root.querySelector(".badge");
@@ -66,6 +190,164 @@
     badge.dataset.state = state.working ? "working" : state.line ? "done" : "idle";
     words.textContent = state.working ? "Working" : state.line || "Pablo";
   });
+
+  // The outlines. `target` is where pi says the edit is. It is kept a little past the end of a run, so that
+  // what was changed is seen once the page has drawn it, and then the outlines fade.
+  /** How long the outlines stay once pi says nothing more of where, in milliseconds. */
+  const STAY = 1600;
+  /** How long the outlines stay once the change is seen drawn: just long enough to be seen turned green. */
+  const SEEN = 250;
+  /** How long lines already written wait for the page to draw them before they are looked for anyway. */
+  const DRAWN_WAIT = 700;
+  /** How long after the page last changed it is looked at again. */
+  const SETTLE = 50;
+  /** The most outlines at once, and the most elements asked about. */
+  const MOST_MARKS = 40;
+  /** How far inside the page's edge an outline is kept, so that all of its line shows. */
+  const EDGE = 6;
+  const MOST_ELEMENTS = 6000;
+  let target = null;
+  /** The outlined elements, each with the outline drawn for it. */
+  let marks = new Map();
+  let looks = 0;
+  let again = 0;
+  let leave = 0;
+  /** The change has been seen drawn, and the outlines are on their way out. */
+  let seen = false;
+  let frame = 0;
+
+  /** A path as its parts, whichever way its slashes lean and wherever it claims to start. */
+  const parts = (path) => String(path).replace(/[?#].*$/, "").replace(/\\/g, "/").replace(/^[a-z-]+:\/\/+/i, "").split("/").filter((part) => part && part !== ".");
+  /**
+   * How surely an element's file is the one being edited: 3 when the paths are the same, 2 when the element's
+   * is the end of the whole path (it is told from some folder above the file), 1 when it only ends as the
+   * path from the project's folder does, and 0 when it is another file.
+   */
+  function sameFile(theirs, at) {
+    const a = parts(theirs);
+    const whole = parts(at.path);
+    const short = parts(at.file);
+    const ends = (long, end) => end.length > 0 && end.length <= long.length && end.every((part, i) => part === long[long.length - end.length + i]);
+    if (a.length === whole.length && ends(a, whole)) return 3;
+    if (ends(whole, a)) return 2;
+    return ends(a, short) ? 1 : 0;
+  }
+
+  /** The elements drawn from the lines: for each range those that start in it, or else the nearest that starts before it. */
+  function pick(placed, lines) {
+    const chosen = new Set();
+    for (const [from, to] of lines) {
+      const inside = placed.filter(([, line]) => line >= from && line <= to);
+      if (inside.length) for (const [element] of inside) chosen.add(element);
+      else {
+        const before = Math.max(-1, ...placed.filter(([, line]) => line < from).map(([, line]) => line));
+        for (const [element, line] of placed) if (line === before) chosen.add(element);
+      }
+    }
+    // One outline around the outermost says it all: what is inside an outlined element is not outlined again.
+    return [...chosen].filter((element) => { for (let up = element.parentElement; up; up = up.parentElement) if (chosen.has(up)) return false; return true; }).slice(0, MOST_MARKS);
+  }
+
+  /** Finds the elements the target's lines draw, and outlines those and no others. */
+  async function look() {
+    const mine = ++looks;
+    const at = target;
+    if (!at || !document.body) return;
+    const found = [];
+    await Promise.all([...document.body.querySelectorAll("*")].slice(0, MOST_ELEMENTS).map(async (element) => {
+      if (element === host) return;
+      try {
+        const source = await pablo.sourceOf(element);
+        const sure = source && source.lineNumber ? sameFile(source.filePath, at) : 0;
+        if (sure) found.push([element, source.lineNumber, sure]);
+      } catch {
+        // Not known for this one.
+      }
+    }));
+    if (mine !== looks || at !== target) return;
+    const surest = Math.max(0, ...found.map(([, , sure]) => sure));
+    const chosen = new Set(pick(found.filter(([, , sure]) => sure === surest), at.lines));
+    for (const [element, mark] of marks) if (!chosen.has(element)) drop(element, mark);
+    for (const element of chosen) {
+      if (marks.has(element)) continue;
+      const mark = document.createElement("div");
+      mark.className = "mark";
+      marks.set(element, mark);
+      root.appendChild(mark);
+    }
+    for (const mark of marks.values()) mark.classList.toggle("written", at.written);
+    place();
+    if (at.written && marks.size && !seen) {
+      seen = true;
+      clearTimeout(leave);
+      leave = setTimeout(over, SEEN);
+    }
+  }
+
+  function drop(element, mark) {
+    marks.delete(element);
+    mark.classList.add("out");
+    setTimeout(() => mark.remove(), 400);
+  }
+
+  /** Puts each outline over its element, every frame while there are any: the page may scroll or move. */
+  function place() {
+    cancelAnimationFrame(frame);
+    for (const [element, mark] of marks) {
+      const box = element.isConnected ? element.getBoundingClientRect() : null;
+      // An element that fills the page or runs past its edge is outlined just inside the edge: an outline
+      // around the whole of it would lie where it cannot be seen. One wholly off the page is not outlined.
+      const left = box ? Math.max(box.left, EDGE) : 0;
+      const top = box ? Math.max(box.top, EDGE) : 0;
+      const right = box ? Math.min(box.right, innerWidth - EDGE) : 0;
+      const bottom = box ? Math.min(box.bottom, innerHeight - EDGE) : 0;
+      const there = box && (box.width > 0 || box.height > 0) && right >= left && bottom >= top;
+      mark.style.display = there ? "" : "none";
+      if (there) Object.assign(mark.style, { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` });
+    }
+    if (marks.size) frame = requestAnimationFrame(place);
+  }
+
+  // While there is a target, the page is looked at again whenever it changes: that is how a change just
+  // written is found once it is drawn. What this script draws is in its own shadow root, which is not watched.
+  const watcher = new MutationObserver(() => {
+    clearTimeout(again);
+    again = setTimeout(look, SETTLE);
+  });
+
+  /** The outlines go, and the page is no longer watched. */
+  function over() {
+    target = null;
+    seen = false;
+    watcher.disconnect();
+    clearTimeout(again);
+    looks += 1;
+    for (const [element, mark] of marks) drop(element, mark);
+  }
+
+  pablo.follow((state) => {
+    const at = state && state.file && state.at ? { file: state.file, ...state.at } : null;
+    if (at) {
+      clearTimeout(leave);
+      clearTimeout(again);
+      seen = false;
+      const first = !target;
+      target = at;
+      // What the server answered before may be of code since changed by hand.
+      if (first) answers = new Map();
+      if (first) watcher.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+      // Lines already written are of a file the page has not drawn yet: wait for it to change, though not for long.
+      if (at.written) {
+        // What the server answered was of the code as it was.
+        answers = new Map();
+        again = setTimeout(look, DRAWN_WAIT);
+      } else look();
+    } else if (target && (!seen || !state)) {
+      clearTimeout(leave);
+      leave = setTimeout(over, state ? STAY : 0);
+    }
+  });
+
   const mount = () => document.documentElement.appendChild(host);
   if (document.documentElement) mount();
   else document.addEventListener("DOMContentLoaded", mount);

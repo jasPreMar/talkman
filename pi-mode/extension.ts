@@ -6,10 +6,11 @@
 // changed, worked out from the files and not from what the model said.
 //
 // While it is on, the designer's own page can also listen: it is told when pi is working, the file being
-// edited, and each line the mode shows, and it can say things back.
+// edited and where in it, and each line the mode shows, and it can say things back.
 //
 // This file is only the wiring to pi. The history is in steps.ts, the words in outcome.ts, the rules in
-// rules.ts, how a tool's path is read in paths.ts, and the channel to the page in page.ts.
+// rules.ts, how a tool's path is read in paths.ts, where in a file an edit is in where.ts, and the channel
+// to the page in page.ts.
 import { createEditToolDefinition, createWriteToolDefinition, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { readFileSync } from "node:fs";
 import { Type } from "typebox";
@@ -18,6 +19,7 @@ import { ended, note, went } from "./outcome.ts";
 import { Channel, PORT, type Said } from "./page.ts";
 import { fileOf } from "./paths.ts";
 import { shown } from "./shown.ts";
+import { changed, found, pathOf } from "./where.ts";
 import { RULES } from "./rules.ts";
 import { disk, type Entry, History, type Step } from "./steps.ts";
 
@@ -114,7 +116,7 @@ export default function pablo(pi: ExtensionAPI): void {
     ui = ctx.ui;
     if (!on) {
       channel.close();
-      channel.tell({ working: false, file: null, line: null });
+      channel.tell({ working: false, file: null, line: null, at: null });
       return;
     }
     if (channel.isOpen) return;
@@ -125,6 +127,16 @@ export default function pablo(pi: ExtensionAPI): void {
       const busy = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
       ctx.ui.notify(busy ? `Something is already using port ${port}, most likely another pi in Pablo mode. This one works as usual, but the page will not be told what it does.` : `The page will not be told what pi does: ${error}`, "warning");
     }
+  }
+  /**
+   * Tells the page the file an edit is to, and the lines it will replace when the call's arguments say: the
+   * file as it is now is searched for each text to be replaced. A whole file to be written says nothing of where.
+   */
+  function point(file: string, cwd: string, args: unknown) {
+    const edits = (args as { edits?: unknown } | undefined)?.edits;
+    const text = Array.isArray(edits) ? textOf(file) : null;
+    const lines = text === null ? [] : found(text, edits as { oldText?: unknown }[]);
+    channel.tell({ file: relative(cwd, file), at: lines.length ? { path: file, lines, written: false } : null });
   }
   /** The mode's tools are active: only the mode makes undo and redo so. */
   const modeTools = () => pi.getActiveTools().some((name) => BACK.includes(name));
@@ -202,7 +214,7 @@ export default function pablo(pi: ExtensionAPI): void {
     if (step || run.tried.size) ctx.ui.notify(line, step && !failed.length ? "info" : "warning");
     // The page is told the run is over and what it did at once, so it never sees one without the other.
     const said = step || !run.back;
-    channel.tell({ file: null, ...(over ? { working: false } : {}), ...(said ? { line } : {}) });
+    channel.tell({ file: null, at: null, ...(over ? { working: false } : {}), ...(said ? { line } : {}) });
     if (said) show(ctx, line);
     run = fresh();
     return step;
@@ -254,8 +266,11 @@ export default function pablo(pi: ExtensionAPI): void {
       ...own,
       async execute(id, input, signal, onUpdate, ctx) {
         if (!on) return own.execute(id, input as never, signal, onUpdate, ctx);
-        const path = own.name === "edit" && typeof (input as { path?: unknown }).path === "string" ? fileOf((input as { path: string }).path, ctx?.cwd ?? process.cwd()) : "";
-        const before = path ? textOf(path) : null;
+        const cwd = ctx?.cwd ?? process.cwd();
+        const file = typeof (input as { path?: unknown }).path === "string" && (input as { path: string }).path ? fileOf((input as { path: string }).path, cwd) : "";
+        const was = file ? textOf(file) : null;
+        const path = own.name === "edit" ? file : "";
+        const before = path ? was : null;
         let result: Awaited<ReturnType<typeof own.execute>>;
         try {
           result = await own.execute(id, input as never, signal, onUpdate, ctx);
@@ -267,7 +282,11 @@ export default function pablo(pi: ExtensionAPI): void {
           throw new Error(`${error.message}\n\n${more}`, { cause: error });
         }
         if ((result as { isError?: boolean }).isError) return result;
-        const now = path ? textOf(path) : null;
+        // The page is told the lines that changed, from the file itself, for it to show once it has drawn them.
+        const made = file ? textOf(file) : null;
+        const lines = made === null ? [] : changed(was, made);
+        if (lines.length) channel.tell({ file: relative(cwd, file), at: { path: file, lines, written: true } });
+        const now = path ? made : null;
         const more = now === null ? "" : shown(before, now);
         return { ...result, content: more ? [...result.content, { type: "text" as const, text: more }] : result.content, terminate: true };
       },
@@ -314,13 +333,25 @@ export default function pablo(pi: ExtensionAPI): void {
 
   pi.on("agent_start", async () => {
     running = true;
-    if (on) channel.tell({ working: true, file: null, line: null });
+    if (on) channel.tell({ working: true, file: null, line: null, at: null });
   });
 
   // Something else asked while a run is under way joins that run. What was written before it is a step of
   // its own, so each thing asked can be taken back by itself.
   pi.on("message_start", async (event, ctx) => {
     if (on && event.message.role === "user" && (history.writing || run.tried.size)) close(ctx, false, false);
+  });
+
+  // While the model is still typing an edit, the text it means to replace says where the edit will be. The
+  // page is told then, which is seconds before the edit is made: what is being changed shows while it waits.
+  pi.on("message_update", async (event, ctx) => {
+    if (!on) return;
+    const typed = event.assistantMessageEvent;
+    if (typed.type !== "toolcall_start" && typed.type !== "toolcall_delta" && typed.type !== "toolcall_end") return;
+    const call = typed.type === "toolcall_end" ? typed.toolCall : typed.partial.content[typed.contentIndex];
+    if (call?.type !== "toolCall" || !WRITES.has(call.name)) return;
+    const path = pathOf(call.arguments, typed.type === "toolcall_end");
+    if (path) point(fileOf(path, ctx.cwd), ctx.cwd, call.arguments);
   });
 
   // Before a write: keep what the file holds. The path is made whole, so pi writes exactly the file that was kept.
@@ -340,7 +371,7 @@ export default function pablo(pi: ExtensionAPI): void {
     const path = (event.args as { path?: unknown } | undefined)?.path;
     const file = typeof path === "string" && path ? fileOf(path, ctx.cwd) : "";
     run.calls.set(event.toolCallId, file);
-    if (file) channel.tell({ file: relative(ctx.cwd, file) });
+    if (file) point(file, ctx.cwd, event.args);
   });
 
   pi.on("tool_execution_end", async (event) => {
@@ -357,7 +388,7 @@ export default function pablo(pi: ExtensionAPI): void {
     settling = [];
     const step = on || history.writing ? close(ctx, event.aborted) : null;
     for (const done of waiting) done(step);
-    channel.tell({ working: false, file: null });
+    channel.tell({ working: false, file: null, at: null });
   });
 
   pi.on("session_shutdown", async () => channel.close());

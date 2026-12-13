@@ -20,14 +20,25 @@ export type State = {
   file: string | null;
   /** The last line the mode showed: what changed, or what was taken back. */
   line: string | null;
+  /** Where in `file` the edit is, or null when that is not known. */
+  at: At | null;
 };
+
+/**
+ * Where an edit is: the file by its whole path, since a page may know its code by that and not from the
+ * project's folder, and ranges of lines, counted from 1, both ends in. Before the edit is `written` the lines
+ * are of the file as it still is; after, of the file as it now is, which the page may take a moment to draw.
+ */
+export type At = { path: string; lines: [from: number, to: number][]; written: boolean };
 
 /** What a page says: a kind, and whatever goes with it. */
 export type Said = { type: string; [more: string]: unknown };
 
 /** One port every time, so the tag in the app's page never changes. */
 export const PORT = 3418;
-const OVERLAY = join(dirname(fileURLToPath(import.meta.url)), "overlay.js");
+const HERE_DIR = dirname(fileURLToPath(import.meta.url));
+/** The scripts a page may fetch: the mode's own, and the one it uses to find where an element was written. */
+const SCRIPTS: Record<string, string> = { "/pablo.js": join(HERE_DIR, "overlay.js"), "/source.js": join(HERE_DIR, "vendor", "bippy.js") };
 /** The most a page may say at once. */
 const MAX_BYTES = 100_000;
 /** A page on this machine, by its own address or the one it asks for. */
@@ -47,7 +58,7 @@ function local(origin: string | undefined): boolean {
 export class Channel {
   private server: Server | null = null;
   private listening = new Set<ServerResponse>();
-  private state: State = { working: false, file: null, line: null };
+  private state: State = { working: false, file: null, line: null, at: null };
   private on: { heard: (said: Said) => void; pages: (count: number) => void };
 
   /** `heard` is given what a page says. `pages` is given how many pages are listening, each time that changes. */
@@ -85,7 +96,7 @@ export class Channel {
   /** Changes how things stand, and tells every page listening, if anything is different. */
   tell(part: Partial<State>): void {
     const next = { ...this.state, ...part };
-    if (next.working === this.state.working && next.file === this.state.file && next.line === this.state.line) return;
+    if (JSON.stringify(next) === JSON.stringify(this.state)) return;
     this.state = next;
     for (const page of this.listening) this.send(page);
   }
@@ -103,8 +114,8 @@ export class Channel {
     };
     // Only this machine is answered, by its own name: a page from elsewhere cannot reach in under another name.
     if (!HERE.test(request.headers.host ?? "")) return end(403, "Not allowed.");
-    // The script says nothing of the project, and a tag fetches it without saying whose page it is.
-    if (request.method === "GET" && url.pathname === "/pablo.js") return end(200, readFileSync(OVERLAY, "utf8"), "text/javascript; charset=utf-8");
+    // The scripts say nothing of the project, and a tag fetches them without saying whose page it is.
+    if (request.method === "GET" && Object.hasOwn(SCRIPTS, url.pathname)) return end(200, readFileSync(SCRIPTS[url.pathname], "utf8"), "text/javascript; charset=utf-8");
     if (!local(origin)) return end(403, "Not allowed.");
     if (request.method === "GET" && url.pathname === "/events") {
       response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive", ...(origin ? { "Access-Control-Allow-Origin": origin, Vary: "Origin" } : {}) });
