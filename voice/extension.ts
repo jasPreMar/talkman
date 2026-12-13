@@ -1,0 +1,294 @@
+// Pablo's hearing: speak, and what was said reaches pi as if it had been typed. `/voice` switches it on and off.
+//
+// The microphone is heard from pi's own process, so the terminal is what macOS asks about, and a model on this
+// machine turns the sound into words (listener.mjs, in a thread of its own). Each time the speaker goes quiet
+// the words so far are given to pi as a message: at once when pi is free. Heard while the model is still
+// writing its first reply, they stop that reply, so that a thought said in pieces is answered whole. Heard later
+// than that, they wait and join the run under way.
+//
+// Nothing here knows what is being said or built.
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
+
+const STATUS = "voice";
+/** What Pablo mode says on pi's shared events when it is switched on or off: `{ on, ctx, until }`. */
+const MODE = "pablo:mode";
+/** What is kept in the session for each stretch of speech: its words and its times. */
+const HEARD = "voice-heard";
+/** What is kept each time words that waited are given to pi together: the pieces, and when. */
+const GIVEN = "voice-given";
+const HERE = dirname(fileURLToPath(import.meta.url));
+/** Where the model that turns sound into words is kept: outside the repository. `setup.sh` fetches it. */
+const MODEL = process.env.PABLO_VOICE_MODEL ?? join(process.env.PABLO_VOICE_MODELS ?? join(homedir(), ".pablo", "models"), "nemotron-560");
+/** How long the voice must be quiet, in milliseconds, for what was said to be given to pi. */
+const QUIET_MS = Number(process.env.PABLO_VOICE_QUIET_MS ?? 400);
+/** How loud a moment must be to count as voice, from 0 to 1. */
+const LEVEL = Number(process.env.PABLO_VOICE_LEVEL ?? 0.015);
+/** A recording to play in place of the microphone. For the tests. */
+const RECORDING = process.env.PABLO_VOICE_FILE;
+/**
+ * A door for words that were not spoken: with a port named here (0 is any free one), words posted to it on this
+ * machine are taken as heard. The tests and the test rig say their words through it. Not open otherwise.
+ */
+const DOOR = process.env.PABLO_VOICE_PORT;
+/** The most of the words being said that the footer shows: their end. */
+const SHOWN = 60;
+/**
+ * How long a reply may have been in the writing, in milliseconds, and still be stopped for words that follow.
+ * Stopping throws the reply's work away. Tried without a limit, a five-minute session lost 23 seconds that way,
+ * most of it in replies stopped five to nine seconds in. 0 never stops a reply.
+ */
+const TAKE_BACK_MS = Number(process.env.PABLO_VOICE_TAKE_BACK_MS ?? 2000);
+/** The most one stretch of speech may hold. */
+const MAX_BYTES = 20_000;
+
+export default function voice(pi: ExtensionAPI): void {
+  /** Listening is switched on. */
+  let on = false;
+  /** The thread that hears. */
+  let ears: Worker | null = null;
+  let server: Server | null = null;
+  /** What must be sent with words posted at the door, so that no page on this machine can put words into pi. */
+  let key = "";
+  /** pi is at work on something. */
+  let running = false;
+  /** The run's first reply is written, or one of its tools has started: from here to its end nothing is stopped. */
+  let acting = false;
+  /** The run under way has been told to stop, and has not yet settled. */
+  let stopping = false;
+  /** How to stop the run under way. */
+  let stop: (() => void) | null = null;
+  /** When the run under way began. */
+  let began = 0;
+
+  pi.on("agent_start", async (_event, ctx) => {
+    running = true;
+    acting = false;
+    began = Date.now();
+    stop = () => ctx.abort();
+  });
+  // Stopping a reply whose tools have started can leave an edit made and recorded as not made. So the moment
+  // the reply is written, before its first tool, is the last at which it may be stopped.
+  pi.on("message_end", async (event) => {
+    if (event.message.role === "assistant") acting = true;
+  });
+  pi.on("tool_execution_start", async () => {
+    acting = true;
+  });
+  pi.on("agent_settled", async () => {
+    running = false;
+    stopping = false;
+    stop = null;
+    // Heard after the run's last reply, or while it was being stopped: it starts the next run.
+    const text = waiting();
+    if (text) give(text);
+  });
+
+  /** What was heard while pi is at work, in the order it was heard, waiting to be given. */
+  const held: string[] = [];
+
+  /**
+   * Gives pi what was heard. Said while pi is at work, it waits here and not in pi: pi would hand what waits to
+   * the model one message at a time, a whole reply for each, so the third thing said waits for three replies.
+   * What waits here goes together, as one message, the next time the model can take it.
+   *
+   * Said while the model has only just begun writing the run's first reply, it is most often the rest of the same
+   * thought. That reply is stopped, having changed nothing, and what was heard starts the next run when pi has settled.
+   * The words before it are already in the conversation, so the model reads the whole thought, in order.
+   */
+  function give(text: string): "now" | "joined" | "stopped" {
+    if (!running) {
+      running = true;
+      pi.sendUserMessage(text);
+      return "now";
+    }
+    held.push(text);
+    if (stopping || acting || !stop || Date.now() - began >= TAKE_BACK_MS) return "joined";
+    stopping = true;
+    stop();
+    return "stopped";
+  }
+
+  /** Everything that waited, as one message: each piece on a line of its own, as it was heard. */
+  function waiting(): string | null {
+    if (held.length === 0) return null;
+    const pieces = held.splice(0);
+    pi.appendEntry(GIVEN, { pieces, given: Date.now() });
+    return pieces.join("\n");
+  }
+
+  // A reply is over and its tools have run: what waited joins the run, before the model is next asked.
+  pi.on("turn_end", async () => {
+    // A run that is being stopped takes nothing more: what waits starts the next one.
+    if (stopping) return;
+    const text = waiting();
+    if (text) pi.sendUserMessage(text, { deliverAs: "steer" });
+  });
+
+  async function bodyOf(request: IncomingMessage): Promise<string> {
+    let raw = "";
+    for await (const part of request) {
+      raw += part;
+      if (raw.length > MAX_BYTES) throw new Error("too long");
+    }
+    return raw;
+  }
+
+  async function answer(request: IncomingMessage, response: ServerResponse) {
+    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    const host = request.headers.host ?? "";
+    const end = (code: number, body = "", type = "text/plain; charset=utf-8") => {
+      response.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" });
+      response.end(body);
+    };
+    // Only this machine, holding the key, is answered.
+    if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host) || url.searchParams.get("t") !== key) return end(403, "Not allowed.");
+    if (request.method === "GET" && url.pathname === "/alive") return end(200, "yes");
+    if (request.method === "POST" && url.pathname === "/heard") {
+      let text = "";
+      let times: Record<string, unknown> = {};
+      try {
+        const said = JSON.parse(await bodyOf(request));
+        text = String(said.text ?? "").trim();
+        if (said.times && typeof said.times === "object") times = said.times;
+      } catch {
+        return end(400, "Not understood.");
+      }
+      if (!text) return end(400, "Nothing was said.");
+      try {
+        const arrived = Date.now();
+        const given = give(text);
+        // For measuring the wait: when it was heard, and when it got here. Kept in the session, never shown to the model.
+        pi.appendEntry(HEARD, { text, ...times, arrived, given });
+        return end(200, JSON.stringify({ given }), "application/json");
+      } catch (error) {
+        return end(500, String(error));
+      }
+    }
+    return end(404, "Not here.");
+  }
+
+  function close() {
+    on = false;
+    void ears?.terminate();
+    ears = null;
+    server?.closeAllConnections();
+    server?.close();
+    server = null;
+    key = "";
+  }
+
+  /** Why the listening could not go on, in words for the person, with what to do about it. */
+  function trouble(why: string, detail: string): string {
+    const setup = `sh ${join(HERE, "setup.sh")}`;
+    if (why === "packages") return `Pablo cannot hear yet: its packages are not here. Run this once, then /voice: ${setup}`;
+    if (why === "model") return `Pablo cannot hear yet: the model that turns sound into words is not on this machine. Run this once (a 465 MB download), then /voice: ${setup}`;
+    if (why === "silent") return `Pablo is listening, and ${detail}. Allow this terminal the microphone in System Settings, Privacy & Security, Microphone. Then quit the terminal, open it again, and start Pablo.`;
+    return `Pablo cannot hear: ${detail}`;
+  }
+
+  /** Starts the thread that hears, and gives what it hears to pi. Says so, and gives false, when it cannot start. */
+  function hear(ctx: ExtensionContext): boolean {
+    // Seen here, before a thread is started, so that the commonest trouble is said at once.
+    const missing = !existsSync(join(HERE, "node_modules", "sherpa-onnx-node")) ? "packages" : !existsSync(join(MODEL, "tokens.txt")) ? "model" : null;
+    if (missing) {
+      ctx.ui.notify(trouble(missing, MODEL), "warning");
+      return false;
+    }
+    const made = new Worker(new URL("./listener.mjs", import.meta.url), { workerData: { model: MODEL, file: RECORDING, quietMs: QUIET_MS, level: LEVEL } });
+    made.unref();
+    ears = made;
+    made.on("message", (said: { kind: string; text?: string; times?: Record<string, unknown>; why?: string; detail?: string }) => {
+      if (ears !== made) return;
+      if (said.kind === "words" && said.text) {
+        const words = said.text.length > SHOWN ? `…${said.text.slice(-SHOWN)}` : said.text;
+        ctx.ui.setStatus(STATUS, `voice · ${words}`);
+      } else if (said.kind === "settled" && said.text) {
+        const arrived = Date.now();
+        const given = give(said.text);
+        pi.appendEntry(HEARD, { text: said.text, ...said.times, arrived, given });
+        ctx.ui.setStatus(STATUS, "voice · listening");
+      } else if (said.kind === "failed") {
+        ctx.ui.notify(trouble(said.why ?? "", said.detail ?? ""), "warning");
+        // Silence may be a microphone that is switched off for the moment: listening goes on. Anything else ends it.
+        if (said.why !== "silent") {
+          close();
+          ctx.ui.setStatus(STATUS, undefined);
+        }
+      }
+    });
+    made.on("error", (error) => {
+      if (ears !== made) return;
+      ctx.ui.notify(trouble("", String(error)), "warning");
+      close();
+      ctx.ui.setStatus(STATUS, undefined);
+    });
+    return true;
+  }
+
+  /** Opens the door for words that were not spoken, and says where it is. Gives false when it cannot. */
+  async function door(ctx: ExtensionContext): Promise<boolean> {
+    const made = createServer((request, response) => void answer(request, response));
+    key = randomBytes(16).toString("hex");
+    try {
+      await new Promise<void>((done, fail) => {
+        made.once("error", fail);
+        made.listen(Number(DOOR), "127.0.0.1", done);
+      });
+    } catch (error) {
+      key = "";
+      const busy = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
+      ctx.ui.notify(busy ? `Something is already using port ${DOOR}. Another pi may be listening: switch it off there with /voice.` : `Could not start listening: ${error}`, "warning");
+      return false;
+    }
+    server = made;
+    return true;
+  }
+
+  /** Says that pi is listening, and where the door for words is when it is open. */
+  function announce(ctx: ExtensionContext) {
+    ctx.ui.setStatus(STATUS, "voice · listening");
+    const at = server?.address();
+    ctx.ui.notify(at && typeof at === "object" ? `Listening. Words may be posted to: http://127.0.0.1:${at.port}/?t=${key}` : "Listening. Speak.", "info");
+  }
+
+  /** Starts or stops listening. */
+  async function listen(next: boolean, ctx: ExtensionContext) {
+    if (!next) {
+      close();
+      ctx.ui.setStatus(STATUS, undefined);
+      ctx.ui.notify("No longer listening.", "info");
+      return;
+    }
+    if (on) return announce(ctx);
+    // The microphone is for a person at the terminal. Run by a script, pi has no one to hear, unless a recording is named.
+    const speaker = ctx.mode === "tui" || Boolean(RECORDING);
+    if (DOOR !== undefined && !(await door(ctx))) return;
+    if (speaker && !hear(ctx)) return close();
+    if (!speaker && !server) return void ctx.ui.notify("Nothing to listen with: pi is not at a terminal.", "warning");
+    on = true;
+    announce(ctx);
+  }
+
+  pi.registerCommand("voice", {
+    description: "Stop or start listening to the microphone",
+    handler: async (args, ctx: ExtensionContext) => {
+      const asked = args.trim().toLowerCase();
+      await listen(asked === "on" ? true : asked === "off" ? false : !on, ctx);
+    },
+  });
+
+  // Pablo mode says when it is switched on or off, and listening goes with it. `/voice` still switches it alone.
+  pi.events.on(MODE, (data) => {
+    const { on: mode, ctx, until } = data as { on: boolean; ctx: ExtensionContext; until: Promise<unknown>[] };
+    if (mode !== on) until.push(listen(mode, ctx));
+  });
+
+  pi.on("session_shutdown", async () => close());
+}

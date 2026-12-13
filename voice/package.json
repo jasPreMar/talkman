@@ -1,0 +1,15 @@
+{
+  "name": "pablo-voice",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pablo's hearing: the microphone heard from the terminal, turned into words on this machine, and given to pi.",
+  "scripts": {
+    "setup": "sh setup.sh",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "decibri": "^5.8.0",
+    "sherpa-onnx-node": "^1.13.8"
+  }
+}

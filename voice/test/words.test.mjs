@@ -1,11 +1,12 @@
-// The path from the listening page into pi, run through pi itself with the scripted stand-in.
-// The microphone and the browser's speech-to-text are not tested here: only what the page posts, and what pi does with it.
+// What pi does with words once they are heard, run through pi itself with the scripted stand-in: when they start
+// a run, when they stop a reply, when they wait. The words are posted at the door kept for that
+// (PABLO_VOICE_PORT), so each arrives exactly when the test says. Hearing itself is in hearing.test.mjs.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
-import { notices, start, status } from "../../../pi-mode/test/rpc.mjs";
+import { notices, start, status } from "../../pi-mode/test/rpc.mjs";
 
 // Any free port, so a test never meets a pi that is really listening.
 process.env.PABLO_VOICE_PORT = "0";
@@ -23,7 +24,7 @@ async function project(script, options = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "pablo-voice-app-"));
   mkdirSync(join(cwd, "src"));
   writeFileSync(join(cwd, "src/page.jsx"), PAGE);
-  // The mode's package brings this trial with it, so pi is started with the package alone.
+  // The mode's package brings the hearing with it, so pi is started with the package alone.
   const pi = await start({ cwd, script, ...options });
   open.push(async () => {
     await pi.stop();
@@ -32,7 +33,7 @@ async function project(script, options = {}) {
   return { cwd, pi, read: (path) => readFileSync(join(cwd, path), "utf8") };
 }
 
-/** Makes sure pi is listening and gives the address of the listening page, taken from what pi said. */
+/** Makes sure pi is listening and gives the address of the door for words, taken from what pi said. */
 async function listen(pi) {
   const turned = await pi.prompt("/voice on");
   const said = notices(turned.records).join("\n");
@@ -47,18 +48,34 @@ const heard = (address, text, key = address.searchParams.get("t")) =>
 const wordsOf = (message) => (typeof message.content === "string" ? message.content : (message.content ?? []).map((part) => part.text ?? "").join("\n"));
 const askedOf = (request) => request.messages.filter((message) => message.role === "user").map(wordsOf);
 
-test("/voice says where the listening page is, and serves it only with its key", async () => {
+/** The door's own address for asking whether it is open. */
+const alive = (address) => new URL(`/alive${new URL(address).search}`, address);
+
+test("/voice says where the door for words is, and it answers only with its key", async () => {
   const { pi } = await project([]);
   const { address, turned } = await listen(pi);
   assert.equal(status(turned.records, "voice"), "voice · listening");
-  const page = await fetch(address);
-  assert.equal(page.status, 200);
-  assert.match(await page.text(), /SpeechRecognition/);
-  const without = await fetch(new URL("/", address));
+  assert.equal((await fetch(alive(address))).status, 200);
+  const without = await fetch(new URL("/alive", address));
   assert.equal(without.status, 403);
+  // There is no page to open any more.
+  assert.equal((await fetch(address)).status, 404);
 });
 
-/** The address of the listening page in what pi said, or undefined. */
+test("with no door asked for and no one at a terminal, there is nothing to listen with, and pi says so", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "pablo-voice-app-"));
+  // rpc.mjs opens the door for every pi it starts unless told otherwise.
+  const pi = await start({ cwd, script: [], env: { PABLO_VOICE_PORT: undefined } });
+  open.push(async () => {
+    await pi.stop();
+    rmSync(cwd, { recursive: true, force: true });
+  });
+  const turned = await pi.prompt("/voice on");
+  assert.match(notices(turned.records).join("\n"), /nothing to listen with/i);
+  assert.equal(status(turned.records, "voice"), undefined);
+});
+
+/** The address of the door for words in what pi said, or undefined. */
 const addressIn = (records) => notices(records).join("\n").match(/http:\/\/127\.0\.0\.1:\d+\/\?t=[0-9a-f]+/)?.[0];
 /** Waits until something is so. */
 async function eventually(test, ms = 5000) {
@@ -75,8 +92,8 @@ test("switching the mode on starts listening, and switching it off stops", async
   const turned = await pi.prompt("/pablo");
   assert.equal(status(turned.records, "voice"), "voice · listening");
   const address = addressIn(turned.records);
-  assert.ok(address, "pi said where the listening page is");
-  assert.equal((await fetch(address)).status, 200);
+  assert.ok(address, "pi said where the door for words is");
+  assert.equal((await fetch(alive(address))).status, 200);
   const left = await pi.prompt("/pablo");
   assert.equal(status(left.records, "voice"), undefined);
   await assert.rejects(fetch(address));
@@ -98,7 +115,7 @@ test("/voice stops listening and leaves the mode on", async () => {
   assert.ok(pi.requests()[0].tools.includes("undo"), "the mode is still on");
 });
 
-test("words the page heard reach pi as a message, and the change is made", async () => {
+test("words heard reach pi as a message, and the change is made", async () => {
   const { pi, read } = await project([{ says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "" }] }]);
   await pi.prompt("/pablo");
   const { address } = await listen(pi);
@@ -198,10 +215,10 @@ export default function (pi) {
 }
 `;
 
-/** A project whose pi also posts `pieces` to the listening page's address at the `n`th `event`. */
+/** A project whose pi also posts `pieces` to the door's address at the `n`th `event`. */
 async function posting(script, event, n, pieces, options = {}) {
   const helper = join(mkdtempSync(join(tmpdir(), "pablo-voice-at-")), "at.ts");
-  // The helper learns the listening page's address from a file, written once /voice has said it.
+  // The helper learns the door's address from a file, written once /voice has said it.
   const where = join(dirname(helper), "address");
   writeFileSync(helper, POSTS(where, event, n, pieces));
   const made = await project(script, { args: ["-e", helper], ...options });
@@ -277,7 +294,7 @@ export default function (pi) {
 
 test("words heard as a run ends start the next run together, as one message", async () => {
   const helper = join(mkdtempSync(join(tmpdir(), "pablo-voice-end-")), "end.ts");
-  // The helper learns the listening page's address from a file, written once /voice has said it.
+  // The helper learns the door's address from a file, written once /voice has said it.
   const where = join(dirname(helper), "address");
   writeFileSync(helper, AT_THE_END(where));
   const { pi, read } = await project(
@@ -300,7 +317,7 @@ test("words heard as a run ends start the next run together, as one message", as
   assert.equal(askedOf(pi.requests()[1]).at(-1), "and the button\nshould say begin");
 });
 
-test("words without the page's key are refused and reach nothing", async () => {
+test("words without the door's key are refused and reach nothing", async () => {
   const { pi } = await project([]);
   const { address } = await listen(pi);
   const answer = await heard(address, "delete everything", "0000");
@@ -311,7 +328,7 @@ test("words without the page's key are refused and reach nothing", async () => {
   assert.equal(pi.requests().length, 0);
 });
 
-test("/voice again stops listening: the page's address is gone", async () => {
+test("/voice again stops listening: the door is shut", async () => {
   const { pi } = await project([]);
   const { address } = await listen(pi);
   const turned = await pi.prompt("/voice");
