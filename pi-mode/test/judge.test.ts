@@ -74,10 +74,17 @@ test("a file written whole is shown by its first lines, and a first ask has no c
 test("the settings may name a judge, and how long it is waited for", () => {
   const tiers = { fast: { provider: "p", model: "m" } };
   assert.equal(judgeFrom(JSON.stringify(tiers)), null);
-  assert.deepEqual(judgeFrom(JSON.stringify({ ...tiers, judge: { provider: "j", model: "d" } })), { provider: "j", model: "d", within: 400 });
-  assert.deepEqual(judgeFrom(JSON.stringify({ ...tiers, judge: { provider: "j", model: "d", within: 150 } })), { provider: "j", model: "d", within: 150 });
+  assert.deepEqual(judgeFrom(JSON.stringify({ ...tiers, judge: { provider: "j", model: "d" } })), { provider: "j", model: "d", within: 400, race: true });
+  assert.deepEqual(judgeFrom(JSON.stringify({ ...tiers, judge: { provider: "j", model: "d", within: 150 } })), { provider: "j", model: "d", within: 150, race: true });
   assert.throws(() => judgeFrom(JSON.stringify({ ...tiers, judge: { provider: "j" } })), /judge.*model/);
   assert.throws(() => judgeFrom(JSON.stringify({ ...tiers, judge: { provider: "j", model: "d", within: -1 } })), /judge.*within/);
   // A judge is not a tier.
   assert.deepEqual(Object.keys(tiersFrom(JSON.stringify({ ...tiers, judge: { provider: "j", model: "d" } }))), ["fast"]);
+});
+
+test("a judge may be a module in place of a decision model, and the race may be switched off", () => {
+  const tiers = { fast: { provider: "p", model: "m" } };
+  assert.deepEqual(judgeFrom(JSON.stringify({ ...tiers, judge: { module: "/x/judge.mjs" } })), { module: "/x/judge.mjs", within: 400, race: true });
+  assert.deepEqual(judgeFrom(JSON.stringify({ ...tiers, judge: { provider: "j", model: "d", race: false } })), { provider: "j", model: "d", within: 400, race: false });
+  assert.throws(() => judgeFrom(JSON.stringify({ ...tiers, judge: { provider: "j", model: "d", race: "yes" } })), /judge.*race/);
 });

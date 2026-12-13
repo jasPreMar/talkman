@@ -127,7 +127,7 @@ It also names the judge: Jev, a decision model, reached through OpenRouter and w
   "fast": { "provider": "…", "model": "…", "effort": "low" },
   "standard": { "provider": "…", "model": "…" },
   "deep": { "provider": "…", "model": "…", "effort": "high" },
-  "judge": { "provider": "…", "model": "…", "within": 400 }
+  "judge": { "provider": "…", "model": "…", "within": 400, "race": true }
 }
 ```
 
@@ -140,10 +140,13 @@ It is in four parts, in `route/`:
 - `tiers.ts` reads the settings.
 - `router.ts` is the only part that knows pi: it makes `pablo/auto` a model that can be chosen (a virtual model, in pi's words), which sends the first request of each run to the model playing its tier, and asks the judge through pi. A run stays with the model it began on.
 
+**The race.** A judge that takes time is not waited for. The fast tier's model is started at once and the judge decides beside it, so a small ask loses no time to being judged. When the judge says an ask is for a larger tier while the fast model has yet to write anything, that run is stopped, having changed nothing, and started again on the larger model: nothing is said of the stop, in pi or on the page. Once the fast model has begun to write its change the run is left alone, since a change half made is worse than a small model making it. `"race": false` on the judge has it waited for instead, and the rule, which takes no time, is never raced.
+
 What it is not yet:
 
-- **Not tried with real models.** The tests run it with the stand-in playing three models, and with a judge that is not there. Jev has not been asked anything. Whether a small model's changes are good enough, and what the first ask to a model that has been idle costs, are not known.
-- **The judge is waited for.** Every ask waits for the judge, up to 400 ms, before any model starts. The plan is a race: the fast model starts at once and the judge decides beside it, moving the run up if it says so. pi can stop a run (`ctx.abort()`), as taking back heard words already does; moving a stopped run up a tier needs its own short design.
+- **Not tried with real models.** The tests run it with the stand-in playing three models, a judge that is not there, and a judge that is a file and takes as long as the test says. Jev has been asked about recorded changes (`spikes/route`), but never while Pablo was running. Whether a small model's changes are good enough, and what the first ask to a model that has been idle costs, are not known.
+- **The race has not met the voice or a page.** Words heard while a run is being moved up, and a change being drawn while it is typed (`PABLO_STREAM=1`), are not tested with it.
+- **A run moved up costs the start of a fast one.** The fast model reads the conversation and is stopped. What it had read is thrown away.
 - **Size is not the same as hard.** What the judge is asked is how big the change will be. `spikes/route` has what was found about that from recorded sessions.
 
 ## Speed

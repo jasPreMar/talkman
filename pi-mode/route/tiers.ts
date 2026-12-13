@@ -11,10 +11,12 @@
 //
 // Beside the tiers the settings may name a judge, a decision model that says which tier an ask is for:
 //
-//     "judge":    { "provider": "…", "model": "…", "within": 400 }
+//     "judge":    { "provider": "…", "model": "…", "within": 400, "race": true }
 //
 // `within` is how many milliseconds it is waited for, 400 unless said. Without a judge, or when it cannot be
-// reached or is late, the rule (rule.ts) says.
+// reached or is late, the rule (rule.ts) says. `race` is whether the fast model starts at once while the
+// judge decides (true unless said). In place of a decision model the judge may be `"module"`, the path of a
+// file whose default export answers the same question.
 import { TIERS, type Tier } from "./rule.ts";
 
 export const EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -61,19 +63,29 @@ export function nearest(tiers: Tiers, tier: Tier): Player & { name: Tier } {
 }
 
 export interface JudgeSetting {
-  provider: string;
-  model: string;
+  /** A decision model, as the harness names it. */
+  provider?: string;
+  model?: string;
+  /** Or a file whose default export is the judge: (what was asked) => { tier, why }, at once or in time. */
+  module?: string;
   /** How long the judge is waited for, in milliseconds. */
   within: number;
+  /** Whether the fast model starts at once while the judge decides. Without it, the judge is waited for first. */
+  race: boolean;
 }
 
 /** The judge these settings name, or null when they name none. Throws, saying what is wrong, when it cannot be used. */
 export function judgeFrom(text: string): JudgeSetting | null {
   const read = JSON.parse(text) as { judge?: Record<string, unknown> };
   if (!read?.judge) return null;
-  const { provider, model, within = 400 } = read.judge;
+  const { provider, model, module, within = 400, race = true } = read.judge;
+  if (typeof within !== "number" || !(within > 0)) throw new Error("The judge's within must be a number of milliseconds above 0.");
+  if (typeof race !== "boolean") throw new Error("The judge's race must be true or false.");
+  if (module !== undefined) {
+    if (typeof module !== "string" || !module) throw new Error("The judge's module must be the path of a file.");
+    return { module, within, race };
+  }
   if (typeof model !== "string" || !model) throw new Error("The judge names no model.");
   if (typeof provider !== "string" || !provider) throw new Error("The judge names no provider.");
-  if (typeof within !== "number" || !(within > 0)) throw new Error("The judge's within must be a number of milliseconds above 0.");
-  return { provider, model, within };
+  return { provider, model, within, race };
 }

@@ -38,5 +38,5 @@ test("the tiers that come with the mode can be used, and are the ones Jason chos
     deep: { provider: "anthropic", model: "claude-opus-5-5", effort: "medium" },
   });
   const { judgeFrom } = await import("../route/tiers.ts");
-  assert.deepEqual(judgeFrom(readFileSync(DEFAULT_TIERS, "utf8")), { provider: "openrouter", model: "typesafe/jev-1.14", within: 400 });
+  assert.deepEqual(judgeFrom(readFileSync(DEFAULT_TIERS, "utf8")), { provider: "openrouter", model: "typesafe/jev-1.14", within: 400, race: true });
 });
