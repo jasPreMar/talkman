@@ -133,10 +133,11 @@
         try {
           const frames = sent.map(({ place, file }) => ({ file, methodName: place.name, line1: place.line, column1: place.column, arguments: [] }));
           const response = await fetch(ASK, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ frames, isServer: server, isEdgeServer: false, isAppDirectory: true }) });
-          unanswered = !response.ok;
+          // Only an address that is not there means no such server. Anything else may pass: it is tried again.
           if (response.ok) results = await response.json();
+          if (response.ok || response.status === 404 || response.status === 405) unanswered = !response.ok;
         } catch {
-          unanswered = unanswered ?? true;
+          // No answer this time.
         }
       }
       for (const { file, done } of some) {
@@ -200,6 +201,8 @@
   const SETTLE = 50;
   /** The most outlines at once, and the most elements asked about. */
   const MOST_MARKS = 40;
+  /** How far inside the page's edge an outline is kept, so that all of its line shows. */
+  const EDGE = 6;
   const MOST_ELEMENTS = 6000;
   let target = null;
   /** The outlined elements, each with the outline drawn for it. */
@@ -283,9 +286,15 @@
     cancelAnimationFrame(frame);
     for (const [element, mark] of marks) {
       const box = element.isConnected ? element.getBoundingClientRect() : null;
-      const there = box && (box.width > 0 || box.height > 0);
+      // An element that fills the page or runs past its edge is outlined just inside the edge: an outline
+      // around the whole of it would lie where it cannot be seen. One wholly off the page is not outlined.
+      const left = box ? Math.max(box.left, EDGE) : 0;
+      const top = box ? Math.max(box.top, EDGE) : 0;
+      const right = box ? Math.min(box.right, innerWidth - EDGE) : 0;
+      const bottom = box ? Math.min(box.bottom, innerHeight - EDGE) : 0;
+      const there = box && (box.width > 0 || box.height > 0) && right >= left && bottom >= top;
       mark.style.display = there ? "" : "none";
-      if (there) Object.assign(mark.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+      if (there) Object.assign(mark.style, { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` });
     }
     if (marks.size) frame = requestAnimationFrame(place);
   }

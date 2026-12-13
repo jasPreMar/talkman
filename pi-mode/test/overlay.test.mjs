@@ -137,6 +137,22 @@ test("lines that start no element show the element they are inside of", { skip }
   await page.close();
 });
 
+test("an element that fills the page, or runs past its edge, is outlined just inside the edge, where it can be seen", { skip }, async () => {
+  const page = await marksPage();
+  await page.setViewportSize({ width: 800, height: 600 });
+  await page.evaluate(() => Object.assign(document.querySelector("main").style, { position: "absolute", left: "0", top: "0", width: "100vw", height: "300vh", padding: "0" }));
+  channel.tell(at("src/page.jsx", [[3, 3]]));
+  await page.waitForFunction(() => document.querySelector("pablo-overlay").shadowRoot.querySelector(".mark:not(.out)"));
+  await page.waitForTimeout(100);
+  const box = await page.evaluate(() => {
+    const rect = document.querySelector("pablo-overlay").shadowRoot.querySelector(".mark:not(.out)").getBoundingClientRect();
+    return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+  });
+  assert.ok(box.left >= 4 && box.top >= 4 && box.right <= 796 && box.bottom <= 596, JSON.stringify(box));
+  assert.ok(box.right - box.left > 700 && box.bottom - box.top > 500, JSON.stringify(box));
+  await page.close();
+});
+
 test("an edit to a file that draws nothing on the page outlines nothing", { skip }, async () => {
   const page = await marksPage();
   channel.tell(at("src/page.jsx", [[4, 4]]));
