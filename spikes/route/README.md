@@ -60,3 +60,28 @@ One run, with Haiku 5.5 (no thinking) standing in for a decision model, on 200 c
 - Even so, 29 of the 80 middle changes were called small. What is on the page is still not seen.
 - Haiku answered in 0.36 s typically and 0.44 s at the slow end, as slow as the wait it is meant to shorten.
 - About 350,000 tokens were read across two runs: the first was wasted, since the model thinks by default and spent its few tokens on that.
+
+## Jev as the judge (2026-12-13, one run)
+
+`jev.ts` puts the same sample to the decision model the mode's settings name, through pi, with the very question the mode asks (`pi-mode/route/judge.ts`). **It asks a real model too.** The whole run, 400 questions, cost one cent.
+
+```bash
+node spikes/route/judge.mjs ~/.pi/agent/sessions/FOLDER --n 200 --dump /tmp/sample.json
+JUDGE_SAMPLE=/tmp/sample.json JUDGE_OUT=/tmp/jev.json pi --mode rpc --no-session -e spikes/route/jev.ts < /dev/null
+```
+
+Jev 1.14 through OpenRouter, the same 200 changes, sent to the fast tier when held 60% likely small or more:
+
+| | The rule | Jev, words alone | Jev, words and the change before | Haiku, words and the change before |
+| --- | --- | --- | --- | --- |
+| Right size | 56% | 54% | 56% | 62% |
+| Small ones found | 89% | 85% | 85% | 88% |
+| Of what it called small, was small | 53% | 56% | 58% | 67% |
+| Large ones it called small | 50% | 32% | 32% | 15% |
+| Time to answer, typical and slow end | none | 105 ms, 147 ms | 109 ms, 146 ms | 364 ms, 435 ms |
+
+- **Jev is quick enough**: a tenth of a second typically, and 199 of 200 answers inside the 400 ms it is given.
+- **It judges little better than the rule**, and worse than Haiku did. The change before barely helps it.
+- **How sure it is does carry something.** Of the asks it held 90% likely small or more (55 of the 200), 40 were small, 14 middle and 1 large; at 95% or more, 29 of 37 were small and none large. So the mode now sends an ask to the fast tier only at 90% or more. That is safer, and finds only half of the small ones.
+
+What "right" is measured against is rough too: a change's size is how much code changed, and the same few words can lead to a little or a lot.

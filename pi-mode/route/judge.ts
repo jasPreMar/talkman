@@ -20,8 +20,12 @@ export type Sizes = { small: number; middle: number; large: number };
 /** Puts a question to a decision model. Gives null when it has no answer. */
 export type Classify = (asking: ReturnType<typeof asking>, signal: AbortSignal) => Promise<Sizes | null>;
 
-/** An ask is sent to the fast tier only when the judge holds it this likely to be small. */
-const SURE_SMALL = 0.6;
+/**
+ * An ask is sent to the fast tier only when the judge holds it this likely to be small. It is set high: on
+ * recorded changes (spikes/route) Jev was right about three in four of the asks it was this sure of, and
+ * about little more than half of those it merely held likelier small than not.
+ */
+const SURE_SMALL = 0.9;
 /** An ask is given the most thought when the judge holds it this likely to be large: that is the costly one to get wrong. */
 const MAYBE_LARGE = 0.4;
 

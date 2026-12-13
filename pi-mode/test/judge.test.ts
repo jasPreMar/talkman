@@ -14,7 +14,8 @@ test("the judge is asked about the words, and about the change before them when 
 });
 
 test("an ask goes to the fast tier only when the judge is fairly sure it is small", () => {
-  assert.equal(tierOf(answer(0.8, 0.15, 0.05)), "fast");
+  assert.equal(tierOf(answer(0.95, 0.04, 0.01)), "fast");
+  assert.equal(tierOf(answer(0.8, 0.15, 0.05)), "standard");
   assert.equal(tierOf(answer(0.5, 0.45, 0.05)), "standard");
   assert.equal(tierOf(answer(0.2, 0.7, 0.1)), "standard");
   assert.equal(tierOf(answer(0.1, 0.3, 0.6)), "deep");
