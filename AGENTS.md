@@ -45,7 +45,7 @@ Each stage gets a short design that Jason approves before it is built.
 cd pi-mode && node --test
 ```
 
-This needs Node 24 and pi installed (the tests drive pi in its RPC mode against the stand-in; `PI_BIN` names a different pi to use). All tests should pass before and after a change. The hearing has its own: `cd voice && node --test`.
+This needs Node 24 and pi installed (the tests drive pi in its RPC mode against the stand-in; `PI_BIN` names a different pi to use). All tests should pass before and after a change. The hearing has its own: `cd voice && node --test`. What draws a change while it is typed (`pi-mode/stream`) has a second test, the recorded edits of real models typed again, to run after any change to that folder: `cd spikes/stream && node --test`.
 
 After changing the mode's code, `/reload` in pi loads the new version. `/pablo` switches the mode on and off. While the mode is on pi has no shell, so switch it off, or use a pi started without `--pablo`, to run the tests.
 
