@@ -11,6 +11,10 @@
 //
 // The rule leans upward: when it cannot tell that an ask is small, the ask is not sent to the small model.
 // It reads English only.
+//
+// By itself the rule is not trusted to call an ask small (see router.ts): on recorded changes little more
+// than half of what it called small was. It is the judge of last resort, and says when a thought has been
+// left hanging.
 
 export type Tier = "fast" | "standard" | "deep";
 /** The tiers, from the smallest model to the largest. */
@@ -20,6 +24,14 @@ export interface Decision {
   tier: Tier;
   /** Why, in plain words: shown to no one by the rule itself, kept so a choice can be looked into. */
   why: string;
+  /** Who said: a judge that was asked, or the rule. Not set means the rule. */
+  by?: "judge" | "rule";
+  /** How likely the judge held each size to be, when it was a decision model. */
+  sizes?: { small: number; middle: number; large: number };
+  /** Why a judge that was asked did not say: it was late, it failed, or there is none to ask. */
+  missed?: "late" | "failed" | "none";
+  /** How long the judging took, in milliseconds. */
+  ms?: number;
 }
 
 /** An ask this long or longer is not a small one, whatever its words. */
@@ -47,4 +59,19 @@ export function decide(asked: string): Decision {
   const joins = asked.match(JOINS)?.length ?? 0;
   if (joins >= 2) return { tier: "standard", why: "it asks for several things" };
   return { tier: "fast", why: "one small change" };
+}
+
+/** Words a thought does not end on: when one is last, more is coming. */
+const HANGING = new Set("a an the and then or but so to of in on at by for with from into onto like as than that this these those is are be was it its my your our their make add put some more very also plus okay ok um uh well".split(" "));
+
+/**
+ * Whether what was said looks cut off in the middle: it ends on a word that leads to another ("add a",
+ * "okay, and then"), or on a comma. Words heard arrive in pieces, and a piece is often half a thought.
+ */
+export function unfinished(asked: string): boolean {
+  const said = asked.trim();
+  if (!said) return false;
+  if (/[,:;\u2026-]$|\.\.\.$/.test(said)) return true;
+  const last = words(said).at(-1)!.toLowerCase().replace(/[^a-z']/g, "");
+  return HANGING.has(last);
 }

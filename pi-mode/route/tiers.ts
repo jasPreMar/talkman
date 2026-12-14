@@ -14,9 +14,10 @@
 //     "judge":    { "provider": "…", "model": "…", "within": 400, "race": true }
 //
 // `within` is how many milliseconds it is waited for, 400 unless said. Without a judge, or when it cannot be
-// reached or is late, the rule (rule.ts) says. `race` is whether the fast model starts at once while the
-// judge decides (true unless said). In place of a decision model the judge may be `"module"`, the path of a
-// file whose default export answers the same question.
+// reached or is late, the ask goes to the standard tier, or to the deep one when the rule (rule.ts) reads
+// it so: nothing goes to the fast tier that a judge did not send there. `race` is whether the fast model
+// starts at once while the judge decides (false unless said: the judge is waited for). In place of a
+// decision model the judge may be `"module"`, the path of a file whose default export answers the same question.
 import { TIERS, type Tier } from "./rule.ts";
 
 export const EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -70,7 +71,7 @@ export interface JudgeSetting {
   module?: string;
   /** How long the judge is waited for, in milliseconds. */
   within: number;
-  /** Whether the fast model starts at once while the judge decides. Without it, the judge is waited for first. */
+  /** Whether the fast model starts at once while the judge decides. Unless it is asked for, the judge is waited for first. */
   race: boolean;
 }
 
@@ -78,7 +79,7 @@ export interface JudgeSetting {
 export function judgeFrom(text: string): JudgeSetting | null {
   const read = JSON.parse(text) as { judge?: Record<string, unknown> };
   if (!read?.judge) return null;
-  const { provider, model, module, within = 400, race = true } = read.judge;
+  const { provider, model, module, within = 400, race = false } = read.judge;
   if (typeof within !== "number" || !(within > 0)) throw new Error("The judge's within must be a number of milliseconds above 0.");
   if (typeof race !== "boolean") throw new Error("The judge's race must be true or false.");
   if (module !== undefined) {
