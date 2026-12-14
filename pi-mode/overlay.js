@@ -16,7 +16,8 @@
 // And with pointing switched on, what is under the pointer has a box and a label, a click holds it, and
 // what is pointed at is said to pi, to go with what is next asked.
 //
-// And while pi draws a change a piece at a time, before the edit is made, it tells pi when the page fails.
+// And while pi draws a change a piece at a time, before the edit is made, it tells pi when the page fails,
+// and when the page has drawn a piece without failing: pi waits for that before it writes the next one.
 //
 // It touches nothing of the page's own: what it draws is in a shadow root on one element of its own, what
 // goes wrong on the page it only listens for, and when pi is not there it draws nothing and quietly keeps trying.
@@ -70,9 +71,20 @@
     for (const fn of followers) fn(state);
   }
 
+  /** Whether the development server's error dialog is up. */
+  function dialog() {
+    const next = document.querySelector("nextjs-portal");
+    return Boolean((next && next.shadowRoot && next.shadowRoot.querySelector("[data-nextjs-dialog]")) || document.querySelector("vite-error-overlay"));
+  }
+  /** Whether the dialog was up when last looked for. pi is told each time that changes, and with each hello. */
+  let failing = false;
+
   // EventSource tries again by itself when pi goes away or is reloaded.
   const source = new EventSource(`${base}/events`);
-  source.onopen = () => pablo.say("hello", { url: location.href });
+  source.onopen = () => {
+    failing = dialog();
+    pablo.say("hello", { url: location.href, failing });
+  };
   source.onmessage = (event) => set(JSON.parse(event.data));
   source.onerror = () => set(null);
 
@@ -80,35 +92,68 @@
   // for the page to draw. If the page fails on a piece, pi is told, and takes back what it drew: the edit is
   // then made when it is whole. What counts as failing: an error no one caught, a promise that failed with
   // no one to catch it, and the development server's own error dialog coming up, which Next.js shows for an
-  // error while drawing and Vite for code it cannot build. At any other time these are the app's own, and
-  // nothing is said of them.
+  // error and Vite for code it cannot build. At any other time these are the app's own, and no error is told.
   const drawing = () => Boolean(pablo.state && pablo.state.at && pablo.state.at.early);
+  /** The piece being drawn, as pi numbers them. 0: none is. */
+  const piece = () => (drawing() && pablo.state.at.piece) || 0;
+  /** The last piece the page failed on. */
+  let failedOn = 0;
   const failed = (message) => {
-    if (drawing()) pablo.say("error", { message: String(message).slice(0, 300) });
+    if (!drawing()) return;
+    failedOn = piece();
+    pablo.say("error", { message: String(message).slice(0, 300) });
   };
   addEventListener("error", (event) => failed(event.message));
   addEventListener("unhandledrejection", (event) => failed((event.reason && event.reason.message) || event.reason));
-  /** Whether the development server's error dialog is up. */
-  function dialog() {
-    const next = document.querySelector("nextjs-portal");
-    return Boolean((next && next.shadowRoot && next.shadowRoot.querySelector("[data-nextjs-dialog]")) || document.querySelector("vite-error-overlay"));
-  }
-  /** How often the dialog is looked for while a change is being drawn, in milliseconds. */
+
+  // The dialog is looked for all the while pi is there, and pi is told when it comes up and when it goes.
+  // While it is up pi draws nothing a piece at a time. A development server that shows an error may load the
+  // page afresh at the next change to a file, and a page loaded while a piece it fails on is in the file is
+  // the app's error page, which does not come back by itself: so the next change is made whole.
+  /** How often the dialog is looked for, in milliseconds. */
   const DIALOG_EVERY = 100;
-  let watchingDialog = 0;
+  /** Looks for the dialog. With `mine`, one that has come up is taken for the doing of the change being drawn. */
+  function lookForDialog(mine) {
+    const now = dialog();
+    if (now === failing) return;
+    failing = now;
+    if (now && mine) failed("The development server is showing an error.");
+    pablo.say("page", { failing });
+  }
+  setInterval(() => {
+    if (pablo.state) lookForDialog(true);
+  }, DIALOG_EVERY);
+  // One already up when a change begins to be drawn is not that change's doing.
+  let wasDrawing = false;
   pablo.follow(() => {
-    if (!drawing()) {
-      clearInterval(watchingDialog);
-      watchingDialog = 0;
-    } else if (!watchingDialog) {
-      // One already up when the change began to be drawn is not this change's doing.
-      let up = dialog();
-      watchingDialog = setInterval(() => {
-        const now = dialog();
-        if (now && !up) failed("The development server is showing an error.");
-        up = now;
-      }, DIALOG_EVERY);
-    }
+    if (drawing() && !wasDrawing) lookForDialog(false);
+    wasDrawing = drawing();
+  });
+
+  // pi does not write the next piece until it hears that the page drew the last one, or a while has passed
+  // with no word. So a piece the page fails on is the last thing put in the file before pi takes it back,
+  // and whatever loads the page afresh after the error finds a file that draws. A piece is drawn when the
+  // page's own body has changed after the piece came and, a moment later, nothing has failed. What changes
+  // outside the body does not count (a style sheet arrives before what it is for), nor does what this script
+  // draws, which is not in the body. A piece that changes nothing to see is never said to be drawn.
+  /** How long after the page changed a piece is said to be drawn, in milliseconds: an error has shown by then. */
+  const DRAWN_AFTER = 50;
+  /** The piece the page was last seen to change after. */
+  let changedOn = 0;
+  const drew = new MutationObserver((records) => {
+    const now = piece();
+    const body = document.body;
+    if (!now || now === changedOn || !body || !records.some((record) => body.contains(record.target))) return;
+    changedOn = now;
+    setTimeout(() => {
+      if (piece() !== now || failedOn === now) return;
+      lookForDialog(true);
+      if (!failing && failedOn !== now) pablo.say("drawn", { piece: now });
+    }, DRAWN_AFTER);
+  });
+  pablo.follow(() => {
+    if (drawing()) drew.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+    else drew.disconnect();
   });
 
   // Where React says an element was written is a place in built code: an address, a line and a column.
@@ -802,6 +847,13 @@
   const hole = ([top, right, bottom, left], width, height) =>
     `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${left}px ${top}px, ${left}px ${height - bottom}px, ${width - right}px ${height - bottom}px, ${width - right}px ${top}px, ${left}px ${top}px)`;
 
+  // A file that a change is being drawn into a piece at a time holds code the model has not finished. pi
+  // takes the file to hold what it truly does until the edit is made, and so does the model: a line read
+  // off the page meanwhile is a line of neither. So of what is written in that file only the file is said,
+  // and its line again once the edit is made or the pieces are taken back.
+  /** The file a change is being drawn into a piece at a time, as pi tells of it, or null when none is. */
+  const drawnInto = () => (drawing() ? { file: pablo.state.file, ...pablo.state.at } : null);
+
   /** What is pointed at, as it is said to pi: what it is, its words, and where it is written when that is known. */
   async function recordOf(element) {
     const tag = element.tagName.toLowerCase();
@@ -810,10 +862,13 @@
     if (text) record.text = text;
     const name = componentName(element);
     if (name) record.component = name;
+    // Where it is written takes a moment to find: a piece may come, or the last one go, meanwhile.
+    const drawn = drawnInto();
     const source = await pablo.sourceOf(element).catch(() => null);
     if (source && source.filePath) {
       record.file = source.filePath;
-      if (source.lineNumber) {
+      const ahead = [drawn, drawnInto()].some((into) => into && sameFile(source.filePath, into));
+      if (source.lineNumber && !ahead) {
         record.line = source.lineNumber;
         // Others drawn from the same line, the items of a list: which of them this is.
         const same = [];
@@ -855,6 +910,14 @@
   // While pointing is on, the page is watched: an edit may move what is pointed at to another line, or take it away.
   const pointWatcher = new MutationObserver(() => {
     if (locks.length || aimed) tellSoon(250);
+  });
+  // When a change is no longer being drawn a piece at a time, the lines left out meanwhile are said. The page
+  // may not change again to prompt it: the last piece is often the whole change already.
+  let wasDrawn = false;
+  pablo.follow(() => {
+    const now = drawing();
+    if (wasDrawn && !now && (locks.length || aimed)) tellSoon(250);
+    wasDrawn = now;
   });
   pablo.follow((state) => {
     const on = Boolean(state && state.pointing);

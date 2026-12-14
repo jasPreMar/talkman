@@ -26,11 +26,11 @@ const upTo = (text: string, mark: string) => text.slice(0, text.indexOf(mark) + 
 const edit = (path: string, oldText: string, typed: string) => ({ path, edits: [{ oldText, newText: typed }] });
 
 /** An app, and the one who writes early into it. `seen` is every early write. */
-function setup(files: Record<string, string> = { "app/page.tsx": PAGE }, { typescript = true } = {}) {
+function setup(files: Record<string, string> = { "app/page.tsx": PAGE }, { typescript = true, ...more }: { typescript?: boolean; hold?: number; watched?: boolean; clock?: () => number } = {}) {
   const dir = app(files, { typescript });
   const seen: Early[] = [];
   const at = (path: string) => join(dir, path);
-  const early = new Speculator({ appDir: dir, files: disk, resolve: at, clock: () => 0, wrote: (write) => seen.push(write) });
+  const early = new Speculator({ appDir: dir, files: disk, resolve: at, clock: () => 0, wrote: (write) => seen.push(write), ...more });
   const read = (path: string) => disk.read(at(path));
   /** What a tool that runs now would take the file to hold. */
   const truly = (path: string) => {
@@ -196,6 +196,83 @@ test("a whole file written again builds up from the top, and what is not reached
   assert.ok(seen.some((write) => write.text.includes("<h1>Hello</h1>") && !write.text.includes("Third")), "the new title was there before the list was whole");
   early.update("c1", "write", { path: "app/page.tsx", content: again }, true, (now += 200));
   assert.equal(read("app/page.tsx"), again);
+});
+
+/** A page with nothing on it yet, as a new app has it. */
+const EMPTY = `export default function Page() {\n  return <main className="min-h-screen" />;\n}\n`;
+/** A whole page, as it is written when one is asked for from nothing: what it draws from first, then its parts, then the page. */
+const WHOLE = `const TABS = [
+  { label: "All", count: 12 },
+  { label: "Open", count: 5 },
+  { label: "Done", count: 7 },
+];
+
+function Badge({ children }: { children: React.ReactNode }) {
+  return <span className="rounded bg-stone-100 px-2">{children}</span>;
+}
+
+export default function Page({ tab }: { tab: string }) {
+  return (
+    <main className="min-h-screen p-8">
+      <header className="flex items-center justify-between">
+        <h1 className="text-2xl">Tasks</h1>
+        <nav className="flex gap-2">
+          {[
+            { label: "Home", icon: <path d="M1 1" /> },
+            { label: "Search", icon: <path d="M2 2" /> },
+          ].map((item) => (
+            <button key={item.label}>
+              <svg>{item.icon}</svg>
+              {item.label}
+            </button>
+          ))}
+        </nav>
+      </header>
+      <section className="mt-6">
+        {TABS.map((each) => (
+          <button key={each.label} onClick={() => console.log(each.label)}>
+            {each.label} <Badge>{each.count}</Badge>
+          </button>
+        ))}
+      </section>
+      {tab === "All" ? (
+        <ul className="mt-4">
+          <li>First thing</li>
+          <li>Second thing</li>
+        </ul>
+      ) : (
+        <p>Nothing to show</p>
+      )}
+      <footer className="mt-8">Made today</footer>
+    </main>
+  );
+}
+`;
+
+test("a whole page written over one with nothing on it is drawn as it is typed, from the top down, and never with something half written out", { skip }, () => {
+  const { early, seen, read, truly, parses } = setup({ "app/page.tsx": EMPTY });
+  let now = 0;
+  for (let n = 0; n < WHOLE.length; n += 3) early.update("c1", "write", { path: "app/page.tsx", content: WHOLE.slice(0, n) }, false, (now += 200));
+  const texts = seen.map((write) => write.text!);
+  assert.ok(texts.length >= 20, `it was drawn in ${texts.length} parts`);
+  for (const text of texts) {
+    assert.ok(parses(text), `this was written, and does not parse:\n${text}`);
+    // The one line the page had is not typed again. It stays below the new page until that is whole, where the code never gets to it.
+    assert.ok(text.includes(`return <main className="min-h-screen" />;`), `the line the page had was lost on the way:\n${text}`);
+    // What is written out to be drawn from is never there without what draws it, and a list with a name is there by whole rows only.
+    assert.ok(!text.includes(`label: "Home"`) || text.includes("].map((item) => ("), `rows were written without what draws them:\n${text}`);
+    const rows = /const TABS = \[\n([^\]]*)\]/.exec(text)?.[1];
+    assert.ok(rows === undefined || /^(  \{ label: "\w+", count: \d+ \},\n?)+$/.test(rows), `a row of the list was written cut short:\n${text}`);
+  }
+  const has = (part: string, not: string) => texts.some((text) => text.includes(part) && !text.includes(not));
+  assert.ok(has(`<h1 className="text-2xl">Tasks</h1>`, "<nav"), "the heading was on the page before what comes after it was typed");
+  assert.ok(has("{item.label}", "<section"), "the bar was there, drawn from its rows, before the part below it");
+  assert.ok(has("<li>First thing</li>", "Nothing to show"), "of the either-or the first half was there before the second was typed");
+  assert.ok(texts.some((text) => /<li>Second thing<\/li>\s*<\/ul>\) : null\}/.test(text) && !text.includes("<footer")), "and was closed with nothing for the second");
+  // Until the tool runs the file is truly what it was, and then it is the new page.
+  assert.equal(truly("app/page.tsx"), EMPTY);
+  early.update("c1", "write", { path: "app/page.tsx", content: WHOLE }, true, (now += 200));
+  assert.equal(read("app/page.tsx"), WHOLE);
 });
 
 /** A title, and under it something the page has not brought in, with more rows in it than are ever tried at once. */
@@ -400,6 +477,113 @@ test("told to stand down, it takes back what it wrote and writes no more until t
   assert.equal(truly("app/page.tsx"), PAGE);
 });
 
+/** The edit as far as each item of the list, one after another. */
+const ITEMS = ["<li>First</li>\n", "<li>Second</li>\n", "<li>Third</li>\n"].map((mark) => upTo(WITH_LIST, mark));
+
+test("each part written early has a number, and the next part waits until the last is said to be drawn", { skip }, () => {
+  const { early, seen, read } = setup(undefined, { hold: 400 });
+  const first = early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[0]), false, 1000);
+  assert.equal(first?.piece, 1);
+  // The gap between writes is long past. The page has not said that it drew the first part: it may yet fail on it.
+  assert.equal(early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[1]), false, 1200), null);
+  assert.equal(read("app/page.tsx"), ONE_ITEM, "the file holds the first part still");
+  assert.equal(early.flush(1250), null, "nor when asked again");
+  early.drawn(1, 1260);
+  const second = early.flush(1260);
+  assert.equal(second?.piece, 2, "said to be drawn, the next part is written at once");
+  assert.ok(read("app/page.tsx")?.includes("<li>Second</li>"));
+  // What is taken back is no part, and has no number.
+  early.takeBack();
+  assert.deepEqual(seen.map((write) => write.piece), [1, 2, undefined]);
+});
+
+test("it does not wait for ever: a part that changes nothing on the page is never said to be drawn", { skip }, () => {
+  const { early, read } = setup(undefined, { hold: 400 });
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[0]), false, 1000);
+  assert.equal(early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[1]), false, 1200), null);
+  assert.equal(early.due(1200), 200, "the wait is over 400 ms after the part was written");
+  assert.equal(early.flush(1399), null);
+  assert.ok(early.flush(1400), "then the next part is written, with no word of the last");
+  assert.ok(read("app/page.tsx")?.includes("<li>Second</li>"));
+});
+
+test("the wait counts from when the part was put in the file: the time it took to check it first takes nothing off the wait", { skip }, () => {
+  // The clock a try's own work is timed by. Each look at it here is 50 ms after the last, so a part is in
+  // the file 50 ms after the try for it began.
+  let work = 0;
+  const { early } = setup(undefined, { hold: 400, clock: () => (work += 50) });
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[0]), false, 1000);
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[1]), false, 1200);
+  assert.equal(early.due(1200), 250, "the first part was in the file at 1050, and the wait for it is over at 1450");
+  // How long the page took to draw a part is counted from then as well: 700 ms here, so the next is waited for 1400 ms.
+  early.drawn(1, 1750);
+  assert.equal(early.flush(1750)?.piece, 2);
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[2]), false, 2000);
+  assert.equal(early.due(2000), 1200, "the second part was in the file at 1800, and the wait for it is over at 3200");
+});
+
+test("word of an older part is not word of the last one", { skip }, () => {
+  const { early, read } = setup(undefined, { hold: 400 });
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[0]), false, 1000);
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[1]), false, 1400);
+  assert.ok(read("app/page.tsx")?.includes("<li>Second</li>"), "the second part, written when the wait for the first was over");
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[2]), false, 1600);
+  early.drawn(1, 1610);
+  assert.equal(early.flush(1610), null, "the first is drawn: the second may still fail");
+  early.drawn(2, 1620);
+  assert.ok(early.flush(1620));
+  assert.ok(read("app/page.tsx")?.includes("<li>Third</li>"));
+});
+
+test("a page that is slow to draw is waited for longer: twice as long as it has lately taken", { skip }, () => {
+  const { early } = setup(undefined, { hold: 400 });
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[0]), false, 1000);
+  // The first part took 700 ms to be drawn. By then the second was written, 400 ms after the first.
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[1]), false, 1400);
+  early.drawn(1, 1700);
+  early.drawn(2, 2050);
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[2]), false, 2100);
+  // The third part is waited for 1400 ms, not 400.
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, WITH_LIST.slice(0, -3)), false, 2600);
+  assert.equal(early.due(2600), 900);
+});
+
+test("the end of a call does not wait for the page", { skip }, () => {
+  const { early, read } = setup(undefined, { hold: 400 });
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[0]), false, 1000);
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, WITH_LIST), true, 1010);
+  assert.equal(read("app/page.tsx"), LISTED, "the whole edit is what the tool is about to write");
+});
+
+test("without a wait set, parts follow each other as fast as the gap between writes allows", { skip }, () => {
+  const { early, read } = setup();
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[0]), false, 1000);
+  assert.ok(early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[1]), false, 1120));
+  assert.ok(read("app/page.tsx")?.includes("<li>Second</li>"));
+});
+
+test("while no one is there who would say that the page failed, nothing is written early", { skip }, () => {
+  const { early, seen, read } = setup(undefined, { hold: 400, watched: false });
+  assert.equal(early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[0]), false, 1000), null);
+  assert.equal(early.due(1000), null, "and nothing is waited for");
+  assert.equal(early.flush(5000), null);
+  assert.deepEqual(seen, []);
+  // Someone is there now: what is typed so far is written when next asked.
+  early.watch(true);
+  assert.equal(early.due(5000), 0);
+  assert.ok(early.flush(5000));
+  assert.equal(read("app/page.tsx"), ONE_ITEM);
+  // And gone again: what is drawn stays as it is, and no more is added to it.
+  early.watch(false);
+  assert.equal(early.update("c1", "edit", edit("app/page.tsx", TITLE, ITEMS[1]), false, 9000), null);
+  assert.equal(read("app/page.tsx"), ONE_ITEM);
+  // Not the whole of a call either: the tool writes that itself a moment later.
+  assert.equal(early.update("c1", "edit", edit("app/page.tsx", TITLE, WITH_LIST), true, 9500), null);
+  assert.equal(read("app/page.tsx"), ONE_ITEM);
+  assert.deepEqual(early.takeBack().length, 1, "what was drawn is taken back when the reply is over, as ever");
+  assert.equal(read("app/page.tsx"), PAGE);
+});
+
 test("a call that has no id yet is not drawn: two such calls could not be told apart", { skip }, () => {
   const { early, seen, read } = setup();
   assert.equal(early.update("", "edit", edit("app/page.tsx", TITLE, WITH_LIST), true, 1000), null);
@@ -425,12 +609,12 @@ test("the one listening is told when what was written early is taken back: the f
   // Told to stand down.
   early.update("c2", "edit", part, false, 2000);
   early.standDown();
-  assert.deepEqual(seen.slice(2), [{ path: page, truly: PAGE, text: ONE_ITEM }, back]);
+  assert.deepEqual(seen.slice(2), [{ path: page, truly: PAGE, text: ONE_ITEM, piece: 2 }, back]);
   early.takeBack();
   // The reply over, and its tool never run.
   early.update("c3", "edit", part, false, 3000);
   early.takeBack();
-  assert.deepEqual(seen.slice(4), [{ path: page, truly: PAGE, text: ONE_ITEM }, back]);
+  assert.deepEqual(seen.slice(4), [{ path: page, truly: PAGE, text: ONE_ITEM, piece: 3 }, back]);
   // A new file is taken away: there is truly none.
   early.update("c4", "write", { path: "app/card.tsx", content: upTo(CARD, "<p>Hello</p>\n") }, false, 4000);
   assert.equal(seen.length, 7);
@@ -440,7 +624,7 @@ test("the one listening is told when what was written early is taken back: the f
   early.update("c5", "edit", edit("app/page.tsx", TITLE, WITH_LIST), true, 5000);
   early.ran("c5", page, LISTED);
   early.takeBack();
-  assert.deepEqual(seen.at(-1), { path: page, truly: PAGE, text: LISTED });
+  assert.deepEqual(seen.at(-1), { path: page, truly: PAGE, text: LISTED, piece: 5 });
 });
 
 test("in an app without TypeScript nothing is written early", () => {
@@ -449,4 +633,182 @@ test("in an app without TypeScript nothing is written early", () => {
   assert.equal(early.update("c1", "edit", edit("app/page.tsx", TITLE, WITH_LIST), true, 1000), null);
   assert.deepEqual(seen, []);
   assert.equal(read("app/page.tsx"), PAGE);
+});
+
+// What a file truly holds is put on record before a part of a change is written to it, and taken off the
+// record when the file is true again (record.ts keeps it on disk, for a pi that is killed in between).
+
+/**
+ * An app and the one who writes early into it, with a record that only remembers. `did` is what was done to
+ * the record and to the files, in order. `on` is what is on record now. With `broken.record` the record
+ * cannot be kept, and with `broken.back` a file cannot be put back to `PAGE`.
+ */
+function recorded(files: Record<string, string> = { "app/page.tsx": PAGE }) {
+  const dir = app(files);
+  const at = (path: string) => join(dir, path);
+  const did: unknown[][] = [];
+  const on = new Map<string, string | null>();
+  const broken = { record: false, back: false };
+  const early = new Speculator({
+    appDir: dir,
+    resolve: at,
+    clock: () => 0,
+    files: {
+      read: disk.read,
+      write(path, text) {
+        if (broken.back && text === PAGE) throw new Error("cannot be written");
+        did.push(["write", path, text]);
+        disk.write(path, text);
+      },
+      remove(path) {
+        did.push(["remove", path]);
+        disk.remove(path);
+      },
+    },
+    record: {
+      hold(path, truly, text) {
+        if (broken.record) throw new Error("cannot be kept");
+        did.push(["hold", path, truly, text]);
+        if (!on.has(path)) on.set(path, truly);
+      },
+      release(path) {
+        if (on.delete(path)) did.push(["release", path]);
+      },
+    },
+  });
+  let clock = 0;
+  /** Types the new text of an edit a few characters at a time. */
+  const type = (id: string, path: string, oldText: string, newText: string) => {
+    for (let n = 0; n <= newText.length; n += 3) early.update(id, "edit", edit(path, oldText, newText.slice(0, n)), false, (clock += 200));
+  };
+  return { dir, at, early, did, on, broken, type, read: (path: string) => disk.read(at(path)) };
+}
+
+test("what a file truly holds is on record before each part of a change is written to it", { skip }, () => {
+  const { at, early, did, on, type } = recorded();
+  const page = at("app/page.tsx");
+  type("c1", "app/page.tsx", TITLE, WITH_LIST);
+  const writes = did.flatMap((entry, n) => (entry[0] === "write" ? [n] : []));
+  assert.ok(writes.length >= 3, `${writes.length} parts were written`);
+  for (const n of writes) assert.deepEqual(did[n - 1], ["hold", page, PAGE, did[n][2]], "a part was written that was not put on record first");
+  assert.deepEqual([...on], [[page, PAGE]]);
+  // The tool runs and writes the change: the file is true again, and off the record.
+  disk.write(page, LISTED);
+  early.ran("c1", page, LISTED);
+  assert.deepEqual(did.at(-1), ["release", page]);
+  assert.equal(on.size, 0);
+});
+
+test("a file is put back first and then taken off the record, however it comes to be put back", { skip }, () => {
+  const { at, early, did, on } = recorded();
+  const page = at("app/page.tsx");
+  const part = edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>First</li>\n"));
+  const ways: [string, () => unknown][] = [
+    ["the reply is over and its tool never ran", () => early.takeBack()],
+    ["the tool failed", () => early.failed("c1", page)],
+    ["told to stand down", () => early.standDown()],
+    ["the reply calls a tool that only looks", () => early.update("c2", "read", { path: "app/page.tsx" }, false, 5000)],
+  ];
+  for (const [way, put] of ways) {
+    did.length = 0;
+    early.update("c1", "edit", part, false, 1000);
+    assert.equal(on.get(page), PAGE, way);
+    put();
+    assert.deepEqual(did.slice(-2), [["write", page, PAGE], ["release", page]], way);
+    assert.equal(on.size, 0, way);
+    early.takeBack();
+  }
+});
+
+test("a new file drawn early is on record as a file that was not there", { skip }, () => {
+  const { at, early, did, on } = recorded();
+  const card = at("app/card.tsx");
+  early.update("c1", "write", { path: "app/card.tsx", content: upTo(CARD, "<p>Hello</p>\n") }, false, 1000);
+  assert.deepEqual(did[0].slice(0, 3), ["hold", card, null]);
+  assert.equal(did[1][0], "write");
+  early.takeBack();
+  assert.deepEqual(did.slice(-2), [["remove", card], ["release", card]]);
+  assert.equal(on.size, 0);
+});
+
+test("a file someone else changes is theirs, and goes off the record at once", { skip }, () => {
+  const { at, early, did, on, read } = recorded();
+  const page = at("app/page.tsx");
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>First</li>\n")), false, 1000);
+  const theirs = PAGE.replace("Welcome", "Saved by hand");
+  writeFileSync(page, theirs);
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>Second</li>\n")), false, 2000);
+  assert.deepEqual(did.at(-1), ["release", page]);
+  assert.equal(on.size, 0);
+  early.takeBack();
+  assert.equal(read("app/page.tsx"), theirs);
+});
+
+test("a file someone else changed is taken off the record when the reply is over, if it was not noticed before", { skip }, () => {
+  const { at, early, did, on, read } = recorded();
+  const page = at("app/page.tsx");
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>First</li>\n")), false, 1000);
+  const theirs = PAGE.replace("Welcome", "Saved by hand");
+  writeFileSync(page, theirs);
+  assert.deepEqual(early.takeBack(), []);
+  assert.deepEqual(did.at(-1), ["release", page]);
+  assert.equal(on.size, 0);
+  assert.equal(read("app/page.tsx"), theirs);
+});
+
+test("where the record cannot be kept nothing is written early: no part of a change is in a file without one", { skip }, () => {
+  const { at, early, did, on, broken, read } = recorded();
+  const page = at("app/page.tsx");
+  broken.record = true;
+  assert.equal(early.update("c1", "edit", edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>First</li>\n")), false, 1000), null);
+  assert.equal(read("app/page.tsx"), PAGE);
+  assert.deepEqual(did, []);
+  // Nothing more is tried in that reply, though the record could be kept again.
+  broken.record = false;
+  assert.equal(early.update("c1", "edit", edit("app/page.tsx", TITLE, WITH_LIST), true, 2000), null);
+  assert.equal(read("app/page.tsx"), PAGE);
+  early.takeBack();
+  // The next reply is drawn as usual.
+  assert.ok(early.update("c2", "edit", edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>First</li>\n")), false, 3000));
+  assert.equal(on.get(page), PAGE);
+  // A part already in the file stays on record when the next cannot be put there.
+  broken.record = true;
+  assert.equal(early.update("c2", "edit", edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>Second</li>\n")), false, 4000), null);
+  assert.equal(read("app/page.tsx"), ONE_ITEM);
+  assert.equal(on.get(page), PAGE);
+  early.takeBack();
+  assert.equal(read("app/page.tsx"), PAGE);
+  assert.equal(on.size, 0);
+});
+
+test("a part that could not be written leaves nothing on record", { skip }, () => {
+  const dir = app({ "app/page.tsx": PAGE });
+  const at = (path: string) => join(dir, path);
+  const on = new Set<string>();
+  const early = new Speculator({
+    appDir: dir,
+    resolve: at,
+    clock: () => 0,
+    files: {
+      read: disk.read,
+      write() {
+        throw new Error("cannot be written");
+      },
+      remove: disk.remove,
+    },
+    record: { hold: (path) => void on.add(path), release: (path) => void on.delete(path) },
+  });
+  assert.equal(early.update("c1", "edit", edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>First</li>\n")), false, 1000), null);
+  assert.equal(disk.read(at("app/page.tsx")), PAGE);
+  assert.equal(on.size, 0);
+});
+
+test("a part that cannot be taken back stays on record, for the next pi to put right", { skip }, () => {
+  const { at, early, on, broken, read } = recorded();
+  const page = at("app/page.tsx");
+  early.update("c1", "edit", edit("app/page.tsx", TITLE, upTo(WITH_LIST, "<li>First</li>\n")), false, 1000);
+  broken.back = true;
+  assert.deepEqual(early.takeBack(), []);
+  assert.equal(read("app/page.tsx"), ONE_ITEM);
+  assert.equal(on.get(page), PAGE);
 });
