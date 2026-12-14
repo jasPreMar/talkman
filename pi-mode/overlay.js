@@ -45,7 +45,12 @@
       const fiber = latest(held);
       // First what can be read on the page itself, which is of the code as it now is.
       const read = readOf(fiber);
-      if (read.found) return read.found;
+      if (read.found && read.found.filePath) return read.found;
+      // The line was read, and the code does not say the file: that is found from where the code is.
+      if (read.found) {
+        const filePath = await fileOfCode(fiber, read.kept);
+        return filePath ? { filePath, lineNumber: read.found.lineNumber } : null;
+      }
       // Then a development server that knows its own built code: it is right about code it drew itself,
       // which is not on the page to be read, and which a source map fetched from here is wrong about.
       const place = placeOf(read.kept);
@@ -71,10 +76,12 @@
     for (const fn of followers) fn(state);
   }
 
-  /** Whether the development server's error dialog is up. */
+  /** Whether the development server's error dialog is up, or what else a tool for development shows in place of a page that failed. */
   function dialog() {
     const next = document.querySelector("nextjs-portal");
-    return Boolean((next && next.shadowRoot && next.shadowRoot.querySelector("[data-nextjs-dialog]")) || document.querySelector("vite-error-overlay"));
+    // Storybook shows a story that failed in the story's own page, and says so on the body.
+    const story = document.body && document.body.classList.contains("sb-show-errordisplay");
+    return Boolean((next && next.shadowRoot && next.shadowRoot.querySelector("[data-nextjs-dialog]")) || document.querySelector("vite-error-overlay") || story);
   }
   /** Whether the dialog was up when last looked for. pi is told each time that changes, and with each hello. */
   let failing = false;
@@ -208,7 +215,10 @@
   // element's name, and, where several do, the one written as far down the code as React says this element
   // was made. React counts lines from the top of the built file and the code from its own top; how far
   // apart those are is one number for a component, found from all of its elements on the page together.
-  const WRITTEN = /\{\s*fileName:\s*"((?:[^"\\]|\\.)*)"\s*,\s*lineNumber:\s*(\d+)\s*,\s*columnNumber:\s*\d+\s*\}/y;
+  // Some builds write the file as its path in quotes. Others write a name there, and keep the path once at
+  // the top of the built file, outside the component's code: the line is then read here, and the file is
+  // found another way (`fileOfCode`).
+  const WRITTEN = /\{\s*fileName:\s*(?:"((?:[^"\\]|\\.)*)"|[\w$.]+)\s*,\s*lineNumber:\s*(\d+)\s*,\s*columnNumber:\s*\d+\s*\}/y;
   /** The most of a component's code that is read, and the most of the page gone over for one component. */
   const MOST_CODE = 400_000;
   const MOST_FIBERS = 3000;
@@ -242,7 +252,7 @@
           // The file and line are among what an element is made with: it began at the bracket still open.
           if (here && open.length) {
             const [began, line] = open.at(-1);
-            all.push({ deep: open.length, down: line, begins: code.slice(began + 1, began + 400).trimStart(), filePath: JSON.parse(`"${here[1]}"`).replace(/^\[project\]\//, ""), lineNumber: Number(here[2]) });
+            all.push({ deep: open.length, down: line, begins: code.slice(began + 1, began + 400).trimStart(), filePath: here[1] === undefined ? null : JSON.parse(`"${here[1]}"`).replace(/^\[project\]\//, ""), lineNumber: Number(here[2]) });
             for (const within of here[0]) if (within === "\n") down += 1;
             i += here[0].length - 1;
           } else open.push([i, down]);
@@ -337,6 +347,50 @@
       fits = top === null ? [] : fits.filter((one) => one.down + top === place.line);
     }
     return { found: fits.length === 1 ? { filePath: fits[0].filePath, lineNumber: fits[0].lineNumber } : null, kept: made.kept, lines: lines.length ? lines : null };
+  }
+
+  /**
+   * The file of code that does not say it: for an element whose line was read from its component's code.
+   * Two things may know. A development server that sends each file by itself (Vite does) has the file's
+   * path in the address the code came from. And the library reads it from the source map, which is right
+   * where the code came as one built file. Each may tell less than the other, only the file's name
+   * without its folders, so the one that tells more of the path is taken, and the source map when they
+   * tell as much. The file an address or a map names does not change with an edit, so an old place serves.
+   */
+  const filesOfCode = new Map();
+  function fileOfCode(fiber, kept) {
+    const place = placeOf(kept);
+    const key = place ? place.file.replace(/[?#].*$/, "") : "";
+    if (key && filesOfCode.has(key)) return filesOfCode.get(key);
+    const finding = (async () => {
+      let sent = "";
+      try {
+        // A file outside the server's own folder is sent under a marked address, with its whole path.
+        // The rest are sent by their path from the server's folder.
+        if (place && /^https?:/.test(place.file)) {
+          const path = decodeURI(new URL(place.file).pathname);
+          sent = path.startsWith("/@fs/") ? path.slice("/@fs".length) : path.replace(/^\/+/, "");
+        }
+      } catch {
+        // No address to read.
+      }
+      let mapped = "";
+      try {
+        const library = window.__pabloSource;
+        const source = library ? await library.getSource(fiber) : null;
+        if (source && source.fileName && !BUILT.test(source.fileName)) mapped = library.normalizeFileName(source.fileName);
+      } catch {
+        // No map to read.
+      }
+      const many = (path) => path.split("/").filter((part) => part && part !== ".").length;
+      // Code that came as one built file has that file's address, which is no file of the app's: the map is asked alone.
+      const best = mapped && many(mapped) >= many(sent) ? mapped : sent;
+      return best || null;
+    })();
+    if (key) filesOfCode.set(key, finding);
+    // Nothing found this time is asked again.
+    finding.then((found) => { if (!found && filesOfCode.get(key) === finding) filesOfCode.delete(key); });
+    return finding;
   }
 
   /** The place an element was written, from what React keeps of it: the first step of its stack past React's own. */
@@ -1004,7 +1058,47 @@
       if (!event[flag]) for (const side of ["Left", "Right"]) down.delete(name + side);
     }
   }
-  addEventListener("keydown", (event) => {
+  // A page may be drawn in a frame of another page: a tool that shows one component at a time does that, with
+  // its own lists and panels around the frame. The keyboard is then often with the page around, not with
+  // this one, while the pointer is over this one. So keys are heard on this page and on every page it lies
+  // in that lets it listen: those from the same place as this one. The pointer needs no such thing, since
+  // what it does over a frame is told to the frame's own page.
+  const around = [];
+  try {
+    for (let outer = window; outer !== outer.parent; ) {
+      outer = outer.parent;
+      // A page from elsewhere does not let its document be read, and is not listened to.
+      if (outer.document) around.push(outer);
+    }
+  } catch {
+    // The rest are from elsewhere.
+  }
+  /** The outermost page keys are heard on: the keyboard is with the browser's page while it is with this or with anything in it. */
+  const outermost = around.at(-1) || window;
+  /** What is listened for on the pages around, to be taken off them when this page goes: they stay, and it does not. */
+  const lent = [];
+  /** Listens on this page and on those around it. */
+  function onKeys(kind, heard, capture) {
+    addEventListener(kind, heard, capture);
+    for (const outer of around) {
+      // A page that has gone hears nothing more, and what it lent is taken back.
+      const theirs = (event) => (document.defaultView ? heard(event) : unlend());
+      outer.addEventListener(kind, theirs, capture);
+      lent.push([outer, kind, theirs, capture]);
+    }
+  }
+  function unlend() {
+    for (const [outer, kind, theirs, capture] of lent.splice(0)) {
+      try {
+        outer.removeEventListener(kind, theirs, capture);
+      } catch {
+        // The page around is gone too.
+      }
+    }
+  }
+  addEventListener("pagehide", unlend);
+
+  onKeys("keydown", (event) => {
     if (recording) return recordDown(event);
     settle(event);
     // While pointing, these three steer it, and are no part of the keys held.
@@ -1037,17 +1131,29 @@
       event.stopImmediatePropagation();
     }
   }, true);
-  addEventListener("keyup", (event) => {
+  onKeys("keyup", (event) => {
     if (recording) return recordUp(event);
     down.delete(event.code);
     if (aiming && !matched()) stop();
   }, true);
-  // Keys let go while the page is not looked at are not seen: all are taken as let go.
-  addEventListener("blur", () => {
-    down.clear();
-    pressed.clear();
-    chord.length = 0;
-    if (aiming) stop();
+  // Keys let go while the page is not looked at are not seen: all are taken as let go. The keyboard going
+  // from one of the pages listened on to another, from the page around into the frame with a click, is not that.
+  onKeys("blur", (event) => {
+    // Only a page itself losing the keyboard counts, not a field in it.
+    if (event.target !== event.currentTarget) return;
+    setTimeout(() => {
+      let still = false;
+      try {
+        still = outermost.document.hasFocus();
+      } catch {
+        // The page around is gone.
+      }
+      if (still) return;
+      down.clear();
+      pressed.clear();
+      chord.length = 0;
+      if (aiming) stop();
+    }, 0);
   });
 
   // The recorder: the keys there are, each to be taken out; a place that shows what is being pressed, which
