@@ -50,6 +50,16 @@ export type Said = { type: string; [more: string]: unknown };
 
 /** One port every time, so the tag in the app's page never changes. */
 export const PORT = 3418;
+/** How long the tag waits before it asks again for the script, in milliseconds, while pi is not there. */
+export const ASK_AGAIN = 2000;
+/**
+ * The one tag an app's page carries, for development only. It asks pi for the script, and while pi is not
+ * there it asks again every little while: a page is often opened, or drawn again, between two sessions or
+ * before the first, and a plain script tag that fails then is never tried again.
+ */
+export function tag(port: number = PORT, every: number = ASK_AGAIN): string {
+  return `<script>(function ask(){var s=document.createElement("script");s.src="http://127.0.0.1:${port}/pablo.js";s.onerror=function(){s.remove();setTimeout(ask,${every})};document.head.appendChild(s)})()</script>`;
+}
 /** How long what was pointed at is still told after the key is let go, in milliseconds: words spoken while pointing are heard a moment later. */
 export const LINGER = 1500;
 const HERE_DIR = dirname(fileURLToPath(import.meta.url));

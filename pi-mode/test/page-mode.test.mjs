@@ -1,6 +1,6 @@
 // The channel to the page, run through pi itself with the scripted stand-in: what a page is told as pi works.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -127,6 +127,27 @@ test("a page that says hello is shown in pi's footer until it goes", async () =>
   assert.equal(await eventually(() => status(pi.records, "pablo-page")), "page · localhost:3400");
   page.close();
   assert.equal(await eventually(() => status(pi.records, "pablo-page") === undefined), true);
+});
+
+test("the session's record says when a page joined and when the last one went", async () => {
+  const home = mkdtempSync(join(tmpdir(), "pablo-pi-kept-"));
+  open.push(() => rmSync(home, { recursive: true, force: true }));
+  const { pi, at } = await project([{ says: "hello", then: [{ text: "hi" }] }], { home, session: true });
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await page.next();
+  await fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type: "hello", url: `${ORIGIN}/pricing?x=1` }) });
+  await eventually(() => status(pi.records, "pablo-page"));
+  page.close();
+  await eventually(() => status(pi.records, "pablo-page") === undefined);
+  await pi.prompt("hello");
+  const kept = () =>
+    readdirSync(home, { recursive: true })
+      .filter((name) => String(name).endsWith(".jsonl") && String(name).includes("sessions"))
+      .flatMap((name) => readFileSync(join(home, String(name)), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)))
+      .filter((entry) => entry.customType === "pablo-page")
+      .map((entry) => entry.data);
+  assert.deepEqual(await eventually(() => (kept().length >= 2 ? kept() : null)), [{ pages: 1, page: "localhost:3400" }, { pages: 0 }]);
 });
 
 test("when another pi has the port, the mode still works and says the page will not be told", async () => {

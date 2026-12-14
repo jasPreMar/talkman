@@ -110,6 +110,8 @@ export default function pablo(pi: ExtensionAPI): void {
           pageName = "";
         }
         ui?.setStatus(PAGE_STATUS, pageName ? `page · ${pageName}` : "page");
+        // Kept in the session's record, so that whether a page was listening can be read afterwards.
+        pi.appendEntry(PAGE_STATUS, { pages: listening, page: pageName });
       }
       // Something went wrong on the page while a change is drawn early. Whatever the cause, what was written
       // early is taken back at once: the app is whole again, and the change is made when the tool makes it.
@@ -120,8 +122,10 @@ export default function pablo(pi: ExtensionAPI): void {
       pi.events.emit(PAGE_SAID, said);
     },
     pages(count) {
+      const had = listening;
       listening = count;
       if (count === 0) ui?.setStatus(PAGE_STATUS, undefined);
+      if (count === 0 && had > 0) pi.appendEntry(PAGE_STATUS, { pages: 0 });
     },
   }, { keysFile: settingsFile() });
 
