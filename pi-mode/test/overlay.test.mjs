@@ -372,6 +372,128 @@ test("a dialog that was already up when the change began to be drawn is not this
   await page.close();
 });
 
+/** A piece of a change being drawn, as pi numbers them. */
+const piece = (number) => ({ working: true, file: "src/page.jsx", at: { path: "/work/app/src/page.jsx", lines: [[4, 5]], written: false, early: true, piece: number } });
+const pieceShown = (page, number) => page.waitForFunction((n) => window.__pablo.state.at?.piece === n, number);
+/** The page draws something, as a development server has it do when a file changes. */
+const draws = (page, words = "New") => page.evaluate((text) => void document.body.appendChild(document.createElement("p")).append(text), words);
+
+test("the page says it drew a piece once it has changed after the piece came, and nothing failed", { skip }, async () => {
+  const page = await plainPage();
+  channel.tell(piece(3));
+  await pieceShown(page, 3);
+  assert.deepEqual(await heardOf("drawn", 250), [], "nothing has changed on the page yet");
+  await draws(page);
+  const said = await heardOf("drawn");
+  assert.deepEqual(said.map((one) => one.piece), [3]);
+  // It is said once for a piece, however much the page goes on changing.
+  await draws(page, "More");
+  await page.waitForTimeout(200);
+  assert.equal((await heardOf("drawn", 0)).length, 1);
+  // The next piece is said when the page has changed after that one came.
+  channel.tell(piece(4));
+  await pieceShown(page, 4);
+  await page.waitForTimeout(150);
+  assert.equal((await heardOf("drawn", 0)).length, 1, "the fourth has not been drawn yet");
+  await draws(page, "Still more");
+  assert.deepEqual(await eventuallyDrawn(2), [3, 4]);
+  await page.close();
+});
+
+/** The pieces said to be drawn, once there are `count` of them or time is up. */
+async function eventuallyDrawn(count, ms = 1000) {
+  const until = Date.now() + ms;
+  while (heard.filter((one) => one.type === "drawn").length < count && Date.now() < until) await new Promise((done) => setTimeout(done, 20));
+  return heard.filter((one) => one.type === "drawn").map((one) => one.piece);
+}
+
+test("a piece the page fails on is not said to be drawn", { skip }, async () => {
+  const page = await plainPage();
+  channel.tell(piece(5));
+  await pieceShown(page, 5);
+  // As a page fails while drawing: what it showed is taken away, and the error is given out, in one go.
+  await page.evaluate(() => {
+    document.body.appendChild(document.createElement("p")).append("This page could not load");
+    window.reportError(new Error("Objects are not valid as a React child"));
+  });
+  assert.equal((await heardOf("error")).length, 1);
+  await page.waitForTimeout(300);
+  assert.deepEqual(await heardOf("drawn", 0), []);
+  await page.close();
+});
+
+test("nor one that brings up the development server's error dialog, even where no error is given out", { skip }, async () => {
+  const page = await plainPage();
+  await page.evaluate(() => document.body.appendChild(document.createElement("nextjs-portal")).attachShadow({ mode: "open" }));
+  await page.waitForTimeout(150);
+  // More than once: the dialog is also looked for every so often, and that alone may find it in time.
+  for (const number of [6, 7, 8]) {
+    channel.tell(piece(number));
+    await pieceShown(page, number);
+    // The page changes, and the dialog comes up a moment after.
+    await page.evaluate(() => {
+      document.body.appendChild(document.createElement("p")).append("This page could not load");
+      setTimeout(() => document.querySelector("nextjs-portal").shadowRoot.appendChild(document.createElement("div")).setAttribute("data-nextjs-dialog", ""), 40);
+    });
+    await eventually(() => heard.filter((said) => said.type === "error").length === number - 5);
+    await page.waitForTimeout(200);
+    assert.deepEqual(await heardOf("drawn", 0), []);
+    await page.evaluate(() => document.querySelector("nextjs-portal").shadowRoot.replaceChildren());
+    await eventually(() => heard.findLast((said) => said.type === "page")?.failing === false);
+  }
+  assert.equal((await heardOf("error", 0)).length, 3);
+  await page.close();
+});
+
+test("what changes outside the page's body is not the page drawing, nor is anything when no piece is being drawn", { skip }, async () => {
+  const page = await plainPage();
+  channel.tell(piece(7));
+  await pieceShown(page, 7);
+  // A style sheet arrives before what it is for, and this script's own badge is not the page.
+  await page.evaluate(() => void document.head.appendChild(document.createElement("style")).append("p { color: red }"));
+  channel.tell({ line: "Changed the page" });
+  await page.waitForTimeout(300);
+  assert.deepEqual(await heardOf("drawn", 0), []);
+  // An edit that is only pointed at, or made, is no piece.
+  channel.tell(at("src/page.jsx", [[4, 4]]));
+  await page.waitForFunction(() => window.__pablo.state.at && !window.__pablo.state.at.early);
+  await draws(page);
+  await page.waitForTimeout(300);
+  assert.deepEqual(await heardOf("drawn", 0), []);
+  await page.close();
+});
+
+test("the page says when the development server comes to show an error, and when it no longer does", { skip }, async () => {
+  const page = await plainPage();
+  assert.equal((await heardOf("hello"))[0]?.failing, false, "none when it said hello");
+  // No change is being drawn: this is the app's own, and no error is told. But pi is to know it is there.
+  await page.evaluate(() => document.body.appendChild(document.createElement("nextjs-portal")).attachShadow({ mode: "open" }).appendChild(document.createElement("div")).setAttribute("data-nextjs-dialog", ""));
+  assert.deepEqual((await heardOf("page")).map((said) => said.failing), [true]);
+  await page.evaluate(() => document.querySelector("nextjs-portal").remove());
+  await eventually(() => heard.filter((said) => said.type === "page").length === 2);
+  assert.deepEqual(heard.filter((said) => said.type === "page").map((said) => said.failing), [true, false]);
+  assert.deepEqual(await heardOf("error", 0), []);
+  await page.close();
+});
+
+test("a page loaded while the development server shows an error says so with its hello", { skip }, async () => {
+  const page = await browser.newPage();
+  // The dialog is there before the script is.
+  await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => document.body.appendChild(document.createElement("vite-error-overlay"))));
+  await page.goto(`http://localhost:${app.address().port}/`);
+  await page.waitForFunction(() => window.__pablo?.state);
+  await eventually(() => heard.some((said) => said.type === "hello"));
+  assert.equal(heard.find((said) => said.type === "hello").failing, true);
+  await page.close();
+});
+
+/** Waits until something is so, or time is up. */
+async function eventually(test, ms = 2000) {
+  const until = Date.now() + ms;
+  while (!test() && Date.now() < until) await new Promise((done) => setTimeout(done, 20));
+  return test();
+}
+
 /** The badge as the page shows it: its state and its words, or null when it is not shown. */
 const badge = (page) =>
   page.evaluate(() => {
@@ -387,7 +509,7 @@ test("a page with the tag says hello, shows what pi is doing as it changes, and 
   await page.waitForFunction(() => window.__pablo?.state);
   assert.deepEqual(await badge(page), { state: "idle", words: "Pablo" });
   await page.waitForTimeout(100);
-  assert.deepEqual(heard, [{ type: "hello", url: address }]);
+  assert.deepEqual(heard, [{ type: "hello", url: address, failing: false }]);
 
   channel.tell({ working: true });
   await page.waitForFunction(() => window.__pablo.state.working);
@@ -623,6 +745,142 @@ test("what is locked and drawn anew by the page, as another element that looks t
   } while (Date.now() < until);
   assert.deepEqual([first?.tag, first?.text, first?.line, first?.hover], ["button", "Two", 3, undefined]);
   assert.deepEqual(await locked(page), ["Two"]);
+  await page.close();
+});
+
+// Pointing while a change is drawn a piece at a time. The file then holds code the model has not finished,
+// and pi takes the file to hold what it truly does: a line read off the page then is a line of neither.
+
+/** Waits for the page to have said it points at something that passes the test, and gives what it said. */
+async function pointedSo(test, why) {
+  const until = Date.now() + 3000;
+  let last;
+  do {
+    last = heard.filter((said) => said.type === "pointed").at(-1);
+    if (last && test(last.all ?? [])) return last.all;
+    await new Promise((done) => setTimeout(done, 25));
+  } while (Date.now() < until);
+  assert.fail(`${why}. Last said: ${JSON.stringify(last?.all)}`);
+}
+
+test("while a change is drawn a piece at a time, what is pointed at in that file is said without its line, and with its line again when the edit is made", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.click(...(await middle(page, "Words")));
+  await page.mouse.click(...(await middle(page, "Two")));
+  const before = await saidPointed("p Words", "button Two");
+  assert.deepEqual([before.all[0].file, before.all[0].line, before.all[1].line], ["/work/app/src/page.jsx", 7, 2]);
+  // A piece is written, and then drawn: a new element on line 5, and what was on line 7 is on line 8 of the piece.
+  channel.tell(drawing("src/page.jsx", [[4, 5]]));
+  await page.waitForFunction(() => window.__pablo.state.at?.early);
+  await page.evaluate(() => {
+    document.querySelector("p").setAttribute("data-at", "/work/app/src/page.jsx:8");
+    document.querySelector("h1").insertAdjacentHTML("afterend", '<h2 data-at="/work/app/src/page.jsx:5" style="width:250px">New</h2>');
+  });
+  const during = await pointedSo((all) => all.length === 2 && all[0].line !== 7, "what is locked was not said anew when the piece was drawn");
+  assert.deepEqual({ ...during[0], box: undefined }, { tag: "p", text: "Words", file: "/work/app/src/page.jsx", box: undefined }, "a line of the file being drawn was said");
+  // What is written in another file is where it was: its line is said, and which of the two it is.
+  assert.deepEqual({ ...during[1], box: undefined }, { tag: "button", text: "Two", file: "/work/app/src/button.jsx", line: 2, nth: 2, of: 2, box: undefined });
+  // Something pointed at meanwhile is said the same way: what it is, and its file.
+  await page.mouse.move(...(await middle(page, "New")));
+  const over = await pointedSo((all) => all.length === 3, "what the pointer came to rest on was not said");
+  assert.deepEqual({ ...over[2], box: undefined }, { tag: "h2", text: "New", file: "/work/app/src/page.jsx", hover: true, box: undefined });
+  // The edit is made, and the page does not change again: the piece was already the whole of it. The lines are said.
+  channel.tell(at("src/page.jsx", [[5, 5]], true));
+  const after = await pointedSo((all) => all.length === 3 && all[0].line !== undefined, "the line was not said once the edit was made");
+  assert.deepEqual(after.map((one) => one.line), [8, 2, 5]);
+  await page.close();
+});
+
+test("when what was drawn of a change is taken back, what is pointed at is said with its line as the page then has it", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.click(...(await middle(page, "Words")));
+  await saidPointed("p Words");
+  channel.tell(drawing("src/page.jsx", [[4, 5]]));
+  await page.waitForFunction(() => window.__pablo.state.at?.early);
+  await page.evaluate(() => {
+    document.querySelector("p").setAttribute("data-at", "/work/app/src/page.jsx:8");
+    document.querySelector("h1").insertAdjacentHTML("afterend", '<h2 data-at="/work/app/src/page.jsx:5">New</h2>');
+  });
+  await pointedSo((all) => all.length === 1 && all[0].line === undefined, "the line of a file being drawn was said");
+  // The page fails on the piece, say: pi takes it back, and the page is drawn from the file as it was.
+  await page.evaluate(() => {
+    document.querySelector("h2").remove();
+    document.querySelector("p").setAttribute("data-at", "/work/app/src/page.jsx:7");
+  });
+  channel.tell({ file: null, at: null });
+  const back = await pointedSo((all) => all.length === 1 && all[0].line !== undefined, "the line was not said once the piece was taken back");
+  assert.equal(back[0].line, 7);
+  await page.close();
+});
+
+/** Has the page wait, when it is next asked where elements are written, until `window.answer()` is called. `window.asking` counts the asks held. */
+const holdAnswers = (page) =>
+  page.evaluate(() => {
+    const ask = window.__pablo.sourceOf;
+    const held = new Promise((done) => (window.answer = done));
+    window.asking = 0;
+    window.__pablo.sourceOf = async (element) => {
+      window.asking += 1;
+      await held;
+      return ask(element);
+    };
+  });
+
+test("a line that was being found when the last piece went is not said: it may be a line of the piece", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.click(...(await middle(page, "Words")));
+  await saidPointed("p Words");
+  channel.tell(drawing("src/page.jsx", [[4, 5]]));
+  await page.waitForFunction(() => window.__pablo.state.at?.early);
+  await holdAnswers(page);
+  const from = heard.length;
+  // A piece is drawn, and where the locked thing is written is asked anew. The answer is slow.
+  await page.evaluate(() => {
+    document.querySelector("p").setAttribute("data-at", "/work/app/src/page.jsx:8");
+    document.querySelector("h1").insertAdjacentHTML("afterend", '<h2 data-at="/work/app/src/page.jsx:5">New</h2>');
+  });
+  await page.waitForFunction(() => window.asking > 0);
+  // Meanwhile the edit is made. Then the answer comes, read while the piece was on the page.
+  channel.tell(at("src/page.jsx", [[5, 5]], true));
+  await page.waitForFunction(() => window.__pablo.state.at?.written);
+  await page.evaluate(() => window.answer());
+  await pointedSo((all) => all[0]?.line === 8, "the line was not said in the end");
+  const lines = heard.slice(from).filter((said) => said.type === "pointed").map((said) => said.all[0].line ?? null);
+  assert.deepEqual(lines, [null, 8], "what was found while the piece was there was said as a line of the file");
+  await page.close();
+});
+
+test("nor is a line that was being found when the first piece came", { skip }, async () => {
+  const page = await pointingPage();
+  await holdAnswers(page);
+  await page.mouse.move(...(await middle(page, "Welcome")));
+  await page.waitForFunction(() => window.asking > 0);
+  channel.tell(drawing("src/page.jsx", [[4, 5]]));
+  await page.waitForFunction(() => window.__pablo.state.at?.early);
+  await page.evaluate(() => window.answer());
+  const said = await saidPointed("~h1 Welcome");
+  assert.deepEqual({ ...said.all[0], box: undefined }, { tag: "h1", text: "Welcome", file: "/work/app/src/page.jsx", hover: true, box: undefined });
+  await page.close();
+});
+
+test("only the end of such drawing has what is pointed at found anew: pi starting or ending a run does not", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.click(...(await middle(page, "Words")));
+  await saidPointed("p Words");
+  await page.evaluate(() => {
+    const ask = window.__pablo.sourceOf;
+    window.asks = 0;
+    window.__pablo.sourceOf = (element) => {
+      window.asks += 1;
+      return ask(element);
+    };
+  });
+  channel.tell({ working: true });
+  await page.waitForFunction(() => window.__pablo.state.working);
+  channel.tell({ working: false, line: "Nothing changed." });
+  await page.waitForFunction(() => window.__pablo.state.line);
+  await page.waitForTimeout(400);
+  assert.equal(await page.evaluate(() => window.asks), 0, "where what is pointed at is written was asked anew");
   await page.close();
 });
 

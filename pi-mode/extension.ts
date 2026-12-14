@@ -6,17 +6,20 @@
 // changed, worked out from the files and not from what the model said.
 //
 // While it is on, the designer's own page can also listen: it is told when pi is working, the file being
-// edited and where in it, and each line the mode shows, and it can say things back.
+// edited and where in it, and each line the mode shows, and it can say things back. A change is written into
+// its file while the model is still typing it, so the app shows it building, and the model is asked for no
+// summary of its reasoning, which would hold each edit back.
 //
 // This file is only the wiring to pi. The history is in steps.ts, the words in outcome.ts, the rules in
 // rules.ts, how a tool's path is read in paths.ts, where in a file an edit is in where.ts, the channel
-// to the page in page.ts, and what writes a change while it is still being typed in stream/.
+// to the page in page.ts, what writes a change while it is still being typed in stream/, and what is asked
+// of the model's reasoning in quiet.ts.
 import { createEditToolDefinition, createReadToolDefinition, createWriteToolDefinition, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { constants, readFileSync, writeFileSync } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { Type } from "typebox";
 import { join, relative } from "node:path";
-import { ended, note, went } from "./outcome.ts";
+import { ended, note, recovered, went } from "./outcome.ts";
 import { settingsFile } from "./keys.ts";
 import { Channel, PORT, type Said } from "./page.ts";
 import { fileOf } from "./paths.ts";
@@ -25,7 +28,9 @@ import { lineTools } from "./linetools.ts";
 import { shown } from "./shown.ts";
 import { changed, found, pathOf } from "./where.ts";
 import { RULES, RULES_BY_LINE } from "./rules.ts";
+import { quiet } from "./quiet.ts";
 import { disk, type Entry, History, type Step } from "./steps.ts";
+import { Records } from "./stream/record.ts";
 import { type Early, Speculator } from "./stream/speculate.ts";
 import { swapping } from "./stream/swap.ts";
 import { routing } from "./route/router.ts";
@@ -43,10 +48,22 @@ const WRITES = new Set(["edit", "write"]);
 const BY_LINE = process.env.PABLO_EDIT === "lines";
 /**
  * A change is written into its file while the model is still typing it, so that the app shows it building
- * (see stream/). A trial, switched on with PABLO_STREAM=1. Without it nothing here is different. It does not
- * go with the edit by line.
+ * (see stream/). PABLO_STREAM=0 switches that off, and pi's own tools are then given nothing of it. It does
+ * not go with the edit by line, and needs the app to have TypeScript: where it cannot be, the mode works as
+ * it does without. Asked for by name, with PABLO_STREAM=1, the mode also says once why it cannot be.
  */
-const STREAM = process.env.PABLO_STREAM === "1";
+const STREAM = process.env.PABLO_STREAM !== "0";
+const STREAM_ASKED = process.env.PABLO_STREAM === "1";
+/**
+ * How long the next piece of a change waits for the page to say that it drew the last one, in ms, when the
+ * page says nothing: a piece that changes nothing to see is never said to be drawn.
+ */
+const HOLD = 400;
+/**
+ * While the mode is on the model is asked for no summary of its reasoning (see quiet.ts). With PABLO_QUIET=0
+ * it is asked as pi asks.
+ */
+const QUIET = process.env.PABLO_QUIET !== "0";
 const STATUS = "pablo";
 /** Where pi's footer says which page is listening. */
 const PAGE_STATUS = "pablo-page";
@@ -97,10 +114,24 @@ export default function pablo(pi: ExtensionAPI): void {
 
   /** pi's footer and notices, as last given: what a page says arrives outside any of pi's own events. */
   let ui: ExtensionContext["ui"] | undefined;
-  /** How many pages are listening. */
+  /** How many pages are listening, and whether the one last heard from shows an error of its development server's. */
   let listening = 0;
+  let failing = false;
   /** The page last heard from, as the footer names it. */
   let pageName = "";
+  /**
+   * Whether a page is watching that would say when a piece of a change fails on it. Only then is anything
+   * drawn early. A page that shows an error already is not: its development server may load it afresh at
+   * the next change to a file, and a piece is no file to be loaded on.
+   */
+  const watched = () => listening > 0 && !failing;
+  /** The one that writes early is told whether a page is watching, and what waited for one goes on. */
+  function watch() {
+    if (!early) return;
+    early.watch(watched());
+    early.flush();
+    soon();
+  }
   const channel = new Channel({
     heard(said: Said) {
       if (said.type === "hello" && typeof said.url === "string") {
@@ -112,6 +143,16 @@ export default function pablo(pi: ExtensionAPI): void {
         ui?.setStatus(PAGE_STATUS, pageName ? `page · ${pageName}` : "page");
         // Kept in the session's record, so that whether a page was listening can be read afterwards.
         pi.appendEntry(PAGE_STATUS, { pages: listening, page: pageName });
+      }
+      if (said.type === "hello" || said.type === "page") {
+        failing = said.failing === true;
+        watch();
+      }
+      // The page has drawn a piece and did not fail on it: the next piece need not wait any longer.
+      if (said.type === "drawn" && typeof said.piece === "number" && early) {
+        early.drawn(said.piece);
+        early.flush();
+        soon();
       }
       // Something went wrong on the page while a change is drawn early. Whatever the cause, what was written
       // early is taken back at once: the app is whole again, and the change is made when the tool makes it.
@@ -126,6 +167,7 @@ export default function pablo(pi: ExtensionAPI): void {
       listening = count;
       if (count === 0) ui?.setStatus(PAGE_STATUS, undefined);
       if (count === 0 && had > 0) pi.appendEntry(PAGE_STATUS, { pages: 0 });
+      watch();
     },
   }, { keysFile: settingsFile() });
 
@@ -134,39 +176,64 @@ export default function pablo(pi: ExtensionAPI): void {
   // Sending each ask to the right size of model (a trial): it does something only when pablo/auto is the model chosen.
   const route = routing(pi);
 
-  // Writing early (the trial). While the model is still typing an edit, what its file will most likely hold
-  // is written each time that is safe, so the app's own dev server shows the change building. pi's own tool
-  // then runs as it always did, on the file as it truly is, and what it writes is the change. Until then
-  // what is in the file is ahead of the truth: what a change is measured from, and what undo goes back to,
-  // is asked of `truly`.
+  // Writing early. While the model is still typing an edit, what its file will most likely hold is written
+  // each time that is safe, so the app's own dev server shows the change building. pi's own tool then runs
+  // as it always did, on the file as it truly is, and what it writes is the change. Until then what is in
+  // the file is ahead of the truth: what a change is measured from, and what undo goes back to, is asked of
+  // `truly`.
   /** The one that writes early, from when the mode is first on. Null when nothing is written early. */
   let early: Speculator | null = null;
   let asked = false;
-  /** Each write is made beside the file and put in its place whole, from a folder no dev server watches. */
-  const files = swapping(join(process.cwd(), "node_modules", ".cache", "pablo"));
+  /** Asked for by name, it has said that no page is there to draw a change on while it is typed. */
+  let saidNoPage = false;
+  /** A folder beside the app's files that no dev server watches. */
+  const beside = join(process.cwd(), "node_modules", ".cache", "pablo");
+  /** Each write is made there and put in the file's place whole. */
+  const files = swapping(beside);
+  /**
+   * What each file truly holds while a part of a change is in it, kept there on disk. A pi that is closed
+   * takes back what it has drawn. One that is killed outright cannot, and this is what the next one goes by.
+   */
+  const records = new Records(beside, process.cwd());
   /** A try at writing early that came too soon after the last is made when its time comes. */
   let later: ReturnType<typeof setTimeout> | undefined;
 
-  /** Makes ready to write early, the first time the mode is on, and says so once when that cannot be. */
+  /**
+   * Puts back every file that a pi which is gone left holding a part of a change, and says so. It is looked
+   * for when pi starts, with the mode on or off and whatever is switched off, and when the mode is switched on.
+   */
+  function mend(ctx: ExtensionContext) {
+    const line = recovered(records.recover(), ctx.cwd);
+    if (line) ctx.ui.notify(line, "warning");
+  }
+
+  /** Makes ready to write early, the first time the mode is on. Where that cannot be, it says why if it was asked for by name. */
   function ready(ctx: ExtensionContext) {
     if (!STREAM || asked) return;
     asked = true;
-    if (BY_LINE) return ctx.ui.notify("PABLO_STREAM does nothing together with PABLO_EDIT=lines: changes are not drawn while they are typed.", "warning");
+    if (BY_LINE) {
+      if (STREAM_ASKED) ctx.ui.notify("PABLO_STREAM does nothing together with PABLO_EDIT=lines: changes are not drawn while they are typed.", "warning");
+      return;
+    }
     const cwd = ctx.cwd;
     const made = new Speculator({
       appDir: cwd,
       files,
+      record: records,
       resolve: (path) => fileOf(path, cwd),
+      hold: HOLD,
+      watched: watched(),
       // The page is told that a change is being drawn early, with the lines drawn so far as they are in what
-      // was written. It keeps its outline where it is meanwhile, and listens for the page failing. When what
-      // was drawn is taken back it is told that nothing is being edited, and the outline goes.
+      // was written, and the number of the piece. It keeps its outline where it is meanwhile, listens for
+      // the page failing, and says when the piece is drawn. When what was drawn is taken back it is told
+      // that nothing is being edited, and the outline goes.
       wrote(write: Early) {
         const lines = write.text === null ? [] : changed(write.truly, write.text);
-        channel.tell(lines.length ? { file: relative(cwd, write.path), at: { path: write.path, lines, written: false, early: true } } : { at: null });
+        channel.tell(lines.length ? { file: relative(cwd, write.path), at: { path: write.path, lines, written: false, early: true, piece: write.piece } } : { at: null });
       },
     });
     if (made.available) early = made;
-    else ctx.ui.notify("This app has no TypeScript to check half-written code with, so changes are not drawn while they are typed.", "warning");
+    else if (STREAM_ASKED) ctx.ui.notify("This app has no TypeScript to check half-written code with, so changes are not drawn while they are typed.", "warning");
   }
   function soon() {
     if (later !== undefined || !early) return;
@@ -194,9 +261,9 @@ export default function pablo(pi: ExtensionAPI): void {
     return held.text;
   };
   /**
-   * pi's own edit and write reach the files through here when the trial is switched on. They are given the
-   * file as it truly is, so each does exactly what it would have done, and what they write is put in place
-   * whole. With the mode off, and where nothing was written early, this is what pi does by itself.
+   * pi's own edit and write reach the files through here, unless writing early is switched off. They are
+   * given the file as it truly is, so each does exactly what it would have done, and what they write is put
+   * in place whole. With the mode off, and where nothing is written early, this is what pi does by itself.
    */
   const io = {
     async readFile(path: string): Promise<Buffer> {
@@ -204,8 +271,11 @@ export default function pablo(pi: ExtensionAPI): void {
       return text === null ? readFile(path) : Buffer.from(text, "utf8");
     },
     async writeFile(path: string, content: string): Promise<void> {
-      if (on && early) files.keep(path, content);
-      else await writeFile(path, content, "utf-8");
+      if (on && early) {
+        files.keep(path, content);
+        // What the file holds now is the tool's own, and true: it goes off the record.
+        records.release(path);
+      } else await writeFile(path, content, "utf-8");
     },
     async access(path: string): Promise<void> {
       ahead(path);
@@ -298,7 +368,10 @@ export default function pablo(pi: ExtensionAPI): void {
     if (on !== was) await announce(ctx);
   }
 
-  pi.on("session_start", async (event, ctx) => restore(ctx, event.reason));
+  pi.on("session_start", async (event, ctx) => {
+    mend(ctx);
+    await restore(ctx, event.reason);
+  });
   pi.on("session_tree", async (_event, ctx) => restore(ctx, "tree"));
 
   pi.registerCommand("pablo", {
@@ -317,6 +390,7 @@ export default function pablo(pi: ExtensionAPI): void {
         if (on) {
           own = modeTools() ? USUAL : pi.getActiveTools();
           pi.setActiveTools([...READ_AND_EDIT, ...BACK]);
+          mend(ctx);
           ready(ctx);
         } else {
           pi.setActiveTools(own ?? USUAL);
@@ -540,6 +614,10 @@ export default function pablo(pi: ExtensionAPI): void {
     early?.update(call.id, call.name, call.arguments, typed.type === "toolcall_end");
     soon();
     if (!WRITES.has(call.name)) return;
+    if (STREAM_ASKED && early && listening === 0 && !saidNoPage) {
+      saidNoPage = true;
+      ctx.ui.notify("No page that has Pablo's tag is open, so changes are not drawn while they are typed.", "warning");
+    }
     const path = pathOf(call.arguments, typed.type === "toolcall_end");
     const file = path ? fileOf(path, ctx.cwd) : "";
     // Once something of the change is drawn, the page has been told the lines as they are drawn.
@@ -550,6 +628,9 @@ export default function pablo(pi: ExtensionAPI): void {
   // call was refused before it ran. What is still there from writing early is taken back. pi ends the turn
   // of a run it stops before it closes, so this is also what puts a file back when pi is closed mid-edit.
   pi.on("turn_end", async () => void early?.takeBack());
+
+  // While the mode is on the model is asked for no summary of its reasoning. With the mode off the request is pi's own.
+  pi.on("before_provider_request", (event) => (on && QUIET ? quiet(event.payload) : undefined));
 
   // Before a write: keep what the file holds. The path is made whole, so pi writes exactly the file that was kept.
   pi.on("tool_call", async (event, ctx) => {
@@ -597,5 +678,9 @@ export default function pablo(pi: ExtensionAPI): void {
     channel.tell({ working: false, file: null, at: null });
   });
 
-  pi.on("session_shutdown", async () => channel.close());
+  // Nothing drawn early outlives the session it was drawn in.
+  pi.on("session_shutdown", async () => {
+    early?.takeBack();
+    channel.close();
+  });
 }

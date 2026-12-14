@@ -5,6 +5,14 @@
 // The rule it keeps: what is on disk early is always a text the check let through (gate.ts), and when the
 // reply is over the disk holds exactly what the tools would have written without it. If the reply is
 // stopped, or a tool fails, the file goes back to what it was.
+//
+// The check reads code and does not run it, so a part it lets through can still fail when the page draws it.
+// Someone watches the page for that (the page itself, through extension.ts) and says so: then all that was
+// written early is taken back. Two things follow from it. Nothing is written early while no one is
+// watching. And each part waits for word that the page drew the part before it: a part the page fails on is
+// then the last thing put in the file before it is taken back. That matters more than it looks. After an
+// error a development server may load the page afresh at the next change to a file, and a page loaded while
+// a part that fails is in the file is the app's error page, which does not come back by itself.
 import { apply, type LineEdit } from "../lines.ts";
 import type { Files } from "../steps.ts";
 import { added, byLine, clash, spanOfLines } from "./edits.ts";
@@ -17,6 +25,11 @@ const squash = (text: string) => text.replace(/\s+/g, "");
 /** As pi's edit reads a text: every line break is the plain one. */
 const plain = (text: string) => text.replace(/\r\n/g, "\n");
 
+/** The longest a part is ever waited for, in ms, however slow the page has been. */
+const MOST_HOLD = 3000;
+/** How many of the last parts are remembered: when each was written, and how long each took to be drawn. */
+const LATELY = 8;
+
 type Call = { name: string; args: Record<string, unknown>; done: boolean; ran: boolean };
 /** What a file should hold now. `exact`: no part of it is a guess. `of`: the unfinished edit it shows a part of. */
 type Frame = { text: string; exact: boolean; of: string | null };
@@ -24,16 +37,32 @@ type Frame = { text: string; exact: boolean; of: string | null };
  * One early write: the file, what it truly holds (null: there is no such file), and what it holds now. When
  * the two are the same, what was written early has been taken back.
  */
-export type Early = { path: string; truly: string | null; text: string | null };
+export type Early = { path: string; truly: string | null; text: string | null; /** The number of this part among all that were written early. None when it is a taking back. */ piece?: number };
+
+/**
+ * What keeps on record what a file truly holds while a part of a change is in it (record.ts keeps it on
+ * disk, for a pi that is killed in between). `hold` is called before each part is written, and fails when the
+ * record cannot be kept. `release` is called when the file is true again, or someone else's.
+ */
+export type Keeps = { hold(path: string, truly: string | null, text: string): void; release(path: string): void };
 
 export type Options = {
   /** The app's folder. Its own TypeScript checks what is written early. */
   appDir: string;
   files: Files;
+  /** Without one nothing is kept on record: a pi killed while a part is in a file leaves it there. */
+  record?: Keeps;
   /** A path as a tool is given it, made whole as pi's tools make it. */
   resolve: (path: string) => string;
   /** The least time between two tries, in ms. */
   gap?: number;
+  /**
+   * How long the next part waits for word that the page drew the last one (`drawn`), in ms, when no word
+   * comes: a part that changes nothing on the page is never said to be drawn. Without it parts do not wait.
+   */
+  hold?: number;
+  /** Whether someone is watching the page, who would say when it fails on a part. Told later with `watch`. Unless said, someone is. */
+  watched?: boolean;
   /** Called after each early write, and when one is taken back. */
   wrote?: (write: Early) => void;
   /** Tells the time a try takes, in ms. Tests give one that stands still. */
@@ -51,9 +80,11 @@ function stateOf(edit: unknown, last: boolean, callDone: boolean): { old: boolea
 
 export class Speculator {
   private readonly files: Files;
+  private readonly record?: Keeps;
   private readonly resolve: (path: string) => string;
   private readonly gate: Gate;
   private readonly gap: number;
+  private readonly hold: number;
   private readonly wrote?: (write: Early) => void;
   private readonly clock: () => number;
 
@@ -75,12 +106,27 @@ export class Speculator {
   private untried: string | null = null;
   /** Nothing more is written early until the reply is over. */
   private off = false;
+  /** Someone is watching the page. */
+  private watched: boolean;
+  /** How many parts have been written early, ever. The one watching knows each part by its number. */
+  private pieces = 0;
+  /** The last part written, while no one has said that the page drew it: its number, and until when the next part waits for that. */
+  private undrawn: { piece: number; until: number } | null = null;
+  /** When each of the last few parts was written, and how long the last few took to be said drawn, in ms. */
+  private writtenAt = new Map<number, number>();
+  private took: number[] = [];
+  /** The time of the try under way, and when it began by the clock its own work is timed by. */
+  private now = 0;
+  private began = 0;
 
   constructor(options: Options) {
     this.files = options.files;
+    this.record = options.record;
     this.resolve = options.resolve;
     this.gate = new Gate(options.appDir);
     this.gap = options.gap ?? 120;
+    this.hold = options.hold ?? 0;
+    this.watched = options.watched ?? true;
     this.wrote = options.wrote;
     this.clock = options.clock ?? (() => performance.now());
   }
@@ -112,28 +158,54 @@ export class Speculator {
     if (!id || this.calls.get(id)?.ran) return null;
     this.calls.set(id, { name, args: args && typeof args === "object" ? (args as Record<string, unknown>) : {}, done, ran: false });
     // Not every update is tried: at most one in every `gap`, and never so many that the work takes more
-    // than a fifth of the time. What is drawn early must not hold up the reply itself. An update that is
-    // not tried is kept for `flush`.
-    if (!done && now < this.nextTry) {
+    // than a fifth of the time. What is drawn early must not hold up the reply itself. Nor is one tried
+    // while the page may still fail on the part before it, or while no one is watching the page. An update
+    // that is not tried is kept for `flush`.
+    if (!this.watched || (!done && this.tooSoon(now))) {
       this.untried = id;
       return null;
     }
     return this.attempt(id, now);
   }
 
-  /** How long until the update that was not tried may be, in ms. Null: none is waiting. For a timer. */
-  due(now = Date.now()): number | null {
-    return this.untried === null || this.off ? null : Math.max(0, this.nextTry - now);
+  /** Whether a part written now would come too soon: after the last try, or while the last part is not known to be drawn. */
+  private tooSoon(now: number): boolean {
+    return now < this.nextTry || (this.undrawn !== null && now < this.undrawn.until);
   }
 
-  /** Tries the update that came too soon after the one before it, if its time has come. */
+  /** How long until the update that was not tried may be, in ms. Null: none is waiting, or no one is watching. For a timer. */
+  due(now = Date.now()): number | null {
+    if (this.untried === null || this.off || !this.watched) return null;
+    if (this.calls.get(this.untried)?.done) return 0;
+    return Math.max(0, Math.max(this.nextTry, this.undrawn?.until ?? 0) - now);
+  }
+
+  /** Tries the update that was not tried when it came, if its time has come. */
   flush(now = Date.now()): Early | null {
-    if (this.untried === null || this.off || now < this.nextTry) return null;
+    if (this.untried === null || this.off || !this.watched) return null;
+    if (!this.calls.get(this.untried)?.done && this.tooSoon(now)) return null;
     return this.attempt(this.untried, now);
+  }
+
+  /** Whether someone is watching the page. While no one is, nothing is written early; what is drawn already stays. */
+  watch(watched: boolean) {
+    this.watched = watched;
+  }
+
+  /** The page has drawn part number `piece`, and did not fail on it. The next part need not wait for it any longer. */
+  drawn(piece: number, now = Date.now()) {
+    const written = this.writtenAt.get(piece);
+    if (written !== undefined) {
+      this.writtenAt.delete(piece);
+      this.took.push(now - written);
+      if (this.took.length > LATELY) this.took.shift();
+    }
+    if (this.undrawn?.piece === piece) this.undrawn = null;
   }
 
   private attempt(id: string, now: number): Early | null {
     this.untried = null;
+    this.now = now;
     const call = this.calls.get(id);
     if (!call || call.ran) return null;
     // The path is whole once something comes after it. Until then it may be the start of a longer one
@@ -142,6 +214,7 @@ export class Speculator {
     const path = named ? this.resolve(call.args.path as string) : null;
     if (!path || !this.gate.judges(path)) return null;
     const started = this.clock();
+    this.began = started;
     const shown = this.show(path);
     // A file that was waiting on this one (it takes a name this one did not give out yet) may go now.
     if (shown) for (const other of [...this.waiting]) if (other !== path && !this.off) this.show(other);
@@ -164,17 +237,39 @@ export class Speculator {
     // Someone else has changed the file: it is theirs, and nothing more is written early in this reply.
     if (this.files.read(path) !== onDisk) {
       this.off = true;
+      this.record?.release(path);
       return null;
     }
     try {
+      // What the file truly holds is on record before a part of the change is in it, or the part is not written.
+      this.record?.hold(path, truly, frame.text);
       this.files.write(path, frame.text);
     } catch {
       this.off = true;
+      // A part written before this one is still in the file, and stays on record. Otherwise nothing is held.
+      if (!this.showing(path)) this.record?.release(path);
       return null;
     }
     this.last.set(path, frame.text);
     this.grown.set(path, frame.of);
-    const early = { path, truly, text: frame.text };
+    // What the file truly holds, written back because nothing of the change can be shown any more, is no
+    // part of it. The page may still fail on the part it takes away, so the wait for that one stands.
+    if (frame.text === truly) {
+      const back = { path, truly, text: frame.text };
+      this.wrote?.(back);
+      return back;
+    }
+    this.pieces += 1;
+    if (this.hold > 0) {
+      // The wait is for the page, so it counts from when the part was put in the file: checking it first
+      // took a while, most of all the first time. A page that has been slow to draw is waited for longer:
+      // twice as long as it has lately taken.
+      const written = this.now + (this.clock() - this.began);
+      this.undrawn = { piece: this.pieces, until: written + Math.min(MOST_HOLD, Math.max(this.hold, 2 * Math.max(0, ...this.took))) };
+      this.writtenAt.set(this.pieces, written);
+      for (const old of this.writtenAt.keys()) if (old <= this.pieces - LATELY) this.writtenAt.delete(old);
+    }
+    const early = { path, truly, text: frame.text, piece: this.pieces };
     this.wrote?.(early);
     return early;
   }
@@ -323,6 +418,8 @@ export class Speculator {
   ran(id: string, path: string, text: string | null) {
     const call = this.calls.get(id);
     if (call) call.ran = true;
+    // What the file holds is the tool's own: it is true, and off the record.
+    this.record?.release(path);
     if (!this.was.has(path)) return;
     this.truth.set(path, text);
     this.last.set(path, text);
@@ -342,15 +439,21 @@ export class Speculator {
     const last = this.last.get(path) ?? null;
     const truly = this.truth.get(path) ?? null;
     // Nothing to take back, or someone else has changed the file since: then it is theirs.
-    if (last === truly || this.files.read(path) !== last) return false;
+    if (last === truly || this.files.read(path) !== last) {
+      this.record?.release(path);
+      return false;
+    }
     try {
       if (truly === null) this.files.remove(path);
       else this.files.write(path, truly);
     } catch {
+      // The part is still in the file, and stays on record: the next pi to start puts the file back.
       return false;
     }
     this.last.set(path, truly);
     this.grown.delete(path);
+    // The file is back before its record goes: killed in between, the record says what the file already holds.
+    this.record?.release(path);
     this.wrote?.({ path, truly, text: truly });
     return true;
   }
@@ -369,6 +472,7 @@ export class Speculator {
     this.waiting = new Set();
     this.nextTry = 0;
     this.untried = null;
+    this.undrawn = null;
     this.off = false;
     return back;
   }
@@ -377,6 +481,7 @@ export class Speculator {
   standDown(): string[] {
     this.off = true;
     this.untried = null;
+    this.undrawn = null;
     this.waiting = new Set();
     return [...this.last.keys()].filter((path) => this.back(path));
   }

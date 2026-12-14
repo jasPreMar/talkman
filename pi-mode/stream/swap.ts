@@ -33,6 +33,13 @@ export function swapIn(path: string, text: string, beside: string) {
   }
 }
 
+/** The folders that would have to be made for a file to be written, the innermost first. */
+export function missing(path: string): string[] {
+  const folders: string[] = [];
+  for (let folder = dirname(path); !existsSync(folder) && dirname(folder) !== folder; folder = dirname(folder)) folders.push(folder);
+  return folders;
+}
+
 /** The files as early writes reach them, and the write a tool makes when it runs. */
 export type Swapping = Files & {
   /**
@@ -57,8 +64,7 @@ export function swapping(beside: string): Swapping {
   return {
     read,
     write(path, text) {
-      const folders: string[] = [];
-      for (let folder = dirname(path); !existsSync(folder) && dirname(folder) !== folder; folder = dirname(folder)) folders.push(folder);
+      const folders = missing(path);
       if (folders.length) made.set(path, folders);
       swapIn(path, text, beside);
     },

@@ -5,8 +5,16 @@
 //
 // What is open is kept as a linked list, so remembering it at a place costs nothing.
 
-/** One thing that is open, and where it was opened. Only an element or a tag has a name. */
-export type Frame = { t: "brace" | "paren" | "bracket" | "jsxExpr" | "el" | "tag" | "tmpl" | "tmplExpr"; name?: string; at: number };
+/**
+ * One thing that is open, and where it was opened. Only an element or a tag has a name. A brace is a
+ * "brace" when it opens a block and an "object" when it opens an object written out: half of a block is
+ * fewer statements, but half of an object is not the object. A "cond" is an either-or (`a ? b : c`) whose
+ * second half is not typed yet. A parenthesis is a `call` when it takes what a call is handed, and not when
+ * it only groups. An "fn" is a function written with an arrow and given to a call (`list.map((x) => ...)`),
+ * from its arrow to the comma or the parenthesis that ends it: what stands in it is the function's own,
+ * and not something the call is handed.
+ */
+export type Frame = { t: "brace" | "object" | "paren" | "bracket" | "jsxExpr" | "el" | "tag" | "tmpl" | "tmplExpr" | "cond" | "fn"; name?: string; call?: boolean; at: number };
 /** Everything open at a place, the innermost first. */
 export type Stack = { frame: Frame; below: Stack; depth: number } | null;
 /** The unfinished token a place is inside of, or null. */
@@ -42,6 +50,10 @@ const NAME_START = /[A-Za-z_$]/;
 const NAME = /[A-Za-z0-9_$.:-]/;
 /** Words after which an expression (so an element, or a pattern) may start. */
 const BEFORE_EXPR = new Set(["return", "default", "yield", "case", "do", "else", "typeof", "void", "in", "of", "await", "throw", "new", "delete"]);
+/** Of those, the ones a block follows and never a value. */
+const BEFORE_BLOCK = new Set(["do", "else"]);
+/** Words after which a parenthesis groups, or holds what a statement asks for, and is no call. */
+const BEFORE_GROUP = new Set([...BEFORE_EXPR, "if", "for", "while", "switch", "catch", "with", "function", "async", "instanceof", "extends", "as", "satisfies"]);
 
 /**
  * Scans `text` from its start. `marks` is a sorted list of places whose open things are to be remembered.
@@ -55,7 +67,7 @@ export function scan(text: string, { marks = [], from = 0 }: { marks?: number[];
   const marked = new Map<number, { stack: Stack; lex: Lex }>();
   let nextMark = 0;
   let broken = false;
-  /** The last character that was not space or comment, and the last word, in code. */
+  /** The last character that was not space or comment ("=>" for an arrow), and the last word, in code. */
   let prevSig = "";
   let prevWord = "";
   /** The unfinished token the scanner is inside of, while it is inside one, and where that began. */
@@ -84,9 +96,24 @@ export function scan(text: string, { marks = [], from = 0 }: { marks?: number[];
     else broken = true;
   };
   const exprMayStart = () => {
-    if (prevSig === "") return true;
+    if (prevSig === "" || prevSig === "=>") return true;
     if (WORD.test(prevSig)) return BEFORE_EXPR.has(prevWord);
     return "(,=?:&|!{}[;>+-*%~^".includes(prevSig);
+  };
+  /** Whether a brace here, in code, opens an object written out: it stands where a value is expected. */
+  const objectStarts = () => {
+    // Where a statement starts, after a parenthesis or after an arrow, it opens a block.
+    if (prevSig === "" || prevSig === "=>" || prevSig === ")" || prevSig === ";" || prevSig === "}") return false;
+    if (prevSig === "{") return top()?.t === "jsxExpr" || top()?.t === "tmplExpr";
+    if (WORD.test(prevSig)) return BEFORE_EXPR.has(prevWord) && !BEFORE_BLOCK.has(prevWord);
+    return "(,=?:&|![+-*%~^<>".includes(prevSig);
+  };
+  /**
+   * An either-or left open cannot go on past a closer, a comma or a semicolon: it was none, and is dropped.
+   * A function given to a call ends at the same places.
+   */
+  const endOpen = () => {
+    while (stack && (stack.frame.t === "cond" || stack.frame.t === "fn")) stack = stack.below;
   };
   /** Passes over a quoted string that starts at i. Gives false when it does not end. */
   const string = (escapes: boolean) => {
@@ -302,7 +329,7 @@ export function scan(text: string, { marks = [], from = 0 }: { marks?: number[];
       }
     }
     if (c === "{" || c === "[") {
-      stack = push(stack, { t: c === "{" ? "brace" : "bracket", at: i });
+      stack = push(stack, { t: c === "[" ? "bracket" : objectStarts() ? "object" : "brace", at: i });
       prevSig = c;
       prevWord = "";
       i += 1;
@@ -310,15 +337,18 @@ export function scan(text: string, { marks = [], from = 0 }: { marks?: number[];
       continue;
     }
     if (c === "(") {
-      stack = push(stack, { t: "paren", at: i });
+      // After a name, or after something that closed, it takes what a call is handed.
+      const call = (WORD.test(prevSig) && !BEFORE_GROUP.has(prevWord)) || prevSig === ")" || prevSig === "]";
+      stack = push(stack, call ? { t: "paren", call, at: i } : { t: "paren", at: i });
       prevSig = c;
       prevWord = "";
       i += 1;
       continue;
     }
     if (c === "}") {
+      endOpen();
       const t = top()?.t;
-      if (t === "jsxExpr" || t === "tmplExpr" || t === "brace") stack = stack!.below;
+      if (t === "jsxExpr" || t === "tmplExpr" || t === "brace" || t === "object") stack = stack!.below;
       else broken = true;
       prevSig = c;
       prevWord = "";
@@ -328,6 +358,7 @@ export function scan(text: string, { marks = [], from = 0 }: { marks?: number[];
       continue;
     }
     if (c === ")" || c === "]") {
+      endOpen();
       pop(c === ")" ? "paren" : "bracket");
       prevSig = c;
       prevWord = "";
@@ -335,6 +366,7 @@ export function scan(text: string, { marks = [], from = 0 }: { marks?: number[];
       continue;
     }
     if (c === "," || c === ";") {
+      endOpen();
       prevSig = c;
       prevWord = "";
       i += 1;
@@ -349,7 +381,22 @@ export function scan(text: string, { marks = [], from = 0 }: { marks?: number[];
       i = j;
       continue;
     }
-    prevSig = c;
+    if (c === "?") {
+      const d = text[i + 1];
+      // `?.` asks for something that may not be there, and `??` gives something in its place: neither
+      // begins an either-or. (`?:`, which says a thing may be left out, begins one that its own colon ends.)
+      if (d === "?" || (d === "." && !/[0-9]/.test(text[i + 2] ?? ""))) {
+        prevSig = d;
+        prevWord = "";
+        i += 2;
+        continue;
+      }
+      stack = push(stack, { t: "cond", at: i });
+    } else if (c === ":" && top()?.t === "cond") stack = stack!.below;
+    const arrow = c === ">" && prevSig === "=" && text[i - 1] === "=";
+    // An arrow straight inside a call's parenthesis: a function is being given to the call.
+    if (arrow && top()?.call) stack = push(stack, { t: "fn", at: i - 1 });
+    prevSig = arrow ? "=>" : c;
     prevWord = "";
     i += 1;
   }
@@ -366,7 +413,12 @@ export function closer(frame: Frame): string | null {
       return `</${frame.name}>`;
     case "jsxExpr":
     case "brace":
+    case "object":
       return "}";
+    case "cond":
+      return " : null";
+    case "fn":
+      return "";
     case "paren":
       return ")";
     case "bracket":

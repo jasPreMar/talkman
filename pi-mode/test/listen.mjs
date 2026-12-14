@@ -44,6 +44,67 @@ export async function listen(url, origin) {
   };
 }
 
+/**
+ * A page that watches as the mode's own script does, on a page that draws at once and never fails: it says
+ * hello, and says each piece of a change is drawn as soon as it is told of it. `drawn: false` makes it one
+ * that never says so, and `failing` one that shows an error of its development server's when it says hello.
+ * It listens once `join` finds pi answering at `at`, and stops when pi stops answering there.
+ * `say` says something more to pi, `told` is every state it was told with when (`heardAt`, in ms), and
+ * `close` takes the page away.
+ */
+export function watcher(at, origin, { drawn = true, failing = false } = {}) {
+  let open = null;
+  const told = [];
+  const say = (said) => fetch(`${at}/say`, { method: "POST", headers: { Origin: origin }, body: JSON.stringify(said) }).then((response) => response.ok, () => false);
+  /** Listens, if pi is answering there and it is not listening already. Gives whether it is listening now. */
+  async function join() {
+    if (open) return true;
+    const mine = new AbortController();
+    let response;
+    try {
+      response = await fetch(`${at}/events`, { headers: { Origin: origin, Accept: "text/event-stream" }, signal: mine.signal });
+    } catch {
+      return false;
+    }
+    if (response.status !== 200) return false;
+    open = mine;
+    (async () => {
+      let buffer = "";
+      const decoder = new TextDecoder();
+      try {
+        for await (const part of response.body) {
+          buffer += decoder.decode(part, { stream: true });
+          let end;
+          while ((end = buffer.indexOf("\n\n")) >= 0) {
+            const data = buffer.slice(0, end).split("\n").filter((line) => line.startsWith("data: ")).map((line) => line.slice(6)).join("\n");
+            buffer = buffer.slice(end + 2);
+            if (!data) continue;
+            const state = JSON.parse(data);
+            told.push({ ...state, heardAt: performance.now() });
+            if (drawn && state.at?.early && state.at.piece) void say({ type: "drawn", piece: state.at.piece });
+          }
+        }
+      } catch {
+        // Closed.
+      } finally {
+        if (open === mine) open = null;
+      }
+    })();
+    await say({ type: "hello", url: `${origin}/`, failing });
+    return true;
+  }
+  /** Keeps trying until it is listening. Gives false when time is up. */
+  async function joined(ms = 10_000) {
+    const until = Date.now() + ms;
+    while (!(await join())) {
+      if (Date.now() > until) return false;
+      await new Promise((done) => setTimeout(done, 20));
+    }
+    return true;
+  }
+  return { join, joined, say, told, close: () => open?.abort() };
+}
+
 /** A port nothing is using now. */
 export function freePort() {
   return new Promise((done, fail) => {

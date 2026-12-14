@@ -20,9 +20,9 @@
 //   --with FILE       another extension for pi to load beside the mode (may be given more than once)
 //   --long S          an edit made this many seconds or more after the words is a long wait (default 4)
 //
-// What pi is started with comes from here: PABLO_STREAM=1 before the command has changes drawn while they
-// are typed, and the report then says when each change could first be seen, when half of it was on the page,
-// and how many pieces it was drawn in.
+// What pi is started with comes from here. The mode draws a change while it is typed unless PABLO_STREAM=0
+// is before the command, and the report says when each change could first be seen, when half of it was on
+// the page, and how many pieces it was drawn in.
 //
 // Needs: pi installed, the app's packages installed (pnpm install in it), and Playwright with Chromium
 // (found through NODE_PATH). Ports 3417-free, 3418 and the app's port must be free.
@@ -464,7 +464,7 @@ try {
       return found ? found.at - from : null;
     };
     const write = inRun.find((event) => event.kind === "tool-end" && WRITES.has(event.tool) && !event.failed && event.at <= until);
-    // With PABLO_STREAM: the pieces of the change written before the edit was made, and the page drawing the first.
+    // Where changes are drawn while they are typed: the pieces written before the edit was made, and the page drawing the first.
     const pieces = inRun.filter((event) => event.kind === "early" && event.at <= (write?.at ?? until));
     // How much of the change was on the page each time what could be seen changed, and the first time it
     // was half. The change is what the page had at the end of the run and did not have at its start.
@@ -517,7 +517,7 @@ try {
 
   const wrote = runs.filter((run) => run.ms.fileWritten != null);
   const stages = ["modelOutput", "editTyping", "outlineShown", "firstShown", "halfShown", "fileWritten", "pageChanged", "outlineGreen", "settled"];
-  // With PABLO_STREAM: the changes of which something could be seen, and of which half was on the page, before
+  // Where changes are drawn while they are typed: those of which something could be seen, and of which half was on the page, before
   // the edit was made, and how long before it. The edit being made is what they are held against, and not the
   // page changing after it: a change that was drawn whole while it was typed changes nothing on the page when
   // its edit is made. See `gained` in seen.mjs.
@@ -533,7 +533,7 @@ try {
     badgeWorkingSeen: `${runs.filter((run) => run.badgeWorking).length} of ${runs.length} runs`,
     outlineSeen: `${wrote.filter((run) => run.ms.outlineShown != null).length} of ${wrote.length} changes`,
     outlineGreenSeen: `${wrote.filter((run) => run.ms.outlineGreen != null).length} of ${wrote.length} changes`,
-    // With PABLO_STREAM. Without it no change shows before its edit is made. "Sooner" is before the edit was made.
+    // Where changes are drawn while they are typed. With PABLO_STREAM=0 none shows before its edit is made. "Sooner" is before the edit was made.
     shownWhileTyped: `${drawn.seen} of ${drawn.changes} changes`,
     middleMsSooner: drawn.middleMsSeen,
     halfWhileTyped: `${drawn.half} of ${drawn.changes} changes`,
@@ -570,7 +570,7 @@ try {
 .run{margin:28px 0;border-top:1px solid #ddd;padding-top:12px}.shots{display:flex;gap:10px;flex-wrap:wrap}figure{margin:0}img{width:400px;border:1px solid #ccc;display:block}figcaption{color:#666;font-size:12px}pre{background:#f6f6f6;padding:10px;overflow:auto}</style>
 <h1>Pablo rig: ${esc(summary.model)}, ${esc(summary.pace)} pace</h1>
 <pre>${esc(JSON.stringify(summary, null, 1))}</pre>
-<p>Times are seconds from the words reaching pi. "(+)" marks words that were heard while the run was under way. "First shows" and "Pieces" are for changes drawn while they are typed (PABLO_STREAM=1): when something of the change could first be seen before the edit was made, and how many pieces were written before it. "Half shows" is when half of what the change brought was on the page, with the switch or without. Both go by the rig's reading of the page (each element's place, size, look and words), not by its pixels. In the summary, "sooner" is how long before the edit was made ("File written"), and a change whose pieces were taken back is not counted as one that showed early. "Page changed" is the first change to the page's elements after the edit was made: a change that was already drawn whole while it was typed has none.</p>
+<p>Times are seconds from the words reaching pi. "(+)" marks words that were heard while the run was under way. "First shows" and "Pieces" are for changes drawn while they are typed (not with PABLO_STREAM=0): when something of the change could first be seen before the edit was made, and how many pieces were written before it. "Half shows" is when half of what the change brought was on the page, drawn early or not. Both go by the rig's reading of the page (each element's place, size, look and words), not by its pixels. In the summary, "sooner" is how long before the edit was made ("File written"), and a change whose pieces were taken back is not counted as one that showed early. "Page changed" is the first change to the page's elements after the edit was made: a change that was already drawn whole while it was typed has none.</p>
 <table><tr>${head.map((cell) => `<th>${cell}</th>`).join("")}</tr>${runs.map((run) => `<tr>${rowOf(run).map((cell) => `<td>${esc(cell)}</td>`).join("")}</tr>`).join("")}</table>
 ${runs.map((run) => `<div class="run"><b>Run ${run.run}.</b> ${esc([...run.said, ...run.joined].join(" / "))}<br><small>${esc(run.outcome ?? "")}</small><div class="shots">${picturesOf(run).map((shot) => `<figure><img src="${shot.file}"><figcaption>${shot.label}</figcaption></figure>`).join("")}</div></div>`).join("")}
 <h2>The page at the end</h2><img src="final-page.png" style="width:640px">`,
