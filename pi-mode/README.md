@@ -79,7 +79,7 @@ Point at something on the page and say what to do with it. Nothing of it shows u
 - **Through an edit**, what is locked stays so, and its line is said anew when the edit moves it. When the page draws it anew as another element, the one of the same kind with the same words is taken instead.
 - **While a change is drawn a piece at a time** (below), the file holds code the model has not finished, and pi and the model go by what it truly holds. A line read off the page then is a line of neither. So of what is written in that file only the file is told, with no line, until the edit is made or the pieces are taken back; then the line is told again. In a browser, something pointed at on line 9 was told as line 11 partway through a change before this, and as line 19 only when the change was whole. The words told are the page's own at that moment, and may be a piece's.
 - **For anything else that wants it**, all of it is plain requests to the channel on this machine, so another harness or tool can use the same:
-  - `POST /tool` with `{"tool": "point"}` or `{"tool": "inspect"}` chooses the tool, and answers with the one now on. Inspect is pointing switched on, and Point is it switched off: it is the one switch.
+  - `POST /tool` with `{"tool": "point"}`, `{"tool": "inspect"}` or `{"tool": "pencil"}` chooses the tool, and answers with the one now on. Inspect is pointing switched on, and the other two are it switched off: it is the one switch. A page is told `pencil: true` while the pencil is on, never together with `pointing`.
   - `POST /point` with `{"on": true}` or `{"on": false}` switches pointing without a key (with nothing sent, it is switched over); `/point on` and `/point off` in pi do the same. Switched on this way, it is as if the key were held until it is switched off.
   - `GET /pointed` gives `{ pointing, pointed, line }`: the records, as a list, and the same lines, ready to be put ahead of a prompt. A page says them as `{"type": "pointed", "all": [...]}`.
   - `GET /keys` and `POST /keys` with `{"keys": [...]}` read and set the keys; `POST /record` with `{"on": true}` opens the recorder.
@@ -97,7 +97,7 @@ A small toolbar lies over the page at the bottom, in the middle. It is there whi
 | | |
 | --- | --- |
 | The light | Grey while pi waits, amber and pulsing while it works, green once a change is made. Resting on it shows what pi last said of the files ("Changed src/page.jsx."), in a tip of the light's own colour. A click on it opens the status panel (below). There is no badge in the corner any more: this is it. |
-| The switch | Two tools on one grey track, with a blue pill behind the one that is on, which slides when the tool changes, wherever it was changed. **Point** (the arrow): nothing of Pablo's is over the page, and clicks are the app's. **Inspect** (the arrow in a frame): pointing, with no key held, as `/point on` does. Holding the key slides the pill to Inspect and back. |
+| The switch | Three tools on one grey track, with a blue pill behind the one that is on, which slides when the tool changes, wherever it was changed. **Point** (the arrow): nothing of Pablo's is over the page, and clicks are the app's. **Inspect** (the arrow in a frame): pointing, with no key held, as `/point on` does. Holding the key slides the pill to Inspect and back. **Pencil**: a drag on the page draws a note (below). |
 | The microphone | Stops and starts the listening, as `/voice` does. It is struck through in red while listening is off, and not there in a pi with no hearing. |
 | The computer | Starts and stops hearing what the computer plays, as `/voice computer` does, so that people on a call can speak too. It is struck through in red while the computer is not heard, which is how it starts, and not there in a pi with no way to hear it. |
 | Undo | Takes the last change back, as `/undo` does. |
@@ -112,13 +112,14 @@ Everything on the toolbar has keys, on the page:
 | --- | --- |
 | Option V | Point |
 | Option I | Inspect. Pressed while the key is held, Inspect stays on when the key is let go, with what was locked. |
+| Option P | Pencil |
 | Option M | The microphone, on and off |
 | Option C | Hearing the computer, on and off |
 | Option L | The status panel, open and closed |
 | Option Escape | End. While the key is held and something is locked, Escape lets go of that first, as it does with no key held. |
 | Command Z, Shift Command Z | Undo and redo (Control, off a Mac). Not while typing in a field of the app, where they stay the field's own. |
 
-The letters are known by their place on the keyboard, and are always held with Option, whichever key `/point` set for holding. They are taken from the app while pi is there: what Option types with those letters on a Mac cannot be typed into the app meanwhile. Keys for what this pi does not have, a microphone or the computer's sound, do nothing. When a key changes the tool, the toolbar shows for a moment (1.5 s) wherever the pointer is, so that the pill is seen to slide. It also stays while the status panel is open.
+The letters are known by their place on the keyboard, and are always held with Option, whichever key `/point` set for holding. They are taken from the app while pi is there: what Option types with those letters on a Mac cannot be typed into the app meanwhile. Keys for what this pi does not have, a microphone or the computer's sound, do nothing. When a key changes the tool, the toolbar shows for a moment (1.5 s) wherever the pointer is, so that the pill is seen to slide. It also stays while the status panel is open, and while the pencil is the tool.
 
 A tool shows only what pi says is so. A click or a key asks pi (the page says `undo`, `redo`, `voice`, `computer` or `end`, and the tool is the channel's own switch), and nothing on the toolbar changes until pi answers: what a page is told now also says whether a change can be put back (`redo`) and whether pi is not listening (`hearing`: `"off"`, or `"none"` where there is no hearing), and whether the computer is heard (`computer`: `"on"` or `"off"`, and not there where it cannot be).
 
@@ -155,6 +156,23 @@ The status panel's footer offers the models to pick from, with the one in use fi
 - Only the model is changed. How hard it is to think stays as pi has it.
 
 A page is told `model: { now, choices: [{ id, label }] }` and asks with `{"type": "model", "id": "…"}`.
+
+### The pencil
+
+Some things are quicker to draw than to say: this one, these three, this moved over there. With the pencil on (the third tool, or Option P) the pointer is a crosshair, and a drag anywhere on the app draws a pink stroke. The app is given none of the press.
+
+- **Ink stays** through anything said, through pi working, and through another tool and back. It is fixed to the window, so while there is ink the wheel does not scroll the page from under it. Escape rubs all of it out, and so does loading the page afresh. A press with no drag is no stroke.
+- **Send.** While there is ink and the pencil is on, one pink button, "Send" with a return key on it, sits where the toolbar is, and the toolbar and the status panel move up to make room. Enter, or a click on it, sends. Enter in a field of the app's is the field's own.
+- **What pi is given**, as one message: the line "Notes are drawn on the page in pink. Do what they ask.", a line for each thing drawn over, and a picture of the page as the window shows it with the ink on it. Sending is itself what is asked. What is said aloud goes by itself, as always: say it and then send, or send and then say it. While pi works, the drawing is what it does next.
+- **What was drawn over** is worked out from each stroke, and said as inspecting says it, with where it is written: `Drawn around: <h1> "Welcome" (app/page.tsx:4)`. A stroke that ends near where it began is a ring, round the things at least seven tenths inside it, each taken at the outermost that still is: a ring round a card is round the card, not its words. Any other stroke is a line, `Drawn on:` the things under its two ends and whatever a quarter of it or more lies over, but not what one of those lies in: an arrow from one thing to another is about those two. The page itself is never counted. At most twelve things in all.
+- **The picture** is drawn by the page itself, so the browser asks leave for nothing: the document as it stands and its style sheets are put in an SVG and drawn on a canvas, with what the styles fetch, the page's pictures, and what is typed in its fields put in first. That begins when the pencil is picked up. It is no more than 1568 pixels on its longer side, a JPEG, with nothing of Pablo's own in it. It is not a photograph: a picture or a font from another site that may not be read, what is inside a frame or an element's own shadow root, something scrolled inside the page, and how things look under the pointer may be drawn plain or not at all. The ink, and where things lie, are right.
+- **After sending** the ink fades in half a second and Send goes. The pencil stays on. If pi did not take it, the ink stays and Send shakes.
+- **With no picture.** The picture goes only when one was made and pi lists the model in use as taking pictures. Otherwise the first line reads "Notes were drawn on the page.", what was drawn over still goes, and the panel says which it was: "The picture could not be taken." or "This model takes no pictures." With no picture and nothing drawn over, nothing is sent, and the panel says so.
+- **The panel** says "Sent a drawing." and each `Drawn around` and `Drawn on` line.
+
+A page sends `POST /draw` with `{"picture": "data:image/jpeg;base64,…", "marks": [{"how": "around" | "on", "all": [the same records pointing sends]}]}`, up to 4 MB. Any program on this machine may send one.
+
+Not tried: Safari and Firefox, and how well a real model reads the ink.
 
 ## Drawing a change while it is typed
 

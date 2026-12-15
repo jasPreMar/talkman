@@ -363,3 +363,77 @@ test("a page that joins late is sent the lines it missed, after how things stand
   assert.equal(page.lines.at(-1).text, "one two");
   page.close();
 });
+
+test("the pencil is a tool: a page is told it is on, pointing is off while it is, and either takes the other's place", async () => {
+  const { made, at } = await channel();
+  const page = await listen(`${at}/events`, PAGE);
+  await page.next();
+  assert.deepEqual(await (await post(`${at}/tool`, { tool: "pencil" })).json(), { tool: "pencil" });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pencil: true });
+  assert.equal(made.tool, "pencil");
+  assert.equal(made.pointing, false);
+  // Inspect takes its place in one telling: a page never sees both on.
+  assert.deepEqual(await (await post(`${at}/tool`, { tool: "inspect" })).json(), { tool: "inspect" });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pointing: true });
+  assert.deepEqual(await (await post(`${at}/tool`, { tool: "pencil" })).json(), { tool: "pencil" });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pencil: true });
+  // The plain switch for pointing puts the pencil down too.
+  await post(`${at}/point`, { on: true });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pointing: true });
+  assert.equal(made.setTool("pencil"), "pencil");
+  assert.equal(made.setTool("point"), "point");
+  made.setTool("pencil");
+  made.close();
+  await made.open(0);
+  assert.equal(made.tool, "point");
+  page.close();
+});
+
+const PICTURE = `data:image/jpeg;base64,${Buffer.from("not really a picture").toString("base64")}`;
+
+test("a drawing is taken from a page: the picture, and what each stroke was drawn round or on", async () => {
+  const { heard, at } = await channel();
+  const sent = await post(`${at}/draw`, {
+    picture: PICTURE,
+    marks: [
+      { how: "around", all: [{ tag: "DIV", text: "A card", file: "app/page.tsx", line: 9, extra: "left out" }, { tag: "not a tag!" }] },
+      { how: "on", all: [{ tag: "h1", text: "Welcome" }] },
+      { how: "sideways", all: [{ tag: "p" }] },
+      { how: "on", all: [] },
+    ],
+  });
+  assert.equal(sent.status, 200);
+  assert.deepEqual(await sent.json(), { taken: true });
+  assert.deepEqual(heard, [
+    {
+      type: "drawing",
+      picture: { data: Buffer.from("not really a picture").toString("base64"), mimeType: "image/jpeg" },
+      marks: [
+        { how: "around", all: [{ tag: "div", text: "A card", file: "app/page.tsx", line: 9 }] },
+        { how: "on", all: [{ tag: "h1", text: "Welcome" }] },
+      ],
+    },
+  ]);
+});
+
+test("a drawing with no picture, or with what is no picture, is taken without one, and no more than twelve things in all", async () => {
+  const { heard, at } = await channel();
+  const many = Array.from({ length: 9 }, (_, i) => ({ tag: "li", text: `Item ${i}` }));
+  assert.equal((await post(`${at}/draw`, { picture: "data:text/html;base64,PGI+", marks: [{ how: "on", all: many }, { how: "around", all: many }] })).status, 200);
+  const drawn = heard[0] as { picture: unknown; marks: { how: string; all: unknown[] }[] };
+  assert.equal(drawn.picture, null);
+  assert.deepEqual(drawn.marks.map((mark) => [mark.how, mark.all.length]), [["on", 9], ["around", 3]]);
+  assert.equal((await post(`${at}/draw`, { picture: "data:image/png;base64,not base64 at all!", marks: [] })).status, 200);
+  assert.equal((heard[1] as { picture: unknown }).picture, null);
+});
+
+test("a drawing may be far longer than anything else a page says, but not without end, and only a page here may send one", async () => {
+  const { heard, at } = await channel();
+  const big = `data:image/jpeg;base64,${"A".repeat(1_000_000)}`;
+  assert.equal((await post(`${at}/draw`, { picture: big, marks: [] })).status, 200);
+  assert.equal((heard[0] as { picture: { data: string } }).picture.data.length, 1_000_000);
+  assert.equal((await post(`${at}/draw`, { picture: `data:image/jpeg;base64,${"A".repeat(4_100_000)}`, marks: [] })).status, 400);
+  assert.equal((await post(`${at}/draw`, { picture: PICTURE, marks: [] }, "https://example.com")).status, 403);
+  assert.equal((await fetch(`${at}/draw`, { method: "POST", body: "{", headers: { Origin: PAGE } })).status, 400);
+  assert.equal(heard.length, 1);
+});

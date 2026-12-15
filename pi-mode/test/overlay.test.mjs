@@ -52,7 +52,7 @@ before(async () => {
 // Each test starts with pi at rest and nothing heard.
 beforeEach(() => {
   channel?.tell({ working: false, file: null, line: null, at: null, redo: undefined, hearing: undefined, computer: undefined, model: undefined });
-  channel?.point(false);
+  channel?.setTool("point");
   channel?.record(false);
   channel?.setKeys([["AltLeft"]]);
   heard.length = 0;
@@ -1527,6 +1527,7 @@ test("each tool has a tip with its name and its keys", { skip }, async () => {
   assert.deepEqual(tips, {
     point: ["Point", "Opt V"],
     inspect: ["Inspect", "Opt I"],
+    pencil: ["Pencil", "Opt P"],
     voice: ["Microphone", "Opt M"],
     computer: ["Hear the computer", "Opt C"],
     undo: ["Undo", "Cmd Z"],
@@ -1860,5 +1861,251 @@ test("the panel's footer offers the models pi offers, with the one in use filled
   await pickerIs(page, (picker) => picker.length === 4 && picker[3][2], "a fourth, in use");
   channel.tell({ model: undefined });
   await pickerIs(page, (picker) => picker === null, "none offered, no footer");
+  await page.close();
+});
+
+// The pencil: notes drawn on the page, and sent with a picture of it.
+
+const PINK = [236, 72, 153];
+/** The ink there is: how many strokes, whether it can be drawn on, and the Send button. */
+const ink = (page) =>
+  page.evaluate(() => {
+    const root = document.querySelector("pablo-overlay").shadowRoot;
+    const layer = root.querySelector(".ink");
+    const send = root.querySelector(".send");
+    const bar = root.querySelector(".toolbar").getBoundingClientRect();
+    const seen = send && !send.hidden && getComputedStyle(send).display !== "none";
+    const box = seen ? send.getBoundingClientRect() : null;
+    return {
+      strokes: layer ? layer.querySelectorAll("path").length : 0,
+      colour: layer?.querySelector("path") ? getComputedStyle(layer.querySelector("path")).stroke : null,
+      open: Boolean(layer) && getComputedStyle(layer).pointerEvents !== "none",
+      send: seen ? send.textContent.trim() : null,
+      sendColour: seen ? getComputedStyle(send).backgroundColor : null,
+      sendMiddle: box ? Math.abs(box.left + box.width / 2 - innerWidth / 2) <= 1 : null,
+      sendBelow: box ? Math.round(innerHeight - box.bottom) : null,
+      // The toolbar lies wholly above the Send button.
+      barAbove: box ? bar.bottom <= box.top : null,
+    };
+  });
+async function inkIs(page, test, what) {
+  const until = Date.now() + 3000;
+  let now;
+  do {
+    now = await ink(page);
+    if (test(now)) return now;
+    await page.waitForTimeout(25);
+  } while (Date.now() < until);
+  assert.fail(`${what}: ${JSON.stringify(now)}`);
+}
+/** Draws one stroke through these places. */
+async function stroke(page, points) {
+  await page.mouse.move(...points[0]);
+  await page.mouse.down();
+  for (const point of points.slice(1)) await page.mouse.move(...point);
+  await page.mouse.up();
+}
+/** A ring drawn round a box, a little outside it. */
+const ring = (box, out = 12) => {
+  const [cx, cy, rx, ry] = [box.x + box.width / 2, box.y + box.height / 2, box.width / 2 + out, box.height / 2 + out];
+  return Array.from({ length: 41 }, (_, i) => [cx + rx * Math.cos((i / 40) * 2 * Math.PI), cy + ry * Math.sin((i / 40) * 2 * Math.PI)]);
+};
+const line = (from, to) => Array.from({ length: 15 }, (_, i) => [from[0] + ((to[0] - from[0]) * i) / 14, from[1] + ((to[1] - from[1]) * i) / 14]);
+const boxOf = (page, words) => page.getByText(words, { exact: true }).boundingBox();
+/** A page with the pencil on. */
+async function pencilPage(open = marksPage) {
+  const page = await open();
+  await page.evaluate(() => {
+    window.clicks = 0;
+    for (const kind of ["click", "pointerdown", "mousedown"]) document.addEventListener(kind, () => (window.clicks += 1));
+  });
+  channel.setTool("pencil");
+  await page.waitForFunction(() => window.__pablo.state?.pencil === true);
+  return page;
+}
+/** The drawing pi was last sent, once there are this many. */
+async function drawn(count = 1) {
+  const until = Date.now() + 8000;
+  let all;
+  do {
+    all = heard.filter((said) => said.type === "drawing");
+    if (all.length >= count) return all.at(-1);
+    await new Promise((done) => setTimeout(done, 25));
+  } while (Date.now() < until);
+  assert.fail(`${all.length} drawings were sent, not ${count}`);
+}
+const shortMarks = (sent) => sent.marks.map((mark) => `${mark.how}: ${mark.all.map((one) => `${one.tag} ${one.text ?? ""}`.trim()).join(", ")}`);
+/** The colours of a picture at places of the page, and how big the picture is. */
+const colours = (page, picture, places) =>
+  page.evaluate(async ({ picture, places }) => {
+    const image = new Image();
+    image.src = `data:${picture.mimeType};base64,${picture.data}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [image.naturalWidth, image.naturalHeight];
+    const pen = canvas.getContext("2d");
+    pen.drawImage(image, 0, 0);
+    const scale = image.naturalWidth / innerWidth;
+    return { size: [image.naturalWidth, image.naturalHeight], window: [innerWidth, innerHeight], at: places.map(([x, y]) => [...pen.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data].slice(0, 3)) };
+  }, { picture, places });
+const near = (colour, other, by = 45) => colour.every((part, i) => Math.abs(part - other[i]) <= by);
+
+test("the pencil is the third tool of the switch, with Option P, and the toolbar stays shown while it is on", { skip }, async () => {
+  const page = await toolbarPage();
+  assert.deepEqual((await toolbar(page)).tools.slice(0, 4), ["status", "point", "inspect", "pencil"]);
+  assert.match(await page.evaluate(() => document.querySelector("pablo-overlay").shadowRoot.querySelector('[data-tool="pencil"]').previousElementSibling.textContent), /^Pencil.*P$/);
+  await tool(page, "pencil").click();
+  await page.waitForFunction(() => window.__pablo.state?.pencil === true);
+  assert.equal(channel.tool, "pencil");
+  await toolbarIs(page, (bar) => bar.on === "pencil" && bar.pill, "the pencil is on, and the pill is behind it");
+  // With the pointer up the page the toolbar still shows.
+  await page.mouse.move(200, 100);
+  await page.waitForTimeout(400);
+  assert.equal((await toolbar(page)).shown, true);
+  await page.keyboard.press("Alt+KeyV");
+  await page.waitForFunction(() => !window.__pablo.state?.pencil);
+  await page.waitForTimeout(1800);
+  await toolbarIs(page, (bar) => bar.on === "point" && !bar.shown, "with Point it goes again");
+  await page.keyboard.press("Alt+KeyP");
+  await page.waitForFunction(() => window.__pablo.state?.pencil === true);
+  assert.equal(channel.tool, "pencil");
+  // The key held slides to Inspect, and back to the pencil.
+  await page.keyboard.down("AltLeft");
+  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  await page.keyboard.up("AltLeft");
+  await page.waitForFunction(() => window.__pablo.state?.pencil === true);
+  await page.close();
+});
+
+test("with the pencil a drag draws a pink stroke that stays, and the app is given none of it", { skip }, async () => {
+  const page = await pencilPage();
+  assert.deepEqual(await inkIs(page, (now) => now.open, "the page can be drawn on"), { strokes: 0, colour: null, open: true, send: null, sendColour: null, sendMiddle: null, sendBelow: null, barAbove: null });
+  await toolbarIs(page, (bar) => bar.shown && bar.below === 16, "the toolbar is where it always is");
+  await stroke(page, line([100, 300], [300, 340]));
+  const now = await inkIs(page, (now) => now.strokes === 1 && now.send, "one stroke, and Send");
+  assert.equal(now.colour, `rgb(${PINK.join(", ")})`);
+  assert.equal(now.sendColour, `rgb(${PINK.join(", ")})`);
+  assert.equal(now.send, "Send");
+  assert.equal(now.sendMiddle, true);
+  assert.equal(now.sendBelow, 16);
+  assert.equal(now.barAbove, true);
+  // A press with no drag to speak of is no stroke.
+  await stroke(page, [[400, 300], [401, 301]]);
+  await stroke(page, ring(await boxOf(page, "Welcome")));
+  assert.equal((await ink(page)).strokes, 2);
+  assert.equal(await page.evaluate(() => window.clicks), 0);
+  // With another tool the ink stays, nothing more is drawn, and there is nothing to send. Back with the pencil, there is.
+  channel.setTool("point");
+  await inkIs(page, (now) => !now.open && now.strokes === 2 && now.send === null, "the ink stays with Point on");
+  await stroke(page, line([100, 400], [300, 400]));
+  assert.equal((await ink(page)).strokes, 2);
+  assert.ok((await page.evaluate(() => window.clicks)) > 0);
+  channel.setTool("pencil");
+  await inkIs(page, (now) => now.open && now.strokes === 2 && now.send === "Send", "and is there to send with the pencil again");
+  // Escape rubs it all out.
+  await page.keyboard.press("Escape");
+  await inkIs(page, (now) => now.strokes === 0 && now.send === null, "Escape clears the ink");
+  await toolbarIs(page, (bar) => bar.below === 16, "and the toolbar comes back down");
+  assert.equal(heard.some((said) => said.type === "drawing"), false);
+  await page.close();
+});
+
+test("Enter sends what is drawn: what each stroke was drawn round or on, as inspecting would say it, and then the ink is gone", { skip }, async () => {
+  const page = await pencilPage();
+  await stroke(page, ring(await boxOf(page, "Welcome")));
+  await stroke(page, line(await middle(page, "One"), await middle(page, "Words")));
+  await page.keyboard.press("Enter");
+  const sent = await drawn();
+  assert.deepEqual(shortMarks(sent), ["around: h1 Welcome", "on: p Words, button One"]);
+  assert.deepEqual(sent.marks[0].all[0], { tag: "h1", text: "Welcome", file: "/work/app/src/page.jsx", line: 4, box: sent.marks[0].all[0].box });
+  assert.deepEqual([sent.marks[1].all[1].nth, sent.marks[1].all[1].of], [1, 2]);
+  await inkIs(page, (now) => now.strokes === 0 && now.send === null, "the ink is gone, and Send with it");
+  assert.equal(channel.tool, "pencil");
+  // A click on Send does the same.
+  await stroke(page, ring(await boxOf(page, "Part Words"), 6).map(([x, y]) => [x, y]));
+  await page.locator("pablo-overlay").locator(".send").click();
+  assert.deepEqual(shortMarks(await drawn(2)), ["around: section Part Words"]);
+  await inkIs(page, (now) => now.strokes === 0, "gone again");
+  // Enter with no ink is the page's own, and so is Enter in a field.
+  await page.evaluate(() => {
+    window.enters = 0;
+    document.addEventListener("keydown", (event) => event.key === "Enter" && (window.enters += 1));
+  });
+  await page.keyboard.press("Enter");
+  assert.equal(await page.evaluate(() => window.enters), 1);
+  assert.equal(heard.filter((said) => said.type === "drawing").length, 2);
+  await page.close();
+});
+
+test("a ring round several things gives each, the outermost that lies inside it; a stroke over nothing of the page's is sent with nothing", { skip }, async () => {
+  const page = await pencilPage();
+  const [one, two] = [await boxOf(page, "One"), await boxOf(page, "Two")];
+  await stroke(page, ring({ x: one.x, y: one.y, width: two.x + two.width - one.x, height: one.height }, 8));
+  await page.keyboard.press("Enter");
+  assert.deepEqual(shortMarks(await drawn()), ["around: button One, button Two"]);
+  await inkIs(page, (now) => now.strokes === 0, "sent");
+  await stroke(page, line([600, 400], [700, 450]));
+  await page.keyboard.press("Enter");
+  assert.deepEqual((await drawn(2)).marks, []);
+  await page.close();
+});
+
+test("the drawing goes with a picture of the page as the window shows it, with the ink on it and nothing of Pablo's own", { skip }, async () => {
+  const page = await pencilPage(async () => {
+    const page = await browser.newPage();
+    await page.goto(`http://localhost:${app.address().port}/card`);
+    await page.waitForFunction(() => window.__pablo?.state);
+    return page;
+  });
+  const card = await page.locator("#card").boundingBox();
+  await stroke(page, line([card.x + 40, card.y + 90], [card.x + 200, card.y + 90]));
+  await page.keyboard.press("Enter");
+  const sent = await drawn();
+  assert.equal(sent.picture.mimeType, "image/jpeg");
+  const seen = await colours(page, sent.picture, [[card.x + 120, card.y + 90], [card.x + 120, card.y + 60], [card.x - 30, card.y + 60], [card.x + 600, card.y + 60], await page.evaluate(() => [innerWidth / 2 - 60, innerHeight - 76])]);
+  assert.deepEqual(seen.size, seen.window);
+  assert.ok(near(seen.at[0], PINK), `pink where the stroke was: ${seen.at[0]}`);
+  assert.ok(near(seen.at[1], [255, 255, 255], 12), `the card is white: ${seen.at[1]}`);
+  assert.ok(near(seen.at[2], [238, 238, 238], 12), `what it lies in is grey: ${seen.at[2]}`);
+  // The toolbar, which shows while the pencil is on, is not in the picture: the page is white there.
+  assert.ok(near(seen.at[4], [255, 255, 255], 12), `nothing of the toolbar: ${seen.at[4]}`);
+  await page.close();
+});
+
+test("a window larger than a model takes is sent smaller, and one scrolled is drawn where it is scrolled to", { skip }, async () => {
+  const page = await browser.newPage({ viewport: { width: 2000, height: 900 } });
+  await page.goto(`http://localhost:${app.address().port}/card`);
+  await page.waitForFunction(() => window.__pablo?.state);
+  await page.evaluate(() => {
+    document.body.style.cssText = "margin:0;height:3000px";
+    document.body.insertAdjacentHTML("beforeend", '<div id="far" style="position:absolute;left:0;top:1500px;width:400px;height:300px;background:rgb(0,128,0)"></div><div id="stuck" style="position:fixed;right:0;top:0;width:100px;height:100px;background:rgb(0,0,200)"></div>');
+    scrollTo(0, 1400);
+  });
+  channel.setTool("pencil");
+  await page.waitForFunction(() => window.__pablo.state?.pencil === true);
+  await stroke(page, line([900, 500], [1100, 500]));
+  await page.keyboard.press("Enter");
+  const sent = await drawn();
+  const seen = await colours(page, sent.picture, [[200, 250], [200, 50], [1950, 50], [1000, 500]]);
+  assert.deepEqual(seen.size, [1568, Math.round((900 * 1568) / 2000)]);
+  assert.ok(near(seen.at[0], [0, 128, 0], 20), `what is far down the page is where it is scrolled to: ${seen.at[0]}`);
+  assert.ok(!near(seen.at[1], [0, 128, 0], 20), `and not above that: ${seen.at[1]}`);
+  assert.ok(near(seen.at[2], [0, 0, 200], 20), `what is fixed to the window stays where it is: ${seen.at[2]}`);
+  assert.ok(near(seen.at[3], PINK), `the ink is where it was drawn: ${seen.at[3]}`);
+  await page.close();
+});
+
+test("when pi does not take the drawing the ink stays, to be sent again", { skip }, async () => {
+  const page = await pencilPage();
+  await page.route("**/draw", (route) => route.abort());
+  await stroke(page, ring(await boxOf(page, "Welcome")));
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(600);
+  assert.equal((await ink(page)).strokes, 1);
+  assert.equal((await ink(page)).send, "Send");
+  await page.unroute("**/draw");
+  await page.keyboard.press("Enter");
+  assert.deepEqual(shortMarks(await drawn()), ["around: h1 Welcome"]);
+  await inkIs(page, (now) => now.strokes === 0, "sent the second time");
   await page.close();
 });

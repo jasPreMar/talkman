@@ -22,6 +22,7 @@ import { join, relative } from "node:path";
 import { ended, note, recovered, went } from "./outcome.ts";
 import { settingsFile } from "./keys.ts";
 import { Channel, PORT, type Said } from "./page.ts";
+import { describeMarks, type Mark } from "./pointed.ts";
 import { fileOf } from "./paths.ts";
 import { rangesOf } from "./lines.ts";
 import { lineTools } from "./linetools.ts";
@@ -182,6 +183,8 @@ export default function pablo(pi: ExtensionAPI): void {
       if ((said.type === "undo" || said.type === "redo") && on && last) void go(said.type, last);
       // A page may pick the model, from those offered.
       if (said.type === "model" && on && last) void pick(said.id, last).catch((error) => ui?.notify(`The model could not be changed: ${error}`, "warning"));
+      // A page may send what was drawn on it with the pencil.
+      if (said.type === "drawing" && on && last) sendDrawing(said, last);
       // A page's End leaves the mode, as `/pablo` does: once the page has been answered, since leaving closes the channel.
       if (said.type === "end" && on && last) {
         const ctx = last;
@@ -591,8 +594,36 @@ export default function pablo(pi: ExtensionAPI): void {
       notice(ctx.ui, `Press the keys to hold for pointing on the page, then Save there. Now: ${now}.`, "info");
     },
   });
+  // The pencil: a page sends a picture of itself with notes drawn on it, and what each note was drawn round
+  // or on. The model is given them as one message, and the drawing is itself what is asked. The picture goes
+  // only when there is one and the model in use is listed as taking pictures: what was drawn over, which says
+  // where each thing is written, goes either way.
+  const DRAWN_WITH = "Notes are drawn on the page in pink. Do what they ask.";
+  const DRAWN_WITHOUT = "Notes were drawn on the page.";
+  /** The words of the drawing last given to pi: they are said to the panel here, and not again as something asked. */
+  let drawnWords: string | null = null;
+  function sendDrawing(said: Said, ctx: ExtensionContext) {
+    const lines = describeMarks((said.marks ?? []) as Mark[]);
+    const given = said.picture as { data: string; mimeType: string } | null;
+    const takes = ctx.model?.input?.includes("image") === true;
+    const picture = given && takes ? given : null;
+    if (!picture && !lines) return notice(ctx.ui, given ? "This model takes no pictures, and nothing on the page was drawn over. Nothing was sent." : "The picture could not be taken, and nothing on the page was drawn over. Nothing was sent.", "warning");
+    channel.log("asked", "Sent a drawing.");
+    if (!picture) notice(ctx.ui, `${given ? "This model takes no pictures." : "The picture could not be taken."} pi was told what was drawn over.`, "warning");
+    for (const one of lines?.split("\n") ?? []) channel.log("pointed", one);
+    const words = [picture ? DRAWN_WITH : DRAWN_WITHOUT, ...(lines ? [lines] : [])].join("\n");
+    drawnWords = words;
+    const content = picture ? [{ type: "text" as const, text: words }, { type: "image" as const, data: picture.data, mimeType: picture.mimeType }] : words;
+    // While pi works, the drawing is what it does next.
+    pi.sendUserMessage(content, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
+  }
   // What is pointed at is put ahead of what is asked, typed or spoken, at the start of a run or within one.
   pi.on("input", async (event) => {
+    // A drawing was said to the panel when it was sent, and nothing is pointed at with it but what it was drawn over.
+    if (event.source === "extension" && drawnWords !== null && event.text === drawnWords) {
+      drawnWords = null;
+      return { action: "continue" as const };
+    }
     const line = on ? channel.told() : null;
     const words = event.text.trim() && !event.text.startsWith("/");
     // The status panel is sent what was asked, as pi was given it, and what was pointed at with it.

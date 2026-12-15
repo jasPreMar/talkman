@@ -23,7 +23,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checked, DEFAULT_KEYS, type Keys, load, save } from "./keys.ts";
-import { describeAll, takenAll, type Pointed } from "./pointed.ts";
+import { describeAll, takenAll, takenMarks, type Pointed } from "./pointed.ts";
 
 /** How things stand: what every page is told, whole, each time any of it changes. */
 export type State = {
@@ -37,6 +37,8 @@ export type State = {
   at: At | null;
   /** Pointing is switched on: the page shows what is under the pointer, and says what is pointed at. Not there when off. */
   pointing?: true;
+  /** The pencil is the tool: a drag on the page draws a note. Never with `pointing`. Not there when it is not. */
+  pencil?: true;
   /** The recorder of the keys held to point is open on the page. Not there when closed. */
   recording?: true;
   /** How many times the keys held to point have been saved since the channel was made: a page that sees it change asks for them anew. Not there until they are. */
@@ -61,8 +63,8 @@ export type State = {
  */
 export type At = { path: string; lines: [from: number, to: number][]; written: boolean; early?: boolean; piece?: number };
 
-/** The tools, of which one is on at a time. With "point" nothing of the mode's is over the page; "inspect" is pointing. */
-export const TOOLS = ["point", "inspect"] as const;
+/** The tools, of which one is on at a time. With "point" nothing of the mode's is over the page; "inspect" is pointing; "pencil" draws notes. */
+export const TOOLS = ["point", "inspect", "pencil"] as const;
 export type Tool = (typeof TOOLS)[number];
 
 /**
@@ -89,6 +91,10 @@ const MOST_LINES = 200;
 const MOST_LINE = 400;
 /** The most a page may say at once. */
 const MAX_BYTES = 100_000;
+/** The most a drawing may be: it carries a picture of the page. */
+const MAX_DRAWN = 4_000_000;
+/** A picture as a page sends it: what kind, and the picture itself in base64. */
+const PICTURE = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
 /** A page on this machine, by its own address or the one it asks for. */
 const HERE = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
 
@@ -176,7 +182,8 @@ export class Channel {
     if (next === this.pointing) return next;
     if (next) this.left = null;
     else this.pointed = [];
-    this.tell({ pointing: next ? true : undefined });
+    // Pointing takes the pencil's place, in one telling.
+    this.tell({ pointing: next ? true : undefined, ...(next ? { pencil: undefined } : {}) });
     this.on.heard({ type: "point", on: next });
     return next;
   }
@@ -203,12 +210,21 @@ export class Channel {
 
   /** The tool that is on. */
   get tool(): Tool {
-    return this.pointing ? "inspect" : "point";
+    return this.pointing ? "inspect" : this.state.pencil ? "pencil" : "point";
   }
 
   /** Puts a tool on in place of the one that is. Gives the one now on. */
   setTool(to: Tool): Tool {
-    this.point(to === "inspect");
+    if (to !== "pencil") {
+      this.point(to === "inspect");
+      this.tell({ pencil: undefined });
+    } else if (this.tool !== "pencil") {
+      // The pencil takes pointing's place, in one telling.
+      const was = this.pointing;
+      if (was) this.pointed = [];
+      this.tell({ pointing: undefined, pencil: true });
+      if (was) this.on.heard({ type: "point", on: false });
+    }
     return this.tool;
   }
 
@@ -234,7 +250,7 @@ export class Channel {
     this.server = null;
     this.pointed = [];
     this.left = null;
-    this.state = { ...this.state, pointing: undefined, recording: undefined };
+    this.state = { ...this.state, pointing: undefined, pencil: undefined, recording: undefined };
     if (had) this.on.pages(0);
   }
 
@@ -300,6 +316,28 @@ export class Channel {
       }
       if (url.pathname === "/record") return end(200, JSON.stringify({ recording: this.record(sent.on === true) }), json);
       return this.setKeys(sent.keys) ? end(200, JSON.stringify({ keys: this.keys }), json) : end(400, "No keys.");
+    }
+    if (request.method === "POST" && url.pathname === "/draw") {
+      // What is too long is heard out and dropped: a browser cut off while sending is told nothing at all.
+      let raw = "";
+      let long = false;
+      for await (const part of request) {
+        if (!long) raw += part;
+        if (raw.length > MAX_DRAWN) {
+          long = true;
+          raw = "";
+        }
+      }
+      if (long) return end(400, "Too long.");
+      let sent: { picture?: unknown; marks?: unknown } | null = null;
+      try {
+        sent = JSON.parse(raw);
+      } catch {}
+      if (!sent || typeof sent !== "object") return end(400, "Not understood.");
+      // What is no picture is left out, and the rest still goes: what was drawn over says the most.
+      const found = typeof sent.picture === "string" ? PICTURE.exec(sent.picture) : null;
+      this.on.heard({ type: "drawing", picture: found ? { data: found[2], mimeType: found[1] } : null, marks: takenMarks(sent.marks) });
+      return end(200, JSON.stringify({ taken: true }), "application/json; charset=utf-8");
     }
     if (request.method === "POST" && url.pathname === "/say") {
       let raw = "";

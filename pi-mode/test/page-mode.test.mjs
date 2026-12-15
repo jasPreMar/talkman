@@ -582,3 +582,70 @@ test("a model picked while pi works is refused, and the panel says why", async (
   assert.deepEqual(pi.requests().map((request) => request.model), ["middle", "middle"]);
   page.close();
 });
+
+// The pencil: a drawing a page sends is given to the model as one message, with its picture when the model takes pictures.
+
+// The smallest picture there is: one red dot.
+const SHOT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const MARKS_DRAWN = [
+  { how: "around", all: [{ tag: "h1", text: "Welcome", file: "src/page.jsx", line: 2 }] },
+  { how: "on", all: [{ tag: "button", text: "Start", file: "src/button.jsx", line: 1 }] },
+];
+const draw = (at, sent) => fetch(`${at}/draw`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify(sent) });
+/** What the model's service was last sent as the user's words: each part, a picture as its first letters. */
+const lastAsked = (pi) => {
+  const content = pi.requests().at(-1)?.messages.filter((message) => message.role === "user").at(-1)?.content;
+  return (typeof content === "string" ? [{ type: "text", text: content }] : content ?? []).map((part) => (part.type === "text" ? part.text : part.image_url?.url.slice(0, 40)));
+};
+const noted = [{ says: "Notes", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }, { says: "slow", then: [{ text: "done" }] }];
+
+test("a drawing is given to a model that takes pictures as one message: what to do, what was drawn over, and the picture", async () => {
+  const { pi, at, cwd } = await project(noted, { args: ["--pablo"], pictures: true });
+  await pi.prompt("/point off");
+  const page = await listen(`${at}/events`, ORIGIN);
+  assert.equal((await draw(at, { picture: SHOT, marks: MARKS_DRAWN })).status, 200);
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.deepEqual(lastAsked(pi), ['Notes are drawn on the page in pink. Do what they ask.\nDrawn around: <h1> "Welcome" (src/page.jsx:2)\nDrawn on: <button> "Start" (src/button.jsx:1)', SHOT.slice(0, 40)]);
+  assert.match(readFileSync(join(cwd, "src/page.jsx"), "utf8"), /Hello/);
+  assert.deepEqual(linesOf(page), ["asked: Sent a drawing.", 'pointed: Drawn around: <h1> "Welcome" (src/page.jsx:2)', 'pointed: Drawn on: <button> "Start" (src/button.jsx:1)', "doing: Editing src/page.jsx", "outcome: Changed src/page.jsx."]);
+  page.close();
+});
+
+test("a drawing for a model that takes no pictures is given as what was drawn over, without one, and the panel says so", async () => {
+  const { pi, at } = await project(noted, { args: ["--pablo"] });
+  await pi.prompt("/point off");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await draw(at, { picture: SHOT, marks: MARKS_DRAWN });
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.deepEqual(lastAsked(pi), ['Notes were drawn on the page.\nDrawn around: <h1> "Welcome" (src/page.jsx:2)\nDrawn on: <button> "Start" (src/button.jsx:1)']);
+  assert.deepEqual(linesOf(page, ["asked", "notice", "pointed"]).filter((line) => !/^notice: (Page|Listening|Not listening)/.test(line)).slice(0, 3), ["asked: Sent a drawing.", "notice: This model takes no pictures. pi was told what was drawn over.", 'pointed: Drawn around: <h1> "Welcome" (src/page.jsx:2)']);
+  page.close();
+});
+
+test("a drawing whose picture could not be taken goes without it and the panel says so; with nothing drawn over either, nothing is sent", async () => {
+  const { pi, at } = await project(noted, { args: ["--pablo"], pictures: true });
+  await pi.prompt("/point off");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await draw(at, { picture: null, marks: [] });
+  await eventually(() => page.lines.some((line) => line.kind === "notice" && /Nothing was sent/.test(line.text)));
+  assert.equal(pi.requests().length, 0);
+  assert.deepEqual(linesOf(page, ["asked"]), []);
+  await draw(at, { picture: null, marks: MARKS_DRAWN });
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.match(lastAsked(pi)[0], /^Notes were drawn on the page\.\nDrawn around/);
+  assert.equal(linesOf(page, ["notice"]).includes("notice: The picture could not be taken. pi was told what was drawn over."), true, linesOf(page, ["notice"]).join("\n"));
+  page.close();
+});
+
+test("a drawing sent while pi works is the next thing it does", async () => {
+  const { pi, at, cwd } = await project(noted, { args: ["--pablo"], pictures: true, delay: 500 });
+  await pi.prompt("/point off");
+  const page = await listen(`${at}/events`, ORIGIN);
+  const first = pi.prompt("slow please");
+  await eventually(() => page.lines.some((line) => line.text === "slow please"));
+  await draw(at, { picture: SHOT, marks: MARKS_DRAWN });
+  await first;
+  await eventually(() => /Hello/.test(readFileSync(join(cwd, "src/page.jsx"), "utf8")), 8000);
+  assert.equal(lastAsked(pi).at(-1), SHOT.slice(0, 40));
+  page.close();
+});
