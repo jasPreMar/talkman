@@ -35,7 +35,8 @@ export async function start({ cwd, script, args = [], bin = piBin(), extension =
   const model = script ? await serve(script, { log, delay, typing, quiet }) : null;
   // The channel to the page and the door for heard words take any free port unless a test names one, so pis run side by side never meet.
   // No tap unless a test names one: whether this machine has one built must change no test.
-  const env = { PABLO_PAGE_PORT: "0", PABLO_VOICE_PORT: "0", ...process.env, PABLO_VOICE_TAP: "", ...more };
+  // Each pi keeps its record of itself in its own folder unless a test names one to share: it never meets a real Pablo's.
+  const env = { PABLO_PAGE_PORT: "0", PABLO_VOICE_PORT: "0", ...process.env, PABLO_VOICE_TAP: "", PABLO_RUNNING: join(dir, "running"), ...more };
   // A name given as undefined is taken away, so a test can start pi without it.
   for (const name of Object.keys(more)) if (more[name] === undefined) delete env[name];
   const chosen = [];

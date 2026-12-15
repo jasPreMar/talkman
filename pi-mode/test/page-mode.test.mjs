@@ -216,12 +216,13 @@ test("a page that says hello is shown in pi's footer until it goes", async () =>
   assert.equal(await eventually(() => status(pi.records, "pablo-page") === undefined), true);
 });
 
-test("when another pi has the port, the mode still works and says the page will not be told", async () => {
+// What a second pi's own page is given is in apps-mode.test.mjs.
+test("when another pi has the port, the mode works and says nothing of it: this pi answers on a port of its own", async () => {
   const first = await project([]);
   await first.pi.prompt("/pablo");
   const second = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }], { port: first.port });
   const turned = await second.pi.prompt("/pablo");
-  assert.match(notices(turned.records).join("\n"), new RegExp(`port ${first.port}`));
+  assert.doesNotMatch(notices(turned.records).join("\n"), /port|page/);
   const run = await second.pi.prompt("greet");
   assert.match(notices(run.records).join("\n"), /Changed src\/page\.jsx\./);
 });

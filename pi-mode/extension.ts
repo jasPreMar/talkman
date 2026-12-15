@@ -29,6 +29,7 @@ import { shown } from "./shown.ts";
 import { changed, found, pathOf } from "./where.ts";
 import { RULES, RULES_BY_LINE } from "./rules.ts";
 import { quiet } from "./quiet.ts";
+import { runningDir } from "./running.ts";
 import { disk, type Entry, History, type Step } from "./steps.ts";
 import { Records } from "./stream/record.ts";
 import { type Early, Speculator } from "./stream/speculate.ts";
@@ -179,7 +180,7 @@ export default function pablo(pi: ExtensionAPI): void {
       if (count === 0) ui?.setStatus(PAGE_STATUS, undefined);
       watch();
     },
-  }, { keysFile: settingsFile() });
+  }, { keysFile: settingsFile(), running: { dir: runningDir(), cwd: process.cwd() } });
   // A page is told whether pi is listening for a voice. Until the hearing says so, this pi has none.
   channel.tell({ hearing: "none" });
   pi.events.on(VOICE_SET, (data) => {
@@ -329,11 +330,12 @@ export default function pablo(pi: ExtensionAPI): void {
     }
     if (channel.isOpen) return;
     const port = Number(process.env.PABLO_PAGE_PORT ?? PORT);
+    // Another pi in the mode, for another app, may have the port: this one then answers on a port of its own,
+    // and its app's page is sent there (see page.ts).
     try {
-      await channel.open(port);
+      await channel.join(port);
     } catch (error) {
-      const busy = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
-      ctx.ui.notify(busy ? `Something is already using port ${port}, most likely another pi in Pablo mode. This one works as usual, but the page will not be told what it does.` : `The page will not be told what pi does: ${error}`, "warning");
+      ctx.ui.notify(`The page will not be told what pi does: ${error}`, "warning");
     }
   }
   /**

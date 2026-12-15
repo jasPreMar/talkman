@@ -274,3 +274,39 @@ test("the recorder of keys is opened and closed for every page, and closing the 
   assert.equal(made.recording, false);
   page.close();
 });
+
+test("a channel that is the only one says it is every page's own, and says so only to a page", async () => {
+  const { at } = await channel();
+  const port = Number(new URL(at).port);
+  const asked = await fetch(`${at}/mine`, { headers: { Origin: PAGE } });
+  assert.equal(asked.headers.get("access-control-allow-origin"), PAGE);
+  assert.deepEqual(await asked.json(), { port });
+  // Without a page's address there is no app to find a pi for.
+  assert.deepEqual(await (await fetch(`${at}/mine`)).json(), { port: null });
+  assert.equal((await fetch(`${at}/mine`, { headers: { Origin: "https://example.com" } })).status, 403);
+});
+
+test("a channel that finds the tag's port taken opens on its own, keeps a record of itself, and answers at the tag's port once it is free", async () => {
+  const { made: first, at } = await channel();
+  const door = Number(new URL(at).port);
+  const dir = join(mkdtempSync(join(tmpdir(), "pablo-running-")), "running");
+  const second = new Channel({ heard: () => {}, pages: () => {} }, { running: { dir, cwd: "/work/app" } });
+  open.push(second);
+  const port = await second.join(door);
+  assert.notEqual(port, door);
+  const kept = JSON.parse(readFileSync(join(dir, `${process.pid}.json`), "utf8"));
+  assert.deepEqual({ pid: kept.pid, cwd: kept.cwd, port: kept.port }, { pid: process.pid, cwd: "/work/app", port });
+  first.close();
+  const until = Date.now() + 5000;
+  let answered = false;
+  while (!answered && Date.now() < until) {
+    answered = await fetch(`http://127.0.0.1:${door}/pablo.js`).then((response) => response.status === 200, () => false);
+    if (!answered) await new Promise((done) => setTimeout(done, 50));
+  }
+  assert.equal(answered, true);
+  // Closed, it answers at neither port, and its record is gone.
+  second.close();
+  await assert.rejects(fetch(`http://127.0.0.1:${door}/pablo.js`));
+  await assert.rejects(fetch(`http://127.0.0.1:${port}/pablo.js`));
+  assert.throws(() => readFileSync(join(dir, `${process.pid}.json`)));
+});

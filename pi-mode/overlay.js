@@ -21,11 +21,19 @@
 // And while pi draws a change a piece at a time, before the edit is made, it tells pi when the page fails,
 // and when the page has drawn a piece without failing: pi waits for that before it writes the next one.
 //
+// More than one pi may be in the mode at once, each for a different app, and every app has this same tag. So
+// the address in the tag is only where the page asks which pi is its own app's (GET /mine). It then listens
+// and speaks to that one alone. While no Pablo is running for its app it draws nothing, though one may be
+// running for another, and asks again every little while.
+//
 // It touches nothing of the page's own: what it draws is in a shadow root on one element of its own, what
 // goes wrong on the page it only listens for, and when pi is not there it draws nothing and quietly keeps trying.
 (() => {
   if (window.__pablo) return;
-  const base = new URL(document.currentScript.src).origin;
+  /** The address in the tag: where the scripts come from, and where the page asks which pi is its own. */
+  const door = new URL(document.currentScript.src).origin;
+  /** Where this page's own pi answers, or null while no Pablo is found for this page's app. */
+  let base = null;
 
   const followers = new Set();
   const pablo = {
@@ -63,6 +71,7 @@
     /** Says something to pi: a kind, and whatever goes with it. */
     say(type, more = {}) {
       // Sent as plain text so the browser asks no leave first; pi reads it as JSON.
+      if (!base) return Promise.resolve(false);
       return fetch(`${base}/say`, { method: "POST", body: JSON.stringify({ ...more, type }) }).then((response) => response.ok, () => false);
     },
   };
@@ -81,14 +90,51 @@
   /** Whether the dialog was up when last looked for. pi is told each time that changes, and with each hello. */
   let failing = false;
 
-  // EventSource tries again by itself when pi goes away or is reloaded.
-  const source = new EventSource(`${base}/events`);
-  source.onopen = () => {
-    failing = dialog();
-    pablo.say("hello", { url: location.href, failing });
-  };
-  source.onmessage = (event) => set(JSON.parse(event.data));
-  source.onerror = () => set(null);
+  /** How long until the page asks again which pi is its own, in ms: when it has none, and when the one it had is gone. */
+  const ASK_AGAIN = 2000;
+  const LOST = 1000;
+  /** Asks at the tag's address which pi is this page's app's, and listens to it. With none, or no answer, asks again later. */
+  async function find() {
+    let port = null;
+    try {
+      const answer = await fetch(`${door}/mine`);
+      if (answer.ok) port = (await answer.json()).port;
+    } catch {
+      // No pi is in the mode at all.
+    }
+    if (!port) return void setTimeout(find, ASK_AGAIN);
+    const mine = new URL(door);
+    mine.port = port;
+    base = mine.origin;
+    const source = new EventSource(`${base}/events`);
+    source.onopen = () => {
+      failing = dialog();
+      pablo.say("hello", { url: location.href, failing });
+    };
+    source.onmessage = (event) => {
+      const first = !pablo.state;
+      set(JSON.parse(event.data));
+      // A page that is in front when it finds its pi is the one turned to.
+      if (first && document.hasFocus()) front();
+    };
+    // Its pi is gone, or has left the mode. Another may be this app's by now, so it is asked for afresh.
+    source.onerror = () => {
+      source.close();
+      base = null;
+      setTimeout(find, LOST);
+      set(null);
+    };
+  }
+  find();
+
+  // With more than one Pablo, the one that hears is the one last turned to. A page whose pi is not hearing
+  // says when it is turned to: brought to the front, or clicked. A pi that was muted stays muted for that.
+  function front() {
+    if (pablo.state && pablo.state.hearing === "off" && document.visibilityState === "visible") pablo.say("front");
+  }
+  addEventListener("focus", front);
+  addEventListener("pointerdown", front, true);
+  document.addEventListener("visibilitychange", front);
 
   // A change drawn a piece at a time (`at.early`) is code the model has not finished typing, put in the file
   // for the page to draw. If the page fails on a piece, pi is told, and takes back what it drew: the edit is
@@ -435,7 +481,7 @@
   // The library that reads where elements were written. Asking once about everything, when it has loaded,
   // means the first outline does not wait for what the library has to fetch.
   const library = document.createElement("script");
-  library.src = `${base}/source.js`;
+  library.src = `${door}/source.js`;
   library.async = true;
   library.onload = () => {
     for (const element of document.querySelectorAll("body *")) pablo.sourceOf(element).catch(() => {});
@@ -799,7 +845,7 @@
   const live = () => !ending && (pointing || aiming);
   /** What was last asked of the switch: what is said to pi waits for it, so pi hears them in order. */
   let switched = Promise.resolve();
-  const turn = (on) => (switched = fetch(`${base}/point`, { method: "POST", body: JSON.stringify({ on }) }).catch(() => {}));
+  const turn = (on) => (switched = !base ? Promise.resolve() : fetch(`${base}/point`, { method: "POST", body: JSON.stringify({ on }) }).catch(() => {}));
   /** What the pointer is over. */
   let aimed = null;
   /** What is locked with a click, in the order it was: the element, its box drawn, and what it was, to find it again. */
@@ -1175,7 +1221,8 @@
       return void tell();
     }
     if (!event.repeat) down.add(event.code);
-    const match = matched();
+    // With no pi for this page's app there is nothing to point for, and the keys are the page's own.
+    const match = Boolean(pablo.state) && matched();
     if (match && !aiming && !event.repeat) begin();
     // Another key pressed with it means something else was meant: nothing is pointed at.
     else if (!match && aiming) stop();

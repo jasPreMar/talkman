@@ -4,8 +4,11 @@
 // What it hears is the microphone, or a recording played in its place (`file`), or what a program writes to its
 // output (`program`): that is how the computer's own sound is heard, through the tap in tap/.
 //
-// It is told one thing, { kind: "stop" }: the sound is let go and the thread ends by itself, between one piece
+// It is told { kind: "stop" }: the sound is let go and the thread ends by itself, between one piece
 // of sound and the next. Ended from outside in the middle of a piece, the model can bring the whole of pi down.
+// And { kind: "pause" } and { kind: "resume" }, for when another pi is the one that hears: paused, the sound
+// stays open, so that hearing again is at once, but none of it is turned into words, and what was half heard
+// is dropped.
 //
 // It says:
 //   { kind: "ready" }                    the microphone is open and the model loaded
@@ -30,7 +33,16 @@ const say = (message) => parentPort.postMessage(message);
 /** What lets go of the sound: the microphone closed, the program stopped. */
 const lettingGo = [];
 let stopped = false;
+/** Paused from the start when told so, and whenever told since. */
+let paused = workerData.paused === true;
+/** What drops a half-heard stretch, once there is something that hears. */
+let letGo = () => {};
 parentPort.on("message", (told) => {
+  if (told?.kind === "pause" || told?.kind === "resume") {
+    paused = told.kind === "pause";
+    if (paused) letGo();
+    return;
+  }
   if (told?.kind !== "stop" || stopped) return;
   stopped = true;
   for (const letGo of lettingGo) {
@@ -148,8 +160,9 @@ if (sherpa && (file || program || decibri)) {
       onWords: (text) => say({ kind: "words", text }),
       onSettled: (text, times) => say({ kind: "settled", text, times }),
     });
-    /** Nothing more is heard once this has been told to stop. */
-    const hear = (pcm) => stopped || taken(pcm);
+    letGo = () => taken.letGo();
+    /** Nothing more is heard once this has been told to stop, and nothing while it is paused. */
+    const hear = (pcm) => stopped || paused || taken(pcm);
     say({ kind: "ready" });
     if (program) output(program, hear);
     else if (file) play(sherpa, file, hear).catch((error) => say({ kind: "failed", why: "microphone", detail: error.message }));

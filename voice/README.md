@@ -35,6 +35,18 @@ On a Mac, `setup.sh` also builds a small program that hears what the computer pl
 
 A 0.4 second rule sends short pieces: a pause for thought ends a stretch. That is meant. Pieces are not joined here; pi and the model read them together.
 
+## More than one Pablo
+
+Pablo may be running in several apps at once. Every one of them opens the same microphone, so words said once are heard by all of them. One takes them, and the others let what they hear go.
+
+- **The Pablo last turned to hears.** A Pablo takes the hearing when its page is brought to the front or clicked, when something is typed in its terminal, when it is unmuted, and when it starts.
+- **The others show as muted.** Their footer says `voice · listening elsewhere`, and the microphone on their page's toolbar is struck through, because they are not hearing. Turning to one, or pressing that microphone, makes it the one that hears.
+- **Mute is one Pablo's own.** `/voice`, or the microphone on its page, mutes that Pablo and changes no other. A muted Pablo keeps its turn: no other starts to hear because of it, and it stays muted when its page is turned to, until it is unmuted.
+- **When the Pablo that hears ends**, or leaves the mode, the one that began listening last of those left hears.
+- What the computer plays is shared out with the microphone: only the Pablo that hears takes it.
+
+How (`turn.mjs`): each pi that is listening keeps a small file in `~/.pablo/running/` (`PABLO_RUNNING` names another folder), and one more file there names the pi that hears. Each pi looks four times a second. One that is not named tells its listener to pause: the microphone stays open, so hearing again is at once, but no sound is turned into words, and what was half heard is dropped. Words are also checked against the turn at the moment they would be given to pi.
+
 ## Settings
 
 | Name | Is | Start |
@@ -55,10 +67,12 @@ cd voice && node --test
 - `test/words.test.mjs`: what pi does with words once heard (take-back, the queue), through pi with the scripted stand-in. The words are posted at a door kept for that, so each arrives exactly when the test says.
 - `test/hearing.test.mjs`: a recording played in place of the microphone, through the real model, into pi. It needs `sh setup.sh` to have been run, and is skipped with a line saying so when it has not. `sh setup.sh small` also fetches a small, poor model that loads faster, which these tests use when it is there.
 
+- `test/turn.test.mjs`: which pi hears, of several. Needs nothing.
+- `test/shared.test.mjs`: two pis listening at once, through pi with the scripted stand-in: words said to both are taken by one, and what moves the hearing. The words are posted at each pi's door, marked as the microphone's.
 - `test/pieces.test.mjs`: a program's output cut into the even pieces the model is given. Needs nothing.
 - `test/computer.test.mjs`: the computer heard, switched on and off, with a pretend tap (`tap/pretend.mjs`) that plays the recording. The tests that hear need what `hearing.test.mjs` needs.
 
-The real microphone and the real tap are not tested.
+The real microphone and the real tap are not tested. Nor is one voice into two real pis: the listener's pause was tried by hand with a spoken recording, and has no test that runs without the model.
 
 ## For scripts: words that are not spoken
 
@@ -67,6 +81,8 @@ With `PABLO_VOICE_PORT` naming a port (0 is any free one), pi opens a door on th
 ```bash
 curl -X POST 'http://127.0.0.1:PORT/heard?t=KEY' -d '{"text":"make the title bigger"}'
 ```
+
+Words posted there are for that pi alone, whichever Pablo hears. With `"shared": true` beside the text they are taken as the microphone's, which every pi hears: a pi that is not the one hearing lets them go, and answers `{"given":"elsewhere"}`.
 
 The tests and the test rig (`spikes/rig/`) use it. It is shut otherwise. Run by a script, with no one at a terminal, pi never opens the microphone.
 

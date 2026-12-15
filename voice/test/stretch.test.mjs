@@ -107,3 +107,22 @@ test("a longer quiet can be asked for", () => {
   const { settled } = play("###" + ".".repeat(6) + "###" + ".".repeat(12), { quietMs: 800 });
   assert.equal(settled.length, 1);
 });
+
+test("let go in the middle of a stretch, what was half heard is dropped: the next stretch starts clean", () => {
+  let clock = 1000;
+  const model = pretend();
+  const settled = [];
+  const hear = stretches({ recognizer: model, quietMs: 400, level: 0.015, rate: RATE, now: () => clock, onSettled: (text) => settled.push(text) });
+  const run = (pattern) => {
+    for (const mark of pattern) {
+      clock += 80;
+      hear(piece(mark === "#"));
+    }
+  };
+  run("########"); // words are on their way, and the stretch is not over
+  hear.letGo();
+  run(".".repeat(12)); // the quiet that would have ended it
+  assert.deepEqual(settled, []);
+  run("###" + ".".repeat(12));
+  assert.deepEqual(settled, ["w1 w2 w3"]);
+});
