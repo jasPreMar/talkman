@@ -4,10 +4,10 @@
 //   <script src="http://127.0.0.1:3418/pablo.js" async></script>
 //
 // It listens to pi, says hello back, and keeps how things stand where anything drawn on the page can read it.
-// It draws three things. A small badge in a corner says whether pi is working and what changed last. While
-// pi edits, a filled outline that says "Changing…" lies over whatever on the page is drawn from the lines
-// being edited, and says "✓ Changed" once they are written. And a toolbar at
-// the bottom, shown while the pointer is near it, switches pointing and listening and takes a change back.
+// It draws two things. While pi edits, a filled outline that says "Changing…" lies over whatever on the page
+// is drawn from the lines being edited, and says "✓ Changed" once they are written. And a toolbar at the
+// bottom, shown while the pointer is near it: its light says whether pi is working and what changed last,
+// and its tools switch pointing and listening, take a change back, and leave the mode.
 //
 // Which element comes from which lines is read on the page where it can be: from the code of the component
 // that writes the element, which a build for development marks with the file and line of each. Where that
@@ -443,19 +443,12 @@
   };
   (document.head || document.documentElement).appendChild(library);
 
-  // One badge, bottom right, and the outlines, which lie wherever their elements are.
+  // The toolbar, and the outlines, which lie wherever their elements are.
   const host = document.createElement("pablo-overlay");
   host.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:2147483647;pointer-events:none;";
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `
     <style>
-      .badge { display: none; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px;
-        font: 12px/1.4 ui-sans-serif, system-ui, sans-serif; color: #fff; background: rgba(20, 20, 20, 0.82);
-        max-width: 60vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .badge[data-state] { display: inline-flex; }
-      .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #6b7280; }
-      [data-state="working"] .dot { background: #f59e0b; animation: pulse 0.9s ease-in-out infinite; }
-      [data-state="done"] .dot { background: #22c55e; }
       @keyframes pulse { 50% { opacity: 0.25; } }
       .mark, .lock { position: fixed; box-sizing: border-box; --tint: 245 158 11; --r: 4px; }
       .mark { opacity: 1; transition: opacity 0.35s ease-out; }
@@ -518,11 +511,13 @@
         transition: opacity 0.15s ease-out, transform 0.15s ease-out, visibility 0s 0.15s; }
       .toolbar.there { display: flex; }
       .toolbar.near { opacity: 1; visibility: visible; transform: translate(-50%, 0); pointer-events: auto; transition-delay: 0s; }
-      .toolbar .status { position: relative; display: flex; align-items: center; align-self: stretch; padding: 0 8px 0 12px; }
-      .toolbar .light { width: 8px; height: 8px; border-radius: 50%; background: oklch(0.723 0.219 149.579); }
-      .toolbar .light.off { background: #9ca3af; }
-      .toolbar .tip { position: absolute; bottom: 100%; left: 4px; margin-bottom: 8px; padding: 4px 8px; border-radius: 6px; white-space: nowrap;
-        font-size: 12px; line-height: 16px; color: #fff; background: oklch(0.205 0 0); box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+      .toolbar .status { --tone: #9ca3af; position: relative; display: flex; align-items: center; align-self: stretch; padding: 0 8px 0 12px; }
+      .toolbar .status:has([data-state="working"]) { --tone: #f59e0b; }
+      .toolbar .status:has([data-state="done"]) { --tone: oklch(0.723 0.219 149.579); }
+      .toolbar .light { width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
+      .toolbar .light[data-state="working"] { animation: pulse 0.9s ease-in-out infinite; }
+      .toolbar .tip { position: absolute; bottom: 100%; left: 16px; transform: translateX(-50%); margin-bottom: 8px; padding: 4px 8px; border-radius: 6px; white-space: nowrap;
+        font-size: 12px; line-height: 16px; color: #fff; background: var(--tone); box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
         opacity: 0; pointer-events: none; transition: opacity 0.15s cubic-bezier(0.4, 0, 0.2, 1); }
       .toolbar .status:hover .tip { opacity: 1; }
       .toolbar .rule { width: 1px; height: 16px; background: rgb(0 0 0 / 0.15); }
@@ -532,21 +527,24 @@
       .toolbar button:hover { color: oklch(0.205 0 0); background: rgb(0 0 0 / 0.1); }
       .toolbar button:active { background: rgb(0 0 0 / 0.15); }
       .toolbar button:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
-      .toolbar [data-tool="point"][aria-pressed="true"], .toolbar [data-tool="computer"][aria-pressed="true"] { color: #fff; background: #3b82f6; }
+      .toolbar [data-tool="point"][aria-pressed="true"] { color: #fff; background: #3b82f6; }
+      .toolbar [data-tool="end"] { color: #fff; background: oklch(0.637 0.237 25.331); }
+      .toolbar [data-tool="end"]:hover { color: #fff; background: oklch(0.577 0.245 27.325); }
+      .toolbar [data-tool="end"]:active { background: oklch(0.505 0.213 27.518); }
       .toolbar svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
       .toolbar [data-tool="redo"] svg { transform: scaleX(-1); }
-      .toolbar [data-tool="voice"] .struck { display: none; }
-      .toolbar [data-tool="voice"][aria-pressed="true"] svg { color: oklch(0.637 0.237 25.331); }
-      .toolbar [data-tool="voice"][aria-pressed="true"] .struck { display: inline; }
+      .toolbar .struck { display: none; }
+      .toolbar :is([data-tool="voice"], [data-tool="computer"])[aria-pressed="true"] svg { color: oklch(0.637 0.237 25.331); }
+      .toolbar [aria-pressed="true"] .struck { display: inline; }
       @media (prefers-color-scheme: dark) {
         .toolbar { color: #fff; background: oklch(0.205 0 0 / 0.9); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 3px 0 rgb(0 0 0 / 0.05), 0 1px 2px -1px rgb(0 0 0 / 0.05); }
-        .toolbar .tip { color: oklch(0.205 0 0); background: #fff; }
         .toolbar .rule { background: rgb(255 255 255 / 0.2); }
         .toolbar button { color: rgb(255 255 255 / 0.8); }
         .toolbar button:hover { color: #fff; background: rgb(255 255 255 / 0.15); }
         .toolbar button:active { background: rgb(255 255 255 / 0.25); }
+        .toolbar [data-tool="end"], .toolbar [data-tool="end"]:hover { color: #fff; }
       }
-      @media (prefers-reduced-motion: reduce) { .dot, .mark::before { animation: none !important; } .toolbar, .toolbar .tip { transition: none; } }
+      @media (prefers-reduced-motion: reduce) { .toolbar .light, .mark::before { animation: none !important; } .toolbar, .toolbar .tip { transition: none; } }
     </style>
     <div class="margin"></div><div class="edge"></div><div class="padding"></div><div class="point"></div>
     <span class="num"></span><span class="chip edgenum"></span><svg class="arc"><path /></svg><span class="chip radius"></span>
@@ -563,18 +561,11 @@
       <span class="rule"></span>
       <span class="group"><button type="button" data-tool="point" aria-label="Point" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3l7 17 2.5-7.5L21 10z" /></svg></button></span>
       <span class="group"><button type="button" data-tool="voice" aria-label="Mute" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v1a7 7 0 0 0 14 0v-1" /><path d="M12 18v4" /><path class="struck" d="M3 3l18 18" /></svg></button></span>
-      <span class="group"><button type="button" data-tool="computer" aria-label="Hear the computer" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /><path d="M18.5 5.5a9 9 0 0 1 0 13" /></svg></button></span>
+      <span class="group"><button type="button" data-tool="computer" aria-label="Hear the computer" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8" /><path d="M12 17v4" /><path class="struck" d="M3 3l18 18" /></svg></button></span>
       <span class="group"><span class="rule"></span><button type="button" data-tool="undo" aria-label="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg></button></span>
       <span class="group" hidden><button type="button" data-tool="redo" aria-label="Redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg></button></span>
-    </div>
-    <div class="badge" part="badge"><span class="dot"></span><span class="words"></span></div>`;
-  const badge = root.querySelector(".badge");
-  const words = root.querySelector(".words");
-  pablo.follow((state) => {
-    if (!state) return badge.removeAttribute("data-state");
-    badge.dataset.state = state.working ? "working" : state.line ? "done" : "idle";
-    words.textContent = state.working ? "Working" : state.line || "Pablo";
-  });
+      <span class="group"><button type="button" data-tool="end" aria-label="End"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg></button></span>
+    </div>`;
 
   // The outlines. `target` is where pi says the edit is. It is kept a little past the end of a run, so that
   // what was changed is seen once the page has drawn it, and then the outlines fade.
@@ -1306,8 +1297,8 @@
 
   // The toolbar: at the bottom of the page, in the middle, there while pi is and shown only while the pointer
   // is near the bottom, so that it is never over what is being looked at. Its light says whether pi is
-  // listening for a voice. Its tools switch pointing, switch the listening, switch whether what the computer plays is heard too, and take the last change back or
-  // put it back. Each shows only what pi says is so: a click asks pi, and nothing here changes until pi answers.
+  // working, and resting on it says what changed last. Its tools switch pointing, switch the listening, switch
+  // whether what the computer plays is heard too, take the last change back or put it back, and leave the mode. Each shows only what pi says is so: a click asks pi, and nothing here changes until pi answers.
   /** How near the bottom edge of the page the pointer must be for the toolbar to show, in pixels. */
   const NEAR = 72;
   const bar = root.querySelector(".toolbar");
@@ -1332,9 +1323,8 @@
   pablo.follow((state) => {
     bar.classList.toggle("there", Boolean(state));
     if (!state) return;
-    const listening = !state.hearing;
-    light.classList.toggle("off", !listening);
-    tip.textContent = listening ? "Listening" : "Not listening";
+    light.dataset.state = state.working ? "working" : state.line ? "done" : "idle";
+    tip.textContent = state.working ? "Working" : state.line || "Pablo";
     light.setAttribute("aria-label", `Pablo: ${tip.textContent}`);
     toolOf("point").setAttribute("aria-pressed", String(Boolean(state.pointing)));
     // A pi with no hearing has no microphone to switch.
@@ -1343,12 +1333,13 @@
     toolOf("voice").setAttribute("aria-label", state.hearing === "off" ? "Unmute" : "Mute");
     // The computer's own sound is heard only when asked for, and where there is no way to hear it there is no tool.
     toolOf("computer").parentElement.hidden = state.hearing === "none" || !state.computer;
-    toolOf("computer").setAttribute("aria-pressed", String(state.computer === "on"));
+    // Struck through in red while it is not heard, as the microphone is while it is off.
+    toolOf("computer").setAttribute("aria-pressed", String(state.computer !== "on"));
     toolOf("computer").setAttribute("aria-label", state.computer === "on" ? "Stop hearing the computer" : "Hear the computer");
     toolOf("redo").parentElement.hidden = !state.redo;
   });
   toolOf("point").addEventListener("click", () => turn(!pointing));
-  for (const name of ["voice", "computer", "undo", "redo"]) toolOf(name).addEventListener("click", () => pablo.say(name));
+  for (const name of ["voice", "computer", "undo", "redo", "end"]) toolOf(name).addEventListener("click", () => pablo.say(name));
 
   const mount = () => document.documentElement.appendChild(host);
   if (document.documentElement) mount();

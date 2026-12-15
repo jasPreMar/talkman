@@ -167,6 +167,11 @@ export default function pablo(pi: ExtensionAPI): void {
       if (said.type === "keys" && Array.isArray(said.keys)) ui?.notify(`Hold to point: ${(said.keys as string[][]).map((one) => one.join(" + ")).join(", or ")}. Saved.`, "info");
       // A page may ask for the last change to be taken back or put back, as `/undo` and `/redo` do.
       if ((said.type === "undo" || said.type === "redo") && on && last) void go(said.type, last);
+      // A page's End leaves the mode, as `/pablo` does: once the page has been answered, since leaving closes the channel.
+      if (said.type === "end" && on && last) {
+        const ctx = last;
+        setTimeout(() => void switchMode(false, ctx), 0);
+      }
       pi.events.emit(PAGE_SAID, said);
     },
     pages(count) {
@@ -392,13 +397,18 @@ export default function pablo(pi: ExtensionAPI): void {
   pi.registerCommand("pablo", {
     description: "Switch Pablo mode on or off: small changes to a running app, one undoable step for each thing asked",
     handler: async (args, ctx) => {
+      const asked = args.trim().toLowerCase();
+      await switchMode(asked === "on" ? true : asked === "off" ? false : !on, ctx);
+    },
+  });
+
+  /** Switches the mode, from `/pablo` or from a page's End. */
+  async function switchMode(next: boolean, ctx: ExtensionContext) {
       // A run is all in the mode or all out of it, so that what it writes is never half a step.
       if (!ctx.isIdle()) {
         ctx.ui.notify("Pablo mode can be switched when pi has finished.", "warning");
         return;
       }
-      const asked = args.trim().toLowerCase();
-      const next = asked === "on" ? true : asked === "off" ? false : !on;
       if (next !== on) {
         on = next;
         changeOver();
@@ -416,8 +426,7 @@ export default function pablo(pi: ExtensionAPI): void {
         await announce(ctx);
       }
       ctx.ui.notify(on ? "Pablo mode is on. Say what to change. /undo and /redo move one change at a time, and /pablo leaves." : "Pablo mode is off.", "info");
-    },
-  });
+  }
 
   /** What was written since the last thing asked is one step, and one line says what changed. */
   function close(ctx: ExtensionContext, aborted: boolean, over = true): Step | null {

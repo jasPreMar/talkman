@@ -175,6 +175,19 @@ test("a page is told when the computer is heard and when it is not, and a page t
   page.close();
 });
 
+test("a page that says end has Pablo mode switched off, as /pablo does, and is told pi is gone", async () => {
+  const { pi, at } = await project([]);
+  await pi.prompt("/pablo");
+  assert.equal(status(pi.records), "pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await page.next();
+  await fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type: "end" }) });
+  for (let tries = 0; tries < 100 && status(pi.records) !== undefined; tries++) await new Promise((done) => setTimeout(done, 20));
+  assert.equal(status(pi.records), undefined);
+  assert.match(notices(pi.records).join("\n"), /Pablo mode is off/);
+  page.close();
+});
+
 test("a page is told when pi stops listening and when it listens again, and a page that says voice switches it", async () => {
   const { pi, at } = await project([]);
   const say = (type) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type }) });

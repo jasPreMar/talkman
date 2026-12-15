@@ -60,7 +60,7 @@ pi is in a terminal and the app is in a browser beside it (any browser; [termina
 
 - **pi tells the page how things stand** (`page.ts`): whether it is working, the file being edited and the lines the edit is on, and the last line the mode showed. Each change is sent whole, and a page that joins late is told at once.
 - **The page can speak** to pi. What it says is given to other extensions as the `pablo:page` event. When it says hello, pi's footer names the page.
-- **On the page** (`overlay.js`), `window.__pablo` has `state`, `follow(fn)` and `say(type, more)`. Anything to be drawn on the page is built on those, in a shadow root of its own. It draws a small badge in the corner, and an outline over what is being edited.
+- **On the page** (`overlay.js`), `window.__pablo` has `state`, `follow(fn)` and `say(type, more)`. Anything to be drawn on the page is built on those, in a shadow root of its own. It draws the toolbar, whose light says what pi is doing, and an outline over what is being edited.
 - **What is being edited is outlined** on the page. While the model is still typing an edit, pi finds the lines it will replace (`where.ts`) and the page outlines every element drawn from them: a filled amber box, rounded as the element is, with a label that says "Changing…". Once the edit is written, pi sends the lines that changed, and the box turns green and says "✓ Changed" on what the page then draws, and fades. A page not drawn by React is outlined nowhere yet. An edit to something that is not an element, such as a stylesheet, outlines nothing.
 - **Which element comes from which lines** is read on the page itself where it can be. A build for development writes, beside every element in a component's code, the file and line it is on, and the component's code is on the page and is new after every edit. So an element is found among the elements its component's code writes: the one of its kind, and where there are several, the one written as far down the code as React says the element was made. For what the server drew, whose code is not on the page, the app's development server is asked, which Next.js answers; and last, [bippy](https://www.npmjs.com/package/bippy), kept in `vendor/` and served beside the script, reads the source maps. React keeps for an element the place it was first drawn from and does not renew it when the element stays on the page through an edit, so the place is taken from what the element's parent was last given to draw, which is always of the code as it now is. Nothing is added to the app's build. `spikes/lines` checks this on a real development server: every element, after every edit.
 
@@ -95,14 +95,15 @@ A small toolbar lies over the page at the bottom, in the middle. It is there whi
 
 | | |
 | --- | --- |
-| The light | Green while pi is listening for a voice, grey when it is not. Resting on it says which. |
+| The light | Grey while pi waits, amber and pulsing while it works, green once a change is made. Resting on it shows what pi last said of the files ("Changed src/page.jsx."), in a tip of the light's own colour. There is no badge in the corner any more: this is it. |
 | The arrow | Switches pointing on and off without a key held, as `/point on` and `/point off` do. It is filled while pointing is on, wherever it was switched. |
 | The microphone | Stops and starts the listening, as `/voice` does. It is struck through in red while listening is off, and not there in a pi with no hearing. |
-| The speaker | Starts and stops hearing what the computer plays, as `/voice computer` does, so that people on a call can speak too. It is filled while the computer is heard, and not there in a pi with no way to hear it. |
+| The computer | Starts and stops hearing what the computer plays, as `/voice computer` does, so that people on a call can speak too. It is struck through in red while the computer is not heard, which is how it starts, and not there in a pi with no way to hear it. |
 | Undo | Takes the last change back, as `/undo` does. |
 | Redo | Puts it back, as `/redo` does. It is there only while there is a change to put back. |
+| End | The red button at the end. Leaves Pablo mode, as `/pablo` does, which stops the listening, and the toolbar goes with pi. |
 
-A tool shows only what pi says is so. A click asks pi (the page says `undo`, `redo`, `voice` or `computer`, and pointing is the channel's own switch), and nothing on the toolbar changes until pi answers: what a page is told now also says whether a change can be put back (`redo`) and whether pi is not listening (`hearing`: `"off"`, or `"none"` where there is no hearing), and whether the computer is heard (`computer`: `"on"` or `"off"`, and not there where it cannot be).
+A tool shows only what pi says is so. A click asks pi (the page says `undo`, `redo`, `voice`, `computer` or `end`, and pointing is the channel's own switch), and nothing on the toolbar changes until pi answers: what a page is told now also says whether a change can be put back (`redo`) and whether pi is not listening (`hearing`: `"off"`, or `"none"` where there is no hearing), and whether the computer is heard (`computer`: `"on"` or `"off"`, and not there where it cannot be).
 
 ## Drawing a change while it is typed
 
