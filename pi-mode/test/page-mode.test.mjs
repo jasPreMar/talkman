@@ -1,7 +1,7 @@
 // The channel to the page, run through pi itself with the scripted stand-in: what a page is told as pi works.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { freePort, listen } from "./listen.mjs";
@@ -140,6 +140,54 @@ test("a page that says undo has the last change taken back, and one that says re
   page.close();
 });
 
+const TAP = join(import.meta.dirname, "..", "..", "voice", "tap", "pretend.mjs");
+const MODEL = process.env.PABLO_VOICE_MODEL ?? join(process.env.PABLO_VOICE_MODELS ?? join(homedir(), ".pablo", "models"), "nemotron-560");
+const deaf = !existsSync(join(import.meta.dirname, "..", "..", "voice", "node_modules", "sherpa-onnx-node")) || !existsSync(join(MODEL, "tokens.txt")) ? "the hearing is not set up: run `sh voice/setup.sh`" : false;
+
+test("a page is told that the computer cannot be heard when nothing is there to tap it with", async () => {
+  const { pi, at } = await project([], { env: { PABLO_VOICE_TAP: join(tmpdir(), "no-such-tap") } });
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  const told = await page.next();
+  assert.equal(told.hearing, undefined);
+  assert.equal("computer" in told, false);
+  page.close();
+});
+
+test("a page is told when the computer is heard and when it is not, and a page that says computer switches it", { skip: deaf }, async () => {
+  const { pi, at } = await project([], { env: { PABLO_VOICE_TAP: TAP } });
+  const say = (type) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type }) });
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  // Not heard, and it could be.
+  assert.equal((await page.next()).computer, "off");
+  await say("computer");
+  assert.equal((await page.next()).computer, "on");
+  await say("computer");
+  assert.equal((await page.next()).computer, "off");
+  await pi.prompt("/voice computer");
+  assert.equal((await page.next()).computer, "on");
+  // Listening switched off takes the computer with it.
+  await pi.prompt("/voice");
+  const off = await page.next();
+  assert.equal(off.hearing, "off");
+  assert.equal(off.computer, "off");
+  page.close();
+});
+
+test("a page that says end has Pablo mode switched off, as /pablo does, and is told pi is gone", async () => {
+  const { pi, at } = await project([]);
+  await pi.prompt("/pablo");
+  assert.equal(status(pi.records), "pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await page.next();
+  await fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type: "end" }) });
+  for (let tries = 0; tries < 100 && status(pi.records) !== undefined; tries++) await new Promise((done) => setTimeout(done, 20));
+  assert.equal(status(pi.records), undefined);
+  assert.match(notices(pi.records).join("\n"), /Pablo mode is off/);
+  page.close();
+});
+
 test("a page is told when pi stops listening and when it listens again, and a page that says voice switches it", async () => {
   const { pi, at } = await project([]);
   const say = (type) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type }) });
@@ -168,12 +216,13 @@ test("a page that says hello is shown in pi's footer until it goes", async () =>
   assert.equal(await eventually(() => status(pi.records, "pablo-page") === undefined), true);
 });
 
-test("when another pi has the port, the mode still works and says the page will not be told", async () => {
+// What a second pi's own page is given is in apps-mode.test.mjs.
+test("when another pi has the port, the mode works and says nothing of it: this pi answers on a port of its own", async () => {
   const first = await project([]);
   await first.pi.prompt("/pablo");
   const second = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }], { port: first.port });
   const turned = await second.pi.prompt("/pablo");
-  assert.match(notices(turned.records).join("\n"), new RegExp(`port ${first.port}`));
+  assert.doesNotMatch(notices(turned.records).join("\n"), /port|page/);
   const run = await second.pi.prompt("greet");
   assert.match(notices(run.records).join("\n"), /Changed src\/page\.jsx\./);
 });

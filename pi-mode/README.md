@@ -52,7 +52,7 @@ With this, while the mode is on, the model is shown files with each line's numbe
 
 ## The page
 
-pi is in a terminal and the app is in a browser beside it (any browser; [terminal-browser](https://github.com/zenbu-labs/terminal-browser) keeps both in one terminal). While the mode is on, pi answers on this machine at port 3418 (`PABLO_PAGE_PORT` names another), and a page that brings in one script can listen to it and speak to it. Put the tag in the app's page, for development only:
+pi is in a terminal and the app is in a browser beside it (any browser; [terminal-browser](https://github.com/zenbu-labs/terminal-browser) keeps both in one terminal). While the mode is on, pi answers on this machine, and a page that brings in one script can listen to it and speak to it. Put the tag in the app's page, for development only. It is the same tag for every app:
 
 ```html
 <script src="http://127.0.0.1:3418/pablo.js" async></script>
@@ -60,11 +60,25 @@ pi is in a terminal and the app is in a browser beside it (any browser; [termina
 
 - **pi tells the page how things stand** (`page.ts`): whether it is working, the file being edited and the lines the edit is on, and the last line the mode showed. Each change is sent whole, and a page that joins late is told at once.
 - **The page can speak** to pi. What it says is given to other extensions as the `pablo:page` event. When it says hello, pi's footer names the page.
-- **On the page** (`overlay.js`), `window.__pablo` has `state`, `follow(fn)` and `say(type, more)`. Anything to be drawn on the page is built on those, in a shadow root of its own. It draws a small badge in the corner, and an outline over what is being edited.
+- **On the page** (`overlay.js`), `window.__pablo` has `state`, `follow(fn)` and `say(type, more)`. Anything to be drawn on the page is built on those, in a shadow root of its own. It draws the toolbar, whose light says what pi is doing, and an outline over what is being edited.
 - **What is being edited is outlined** on the page. While the model is still typing an edit, pi finds the lines it will replace (`where.ts`) and the page outlines every element drawn from them: a filled amber box, rounded as the element is, with a label that says "Changing…". Once the edit is written, pi sends the lines that changed, and the box turns green and says "✓ Changed" on what the page then draws, and fades. A page not drawn by React is outlined nowhere yet. An edit to something that is not an element, such as a stylesheet, outlines nothing.
 - **Which element comes from which lines** is read on the page itself where it can be. A build for development writes, beside every element in a component's code, the file and line it is on, and the component's code is on the page and is new after every edit. So an element is found among the elements its component's code writes: the one of its kind, and where there are several, the one written as far down the code as React says the element was made. For what the server drew, whose code is not on the page, the app's development server is asked, which Next.js answers; and last, [bippy](https://www.npmjs.com/package/bippy), kept in `vendor/` and served beside the script, reads the source maps. React keeps for an element the place it was first drawn from and does not renew it when the element stays on the page through an edit, so the place is taken from what the element's parent was last given to draw, which is always of the code as it now is. Nothing is added to the app's build. `spikes/lines` checks this on a real development server: every element, after every edit.
 
-Only pages on this machine are answered. With the mode off nothing listens, and without the tag, or when the port is taken, the mode works as before.
+Only pages on this machine are answered. With the mode off nothing listens, and without the tag the mode works as before.
+
+### One Pablo for each app
+
+Pablo may be running in several apps at once, each started in its own app's folder. Each belongs to that app: an app's page shows Pablo only while a Pablo is running for that app, and its toolbar reaches that one and no other. Nothing is set for it, and no port is picked.
+
+- **Each pi has a channel of its own** (`page.ts`), on any free port, and keeps a small record of itself in `~/.pablo/running/` while the mode is on: its process, the folder it was started in, and its port (`running.ts`; `PABLO_RUNNING` names another folder). The record of a pi that is gone is ignored and cleared away.
+- **The port in the tag, 3418, is a front door** (`PABLO_PAGE_PORT` names another). Whichever pi in the mode has it serves the script there. The others try for it once a second, so when that pi ends another answers there.
+- **A page asks at the front door which pi is its own** (`GET /mine`), and then listens and speaks to that pi's own port. The answer is worked out from folders. The program listening on the page's port is the app's development server, and `lsof` says which folder it was started in. The page's pi is the one started in that folder, or in a folder that holds it, or in one inside it: the nearest, and of two as near, the one started later. Every pi answers this the same way.
+- **With no Pablo for its app a page draws nothing** and takes no key, though one may be running for another app. It asks again every two seconds, so a Pablo started later is found without the page being loaded again. When its pi goes away it draws nothing and asks afresh.
+- So **start Pablo in the app's folder**, or one inside it, as the development server was. A workspace's tools that start the server in a package's folder are matched to a Pablo started in the package or anywhere above it in the workspace.
+
+What it cannot do: find the folder of a development server that is not a program on this machine listening on the page's own port. One in a container or on another machine, or behind something else that answers on that port, is matched to no Pablo, and its page shows nothing. `lsof` must be there, as it is on macOS and most Linux.
+
+The hearing is shared out the same way, one Pablo at a time: see "More than one Pablo" in `voice/README.md`. A page whose pi is not the one hearing says `{ type: "front" }` to it when the page is brought to the front or clicked.
 
 What it cannot do yet: it knows a change reached the file, not that it drew on screen.
 
@@ -95,13 +109,15 @@ A small toolbar lies over the page at the bottom, in the middle. It is there whi
 
 | | |
 | --- | --- |
-| The light | Green while pi is listening for a voice, grey when it is not. Resting on it says which. |
+| The light | Grey while pi waits, amber and pulsing while it works, green once a change is made. Resting on it shows what pi last said of the files ("Changed src/page.jsx."), in a tip of the light's own colour. There is no badge in the corner any more: this is it. |
 | The arrow | Switches pointing on and off without a key held, as `/point on` and `/point off` do. It is filled while pointing is on, wherever it was switched. |
 | The microphone | Stops and starts the listening, as `/voice` does. It is struck through in red while listening is off, and not there in a pi with no hearing. |
+| The computer | Starts and stops hearing what the computer plays, as `/voice computer` does, so that people on a call can speak too. It is struck through in red while the computer is not heard, which is how it starts, and not there in a pi with no way to hear it. |
 | Undo | Takes the last change back, as `/undo` does. |
 | Redo | Puts it back, as `/redo` does. It is there only while there is a change to put back. |
+| End | The red button at the end. Leaves Pablo mode, as `/pablo` does, which stops the listening, and the toolbar goes with pi. |
 
-A tool shows only what pi says is so. A click asks pi (the page says `undo`, `redo` or `voice`, and pointing is the channel's own switch), and nothing on the toolbar changes until pi answers: what a page is told now also says whether a change can be put back (`redo`) and whether pi is not listening (`hearing`: `"off"`, or `"none"` where there is no hearing).
+A tool shows only what pi says is so. A click asks pi (the page says `undo`, `redo`, `voice`, `computer` or `end`, and pointing is the channel's own switch), and nothing on the toolbar changes until pi answers: what a page is told now also says whether a change can be put back (`redo`) and whether pi is not listening (`hearing`: `"off"`, or `"none"` where there is no hearing), and whether the computer is heard (`computer`: `"on"` or `"off"`, and not there where it cannot be).
 
 ## Drawing a change while it is typed
 
@@ -214,7 +230,9 @@ The last row is the middle of the requests that wrote a file. If a request fails
 node --test
 ```
 
-from this folder, with Node 24 or later. `steps`, `outcome`, `standin`, `measure`, `where` and `page` are tested by themselves. `overlay` runs the page's script in a real browser, and is skipped where Playwright is not installed. `mode`, `page-mode` and `speed` run the real pi (the one named in `PI_BIN`, else a copy in `agent/pi` if this checkout has one, else the `pi` you have installed) in its RPC mode against the scripted stand-in in `test/standin.mjs`. No model is asked and pi's own settings are not touched.
+from this folder, with Node 24 or later. `steps`, `outcome`, `standin`, `measure`, `where`, `page` and `running` are tested by themselves. `overlay` and `apps-page` run the page's script in a real browser, and are skipped where Playwright is not installed. `mode`, `page-mode`, `apps-mode` and `speed` run the real pi (the one named in `PI_BIN`, else a copy in `agent/pi` if this checkout has one, else the `pi` you have installed) in its RPC mode against the scripted stand-in in `test/standin.mjs`. No model is asked and pi's own settings are not touched.
+
+More than one Pablo at once is in `apps-mode` (two pis in two folders, each with a small program listening on a port as its development server) and `apps-page` (a real page among several channels). Each pi a test starts keeps its record in a folder of its own, so a test never meets a Pablo that is really running.
 
 What draws a change while it is typed has its parts tested by themselves (`scan`, `predict`, `gate`, `swap`, `record`, `speculate`, `quiet`) and through pi (`stream-mode`, `quiet-mode`). The tests of the page's channel (`page-mode`) switch it off, so that what they tell of is the mode without it. The parts that check with TypeScript borrow the one in `spikes/blank-app`, and are skipped where there is none (`test/typescript.mjs`). After a change to `stream/`, also run the recorded edits, which live outside this folder because they are of one app:
 
