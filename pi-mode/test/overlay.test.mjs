@@ -51,7 +51,7 @@ before(async () => {
 
 // Each test starts with pi at rest and nothing heard.
 beforeEach(() => {
-  channel?.tell({ working: false, file: null, line: null, at: null, redo: undefined, hearing: undefined });
+  channel?.tell({ working: false, file: null, line: null, at: null, redo: undefined, hearing: undefined, computer: undefined });
   channel?.point(false);
   channel?.record(false);
   channel?.setKeys([["AltLeft"]]);
@@ -1317,6 +1317,32 @@ test("the toolbar's undo asks pi to take the last change back, and redo is there
   assert.deepEqual(heard.at(-1), { type: "redo" });
   channel.tell({ redo: undefined });
   await toolbarIs(page, (bar) => !bar.tools.includes("redo"), "redo is gone");
+  await page.close();
+});
+
+test("the toolbar's computer tool says whether the computer is heard, asks pi to switch it, and is gone when it cannot be heard", { skip }, async () => {
+  const page = await toolbarPage();
+  // Nothing said of it: this pi has no way to hear the computer, and there is no tool.
+  assert.equal((await toolbar(page)).tools.includes("computer"), false);
+  channel.tell({ computer: "off" });
+  const first = await toolbarIs(page, (bar) => bar.tools.includes("computer"), "the tool is there");
+  assert.equal(first.pressed.includes("computer"), false);
+  assert.equal(await tool(page, "computer").getAttribute("aria-label"), "Hear the computer");
+  await tool(page, "computer").click();
+  await page.waitForTimeout(150);
+  assert.deepEqual(heard.at(-1), { type: "computer" });
+  // Only pi's word changes what is shown: the click by itself does not.
+  assert.equal((await toolbar(page)).pressed.includes("computer"), false);
+  channel.tell({ computer: "on" });
+  await toolbarIs(page, (bar) => bar.pressed.includes("computer"), "the tool shows the computer is heard");
+  assert.equal(await tool(page, "computer").getAttribute("aria-label"), "Stop hearing the computer");
+  channel.tell({ computer: undefined });
+  await toolbarIs(page, (bar) => !bar.tools.includes("computer"), "the tool is gone");
+  channel.tell({ computer: "off" });
+  await toolbarIs(page, (bar) => bar.tools.includes("computer") && !bar.pressed.includes("computer"), "there again, and not pressed");
+  // With no hearing at all there is no computer to hear either.
+  channel.tell({ hearing: "none" });
+  await toolbarIs(page, (bar) => !bar.tools.includes("computer"), "gone with the hearing");
   await page.close();
 });
 

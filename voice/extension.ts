@@ -21,7 +21,10 @@ const STATUS = "voice";
 const MODE = "pablo:mode";
 /** What Pablo mode says on pi's shared events when a page says something: what the page said, with its `type`. */
 const PAGE = "pablo:page";
-/** What is said on pi's shared events when listening starts or stops: `{ on }`. */
+/**
+ * What is said on pi's shared events when listening starts or stops, or the computer starts or stops being heard:
+ * `{ on, computer }`. `computer` is "on", "off", or "none" when this machine has no way to hear what it plays.
+ */
 const SET = "pablo:voice";
 /** What is kept in the session for each stretch of speech: its words and its times. */
 const HEARD = "voice-heard";
@@ -36,6 +39,11 @@ const QUIET_MS = Number(process.env.PABLO_VOICE_QUIET_MS ?? 400);
 const LEVEL = Number(process.env.PABLO_VOICE_LEVEL ?? 0.015);
 /** A recording to play in place of the microphone. For the tests. */
 const RECORDING = process.env.PABLO_VOICE_FILE;
+/**
+ * The program that writes what the computer plays to its output (tap/, built by `setup.sh` and kept outside the
+ * repository). Only macOS has one, unless another is named here.
+ */
+const TAP = process.env.PABLO_VOICE_TAP ?? (process.platform === "darwin" ? join(homedir(), ".pablo", "bin", "tap") : null);
 /**
  * A door for words that were not spoken: with a port named here (0 is any free one), words posted to it on this
  * machine are taken as heard. The tests and the test rig say their words through it. Not open otherwise.
@@ -59,6 +67,8 @@ export default function voice(pi: ExtensionAPI): void {
   let last: ExtensionContext | null = null;
   /** The thread that hears. */
   let ears: Worker | null = null;
+  /** The thread that hears what the computer plays, while that is asked for. Off each time listening starts. */
+  let tap: Worker | null = null;
   let server: Server | null = null;
   /** What must be sent with words posted at the door, so that no page on this machine can put words into pi. */
   let key = "";
@@ -180,10 +190,29 @@ export default function voice(pi: ExtensionAPI): void {
     return end(404, "Not here.");
   }
 
+  /** How things stand, said to whoever follows: the mode tells the pages. */
+  const tell = () => pi.events.emit(SET, { on, computer: !TAP || !existsSync(TAP) ? "none" : tap ? "on" : "off" });
+  /** What the footer says while nothing is being said. */
+  const idle = () => (tap ? "voice · listening · computer" : "voice · listening");
+
+  /**
+   * Ends a thread that hears, by asking: it stops between one piece of sound and the next. Ended from outside in
+   * the middle of a piece, the model brings all of pi down. One that does not answer is ended anyway.
+   */
+  function end(thread: Worker | null) {
+    if (!thread) return;
+    const anyway = setTimeout(() => void thread.terminate(), 2000);
+    anyway.unref();
+    thread.once("exit", () => clearTimeout(anyway));
+    thread.postMessage({ kind: "stop" });
+  }
+
   function close() {
     on = false;
-    pi.events.emit(SET, { on });
-    void ears?.terminate();
+    end(tap);
+    tap = null;
+    tell();
+    end(ears);
     ears = null;
     server?.closeAllConnections();
     server?.close();
@@ -196,47 +225,83 @@ export default function voice(pi: ExtensionAPI): void {
     const setup = `sh ${join(HERE, "setup.sh")}`;
     if (why === "packages") return `Pablo cannot hear yet: its packages are not here. Run this once, then /voice: ${setup}`;
     if (why === "model") return `Pablo cannot hear yet: the model that turns sound into words is not on this machine. Run this once (a 465 MB download), then /voice: ${setup}`;
+    if (why === "tap") return `Pablo cannot hear the computer yet: the program that taps its sound is not built. Run this once, then /voice computer: ${setup}`;
+    if (why === "program") return `Pablo can no longer hear the computer: ${detail}. If macOS asked whether to allow recording of system audio, allow it in System Settings, Privacy & Security, then /voice computer.`;
     if (why === "silent") return `Pablo is listening, and ${detail}. Allow this terminal the microphone in System Settings, Privacy & Security, Microphone. Then quit the terminal, open it again, and start Pablo.`;
     return `Pablo cannot hear: ${detail}`;
   }
 
-  /** Starts the thread that hears, and gives what it hears to pi. Says so, and gives false, when it cannot start. */
-  function hear(ctx: ExtensionContext): boolean {
+  /**
+   * Starts a thread that hears, the microphone or with `program` what that program writes, and gives what it
+   * hears to pi. Says so, and gives null, when it cannot start.
+   */
+  function hear(ctx: ExtensionContext, program?: string): Worker | null {
     // Seen here, before a thread is started, so that the commonest trouble is said at once.
     const missing = !existsSync(join(HERE, "node_modules", "sherpa-onnx-node")) ? "packages" : !existsSync(join(MODEL, "tokens.txt")) ? "model" : null;
     if (missing) {
       ctx.ui.notify(trouble(missing, MODEL), "warning");
-      return false;
+      return null;
     }
-    const made = new Worker(new URL("./listener.mjs", import.meta.url), { workerData: { model: MODEL, file: RECORDING, quietMs: QUIET_MS, level: LEVEL } });
+    const made = new Worker(new URL("./listener.mjs", import.meta.url), { workerData: { model: MODEL, file: program ? undefined : RECORDING, program, quietMs: QUIET_MS, level: LEVEL } });
     made.unref();
-    ears = made;
+    /** This thread is still the one that hears for its source. */
+    const mine = () => (program ? tap : ears) === made;
     made.on("message", (said: { kind: string; text?: string; times?: Record<string, unknown>; why?: string; detail?: string }) => {
-      if (ears !== made) return;
+      if (!mine()) return;
       if (said.kind === "words" && said.text) {
         const words = said.text.length > SHOWN ? `…${said.text.slice(-SHOWN)}` : said.text;
         ctx.ui.setStatus(STATUS, `voice · ${words}`);
       } else if (said.kind === "settled" && said.text) {
         const arrived = Date.now();
         const given = give(said.text);
-        pi.appendEntry(HEARD, { text: said.text, ...said.times, arrived, given });
-        ctx.ui.setStatus(STATUS, "voice · listening");
+        pi.appendEntry(HEARD, { text: said.text, ...said.times, arrived, given, ...(program ? { source: "computer" } : {}) });
+        ctx.ui.setStatus(STATUS, idle());
       } else if (said.kind === "failed") {
         ctx.ui.notify(trouble(said.why ?? "", said.detail ?? ""), "warning");
         // Silence may be a microphone that is switched off for the moment: listening goes on. Anything else ends it.
-        if (said.why !== "silent") {
-          close();
-          ctx.ui.setStatus(STATUS, undefined);
-        }
+        if (said.why !== "silent") lost();
       }
     });
     made.on("error", (error) => {
-      if (ears !== made) return;
+      if (!mine()) return;
       ctx.ui.notify(trouble("", String(error)), "warning");
-      close();
-      ctx.ui.setStatus(STATUS, undefined);
+      lost();
     });
-    return true;
+    /** This thread can hear no more. Without the computer, listening goes on; without the microphone, it ends. */
+    function lost() {
+      if (!program) {
+        close();
+        return ctx.ui.setStatus(STATUS, undefined);
+      }
+      end(made);
+      tap = null;
+      tell();
+      ctx.ui.setStatus(STATUS, idle());
+    }
+    return made;
+  }
+
+  /** Starts or stops hearing what the computer plays. Listening is started for it when it is off. */
+  async function computer(next: boolean, ctx: ExtensionContext) {
+    last = ctx;
+    if (!next) {
+      if (!tap) return;
+      end(tap);
+      tap = null;
+      tell();
+      ctx.ui.setStatus(STATUS, idle());
+      return void ctx.ui.notify("No longer hearing the computer.", "info");
+    }
+    if (tap) return;
+    if (!TAP) return void ctx.ui.notify("Pablo cannot hear the computer on this machine.", "warning");
+    if (!existsSync(TAP)) return void ctx.ui.notify(trouble("tap", TAP), "warning");
+    if (!on) await listen(true, ctx);
+    if (!on) return;
+    tap = hear(ctx, TAP);
+    if (!tap) return;
+    tell();
+    ctx.ui.setStatus(STATUS, idle());
+    ctx.ui.notify("Hearing the computer too: anything it plays is taken as said.", "info");
   }
 
   /** Opens the door for words that were not spoken, and says where it is. Gives false when it cannot. */
@@ -260,7 +325,7 @@ export default function voice(pi: ExtensionAPI): void {
 
   /** Says that pi is listening, and where the door for words is when it is open. */
   function announce(ctx: ExtensionContext) {
-    ctx.ui.setStatus(STATUS, "voice · listening");
+    ctx.ui.setStatus(STATUS, idle());
     const at = server?.address();
     ctx.ui.notify(at && typeof at === "object" ? `Listening. Words may be posted to: http://127.0.0.1:${at.port}/?t=${key}` : "Listening. Speak.", "info");
   }
@@ -278,17 +343,19 @@ export default function voice(pi: ExtensionAPI): void {
     // The microphone is for a person at the terminal. Run by a script, pi has no one to hear, unless a recording is named.
     const speaker = ctx.mode === "tui" || Boolean(RECORDING);
     if (DOOR !== undefined && !(await door(ctx))) return;
-    if (speaker && !hear(ctx)) return close();
+    if (speaker && !(ears = hear(ctx))) return close();
     if (!speaker && !server) return void ctx.ui.notify("Nothing to listen with: pi is not at a terminal.", "warning");
     on = true;
-    pi.events.emit(SET, { on });
+    tell();
     announce(ctx);
   }
 
   pi.registerCommand("voice", {
-    description: "Stop or start listening to the microphone",
+    description: "Stop or start listening to the microphone. /voice computer: stop or start hearing what the computer plays too",
     handler: async (args, ctx: ExtensionContext) => {
       const asked = args.trim().toLowerCase();
+      const [first, second] = asked.split(/\s+/);
+      if (first === "computer") return computer(second === "on" ? true : second === "off" ? false : !tap, ctx);
       await listen(asked === "on" ? true : asked === "off" ? false : !on, ctx);
     },
   });
@@ -301,7 +368,9 @@ export default function voice(pi: ExtensionAPI): void {
 
   // A page may ask for listening to be switched, as `/voice` does.
   pi.events.on(PAGE, (data) => {
-    if ((data as { type?: unknown }).type === "voice" && last) void listen(!on, last);
+    const type = (data as { type?: unknown }).type;
+    if (type === "voice" && last) void listen(!on, last);
+    if (type === "computer" && last) void computer(!tap, last);
   });
 
   pi.on("session_shutdown", async () => close());

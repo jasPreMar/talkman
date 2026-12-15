@@ -1,7 +1,7 @@
 // The channel to the page, run through pi itself with the scripted stand-in: what a page is told as pi works.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { freePort, listen } from "./listen.mjs";
@@ -137,6 +137,41 @@ test("a page that says undo has the last change taken back, and one that says re
   await say("redo");
   assert.equal((await page.next()).redo, undefined);
   assert.match(file(), /Hello/);
+  page.close();
+});
+
+const TAP = join(import.meta.dirname, "..", "..", "voice", "tap", "pretend.mjs");
+const MODEL = process.env.PABLO_VOICE_MODEL ?? join(process.env.PABLO_VOICE_MODELS ?? join(homedir(), ".pablo", "models"), "nemotron-560");
+const deaf = !existsSync(join(import.meta.dirname, "..", "..", "voice", "node_modules", "sherpa-onnx-node")) || !existsSync(join(MODEL, "tokens.txt")) ? "the hearing is not set up: run `sh voice/setup.sh`" : false;
+
+test("a page is told that the computer cannot be heard when nothing is there to tap it with", async () => {
+  const { pi, at } = await project([], { env: { PABLO_VOICE_TAP: join(tmpdir(), "no-such-tap") } });
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  const told = await page.next();
+  assert.equal(told.hearing, undefined);
+  assert.equal("computer" in told, false);
+  page.close();
+});
+
+test("a page is told when the computer is heard and when it is not, and a page that says computer switches it", { skip: deaf }, async () => {
+  const { pi, at } = await project([], { env: { PABLO_VOICE_TAP: TAP } });
+  const say = (type) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type }) });
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  // Not heard, and it could be.
+  assert.equal((await page.next()).computer, "off");
+  await say("computer");
+  assert.equal((await page.next()).computer, "on");
+  await say("computer");
+  assert.equal((await page.next()).computer, "off");
+  await pi.prompt("/voice computer");
+  assert.equal((await page.next()).computer, "on");
+  // Listening switched off takes the computer with it.
+  await pi.prompt("/voice");
+  const off = await page.next();
+  assert.equal(off.hearing, "off");
+  assert.equal(off.computer, "off");
   page.close();
 });
 

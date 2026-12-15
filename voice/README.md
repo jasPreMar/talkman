@@ -12,9 +12,22 @@ It fetches two packages into `voice/node_modules`, and the model that turns soun
 
 The first time pi listens, macOS asks whether the terminal may use the microphone.
 
+On a Mac, `setup.sh` also builds a small program that hears what the computer plays, into `~/.pablo/bin`. It needs Apple's command line tools (`xcode-select --install`). `sh voice/tap/build.sh` builds it alone.
+
+## Hearing the computer too
+
+`/voice computer` has Pablo hear what the computer plays as well as the microphone, so that people on a call can say what they want changed. `/voice computer` again stops it. So does the speaker on the page's toolbar, which is there only when the program for it has been built.
+
+- It is off each time listening starts. While it is on, anything the computer plays is taken as said: a call, but also a video or a notification that speaks.
+- The first time, macOS asks whether the terminal may record the computer's audio. Refused, only quiet arrives, and nothing says so: allow it in System Settings, Privacy & Security.
+- Use headphones. Through speakers the microphone hears the call as well, and the same words can arrive twice.
+- pi's footer says `voice · listening · computer` while it is on.
+- `tap/tap.swift` asks macOS for a tap on everything the machine plays, and writes it to its output as the sound the listener is given. A second `listener.mjs`, with a model of its own, hears that output, so a voice in the room and a voice on the call are each heard whole. That second model is in memory only while the computer is heard.
+- Words from the computer are given to pi exactly as the microphone's are. Pablo does not say who spoke.
+
 ## How it works
 
-- Listening starts and stops with Pablo mode: `/pablo`, or starting pi with `--pablo` (which `./pablo` does). `/voice` stops and starts it by itself, with the mode as it is. So does the microphone on the page's toolbar: the mode tells the hearing when a page asks, and the hearing says on pi's shared events (`pablo:voice`) when it starts and stops, which the page is then told.
+- Listening starts and stops with Pablo mode: `/pablo`, or starting pi with `--pablo` (which `./pablo` does). `/voice` stops and starts it by itself, with the mode as it is. So does the microphone on the page's toolbar: the mode tells the hearing when a page asks, and the hearing says on pi's shared events (`pablo:voice`) when it starts and stops, and whether the computer is heard, which the page is then told.
 - `listener.mjs` runs in a thread of its own, so pi's screen never waits on it. It opens the microphone (`decibri`) and gives the sound, in pieces of 80 ms, to a model on this machine (NVIDIA's Nemotron streaming model, through `sherpa-onnx-node`).
 - pi's footer shows the words as they are heard.
 - `stretch.mjs` decides when a stretch of speech is over: when the sound has been quiet for 0.4 seconds, judged from loudness. A model's words trail the voice, so at that moment the model is given a second of silence at once, writes its last words straight away, and starts afresh. On Jason's Mac the words were in hand about half a second after the voice stopped.
@@ -30,6 +43,7 @@ A 0.4 second rule sends short pieces: a pause for thought ends a stretch. That i
 | `PABLO_VOICE_LEVEL` | How loud a moment must be to count as voice, 0 to 1. | 0.015 |
 | `PABLO_VOICE_TAKE_BACK_MS` | How long a reply may have been in the writing and still be stopped for words that follow. 0 never stops one. | 2000 |
 | `PABLO_VOICE_MODEL` | The folder of another model to use. | `~/.pablo/models/nemotron-560` |
+| `PABLO_VOICE_TAP` | Another program whose output is heard as what the computer plays. Empty, there is none. | `~/.pablo/bin/tap` |
 
 ## Tests
 
@@ -41,7 +55,10 @@ cd voice && node --test
 - `test/words.test.mjs`: what pi does with words once heard (take-back, the queue), through pi with the scripted stand-in. The words are posted at a door kept for that, so each arrives exactly when the test says.
 - `test/hearing.test.mjs`: a recording played in place of the microphone, through the real model, into pi. It needs `sh setup.sh` to have been run, and is skipped with a line saying so when it has not. `sh setup.sh small` also fetches a small, poor model that loads faster, which these tests use when it is there.
 
-The real microphone is not tested.
+- `test/pieces.test.mjs`: a program's output cut into the even pieces the model is given. Needs nothing.
+- `test/computer.test.mjs`: the computer heard, switched on and off, with a pretend tap (`tap/pretend.mjs`) that plays the recording. The tests that hear need what `hearing.test.mjs` needs.
+
+The real microphone and the real tap are not tested.
 
 ## For scripts: words that are not spoken
 
@@ -55,10 +72,12 @@ The tests and the test rig (`spikes/rig/`) use it. It is shut otherwise. Run by 
 
 ## What is kept
 
-Each stretch is kept in pi's record of the session (`voice-heard`), never shown to the model: its words, when the first of them was written, when they last changed, when the voice was last heard, when the stretch was handed on, and when it reached pi. `spikes/voice-in/measure/` reads them.
+Each stretch is kept in pi's record of the session (`voice-heard`), never shown to the model: its words, `source: "computer"` when the computer played them, when the first of them was written, when they last changed, when the voice was last heard, when the stretch was handed on, and when it reached pi. `spikes/voice-in/measure/` reads them.
 
 ## Not done, on purpose
 
 - Telling voice from other noise by anything better than loudness. A noisy room may need it.
 - Hold-to-talk. The microphone is open while the mode is on.
-- Only macOS on Apple Silicon has been tried.
+- Only macOS on Apple Silicon has been tried. Hearing the computer is macOS only (14.4 or later).
+- Saying who spoke, and stopping words heard twice when speakers reach the microphone.
+- Telling a refused permission from a computer that is playing nothing: both are quiet.

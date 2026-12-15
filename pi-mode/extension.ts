@@ -76,7 +76,10 @@ const POINT_STATUS = "pablo-point";
  * pi's footer and notices. What one of them starts in answer it adds to `until`, and the switch waits for it.
  */
 const MODE_SET = "pablo:mode";
-/** What the hearing says on pi's shared events when it starts or stops listening: `{ on }`. */
+/**
+ * What the hearing says on pi's shared events when it starts or stops listening, or starts or stops hearing what
+ * the computer plays: `{ on, computer }`, where `computer` is "on", "off", or "none" when it cannot be heard at all.
+ */
 const VOICE_SET = "pablo:voice";
 /** What is kept in the session: the steps, the mode with the tools pi had before it, and notes not yet given. */
 const HISTORY = "pablo-history";
@@ -174,7 +177,10 @@ export default function pablo(pi: ExtensionAPI): void {
   }, { keysFile: settingsFile() });
   // A page is told whether pi is listening for a voice. Until the hearing says so, this pi has none.
   channel.tell({ hearing: "none" });
-  pi.events.on(VOICE_SET, (data) => channel.tell({ hearing: (data as { on?: boolean }).on ? undefined : "off" }));
+  pi.events.on(VOICE_SET, (data) => {
+    const { on: hears, computer } = data as { on?: boolean; computer?: string };
+    channel.tell({ hearing: hears ? undefined : "off", computer: computer === "on" || computer === "off" ? computer : undefined });
+  });
   /** What a page is told of whether a change can be put back. */
   const redo = () => (history.canRedo ? (true as const) : undefined);
 

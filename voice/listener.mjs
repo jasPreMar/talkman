@@ -1,23 +1,47 @@
 // The listening itself, in a thread of its own so that pi's screen never waits on it: the microphone, the model
 // on this machine that turns sound into words, and the end of each stretch (stretch.mjs).
 //
-// It is told nothing while it runs, and says:
+// What it hears is the microphone, or a recording played in its place (`file`), or what a program writes to its
+// output (`program`): that is how the computer's own sound is heard, through the tap in tap/.
+//
+// It is told one thing, { kind: "stop" }: the sound is let go and the thread ends by itself, between one piece
+// of sound and the next. Ended from outside in the middle of a piece, the model can bring the whole of pi down.
+//
+// It says:
 //   { kind: "ready" }                    the microphone is open and the model loaded
 //   { kind: "words", text }              the words so far of the stretch being spoken
 //   { kind: "settled", text, times }     a stretch is over: these are its words
-//   { kind: "failed", why, detail }      it cannot listen. why: "packages" | "model" | "microphone" | "silent"
+//   { kind: "failed", why, detail }      it cannot listen. why: "packages" | "model" | "microphone" | "silent" | "program"
 //   { kind: "over" }                     a recording played in place of the microphone has run out
+import { spawn } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
+import { pieces } from "./pieces.mjs";
 import { stretches } from "./stretch.mjs";
 
 const RATE = 16000;
 const PIECE = 1280; // 80 ms
-const { model, file, quietMs, level } = workerData;
+const { model, file, program, quietMs, level } = workerData;
 const require = createRequire(import.meta.url);
 const say = (message) => parentPort.postMessage(message);
+
+/** What lets go of the sound: the microphone closed, the program stopped. */
+const lettingGo = [];
+let stopped = false;
+parentPort.on("message", (told) => {
+  if (told?.kind !== "stop" || stopped) return;
+  stopped = true;
+  for (const letGo of lettingGo) {
+    try {
+      letGo();
+    } catch {}
+  }
+  setImmediate(() => process.exit(0));
+});
+// Being listened to does not by itself keep this thread going: a recording that has run out ends it as before.
+parentPort.unref();
 
 function load(name) {
   try {
@@ -87,20 +111,36 @@ function microphone(decibri, hear) {
     if (!anything) anything = pcm.some((sample) => sample !== 0);
     hear(pcm);
   });
-  mic.on("error", (error) => say({ kind: "failed", why: "microphone", detail: error.message }));
+  mic.on("error", (error) => stopped || say({ kind: "failed", why: "microphone", detail: error.message }));
+  lettingGo.push(() => mic.stop());
   setTimeout(() => {
     if (pieces === 0 || !anything) say({ kind: "failed", why: "silent", detail: pieces === 0 ? "no sound arrived" : "only silence arrived" });
   }, 4000);
 }
 
+/**
+ * Runs a program and hears what it writes to its output. Quiet from it is no trouble: the computer is often
+ * playing nothing. The program is stopped when this thread is.
+ */
+function output(path, hear) {
+  let said = "";
+  const child = spawn(path, [], { stdio: ["ignore", "pipe", "pipe"] });
+  child.stdout.on("data", pieces(PIECE, hear));
+  child.stderr.on("data", (words) => (said = `${said}${words}`.slice(-400)));
+  child.on("error", (error) => say({ kind: "failed", why: "program", detail: error.message }));
+  child.on("exit", (code) => stopped || say({ kind: "failed", why: "program", detail: said.trim() || `it stopped (${code})` }));
+  lettingGo.push(() => child.kill());
+  process.on("exit", () => child.kill());
+}
+
 const sherpa = load("sherpa-onnx-node");
-const decibri = sherpa && !file ? load("decibri") : null;
-if (sherpa && (file || decibri)) {
+const decibri = sherpa && !file && !program ? load("decibri") : null;
+if (sherpa && (file || program || decibri)) {
   const recognizer = recognizerIn(sherpa, model);
   if (!recognizer) {
     say({ kind: "failed", why: "model", detail: model });
   } else {
-    const hear = stretches({
+    const taken = stretches({
       recognizer,
       quietMs,
       level,
@@ -108,8 +148,11 @@ if (sherpa && (file || decibri)) {
       onWords: (text) => say({ kind: "words", text }),
       onSettled: (text, times) => say({ kind: "settled", text, times }),
     });
+    /** Nothing more is heard once this has been told to stop. */
+    const hear = (pcm) => stopped || taken(pcm);
     say({ kind: "ready" });
-    if (file) play(sherpa, file, hear).catch((error) => say({ kind: "failed", why: "microphone", detail: error.message }));
+    if (program) output(program, hear);
+    else if (file) play(sherpa, file, hear).catch((error) => say({ kind: "failed", why: "microphone", detail: error.message }));
     else microphone(decibri, hear);
   }
 }

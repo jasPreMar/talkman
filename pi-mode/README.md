@@ -98,10 +98,11 @@ A small toolbar lies over the page at the bottom, in the middle. It is there whi
 | The light | Green while pi is listening for a voice, grey when it is not. Resting on it says which. |
 | The arrow | Switches pointing on and off without a key held, as `/point on` and `/point off` do. It is filled while pointing is on, wherever it was switched. |
 | The microphone | Stops and starts the listening, as `/voice` does. It is struck through in red while listening is off, and not there in a pi with no hearing. |
+| The speaker | Starts and stops hearing what the computer plays, as `/voice computer` does, so that people on a call can speak too. It is filled while the computer is heard, and not there in a pi with no way to hear it. |
 | Undo | Takes the last change back, as `/undo` does. |
 | Redo | Puts it back, as `/redo` does. It is there only while there is a change to put back. |
 
-A tool shows only what pi says is so. A click asks pi (the page says `undo`, `redo` or `voice`, and pointing is the channel's own switch), and nothing on the toolbar changes until pi answers: what a page is told now also says whether a change can be put back (`redo`) and whether pi is not listening (`hearing`: `"off"`, or `"none"` where there is no hearing).
+A tool shows only what pi says is so. A click asks pi (the page says `undo`, `redo`, `voice` or `computer`, and pointing is the channel's own switch), and nothing on the toolbar changes until pi answers: what a page is told now also says whether a change can be put back (`redo`) and whether pi is not listening (`hearing`: `"off"`, or `"none"` where there is no hearing), and whether the computer is heard (`computer`: `"on"` or `"off"`, and not there where it cannot be).
 
 ## Drawing a change while it is typed
 

@@ -532,7 +532,7 @@
       .toolbar button:hover { color: oklch(0.205 0 0); background: rgb(0 0 0 / 0.1); }
       .toolbar button:active { background: rgb(0 0 0 / 0.15); }
       .toolbar button:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
-      .toolbar [data-tool="point"][aria-pressed="true"] { color: #fff; background: #3b82f6; }
+      .toolbar [data-tool="point"][aria-pressed="true"], .toolbar [data-tool="computer"][aria-pressed="true"] { color: #fff; background: #3b82f6; }
       .toolbar svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
       .toolbar [data-tool="redo"] svg { transform: scaleX(-1); }
       .toolbar [data-tool="voice"] .struck { display: none; }
@@ -563,6 +563,7 @@
       <span class="rule"></span>
       <span class="group"><button type="button" data-tool="point" aria-label="Point" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3l7 17 2.5-7.5L21 10z" /></svg></button></span>
       <span class="group"><button type="button" data-tool="voice" aria-label="Mute" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v1a7 7 0 0 0 14 0v-1" /><path d="M12 18v4" /><path class="struck" d="M3 3l18 18" /></svg></button></span>
+      <span class="group"><button type="button" data-tool="computer" aria-label="Hear the computer" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /><path d="M18.5 5.5a9 9 0 0 1 0 13" /></svg></button></span>
       <span class="group"><span class="rule"></span><button type="button" data-tool="undo" aria-label="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg></button></span>
       <span class="group" hidden><button type="button" data-tool="redo" aria-label="Redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg></button></span>
     </div>
@@ -1305,7 +1306,7 @@
 
   // The toolbar: at the bottom of the page, in the middle, there while pi is and shown only while the pointer
   // is near the bottom, so that it is never over what is being looked at. Its light says whether pi is
-  // listening for a voice. Its tools switch pointing, switch the listening, and take the last change back or
+  // listening for a voice. Its tools switch pointing, switch the listening, switch whether what the computer plays is heard too, and take the last change back or
   // put it back. Each shows only what pi says is so: a click asks pi, and nothing here changes until pi answers.
   /** How near the bottom edge of the page the pointer must be for the toolbar to show, in pixels. */
   const NEAR = 72;
@@ -1340,10 +1341,14 @@
     toolOf("voice").parentElement.hidden = state.hearing === "none";
     toolOf("voice").setAttribute("aria-pressed", String(state.hearing === "off"));
     toolOf("voice").setAttribute("aria-label", state.hearing === "off" ? "Unmute" : "Mute");
+    // The computer's own sound is heard only when asked for, and where there is no way to hear it there is no tool.
+    toolOf("computer").parentElement.hidden = state.hearing === "none" || !state.computer;
+    toolOf("computer").setAttribute("aria-pressed", String(state.computer === "on"));
+    toolOf("computer").setAttribute("aria-label", state.computer === "on" ? "Stop hearing the computer" : "Hear the computer");
     toolOf("redo").parentElement.hidden = !state.redo;
   });
   toolOf("point").addEventListener("click", () => turn(!pointing));
-  for (const name of ["voice", "undo", "redo"]) toolOf(name).addEventListener("click", () => pablo.say(name));
+  for (const name of ["voice", "computer", "undo", "redo"]) toolOf(name).addEventListener("click", () => pablo.say(name));
 
   const mount = () => document.documentElement.appendChild(host);
   if (document.documentElement) mount();
