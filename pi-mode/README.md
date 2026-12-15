@@ -142,6 +142,20 @@ It never says a change is on the page, since pi does not know that. What the hea
 
 The lines are the channel's (`page.ts`): pi keeps the last 200, each cut to 400 letters, and sends each once on the same stream as the state, as an event named `log` with `{ run, n, at, kind, text }` (`ok` on an outcome that made a change, `level` on a notice). A page that joins late, or is loaded afresh, is sent those kept. Whether the panel is open is the page's own, kept through a reload (in the page's `sessionStorage`), and pi is not asked.
 
+### Picking the model
+
+The status panel's footer offers the models to pick from, with the one in use filled. A click asks pi for another, as `/model` would, and the filled one moves when pi says the model changed; the panel then says `Model: …`.
+
+- **Which models**: whoever plays the `standard`, `deep` and `fast` tiers in the tier settings (`route/tiers.json`, or the file `PABLO_TIERS` names; see below), in that order. As it comes that is Sonnet, Opus and Haiku. Each is shown by its `"label"` there, or else by its name. No model is named in the mode's code, and nothing in the mode asks which is in use.
+- **Only what pi can use** is offered: a model pi does not know, or is not signed in to, is left out, and with none left there is no footer.
+- **A new session started in the mode begins on the standard tier's model** (`./pablo`, `--pablo`), whatever pi's own default is, unless pi was started with `--model`, `--provider` or `--models`. A session carried on (`--continue`) keeps the model it had, and so does a pi whose mode is switched on later with `/pablo`. pi's own default is not changed.
+- **A pick lasts for the session.** It is pi's own change of model, which pi keeps with the session.
+- **Between runs only.** A run stays with the model it began on: a pick while pi works is refused, and the panel says so.
+- A model in use that is none of the three (`--model pablo/auto`) is offered as one more, by its own name.
+- Only the model is changed. How hard it is to think stays as pi has it.
+
+A page is told `model: { now, choices: [{ id, label }] }` and asks with `{"type": "model", "id": "…"}`.
+
 ## Drawing a change while it is typed
 
 While the mode is on, a change shows on the page as the model types it, a piece at a time, and not all at once when the edit is made. It comes with the mode: `/pablo`, `--pablo` and the `pablo` command all have it, and nothing is asked of whoever starts them. It works with pi's own edit and write tools, and needs nothing from the page but the tag above.
@@ -206,11 +220,11 @@ There are three tiers, and they are roles, not models: `fast` (one small change)
 
 It also names the judge: Jev, a decision model, reached through OpenRouter and waited for 400 ms.
 
-`PABLO_TIERS=/path/to/tiers.json` names another file in its place, written the same way:
+`PABLO_TIERS=/path/to/tiers.json` names another file in its place, written the same way (`"label"` is the short name the model picker shows, and may be left out):
 
 ```json
 {
-  "fast": { "provider": "…", "model": "…", "effort": "low" },
+  "fast": { "provider": "…", "model": "…", "effort": "low", "label": "…" },
   "standard": { "provider": "…", "model": "…" },
   "deep": { "provider": "…", "model": "…", "effort": "high" },
   "judge": { "provider": "…", "model": "…", "within": 400, "race": true }
@@ -253,7 +267,7 @@ The last row is the middle of the requests that wrote a file. If a request fails
 node --test
 ```
 
-from this folder, with Node 24 or later. `steps`, `outcome`, `standin`, `measure`, `where` and `page` are tested by themselves. `overlay` runs the page's script in a real browser, and is skipped where Playwright is not installed. `mode`, `page-mode` and `speed` run the real pi (the one named in `PI_BIN`, else a copy in `agent/pi` if this checkout has one, else the `pi` you have installed) in its RPC mode against the scripted stand-in in `test/standin.mjs`. No model is asked and pi's own settings are not touched.
+from this folder, with Node 24 or later. `steps`, `outcome`, `standin`, `measure`, `where`, `page` and `picker` are tested by themselves. `overlay` runs the page's script in a real browser, and is skipped where Playwright is not installed. `mode`, `page-mode` and `speed` run the real pi (the one named in `PI_BIN`, else a copy in `agent/pi` if this checkout has one, else the `pi` you have installed) in its RPC mode against the scripted stand-in in `test/standin.mjs`. No model is asked and pi's own settings are not touched.
 
 What draws a change while it is typed has its parts tested by themselves (`scan`, `predict`, `gate`, `swap`, `record`, `speculate`, `quiet`) and through pi (`stream-mode`, `quiet-mode`). The tests of the page's channel (`page-mode`) switch it off, so that what they tell of is the mode without it. The parts that check with TypeScript borrow the one in `spikes/blank-app`, and are skipped where there is none (`test/typescript.mjs`). After a change to `stream/`, also run the recorded edits, which live outside this folder because they are of one app:
 

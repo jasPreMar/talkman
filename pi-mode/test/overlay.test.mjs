@@ -51,7 +51,7 @@ before(async () => {
 
 // Each test starts with pi at rest and nothing heard.
 beforeEach(() => {
-  channel?.tell({ working: false, file: null, line: null, at: null, redo: undefined, hearing: undefined, computer: undefined });
+  channel?.tell({ working: false, file: null, line: null, at: null, redo: undefined, hearing: undefined, computer: undefined, model: undefined });
   channel?.point(false);
   channel?.record(false);
   channel?.setKeys([["AltLeft"]]);
@@ -1807,5 +1807,58 @@ test("the panel stays open through a reload of the page", { skip }, async () => 
   await page.waitForFunction(() => window.__pablo?.state);
   await page.waitForTimeout(150);
   assert.equal((await panelOf(page)).open, false);
+  await page.close();
+});
+
+// The model picker, in the status panel's footer.
+
+/** The models the panel offers: each as [id, label, whether it is the one in use]; null when the footer does not show. */
+const pickerOf = (page) =>
+  page.evaluate(() => {
+    const foot = document.querySelector("pablo-overlay").shadowRoot.querySelector(".panel .foot");
+    if (!foot || getComputedStyle(foot).display === "none") return null;
+    return [...foot.querySelectorAll("[data-model]")].map((button) => [button.dataset.model, button.textContent.trim(), button.getAttribute("aria-checked") === "true"]);
+  });
+async function pickerIs(page, test, what) {
+  const until = Date.now() + 3000;
+  let now;
+  do {
+    now = await pickerOf(page);
+    if (test(now)) return now;
+    await page.waitForTimeout(25);
+  } while (Date.now() < until);
+  assert.fail(`${what}: ${JSON.stringify(now)}`);
+}
+const CHOICES = [{ id: "p/middle", label: "Middle" }, { id: "p/large", label: "Large" }, { id: "p/small", label: "Small" }];
+
+test("the panel's footer offers the models pi offers, with the one in use filled; a click asks pi, and only pi's word moves it", { skip }, async () => {
+  const page = await toolbarPage();
+  await tool(page, "status").click();
+  await panelIs(page, (panel) => panel.open, "open");
+  // Nothing offered: no footer.
+  assert.equal(await pickerOf(page), null);
+  channel.tell({ model: { now: "p/middle", choices: CHOICES } });
+  const first = await pickerIs(page, (picker) => picker?.length === 3, "the three are offered");
+  assert.deepEqual(first, [["p/middle", "Middle", true], ["p/large", "Large", false], ["p/small", "Small", false]]);
+  const filled = (id) => page.evaluate((id) => getComputedStyle(document.querySelector("pablo-overlay").shadowRoot.querySelector(`.panel [data-model="${id}"]`)).backgroundColor, id);
+  assert.notEqual(await filled("p/middle"), await filled("p/large"));
+  heard.length = 0;
+  await page.locator("pablo-overlay").locator('.panel [data-model="p/large"]').click();
+  await eventually(() => kinds().length > 0);
+  assert.deepEqual(heard.filter((said) => said.type === "model"), [{ type: "model", id: "p/large" }]);
+  await page.waitForTimeout(150);
+  assert.deepEqual((await pickerOf(page)).map((one) => one[2]), [true, false, false]);
+  channel.tell({ model: { now: "p/large", choices: CHOICES } });
+  await pickerIs(page, (picker) => picker[1][2] && !picker[0][2], "pi says it changed");
+  // A click on the one in use asks nothing.
+  heard.length = 0;
+  await page.locator("pablo-overlay").locator('.panel [data-model="p/large"]').click();
+  await page.waitForTimeout(150);
+  assert.deepEqual(kinds(), []);
+  // One in use that is not of the three is offered as one more.
+  channel.tell({ model: { now: "x/auto", choices: [...CHOICES, { id: "x/auto", label: "auto" }] } });
+  await pickerIs(page, (picker) => picker.length === 4 && picker[3][2], "a fourth, in use");
+  channel.tell({ model: undefined });
+  await pickerIs(page, (picker) => picker === null, "none offered, no footer");
   await page.close();
 });

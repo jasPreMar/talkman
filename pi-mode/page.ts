@@ -45,6 +45,8 @@ export type State = {
   redo?: true;
   /** pi is not listening for a voice: "off" when listening is switched off, "none" when this pi has no hearing at all. Not there while it listens. */
   hearing?: "off" | "none";
+  /** The model in use, by its id, and those a page may pick from, each with the name to show it by. Not there when none is offered. */
+  model?: { now: string; choices: { id: string; label: string }[] };
   /** Whether what the computer plays is heard as well as the microphone: "on" while it is, "off" when it is not and could be. Not there when this pi has no way to hear it. */
   computer?: "on" | "off";
 };

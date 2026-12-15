@@ -527,6 +527,11 @@
       .toolbar .panel button.shut:hover { color: #fff; background: rgb(255 255 255 / 0.1); }
       .toolbar .panel .shut svg { width: 12px; height: 12px; }
       .toolbar .panel .lines { display: flex; flex-direction: column; gap: 4px; max-height: 220px; padding: 8px 12px; overflow-y: auto; overscroll-behavior: contain; }
+      .toolbar .panel .foot { display: flex; justify-content: flex-end; gap: 2px; padding: 4px 8px; border-top: 1px solid rgb(255 255 255 / 0.1); }
+      .toolbar .panel .foot[hidden] { display: none; }
+      .toolbar .panel .foot button { padding: 1px 8px; border-radius: 9999px; color: #737373; }
+      .toolbar .panel .foot button:hover { color: #fff; background: rgb(255 255 255 / 0.1); }
+      .toolbar .panel .foot button[aria-checked="true"] { color: #0c0c0c; background: #d4d4d4; }
       .toolbar .panel .line, .toolbar .panel .now { flex: none; padding-left: 14px; white-space: pre-wrap; overflow-wrap: anywhere; color: #a3a3a3; }
       .toolbar .panel .sign { color: #737373; }
       .toolbar .panel [data-kind="asked"] { padding-left: 0; color: #fff; }
@@ -599,6 +604,7 @@
       <div class="panel" role="log" aria-label="What Pablo is doing" hidden>
         <div class="head"><span class="dot"></span>pi · pablo<button type="button" class="shut" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg></button></div>
         <div class="lines"><div class="now"></div></div>
+        <div class="foot" role="radiogroup" aria-label="Model" hidden></div>
       </div>
       <button type="button" class="status" data-tool="status" aria-expanded="false"><span class="light"></span><span class="tip" role="tooltip"></span></button>
       <span class="tools" role="radiogroup" aria-label="Tool"><span class="pill"></span>
@@ -1488,7 +1494,8 @@
   // lines pi sends: what was asked, each tool of the model's as it began, what changed as worked out from
   // the files, what the mode says in the terminal, and words of the model's own, marked as that. Its last
   // line counts the seconds while pi says it is working. It never says a change is on the page: pi does not
-  // know that. Whether it is open is this page's own, kept through a reload, and pi is not asked.
+  // know that. Whether it is open is this page's own, kept through a reload, and pi is not asked. Its footer
+  // offers the models there are to pick from.
   /** The most lines shown. */
   const MOST_LINES = 200;
   /** Where the page keeps whether the panel is open, for when it is loaded afresh. */
@@ -1581,6 +1588,30 @@
     clearInterval(ticking);
     if (working) ticking = setInterval(drawNow, 1000);
     drawNow();
+  });
+  // The model picker, in the panel's footer: the models pi offers, with the one in use filled. A click asks
+  // pi for another, and the filled one moves only when pi says the model changed.
+  const foot = logPanel.querySelector(".foot");
+  let offeredAs = "";
+  pablo.follow((state) => {
+    const model = state && state.model && Array.isArray(state.model.choices) ? state.model : null;
+    const now = JSON.stringify(model);
+    if (now === offeredAs) return;
+    offeredAs = now;
+    foot.hidden = !model;
+    foot.textContent = "";
+    for (const choice of model ? model.choices : []) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("role", "radio");
+      button.dataset.model = String(choice.id);
+      button.setAttribute("aria-checked", String(choice.id === model.now));
+      button.textContent = String(choice.label);
+      button.addEventListener("click", () => {
+        if (button.getAttribute("aria-checked") !== "true") pablo.say("model", { id: choice.id });
+      });
+      foot.append(button);
+    }
   });
   toolOf("status").addEventListener("click", () => openPanel(!panelOpen));
   logPanel.querySelector(".shut").addEventListener("click", () => openPanel(false));

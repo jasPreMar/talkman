@@ -33,7 +33,9 @@ import { disk, type Entry, History, type Step } from "./steps.ts";
 import { Records } from "./stream/record.ts";
 import { type Early, Speculator } from "./stream/speculate.ts";
 import { swapping } from "./stream/swap.ts";
-import { routing } from "./route/router.ts";
+import { DEFAULT_TIERS, routing } from "./route/router.ts";
+import { tiersFrom } from "./route/tiers.ts";
+import { asked as askedFor, type Choice, choicesFrom, offered } from "./picker.ts";
 
 /** What the model may use while the mode is on: reading, searching, editing, and going back. */
 const READ_AND_EDIT = ["read", "grep", "find", "edit", "write"];
@@ -81,6 +83,11 @@ const MODE_SET = "pablo:mode";
  * the computer plays: `{ on, computer }`, where `computer` is "on", "off", or "none" when it cannot be heard at all.
  */
 const VOICE_SET = "pablo:voice";
+/**
+ * Whether pi was started with a model named. Then a new session is not put on the model that plays the
+ * standard tier: whoever names one means it.
+ */
+const MODEL_NAMED = process.argv.some((arg) => /^--(model|models|provider)(=|$)/.test(arg));
 /** What is kept in the session: the steps, the mode with the tools pi had before it, and notes not yet given. */
 const HISTORY = "pablo-history";
 const MODE = "pablo-mode";
@@ -173,6 +180,8 @@ export default function pablo(pi: ExtensionAPI): void {
       if (said.type === "keys" && Array.isArray(said.keys) && ui) notice(ui, `Hold to point: ${(said.keys as string[][]).map((one) => one.join(" + ")).join(", or ")}. Saved.`, "info");
       // A page may ask for the last change to be taken back or put back, as `/undo` and `/redo` do.
       if ((said.type === "undo" || said.type === "redo") && on && last) void go(said.type, last);
+      // A page may pick the model, from those offered.
+      if (said.type === "model" && on && last) void pick(said.id, last).catch((error) => ui?.notify(`The model could not be changed: ${error}`, "warning"));
       // A page's End leaves the mode, as `/pablo` does: once the page has been answered, since leaving closes the channel.
       if (said.type === "end" && on && last) {
         const ctx = last;
@@ -209,6 +218,58 @@ export default function pablo(pi: ExtensionAPI): void {
   const redo = () => (history.canRedo ? (true as const) : undefined);
 
   pi.registerFlag("pablo", { description: "Start in Pablo mode", type: "boolean", default: false });
+
+  // The model picker. The status panel offers the models that play the tiers in the tier settings, and a
+  // click picks one for the session, as `/model` would. It is the designer's convenience: nothing in the
+  // mode asks which model is in use. Only those pi knows and is signed in to are offered, and where the
+  // settings cannot be read, none is.
+  let choices: Choice[] = [];
+  try {
+    choices = choicesFrom(tiersFrom(readFileSync(process.env.PABLO_TIERS || DEFAULT_TIERS, "utf8")));
+  } catch {
+    // The routing says what is wrong with them.
+  }
+  /** Those of them pi can use now: the ones it knows and is signed in to. Only these are offered. */
+  let usable: Choice[] = [];
+  async function findUsable(ctx: ExtensionContext) {
+    try {
+      const all = await ctx.modelRegistry.getAvailable();
+      usable = choices.filter((choice) => all.some((model) => model.provider === choice.provider && model.id === choice.model));
+    } catch {
+      usable = [];
+    }
+  }
+  /** Tells the pages the model in use and those offered. */
+  const tellModel = (ctx: ExtensionContext) => channel.tell({ model: on ? offered(usable, ctx.model) : undefined });
+  /** The name a model is shown by: its label where it is one of those offered. */
+  const modelName = (model: { provider: string; id: string; name?: string }) => askedFor(choices, `${model.provider}/${model.id}`)?.label ?? model.name ?? model.id;
+  /** Puts the session on one of the models offered. Gives whether it is now on it. */
+  async function setModel(choice: Choice, ctx: ExtensionContext): Promise<boolean> {
+    const model = ctx.modelRegistry.find(choice.provider, choice.model);
+    if (!model) {
+      notice(ctx.ui, `pi does not know the model ${choice.id}.`, "warning");
+      return false;
+    }
+    if (ctx.model && ctx.model.provider === model.provider && ctx.model.id === model.id) return true;
+    if (await pi.setModel(model)) return true;
+    notice(ctx.ui, `pi is not signed in to ${choice.label}'s provider (${choice.provider}), so the model stays as it is.`, "warning");
+    return false;
+  }
+  /** A page asks for a model. A run stays with the model it began on, so it is picked only between runs. */
+  async function pick(id: unknown, ctx: ExtensionContext) {
+    const choice = askedFor(usable, id);
+    if (!choice) return;
+    if (!ctx.isIdle()) {
+      notice(ctx.ui, "The model can be changed when pi has finished.", "warning");
+      return;
+    }
+    await setModel(choice, ctx);
+  }
+  pi.on("model_select", async (event, ctx) => {
+    if (!on) return;
+    channel.log("notice", `Model: ${modelName(event.model)}`);
+    tellModel(ctx);
+  });
 
   // Sending each ask to the right size of model (a trial): it does something only when pablo/auto is the model chosen.
   const route = routing(pi);
@@ -404,6 +465,11 @@ export default function pablo(pi: ExtensionAPI): void {
     if (on !== (mode?.on ?? false)) pi.appendEntry(MODE, { on, own } satisfies Mode);
     if (on || was) show(ctx);
     await page(ctx);
+    // A new session started in the mode begins on the model that plays the standard tier, unless one was
+    // named. A session carried on has the mode on record, and keeps the model it had.
+    if (on) await findUsable(ctx);
+    if (on && !mode && reason === "startup" && !MODEL_NAMED && usable[0]?.id === choices[0]?.id) await setModel(usable[0], ctx);
+    tellModel(ctx);
     if (on !== was) await announce(ctx);
   }
 
@@ -442,6 +508,8 @@ export default function pablo(pi: ExtensionAPI): void {
         pi.appendEntry(MODE, { on, own } satisfies Mode);
         ctx.ui.setStatus(STATUS, on ? "pablo" : undefined);
         await page(ctx);
+        if (on) await findUsable(ctx);
+        tellModel(ctx);
         await announce(ctx);
       }
       notice(ctx.ui, on ? "Pablo mode is on. Say what to change. /undo and /redo move one change at a time, and /pablo leaves." : "Pablo mode is off.", "info");

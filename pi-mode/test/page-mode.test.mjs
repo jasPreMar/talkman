@@ -481,3 +481,104 @@ test("with the mode off nothing is kept of what is asked", async () => {
   assert.deepEqual(linesOf(page), []);
   page.close();
 });
+
+// The model picker: the status panel offers the models that play the tiers, and a click picks one.
+
+const MODELS = ["small", "middle", "large"];
+const TIERS = { fast: { provider: "standin", model: "small", label: "Small" }, standard: { provider: "standin", model: "middle", label: "Middle" }, deep: { provider: "standin", model: "large" } };
+const OFFERED = [{ id: "standin/middle", label: "Middle" }, { id: "standin/large", label: "large" }, { id: "standin/small", label: "Small" }];
+const blue = [{ says: "blue", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }, { says: "slow", then: [{ text: "done" }] }];
+/** A project whose tier settings name the stand-in's three models. */
+async function picking(options = {}) {
+  const tiers = join(mkdtempSync(join(tmpdir(), "pablo-tiers-")), "tiers.json");
+  writeFileSync(tiers, JSON.stringify(options.tiers ?? TIERS));
+  return project(options.script ?? blue, { models: MODELS, args: ["--pablo"], ...options, env: { PABLO_TIERS: tiers, ...options.env } });
+}
+/** What a page is told of the model, once that is so: each thing it is told is looked at in turn. */
+async function modelIs(page, test) {
+  for (;;) {
+    const told = await page.next(5000);
+    if (told.model && test(told.model)) return told.model;
+  }
+}
+
+test("a fresh session in the mode starts on the model that plays the standard tier, and a page is told it and those offered", async () => {
+  const { pi, at } = await picking({ model: null });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  assert.deepEqual(await modelIs(page, (model) => model.now === "standin/middle"), { now: "standin/middle", choices: OFFERED });
+  await pi.prompt("make it blue");
+  assert.deepEqual(pi.requests().map((request) => request.model), ["middle"]);
+  page.close();
+});
+
+test("a model named when pi is started is left alone", async () => {
+  const { pi, at } = await picking({ model: ["standin", "large"] });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await modelIs(page, (model) => model.now === "standin/large");
+  await pi.prompt("make it blue");
+  assert.deepEqual(pi.requests().map((request) => request.model), ["large"]);
+  page.close();
+});
+
+test("switched on later, the mode leaves the model as it is: only a session started in the mode begins on the standard tier's", async () => {
+  // pi's own settings name the model it starts on, as a person's do.
+  const home = mkdtempSync(join(tmpdir(), "pablo-pi-home-"));
+  writeFileSync(join(home, "settings.json"), JSON.stringify({ defaultProvider: "standin", defaultModel: "large" }));
+  const { pi, at } = await picking({ model: null, args: [], home });
+  await pi.prompt("make it blue");
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await modelIs(page, (model) => model.now === "standin/large");
+  await pi.prompt("blue again");
+  assert.deepEqual([...new Set(pi.requests().map((request) => request.model))], ["large"]);
+  page.close();
+});
+
+test("a page picks a model: the next thing asked goes to it, the page is told, and the panel says so", async () => {
+  const { pi, at } = await picking({ model: null });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await modelIs(page, (model) => model.now === "standin/middle");
+  // pi has done starting once it answers a command: until then it takes itself to be at work.
+  await pi.prompt("/point off");
+  await say(at, { type: "model", id: "standin/small" });
+  assert.deepEqual(await modelIs(page, (model) => model.now === "standin/small"), { now: "standin/small", choices: OFFERED });
+  await eventually(() => page.lines.some((line) => line.text === "Model: Small"));
+  assert.equal(page.lines.some((line) => line.kind === "notice" && line.text === "Model: Small"), true, JSON.stringify(page.lines));
+  await pi.prompt("make it blue");
+  assert.deepEqual(pi.requests().map((request) => request.model), ["small"]);
+  // One that is not offered is not picked.
+  await say(at, { type: "model", id: "standin/other" });
+  await say(at, { type: "model" });
+  await new Promise((done) => setTimeout(done, 150));
+  await pi.prompt("blue again");
+  assert.equal(pi.requests().at(-1).model, "small");
+  page.close();
+});
+
+test("a model in use that is not one of those offered is told to the page as one more", async () => {
+  const { at } = await picking({ model: ["standin", "large"], tiers: { standard: TIERS.standard } });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  const model = await modelIs(page, (told) => told.now === "standin/large");
+  assert.deepEqual(model.choices.map((one) => one.id), ["standin/middle", "standin/large"]);
+  page.close();
+});
+
+test("a model picked while pi works is refused, and the panel says why", async () => {
+  const { pi, at } = await picking({ model: null, delay: 600 });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await modelIs(page, (model) => model.now === "standin/middle");
+  const run = pi.prompt("slow one");
+  await eventually(() => page.lines.some((line) => line.kind === "asked"));
+  await say(at, { type: "model", id: "standin/large" });
+  await eventually(() => page.lines.some((line) => /model can be changed when pi has finished/.test(line.text)));
+  assert.equal(page.lines.some((line) => line.level === "warning" && /model can be changed when pi has finished/.test(line.text)), true, JSON.stringify(page.lines.map((line) => line.text)));
+  await run;
+  await pi.prompt("blue");
+  assert.deepEqual(pi.requests().map((request) => request.model), ["middle", "middle"]);
+  page.close();
+});

@@ -26,7 +26,8 @@ export function piBin(env = process.env, has = existsSync) {
  * `wait` is how long a prompt may take, in milliseconds, before it is given up on.
  * `env` is added to what pi is started with.
  * `models` are the names the stand-in answers to, as models that can be told how hard to think, and `model`
- * is the one pi starts with, as [provider, name]: by default the stand-in's first.
+ * is the one pi starts with, as [provider, name]: by default the stand-in's first. With `model: null` pi is
+ * started with no model named.
  */
 export async function start({ cwd, script, args = [], bin = piBin(), extension = PACKAGE, home, session = false, delay = 0, typing = 0, quiet = 0, wait = 30_000, env: more = {}, models = ["scripted"], model: starts = ["standin", models[0]] }) {
   const made = home ? null : mkdtempSync(join(tmpdir(), "pablo-pi-home-"));
@@ -44,7 +45,8 @@ export async function start({ cwd, script, args = [], bin = piBin(), extension =
     env.PI_OFFLINE = "1";
     writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { standin: { baseUrl: model.url, api: "openai-completions", apiKey: "none", models: models.map((id) => (models.length > 1 ? { id, reasoning: true } : { id })) } } }));
     env.PI_CODING_AGENT_DIR = dir;
-    chosen.push("--provider", starts[0], "--model", starts[1]);
+    // With no model named, pi starts on whichever it would by itself.
+    if (starts) chosen.push("--provider", starts[0], "--model", starts[1]);
   }
   const child = spawn(bin, ["--mode", "rpc", ...(session ? [] : ["--no-session"]), ...(extension ? ["-e", extension] : []), ...chosen, ...args], { cwd, env });
   let errors = "";

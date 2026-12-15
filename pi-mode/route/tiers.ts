@@ -7,7 +7,8 @@
 //     "deep":     { "provider": "…", "model": "…", "effort": "high" } }
 //
 // `provider` and `model` are named as the harness names them. `effort` is how hard the model is to think,
-// "medium" unless said. A tier may be left out: the nearest one that is set stands in for it.
+// "medium" unless said. A tier may be left out: the nearest one that is set stands in for it. `label` is a
+// short name to show for the model where one is picked by hand ("label": "…"); without it the model's own is shown.
 //
 // Beside the tiers the settings may name a judge, a decision model that says which tier an ask is for:
 //
@@ -26,6 +27,8 @@ export interface Player {
   provider: string;
   model: string;
   effort: Effort;
+  /** A short name to show for the model. Not there when none is given. */
+  label?: string;
 }
 export type Tiers = Partial<Record<Tier, Player>>;
 
@@ -42,11 +45,12 @@ export function tiersFrom(text: string): Tiers {
   for (const [name, value] of Object.entries(read)) {
     if (name === "judge") continue;
     if (!TIERS.includes(name as Tier)) throw new Error(`"${name}" is not a tier. The tiers are ${TIERS.join(", ")}.`);
-    const { provider, model, effort = "medium" } = (value ?? {}) as Record<string, unknown>;
+    const { provider, model, effort = "medium", label } = (value ?? {}) as Record<string, unknown>;
     if (typeof model !== "string" || !model) throw new Error(`The ${name} tier names no model.`);
     if (typeof provider !== "string" || !provider) throw new Error(`The ${name} tier names no provider.`);
     if (!EFFORTS.includes(effort as Effort)) throw new Error(`The ${name} tier's effort must be one of ${EFFORTS.join(", ")}.`);
-    tiers[name as Tier] = { provider, model, effort: effort as Effort };
+    if (label !== undefined && (typeof label !== "string" || !label.trim())) throw new Error(`The ${name} tier's label must be words.`);
+    tiers[name as Tier] = { provider, model, effort: effort as Effort, ...(typeof label === "string" ? { label: label.trim() } : {}) };
   }
   if (Object.keys(tiers).length === 0) throw new Error("The tier settings must name at least one tier.");
   return tiers;

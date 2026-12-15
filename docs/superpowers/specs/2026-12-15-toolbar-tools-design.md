@@ -113,7 +113,7 @@ It never says a change is on screen: pi does not know that. A line that a tool b
 - **A fresh Pablo session starts on the `standard` tier's model** (Sonnet), unless `--model`, `--provider` or `--models` was given. A session carried on with `--continue` keeps its model. pi's own default outside Pablo is not touched.
 - A pick lasts for the session. It is pi's own `setModel`, so pi records it.
 - A model other than the three (`--model pablo/auto`) is shown as a fourth, filled, by its own name.
-- Asked while pi is working, the pick is refused and the panel says so. A model pi is not signed in to says so too.
+- Asked while pi is working, the pick is refused and the panel says so. A model pi is not signed in to is not offered at all. (As first written it was offered and said so when picked; leaving it out is plainer, and found while building.)
 - Only the model is changed. How hard it thinks is left as pi has it.
 
 ## What pages are told
