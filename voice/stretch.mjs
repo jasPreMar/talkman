@@ -20,6 +20,7 @@ export function loudness(pcm) {
  * `recognizer` has `accept(Float32Array)`, `text()` for the words so far, and `reset()` to start afresh.
  * `quietMs` is the quiet that ends a stretch, and `level` how loud a piece must be to count as voice.
  * `onWords(text)` is called when the words so far change, and `onSettled(text, times)` when a stretch is over.
+ * The function given has `letGo()`, which drops what is half heard.
  * The times are on `now`'s clock: `spoke` the first words, `last` their last change, `quiet` the last voice,
  * `settled` the moment of handing on.
  */
@@ -31,7 +32,17 @@ export function stretches({ recognizer, quietMs = 400, level = 0.015, flushSecon
   let spoke = 0;
   let last = 0;
 
-  return function hear(pcm) {
+  /** Lets go of what is half heard, as when no one is to be given it: the next stretch starts clean. */
+  hear.letGo = () => {
+    recognizer.reset();
+    voiced = false;
+    text = "";
+    spoke = 0;
+    last = 0;
+  };
+  return hear;
+
+  function hear(pcm) {
     const at = now();
     if (loudness(pcm) > level) {
       voiced = true;
@@ -61,5 +72,5 @@ export function stretches({ recognizer, quietMs = 400, level = 0.015, flushSecon
     spoke = 0;
     last = 0;
     if (whole) onSettled(whole, times);
-  };
+  }
 }

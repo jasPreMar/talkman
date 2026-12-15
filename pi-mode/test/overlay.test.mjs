@@ -56,7 +56,7 @@ before(async () => {
 
 // Each test starts with pi at rest and nothing heard.
 beforeEach(() => {
-  channel?.tell({ working: false, file: null, line: null, at: null, redo: undefined, hearing: undefined });
+  channel?.tell({ working: false, file: null, line: null, at: null, redo: undefined, hearing: undefined, computer: undefined });
   channel?.point(false);
   channel?.record(false);
   channel?.setKeys([["AltLeft"]]);
@@ -457,7 +457,7 @@ test("what changes outside the page's body is not the page drawing, nor is anyth
   const page = await plainPage();
   channel.tell(piece(7));
   await pieceShown(page, 7);
-  // A style sheet arrives before what it is for, and this script's own badge is not the page.
+  // A style sheet arrives before what it is for, and this script's own toolbar is not the page.
   await page.evaluate(() => void document.head.appendChild(document.createElement("style")).append("p { color: red }"));
   channel.tell({ line: "Changed the page" });
   await page.waitForTimeout(300);
@@ -502,12 +502,16 @@ async function eventually(test, ms = 2000) {
   return test();
 }
 
-/** The badge as the page shows it: its state and its words, or null when it is not shown. */
+/**
+ * How pi stands, as the toolbar's light shows it: the light's state and the words its tip holds, or null when
+ * the toolbar is not there. There is no badge of its own any more.
+ */
 const badge = (page) =>
   page.evaluate(() => {
-    const found = document.querySelector("pablo-overlay")?.shadowRoot.querySelector(".badge");
-    if (!found || getComputedStyle(found).display === "none") return null;
-    return { state: found.dataset.state, words: found.textContent.trim() };
+    const root = document.querySelector("pablo-overlay")?.shadowRoot;
+    const bar = root?.querySelector(".toolbar");
+    if (!bar || getComputedStyle(bar).display === "none") return null;
+    return { state: bar.querySelector(".light").dataset.state, words: bar.querySelector(".tip").textContent.trim() };
   });
 
 test("a page with the tag says hello, shows what pi is doing as it changes, and shows nothing when pi is gone", { skip }, async () => {
@@ -516,6 +520,8 @@ test("a page with the tag says hello, shows what pi is doing as it changes, and 
   await page.goto(address);
   await page.waitForFunction(() => window.__pablo?.state);
   assert.deepEqual(await badge(page), { state: "idle", words: "Pablo" });
+  // No badge in a corner: the toolbar's light is where it is shown.
+  assert.equal(await page.evaluate(() => document.querySelector("pablo-overlay").shadowRoot.querySelector(".badge")), null);
   await page.waitForTimeout(100);
   assert.deepEqual(heard, [{ type: "hello", url: address, failing: false }]);
 
@@ -1277,6 +1283,13 @@ const toolbar = (page) =>
       tools: tools.map((tool) => tool.dataset.tool),
       pressed: tools.filter((tool) => tool.getAttribute("aria-pressed") === "true").map((tool) => tool.dataset.tool),
       light: bar.querySelector(".tip").textContent.trim(),
+      // The tip is the light's colour, and sits over the middle of it.
+      tipMatches: getComputedStyle(bar.querySelector(".tip")).backgroundColor === getComputedStyle(bar.querySelector(".light")).backgroundColor,
+      tipCentred: (() => {
+        const dot = bar.querySelector(".light").getBoundingClientRect();
+        const tip = bar.querySelector(".tip").getBoundingClientRect();
+        return Math.abs(dot.left + dot.width / 2 - (tip.left + tip.width / 2)) <= 1;
+      })(),
     };
   });
 /** Waits for the toolbar to be so. */
@@ -1362,10 +1375,83 @@ test("the toolbar's undo asks pi to take the last change back, and redo is there
   await page.close();
 });
 
-test("the toolbar's light and its microphone say whether pi is listening, and the microphone asks pi to switch", { skip }, async () => {
+/** Whether a tool is struck through, and drawn in red. */
+const struck = (page, name) =>
+  tool(page, name).evaluate((button) => {
+    const line = button.querySelector(".struck");
+    const color = getComputedStyle(button.querySelector("svg")).color;
+    const [r, g, b] = color.match(/[\d.]+/g).map(Number);
+    return { struck: Boolean(line) && getComputedStyle(line).display !== "none", red: color.startsWith("oklch") ? /oklch\(0\.6/.test(color) : r > 180 && g < 120 && b < 120 };
+  });
+
+test("the toolbar ends with a red button that asks pi to leave Pablo mode", { skip }, async () => {
+  const page = await toolbarPage();
+  const bar = await toolbar(page);
+  assert.equal(bar.tools.at(-1), "end");
+  assert.equal(await tool(page, "end").getAttribute("aria-label"), "End");
+  const background = await tool(page, "end").evaluate((button) => getComputedStyle(button).backgroundColor);
+  assert.match(background, /oklch\(0\.6|rgb\(2[0-9]{2}, [0-9]{1,2}, [0-9]{1,2}/, `red: ${background}`);
+  await tool(page, "end").click();
+  await page.waitForTimeout(150);
+  assert.deepEqual(heard.at(-1), { type: "end" });
+  // Still there until pi says so: the click by itself changes nothing.
+  assert.equal((await toolbar(page)) !== null, true);
+  // There even with redo there, and last.
+  channel.tell({ redo: true });
+  await toolbarIs(page, (now) => now.tools.includes("redo") && now.tools.at(-1) === "end", "end stays last");
+  await page.close();
+});
+
+test("the toolbar's computer tool says whether the computer is heard, asks pi to switch it, and is gone when it cannot be heard", { skip }, async () => {
+  const page = await toolbarPage();
+  // Nothing said of it: this pi has no way to hear the computer, and there is no tool.
+  assert.equal((await toolbar(page)).tools.includes("computer"), false);
+  channel.tell({ computer: "off" });
+  // Not heard, it is struck through in red, as the microphone is when it is off.
+  const first = await toolbarIs(page, (bar) => bar.tools.includes("computer"), "the tool is there");
+  assert.equal(first.pressed.includes("computer"), true);
+  assert.deepEqual(await struck(page, "computer"), { struck: true, red: true });
+  assert.equal(await tool(page, "computer").getAttribute("aria-label"), "Hear the computer");
+  await tool(page, "computer").click();
+  await page.waitForTimeout(150);
+  assert.deepEqual(heard.at(-1), { type: "computer" });
+  // Only pi's word changes what is shown: the click by itself does not.
+  assert.equal((await toolbar(page)).pressed.includes("computer"), true);
+  channel.tell({ computer: "on" });
+  await toolbarIs(page, (bar) => !bar.pressed.includes("computer"), "the tool shows the computer is heard");
+  assert.deepEqual(await struck(page, "computer"), { struck: false, red: false });
+  assert.equal(await tool(page, "computer").getAttribute("aria-label"), "Stop hearing the computer");
+  channel.tell({ computer: undefined });
+  await toolbarIs(page, (bar) => !bar.tools.includes("computer"), "the tool is gone");
+  channel.tell({ computer: "off" });
+  await toolbarIs(page, (bar) => bar.tools.includes("computer") && bar.pressed.includes("computer"), "there again, and struck through");
+  // With no hearing at all there is no computer to hear either.
+  channel.tell({ hearing: "none" });
+  await toolbarIs(page, (bar) => !bar.tools.includes("computer"), "gone with the hearing");
+  await page.close();
+});
+
+test("the toolbar's light says what pi is doing, in its tip, the light's colour and over the middle of it", { skip }, async () => {
+  const page = await toolbarPage();
+  assert.deepEqual(await badge(page), { state: "idle", words: "Pablo" });
+  channel.tell({ working: true });
+  await toolbarIs(page, (bar) => bar.light === "Working", "working");
+  assert.equal((await badge(page)).state, "working");
+  channel.tell({ working: false, line: "Changed src/page.jsx." });
+  const done = await toolbarIs(page, (bar) => bar.light === "Changed src/page.jsx.", "what changed");
+  assert.equal((await badge(page)).state, "done");
+  assert.equal(done.tipMatches, true);
+  assert.equal(done.tipCentred, true);
+  // Whether pi listens is the microphone's to say, not the light's.
+  channel.tell({ hearing: "off" });
+  await toolbarIs(page, (bar) => bar.pressed.includes("voice"), "the microphone is off");
+  assert.equal((await badge(page)).state, "done");
+  await page.close();
+});
+
+test("the toolbar's microphone says whether pi is listening, and asks pi to switch", { skip }, async () => {
   const page = await toolbarPage();
   // Nothing said of hearing: pi is listening.
-  assert.equal((await toolbar(page)).light, "Listening");
   assert.equal((await toolbar(page)).tools.includes("voice"), true);
   await tool(page, "voice").click();
   await page.waitForTimeout(150);
@@ -1373,13 +1459,11 @@ test("the toolbar's light and its microphone say whether pi is listening, and th
   // Only pi's word changes what is shown: the click by itself does not.
   assert.deepEqual((await toolbar(page)).pressed, []);
   channel.tell({ hearing: "off" });
-  const off = await toolbarIs(page, (bar) => bar.pressed.includes("voice"), "the microphone shows it is off");
-  assert.equal(off.light, "Not listening");
+  await toolbarIs(page, (bar) => bar.pressed.includes("voice"), "the microphone shows it is off");
   // A pi with no hearing at all has no microphone to switch.
   channel.tell({ hearing: "none" });
-  const none = await toolbarIs(page, (bar) => !bar.tools.includes("voice"), "the microphone is gone");
-  assert.equal(none.light, "Not listening");
+  await toolbarIs(page, (bar) => !bar.tools.includes("voice"), "the microphone is gone");
   channel.tell({ hearing: undefined });
-  await toolbarIs(page, (bar) => bar.light === "Listening" && bar.tools.includes("voice"), "listening again");
+  await toolbarIs(page, (bar) => bar.tools.includes("voice") && !bar.pressed.includes("voice"), "listening again");
   await page.close();
 });

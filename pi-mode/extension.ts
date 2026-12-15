@@ -29,6 +29,7 @@ import { shown } from "./shown.ts";
 import { changed, found, pathOf } from "./where.ts";
 import { RULES, RULES_BY_LINE } from "./rules.ts";
 import { quiet } from "./quiet.ts";
+import { runningDir } from "./running.ts";
 import { disk, type Entry, History, type Step } from "./steps.ts";
 import { Records } from "./stream/record.ts";
 import { type Early, Speculator } from "./stream/speculate.ts";
@@ -76,7 +77,10 @@ const POINT_STATUS = "pablo-point";
  * pi's footer and notices. What one of them starts in answer it adds to `until`, and the switch waits for it.
  */
 const MODE_SET = "pablo:mode";
-/** What the hearing says on pi's shared events when it starts or stops listening: `{ on }`. */
+/**
+ * What the hearing says on pi's shared events when it starts or stops listening, or starts or stops hearing what
+ * the computer plays: `{ on, computer }`, where `computer` is "on", "off", or "none" when it cannot be heard at all.
+ */
 const VOICE_SET = "pablo:voice";
 /** What is kept in the session: the steps, the mode with the tools pi had before it, and notes not yet given. */
 const HISTORY = "pablo-history";
@@ -166,6 +170,11 @@ export default function pablo(pi: ExtensionAPI): void {
       if (said.type === "keys" && Array.isArray(said.keys)) ui?.notify(`Hold to point: ${(said.keys as string[][]).map((one) => one.join(" + ")).join(", or ")}. Saved.`, "info");
       // A page may ask for the last change to be taken back or put back, as `/undo` and `/redo` do.
       if ((said.type === "undo" || said.type === "redo") && on && last) void go(said.type, last);
+      // A page's End leaves the mode, as `/pablo` does: once the page has been answered, since leaving closes the channel.
+      if (said.type === "end" && on && last) {
+        const ctx = last;
+        setTimeout(() => void switchMode(false, ctx), 0);
+      }
       pi.events.emit(PAGE_SAID, said);
     },
     pages(count) {
@@ -175,10 +184,13 @@ export default function pablo(pi: ExtensionAPI): void {
       if (count === 0 && had > 0) pi.appendEntry(PAGE_STATUS, { pages: 0 });
       watch();
     },
-  }, { keysFile: settingsFile() });
+  }, { keysFile: settingsFile(), running: { dir: runningDir(), cwd: process.cwd() } });
   // A page is told whether pi is listening for a voice. Until the hearing says so, this pi has none.
   channel.tell({ hearing: "none" });
-  pi.events.on(VOICE_SET, (data) => channel.tell({ hearing: (data as { on?: boolean }).on ? undefined : "off" }));
+  pi.events.on(VOICE_SET, (data) => {
+    const { on: hears, computer } = data as { on?: boolean; computer?: string };
+    channel.tell({ hearing: hears ? undefined : "off", computer: computer === "on" || computer === "off" ? computer : undefined });
+  });
   /** What a page is told of whether a change can be put back. */
   const redo = () => (history.canRedo ? (true as const) : undefined);
 
@@ -322,11 +334,12 @@ export default function pablo(pi: ExtensionAPI): void {
     }
     if (channel.isOpen) return;
     const port = Number(process.env.PABLO_PAGE_PORT ?? PORT);
+    // Another pi in the mode, for another app, may have the port: this one then answers on a port of its own,
+    // and its app's page is sent there (see page.ts).
     try {
-      await channel.open(port);
+      await channel.join(port);
     } catch (error) {
-      const busy = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
-      ctx.ui.notify(busy ? `Something is already using port ${port}, most likely another pi in Pablo mode. This one works as usual, but the page will not be told what it does.` : `The page will not be told what pi does: ${error}`, "warning");
+      ctx.ui.notify(`The page will not be told what pi does: ${error}`, "warning");
     }
   }
   /**
@@ -390,13 +403,18 @@ export default function pablo(pi: ExtensionAPI): void {
   pi.registerCommand("pablo", {
     description: "Switch Pablo mode on or off: small changes to a running app, one undoable step for each thing asked",
     handler: async (args, ctx) => {
+      const asked = args.trim().toLowerCase();
+      await switchMode(asked === "on" ? true : asked === "off" ? false : !on, ctx);
+    },
+  });
+
+  /** Switches the mode, from `/pablo` or from a page's End. */
+  async function switchMode(next: boolean, ctx: ExtensionContext) {
       // A run is all in the mode or all out of it, so that what it writes is never half a step.
       if (!ctx.isIdle()) {
         ctx.ui.notify("Pablo mode can be switched when pi has finished.", "warning");
         return;
       }
-      const asked = args.trim().toLowerCase();
-      const next = asked === "on" ? true : asked === "off" ? false : !on;
       if (next !== on) {
         on = next;
         changeOver();
@@ -414,8 +432,7 @@ export default function pablo(pi: ExtensionAPI): void {
         await announce(ctx);
       }
       ctx.ui.notify(on ? "Pablo mode is on. Say what to change. /undo and /redo move one change at a time, and /pablo leaves." : "Pablo mode is off.", "info");
-    },
-  });
+  }
 
   /** What was written since the last thing asked is one step, and one line says what changed. */
   function close(ctx: ExtensionContext, aborted: boolean, over = true): Step | null {
