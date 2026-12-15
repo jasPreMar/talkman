@@ -11,6 +11,9 @@
 // It also keeps the one switch for pointing, and what is pointed at. Anything on this machine may flip the
 // switch (POST /point) and ask what is pointed at (GET /pointed): a page, pi, or another tool altogether.
 // And it keeps the keys that are held to point (GET /keys, POST /keys), in a settings file when given one.
+//
+// Pointing is one of the tools a page has, of which one is on at a time (POST /tool): "point", with which
+// nothing of Pablo's is over the page, and "inspect", which is pointing switched on.
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
@@ -51,6 +54,10 @@ export type State = {
  * that ever were. A page says `drawn` with that number when it has drawn the piece and nothing failed.
  */
 export type At = { path: string; lines: [from: number, to: number][]; written: boolean; early?: boolean; piece?: number };
+
+/** The tools, of which one is on at a time. With "point" nothing of the mode's is over the page; "inspect" is pointing. */
+export const TOOLS = ["point", "inspect"] as const;
+export type Tool = (typeof TOOLS)[number];
 
 /** What a page says: a kind, and whatever goes with it. */
 export type Said = { type: string; [more: string]: unknown };
@@ -156,6 +163,17 @@ export class Channel {
     return next;
   }
 
+  /** The tool that is on. */
+  get tool(): Tool {
+    return this.pointing ? "inspect" : "point";
+  }
+
+  /** Puts a tool on in place of the one that is. Gives the one now on. */
+  setTool(to: Tool): Tool {
+    this.point(to === "inspect");
+    return this.tool;
+  }
+
   /** Starts answering on this machine only, and gives the port. 0 is any free port. Fails when the port is taken. */
   async open(port: number = PORT): Promise<number> {
     if (!this.server) {
@@ -218,25 +236,28 @@ export class Channel {
     }
     if (request.method === "GET" && url.pathname === "/pointed") return end(200, JSON.stringify({ pointing: this.pointing, pointed: this.pointed, line: this.told() }), "application/json; charset=utf-8");
     if (request.method === "GET" && url.pathname === "/keys") return end(200, JSON.stringify({ keys: this.keys }), "application/json; charset=utf-8");
-    if (request.method === "POST" && ["/point", "/record", "/keys"].includes(url.pathname)) {
+    if (request.method === "POST" && ["/point", "/tool", "/record", "/keys"].includes(url.pathname)) {
       let raw = "";
       for await (const part of request) {
         raw += part;
         if (raw.length > MAX_BYTES) return end(400, "Too long.");
       }
-      let sent: { on?: unknown; keys?: unknown } = {};
+      let sent: { on?: unknown; keys?: unknown; tool?: unknown } = {};
       try {
         if (raw.trim()) sent = JSON.parse(raw) ?? {};
       } catch {
         return end(400, "Not understood.");
       }
       const json = "application/json; charset=utf-8";
-      if (url.pathname === "/point") {
-        // A page that switches it off was pointing with a key now let go.
-        const line = origin && sent.on === false && this.pointing ? describeAll(this.pointed) : null;
-        const now = this.point(typeof sent.on === "boolean" ? sent.on : undefined);
+      if (url.pathname === "/point" || url.pathname === "/tool") {
+        const tool = TOOLS.find((one) => one === sent.tool);
+        if (url.pathname === "/tool" && !tool) return end(400, "No such tool.");
+        const on = tool ? tool === "inspect" : typeof sent.on === "boolean" ? sent.on : undefined;
+        // A page that switches it off was pointing, with a key now let go or with the tool it now leaves.
+        const line = origin && on === false && this.pointing ? describeAll(this.pointed) : null;
+        const now = tool ? this.setTool(tool) === "inspect" : this.point(on);
         if (line && !now) this.left = { line, at: Date.now() };
-        return end(200, JSON.stringify({ pointing: now }), json);
+        return end(200, JSON.stringify(tool ? { tool: this.tool } : { pointing: now }), json);
       }
       if (url.pathname === "/record") return end(200, JSON.stringify({ recording: this.record(sent.on === true) }), json);
       return this.setKeys(sent.keys) ? end(200, JSON.stringify({ keys: this.keys }), json) : end(400, "No keys.");

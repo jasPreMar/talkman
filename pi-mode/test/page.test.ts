@@ -274,3 +274,41 @@ test("the recorder of keys is opened and closed for every page, and closing the 
   assert.equal(made.recording, false);
   page.close();
 });
+
+test("the tool is switched with a plain request: Inspect is pointing, Point is not, and what is no tool is refused", async () => {
+  const { made, heard, at } = await channel();
+  const page = await listen(`${at}/events`, PAGE);
+  await page.next();
+  assert.equal(made.tool, "point");
+  assert.deepEqual(await (await post(`${at}/tool`, { tool: "inspect" })).json(), { tool: "inspect" });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pointing: true });
+  assert.equal(made.pointing, true);
+  // Asked for what is already so, nothing is told.
+  assert.deepEqual(await (await post(`${at}/tool`, { tool: "inspect" })).json(), { tool: "inspect" });
+  assert.deepEqual(await (await post(`${at}/tool`, { tool: "point" })).json(), { tool: "point" });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  // The switch for pointing is the same switch.
+  await post(`${at}/point`, { on: true });
+  assert.equal(made.tool, "inspect");
+  assert.equal(made.setTool("point"), "point");
+  assert.equal(made.pointing, false);
+  assert.equal((await post(`${at}/tool`, { tool: "hammer" })).status, 400);
+  assert.equal((await post(`${at}/tool`)).status, 400);
+  assert.equal((await post(`${at}/tool`, { tool: "inspect" }, "https://example.com")).status, 403);
+  assert.equal(made.tool, "point");
+  assert.deepEqual(heard, [{ type: "point", on: true }, { type: "point", on: false }, { type: "point", on: true }, { type: "point", on: false }]);
+  page.close();
+});
+
+test("a page that leaves Inspect for another tool is still told of what was pointed at for a short while", async () => {
+  const heard: unknown[] = [];
+  const made = new Channel({ heard: (said) => heard.push(said), pages: () => {} }, { linger: 150 });
+  open.push(made);
+  const at = `http://127.0.0.1:${await made.open(0)}`;
+  await post(`${at}/tool`, { tool: "inspect" });
+  await post(`${at}/say`, { type: "pointed", all: [{ tag: "h1", text: "Welcome" }] });
+  await post(`${at}/tool`, { tool: "point" });
+  assert.equal(made.told(), 'Pointed at: <h1> "Welcome"');
+  await new Promise((done) => setTimeout(done, 250));
+  assert.equal(made.told(), null);
+});

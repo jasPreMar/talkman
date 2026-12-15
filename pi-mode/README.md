@@ -70,15 +70,16 @@ What it cannot do yet: it knows a change reached the file, not that it drew on s
 
 ## Pointing
 
-Point at something on the page and say what to do with it. Nothing of it shows until a key is held.
+Point at something on the page and say what to do with it. Nothing of it shows until a key is held, or Inspect is chosen on the toolbar (below).
 
-- **Hold a key on the page**: the left Option key (Alt, off a Mac) until others are set. While it is held, what is under the pointer has a thin blue box around it, rounded as it is, and a label: what it is and the component it is in. What else shows is the measure of the part the pointer is on. In the middle: its width and height, on red lines below and beside it. On its padding: the padding tinted green, with that side's size. On its border: the border tinted yellow, with its thickness. Near a corner: a red curve and how round that corner is. Gone out into its margin, it is still what is pointed at, and the margin is tinted orange with that side's size. What is locked has a filled blue box and a label that ends "locked". No file and no line are shown. Let the key go and pointing is over: no box stays, nothing stays pointed at, and the page is the app's again. The key pressed together with another key is not pointing.
-- **A click locks.** While pointing, a click on something locks it, with a box that stays, and a click on it again lets it go. Several things can be locked. The clicks do not reach the app. Escape lets go of all that is locked. The up arrow takes what the pointed-at thing lies in, the down arrow goes back, and a click then locks that. All that is locked is let go when the key is.
+- **Hold a key on the page**: the left Option key (Alt, off a Mac) until others are set. While it is held, what is under the pointer has a thin blue box around it, rounded as it is, and a label: what it is and the component it is in. What else shows is the measure of the part the pointer is on. In the middle: its width and height, on red lines below and beside it. On its padding: the padding tinted green, with that side's size. On its border: the border tinted yellow, with its thickness. Near a corner: a red curve and how round that corner is. Gone out into its margin, it is still what is pointed at, and the margin is tinted orange with that side's size. What is locked has a filled blue box and a label that ends "locked". No file and no line are shown. Let the key go and pointing is over: the tool is the one it was before, no box stays, nothing stays pointed at, and the page is the app's again. The key pressed together with another key is not pointing. With Inspect already chosen, holding the key and letting it go changes nothing.
+- **A click locks.** While pointing, a click on something locks it, with a box that stays, and a click on it again lets it go. Several things can be locked. The clicks do not reach the app. Escape lets go of all that is locked. The up arrow takes what the pointed-at thing lies in, the down arrow goes back, and a click then locks that. All that is locked is let go when the key is. With Inspect chosen and no key held, what is locked stays so until Escape, or until another tool is chosen.
 - **`/point` sets the keys.** It opens a recorder on the page, since a terminal is not told of a key such as Option pressed by itself. Press a key, or several together, and it is listed; press more to add more; × takes one out. Save, or Enter, keeps them; Escape, or `/point` again, closes it with nothing changed. Holding any one of the keys listed points. They are kept in `~/.pablo/settings.json` as `pointKeys` (`PABLO_SETTINGS` names another file), each by its place on the keyboard: `[["AltLeft"], ["ControlLeft", "KeyD"]]`.
 - **What is pointed at goes with what is asked.** The page says to pi what is pointed at each time that changes: every locked thing, and what the pointer is over. Of each: what it is, its words, its component, its file and line, and which one it is of several drawn from the same line. pi puts a line for each ahead of whatever is typed or said while pointing, at the start of a run or within one: `Pointed at: <button> "Choose" in Plan (app/page.tsx:14, 2nd of 3 drawn from this line)` for what is locked, and `Under the pointer: ...` for what the pointer rests on. Words spoken while pointing reach pi a moment after they were said, so for 1.5 s after the key is let go what was pointed at is still told (`LINGER` in `page.ts`). After that, nothing is.
 - **Through an edit**, what is locked stays so, and its line is said anew when the edit moves it. When the page draws it anew as another element, the one of the same kind with the same words is taken instead.
 - **While a change is drawn a piece at a time** (below), the file holds code the model has not finished, and pi and the model go by what it truly holds. A line read off the page then is a line of neither. So of what is written in that file only the file is told, with no line, until the edit is made or the pieces are taken back; then the line is told again. In a browser, something pointed at on line 9 was told as line 11 partway through a change before this, and as line 19 only when the change was whole. The words told are the page's own at that moment, and may be a piece's.
 - **For anything else that wants it**, all of it is plain requests to the channel on this machine, so another harness or tool can use the same:
+  - `POST /tool` with `{"tool": "point"}` or `{"tool": "inspect"}` chooses the tool, and answers with the one now on. Inspect is pointing switched on, and Point is it switched off: it is the one switch.
   - `POST /point` with `{"on": true}` or `{"on": false}` switches pointing without a key (with nothing sent, it is switched over); `/point on` and `/point off` in pi do the same. Switched on this way, it is as if the key were held until it is switched off.
   - `GET /pointed` gives `{ pointing, pointed, line }`: the records, as a list, and the same lines, ready to be put ahead of a prompt. A page says them as `{"type": "pointed", "all": [...]}`.
   - `GET /keys` and `POST /keys` with `{"keys": [...]}` read and set the keys; `POST /record` with `{"on": true}` opens the recorder.
@@ -96,14 +97,29 @@ A small toolbar lies over the page at the bottom, in the middle. It is there whi
 | | |
 | --- | --- |
 | The light | Grey while pi waits, amber and pulsing while it works, green once a change is made. Resting on it shows what pi last said of the files ("Changed src/page.jsx."), in a tip of the light's own colour. There is no badge in the corner any more: this is it. |
-| The arrow | Switches pointing on and off without a key held, as `/point on` and `/point off` do. It is filled while pointing is on, wherever it was switched. |
+| The switch | Two tools on one grey track, with a blue pill behind the one that is on, which slides when the tool changes, wherever it was changed. **Point** (the arrow): nothing of Pablo's is over the page, and clicks are the app's. **Inspect** (the arrow in a frame): pointing, with no key held, as `/point on` does. Holding the key slides the pill to Inspect and back. |
 | The microphone | Stops and starts the listening, as `/voice` does. It is struck through in red while listening is off, and not there in a pi with no hearing. |
 | The computer | Starts and stops hearing what the computer plays, as `/voice computer` does, so that people on a call can speak too. It is struck through in red while the computer is not heard, which is how it starts, and not there in a pi with no way to hear it. |
 | Undo | Takes the last change back, as `/undo` does. |
 | Redo | Puts it back, as `/redo` does. It is there only while there is a change to put back. |
 | End | The red button at the end. Leaves Pablo mode, as `/pablo` does, which stops the listening, and the toolbar goes with pi. |
 
-A tool shows only what pi says is so. A click asks pi (the page says `undo`, `redo`, `voice`, `computer` or `end`, and pointing is the channel's own switch), and nothing on the toolbar changes until pi answers: what a page is told now also says whether a change can be put back (`redo`) and whether pi is not listening (`hearing`: `"off"`, or `"none"` where there is no hearing), and whether the computer is heard (`computer`: `"on"` or `"off"`, and not there where it cannot be).
+Resting on a tool shows a tip above it, with its name and its keys.
+
+Everything on the toolbar has keys, on the page:
+
+| Keys | |
+| --- | --- |
+| Option V | Point |
+| Option I | Inspect. Pressed while the key is held, Inspect stays on when the key is let go, with what was locked. |
+| Option M | The microphone, on and off |
+| Option C | Hearing the computer, on and off |
+| Option Escape | End. While the key is held and something is locked, Escape lets go of that first, as it does with no key held. |
+| Command Z, Shift Command Z | Undo and redo (Control, off a Mac). Not while typing in a field of the app, where they stay the field's own. |
+
+The letters are known by their place on the keyboard, and are always held with Option, whichever key `/point` set for holding. They are taken from the app while pi is there: what Option types with those letters on a Mac cannot be typed into the app meanwhile. Keys for what this pi does not have, a microphone or the computer's sound, do nothing. When a key changes the tool, the toolbar shows for a moment (1.5 s) wherever the pointer is, so that the pill is seen to slide.
+
+A tool shows only what pi says is so. A click or a key asks pi (the page says `undo`, `redo`, `voice`, `computer` or `end`, and the tool is the channel's own switch), and nothing on the toolbar changes until pi answers: what a page is told now also says whether a change can be put back (`redo`) and whether pi is not listening (`hearing`: `"off"`, or `"none"` where there is no hearing), and whether the computer is heard (`computer`: `"on"` or `"off"`, and not there where it cannot be).
 
 ## Drawing a change while it is typed
 

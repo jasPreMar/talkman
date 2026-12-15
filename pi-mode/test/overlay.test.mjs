@@ -1240,6 +1240,13 @@ const toolbar = (page) =>
       below: Math.round(innerHeight - box.bottom),
       tools: tools.map((tool) => tool.dataset.tool),
       pressed: tools.filter((tool) => tool.getAttribute("aria-pressed") === "true").map((tool) => tool.dataset.tool),
+      // Which of the tools in the switch is on, and whether the pill lies behind it.
+      on: bar.querySelector('[role="radio"][aria-checked="true"]')?.dataset.tool ?? null,
+      pill: (() => {
+        const pill = bar.querySelector(".pill")?.getBoundingClientRect();
+        const on = bar.querySelector('[role="radio"][aria-checked="true"]')?.getBoundingClientRect();
+        return Boolean(pill && on) && Math.abs(pill.left - on.left) <= 1 && Math.abs(pill.width - on.width) <= 1;
+      })(),
       light: bar.querySelector(".tip").textContent.trim(),
       // The tip is the light's colour, and sits over the middle of it.
       tipMatches: getComputedStyle(bar.querySelector(".tip")).backgroundColor === getComputedStyle(bar.querySelector(".light")).backgroundColor,
@@ -1300,20 +1307,238 @@ test("the toolbar shows only while the pointer is near the bottom of the page, i
   await page.close();
 });
 
-test("the toolbar's pointing tool switches pointing on and off, and shows how it stands wherever it was switched", { skip }, async () => {
+test("the toolbar's switch has one tool on at a time, with a pill that slides to it, wherever it was switched", { skip }, async () => {
   const page = await toolbarPage();
-  assert.deepEqual((await toolbar(page)).pressed, []);
-  await tool(page, "point").click();
+  const first = await toolbar(page);
+  assert.deepEqual(first.tools.slice(0, 2), ["point", "inspect"]);
+  assert.equal(first.on, "point");
+  assert.equal(first.pill, true);
+  await tool(page, "inspect").click();
   await page.waitForFunction(() => window.__pablo.state?.pointing === true);
-  assert.equal(channel.pointing, true);
-  await toolbarIs(page, (bar) => bar.pressed.includes("point"), "the tool is pressed");
-  // With pointing on a click on the page locks, but a click on the toolbar is the toolbar's.
+  assert.equal(channel.tool, "inspect");
+  await toolbarIs(page, (bar) => bar.on === "inspect" && bar.pill, "Inspect is on, and the pill is behind it");
+  // With Inspect on a click on the page keeps what is under it, but a click on the toolbar is the toolbar's.
   await tool(page, "point").click();
   await page.waitForFunction(() => !window.__pablo.state?.pointing);
-  assert.equal(channel.pointing, false);
-  await toolbarIs(page, (bar) => !bar.pressed.includes("point"), "the tool is let go");
+  assert.equal(channel.tool, "point");
+  await toolbarIs(page, (bar) => bar.on === "point" && bar.pill, "Point is on again");
   channel.point(true);
-  await toolbarIs(page, (bar) => bar.pressed.includes("point"), "switched from elsewhere, the tool is pressed");
+  await toolbarIs(page, (bar) => bar.on === "inspect" && bar.pill, "switched from elsewhere, Inspect is on");
+  await page.close();
+});
+
+test("with Inspect on and no key held, what is clicked stays kept, and another tool lets go of it", { skip }, async () => {
+  const page = await toolbarPage();
+  await tool(page, "inspect").click();
+  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  await page.mouse.click(...(await middle(page, "Welcome")));
+  await page.mouse.click(...(await middle(page, "Two")));
+  await saidPointed("h1 Welcome", "button Two");
+  assert.deepEqual(await locked(page), ["Welcome", "Two"]);
+  assert.equal(await page.evaluate(() => window.clicks ?? 0), 0);
+  await page.mouse.move(...(await nearBottom(page)));
+  await tool(page, "point").click();
+  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  assert.deepEqual(await locked(page), []);
+  assert.deepEqual(channel.pointed, []);
+  await page.close();
+});
+
+test("holding the key slides to Inspect, and letting it go slides back to the tool before", { skip }, async () => {
+  const page = await keyPage();
+  assert.equal((await toolbar(page)).on, "point");
+  await page.keyboard.down("AltLeft");
+  await toolbarIs(page, (bar) => bar.on === "inspect" && bar.pill, "Inspect while the key is held");
+  await page.keyboard.up("AltLeft");
+  await toolbarIs(page, (bar) => bar.on === "point" && bar.pill, "Point when it is let go");
+  assert.equal(channel.tool, "point");
+  await page.close();
+});
+
+test("with Inspect already on, holding the key and letting it go changes nothing: what is kept stays kept", { skip }, async () => {
+  const page = await pointingPage(true);
+  await page.mouse.click(...(await middle(page, "Welcome")));
+  await saidPointed("h1 Welcome");
+  await page.keyboard.down("AltLeft");
+  await page.waitForTimeout(150);
+  assert.deepEqual(await locked(page), ["Welcome"]);
+  await page.keyboard.up("AltLeft");
+  await page.waitForTimeout(250);
+  assert.equal(channel.tool, "inspect");
+  assert.deepEqual(await locked(page), ["Welcome"]);
+  assert.equal((await toolbar(page)).on, "inspect");
+  // And it still follows the pointer.
+  await page.mouse.move(...(await middle(page, "Words")));
+  await boxIs(page, "Words");
+  await page.close();
+});
+
+/** A page that counts the keys its own code is given. */
+async function shortcutPage() {
+  const page = await marksPage();
+  await page.evaluate(() => {
+    window.keys = [];
+    document.addEventListener("keydown", (event) => window.keys.push(event.code));
+  });
+  await page.mouse.move(200, 100);
+  return page;
+}
+/** What pi heard since the page said hello, by kind. */
+const kinds = () => heard.map((said) => said.type).filter((type) => !["hello", "point", "pointed"].includes(type));
+
+test("Option with a letter chooses a tool, and the page's own code is not given the letter", { skip }, async () => {
+  const page = await shortcutPage();
+  await page.keyboard.press("Alt+KeyI");
+  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  assert.equal(channel.tool, "inspect");
+  // The key was let go long since: Inspect stays.
+  await page.waitForTimeout(250);
+  assert.equal(channel.tool, "inspect");
+  assert.equal((await toolbar(page)).on, "inspect");
+  await page.keyboard.press("Alt+KeyV");
+  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  assert.equal(channel.tool, "point");
+  assert.equal((await page.evaluate(() => window.keys)).some((code) => code === "KeyI" || code === "KeyV"), false);
+  // A letter by itself, or with another key held too, is the page's own.
+  await page.keyboard.press("KeyI");
+  await page.keyboard.press("Alt+Shift+KeyI");
+  await page.waitForTimeout(200);
+  assert.equal(channel.tool, "point");
+  assert.deepEqual((await page.evaluate(() => window.keys)).filter((code) => code === "KeyI"), ["KeyI", "KeyI"]);
+  await page.close();
+});
+
+test("the key held and then I pressed: Inspect stays on when the key is let go, with what was kept", { skip }, async () => {
+  const page = await keyPage("Welcome");
+  await page.keyboard.down("AltLeft");
+  await boxIs(page, "Welcome");
+  await page.mouse.click(...(await middle(page, "Welcome")));
+  await saidPointed("h1 Welcome");
+  await page.keyboard.press("KeyI");
+  await page.keyboard.up("AltLeft");
+  await page.waitForTimeout(300);
+  assert.equal(channel.tool, "inspect");
+  assert.deepEqual(await locked(page), ["Welcome"]);
+  await page.mouse.move(...(await middle(page, "Words")));
+  await boxIs(page, "Words");
+  await page.close();
+});
+
+test("the key held and then V pressed: Point is on, and stays so when the key is let go", { skip }, async () => {
+  const page = await pointingPage(true);
+  await page.keyboard.down("AltLeft");
+  await page.keyboard.press("KeyV");
+  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  await page.keyboard.up("AltLeft");
+  await page.waitForTimeout(250);
+  assert.equal(channel.tool, "point");
+  assert.equal(await boxed(page), null);
+  await page.close();
+});
+
+test("Option with M, C and Escape ask pi for the microphone, the computer and the end, where this pi has them", { skip }, async () => {
+  const page = await shortcutPage();
+  channel.tell({ computer: "off" });
+  await page.waitForFunction(() => window.__pablo.state?.computer === "off");
+  await page.keyboard.press("Alt+KeyM");
+  await page.keyboard.press("Alt+KeyC");
+  await page.keyboard.press("Alt+Escape");
+  await eventually(() => kinds().length >= 3);
+  assert.deepEqual(kinds(), ["voice", "computer", "end"]);
+  assert.deepEqual(await page.evaluate(() => window.keys.filter((code) => !code.startsWith("Alt"))), []);
+  // A pi with no hearing has neither to switch: the keys do nothing.
+  heard.length = 0;
+  channel.tell({ hearing: "none", computer: undefined });
+  await page.waitForFunction(() => window.__pablo.state?.hearing === "none");
+  await page.keyboard.press("Alt+KeyM");
+  await page.keyboard.press("Alt+KeyC");
+  await page.waitForTimeout(200);
+  assert.deepEqual(kinds(), []);
+  await page.close();
+});
+
+test("with the key held and something kept, Escape lets go of it and does not end Pablo; with nothing kept it ends", { skip }, async () => {
+  const page = await keyPage("Welcome");
+  await page.keyboard.down("AltLeft");
+  await boxIs(page, "Welcome");
+  await page.mouse.click(...(await middle(page, "Welcome")));
+  assert.deepEqual(await locked(page), ["Welcome"]);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
+  assert.deepEqual(await locked(page), []);
+  assert.deepEqual(kinds(), []);
+  await page.keyboard.press("Escape");
+  await eventually(() => kinds().length > 0);
+  assert.deepEqual(kinds(), ["end"]);
+  await page.keyboard.up("AltLeft");
+  await page.close();
+});
+
+test("Command Z takes the last change back and with Shift puts it back, but not while typing in a field of the page", { skip }, async () => {
+  const page = await shortcutPage();
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML("beforeend", '<input id="field"><div id="rich" contenteditable="true">words</div>');
+  });
+  await page.keyboard.press("ControlOrMeta+KeyZ");
+  await page.keyboard.press("ControlOrMeta+Shift+KeyZ");
+  await eventually(() => kinds().length >= 2);
+  assert.deepEqual(kinds(), ["undo", "redo"]);
+  assert.equal((await page.evaluate(() => window.keys)).includes("KeyZ"), false);
+  heard.length = 0;
+  for (const field of ["#field", "#rich"]) {
+    await page.focus(field);
+    await page.keyboard.press("ControlOrMeta+KeyZ");
+    await page.keyboard.press("ControlOrMeta+Shift+KeyZ");
+  }
+  await page.waitForTimeout(200);
+  assert.deepEqual(kinds(), []);
+  assert.equal((await page.evaluate(() => window.keys)).filter((code) => code === "KeyZ").length, 4);
+  await page.close();
+});
+
+test("the toolbar shows for a moment when a key changes the tool, so the pill is seen to slide", { skip }, async () => {
+  const page = await shortcutPage();
+  await toolbarIs(page, (bar) => bar && !bar.shown, "hidden with the pointer up the page");
+  await page.keyboard.press("Alt+KeyI");
+  await toolbarIs(page, (bar) => bar.shown && bar.on === "inspect", "it shows, with Inspect on");
+  await toolbarIs(page, (bar) => !bar.shown, "and goes again by itself");
+  await page.keyboard.down("AltLeft");
+  await page.keyboard.up("AltLeft");
+  await toolbarIs(page, (bar) => !bar.shown, "gone");
+  await page.keyboard.press("Alt+KeyV");
+  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  await page.keyboard.down("AltLeft");
+  await toolbarIs(page, (bar) => bar.shown && bar.on === "inspect", "it shows while the key is held from Point");
+  await page.keyboard.up("AltLeft");
+  await page.close();
+});
+
+test("each tool has a tip with its name and its keys", { skip }, async () => {
+  const page = await toolbarPage();
+  channel.tell({ computer: "off", redo: true });
+  await toolbarIs(page, (bar) => bar.tools.includes("redo"), "all the tools are there");
+  const tips = await page.evaluate(() => {
+    const bar = document.querySelector("pablo-overlay").shadowRoot.querySelector(".toolbar");
+    return Object.fromEntries([...bar.querySelectorAll("button[data-tool]")].map((button) => {
+      const hint = button.parentElement.querySelector(".hint");
+      return [button.dataset.tool, hint ? [hint.firstChild.textContent.trim(), hint.querySelector("kbd")?.textContent.replace(/Alt\+|⌥/, "Opt ").replace(/Ctrl\+|⌘/, "Cmd ").replace(/Shift\+|⇧/, "Shift ")] : null];
+    }));
+  });
+  assert.deepEqual(tips, {
+    point: ["Point", "Opt V"],
+    inspect: ["Inspect", "Opt I"],
+    voice: ["Microphone", "Opt M"],
+    computer: ["Hear the computer", "Opt C"],
+    undo: ["Undo", "Cmd Z"],
+    redo: ["Redo", "Shift Cmd Z"],
+    end: ["End Pablo", "Opt Esc"],
+  });
+  // A tip shows only while the pointer rests on its tool.
+  const shows = (name) => tool(page, name).evaluate((button) => getComputedStyle(button.parentElement.querySelector(".hint")).opacity);
+  assert.equal(await shows("inspect"), "0");
+  await tool(page, "inspect").hover();
+  await eventually(() => false, 250);
+  assert.equal(await shows("inspect"), "1");
   await page.close();
 });
 

@@ -7,7 +7,7 @@
 // It draws two things. While pi edits, a filled outline that says "Changing…" lies over whatever on the page
 // is drawn from the lines being edited, and says "✓ Changed" once they are written. And a toolbar at the
 // bottom, shown while the pointer is near it: its light says whether pi is working and what changed last,
-// and its tools switch pointing and listening, take a change back, and leave the mode.
+// and its tools choose between the app's own pointer and pointing, switch the listening, take a change back, and leave the mode.
 //
 // Which element comes from which lines is read on the page where it can be: from the code of the component
 // that writes the element, which a build for development marks with the file and line of each. Where that
@@ -527,7 +527,17 @@
       .toolbar button:hover { color: oklch(0.205 0 0); background: rgb(0 0 0 / 0.1); }
       .toolbar button:active { background: rgb(0 0 0 / 0.15); }
       .toolbar button:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
-      .toolbar [data-tool="point"][aria-pressed="true"] { color: #fff; background: #3b82f6; }
+      .toolbar .tools { position: relative; display: flex; align-items: center; gap: 4px; border-radius: 9999px; background: rgb(0 0 0 / 0.05); }
+      .toolbar .pill { position: absolute; top: 0; bottom: 0; left: 0; width: 32px; border-radius: 9999px; background: #3b82f6;
+        transform: translateX(calc(var(--at, 0) * 36px)); transition: transform 0.2s ease-out; }
+      .toolbar [role="radio"] { position: relative; transition: color 0.2s; }
+      .toolbar [role="radio"][aria-checked="true"], .toolbar [role="radio"][aria-checked="true"]:hover { color: #fff; background: none; }
+      .toolbar .group { position: relative; }
+      .toolbar .hint { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 8px; display: flex; align-items: center; gap: 6px;
+        padding: 4px 8px; border-radius: 6px; white-space: nowrap; font-size: 12px; line-height: 16px; color: #fff; background: oklch(0.205 0 0);
+        box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1); opacity: 0; pointer-events: none; transition: opacity 0.15s cubic-bezier(0.4, 0, 0.2, 1); }
+      .toolbar .group:has(button:hover) .hint { opacity: 1; }
+      .toolbar kbd { padding: 0 4px; border-radius: 4px; font: 10px/16px ui-sans-serif, system-ui, sans-serif; color: rgb(255 255 255 / 0.7); background: rgb(255 255 255 / 0.15); }
       .toolbar [data-tool="end"] { color: #fff; background: oklch(0.637 0.237 25.331); }
       .toolbar [data-tool="end"]:hover { color: #fff; background: oklch(0.577 0.245 27.325); }
       .toolbar [data-tool="end"]:active { background: oklch(0.505 0.213 27.518); }
@@ -543,8 +553,11 @@
         .toolbar button:hover { color: #fff; background: rgb(255 255 255 / 0.15); }
         .toolbar button:active { background: rgb(255 255 255 / 0.25); }
         .toolbar [data-tool="end"], .toolbar [data-tool="end"]:hover { color: #fff; }
+        .toolbar .tools { background: rgb(255 255 255 / 0.1); }
+        .toolbar .hint { color: oklch(0.205 0 0); background: #fff; }
+        .toolbar .hint kbd { color: oklch(0.205 0 0 / 0.6); background: rgb(0 0 0 / 0.1); }
       }
-      @media (prefers-reduced-motion: reduce) { .toolbar .light, .mark::before { animation: none !important; } .toolbar, .toolbar .tip { transition: none; } }
+      @media (prefers-reduced-motion: reduce) { .toolbar .light, .mark::before { animation: none !important; } .toolbar, .toolbar .tip, .toolbar .hint, .toolbar .pill { transition: none; } }
     </style>
     <div class="margin"></div><div class="edge"></div><div class="padding"></div><div class="point"></div>
     <span class="num"></span><span class="chip edgenum"></span><svg class="arc"><path /></svg><span class="chip radius"></span>
@@ -559,7 +572,10 @@
     <div class="toolbar" role="toolbar" aria-label="Pablo">
       <span class="status"><span class="light"></span><span class="tip" role="tooltip"></span></span>
       <span class="rule"></span>
-      <span class="group"><button type="button" data-tool="point" aria-label="Point" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3l7 17 2.5-7.5L21 10z" /></svg></button></span>
+      <span class="tools" role="radiogroup" aria-label="Tool"><span class="pill"></span>
+        <span class="group"><button type="button" role="radio" data-tool="point" aria-label="Point" aria-checked="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3l7 17 2.5-7.5L21 10z" /></svg></button></span>
+        <span class="group"><button type="button" role="radio" data-tool="inspect" aria-label="Inspect" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.034 12.681a.498.498 0 0 1 .647-.647l9 3.5a.5.5 0 0 1-.033.943l-3.444 1.068a1 1 0 0 0-.66.66l-1.067 3.443a.5.5 0 0 1-.943.033z" /><path d="M21 11V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6" /></svg></button></span>
+      </span>
       <span class="group"><button type="button" data-tool="voice" aria-label="Mute" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v1a7 7 0 0 0 14 0v-1" /><path d="M12 18v4" /><path class="struck" d="M3 3l18 18" /></svg></button></span>
       <span class="group"><button type="button" data-tool="computer" aria-label="Hear the computer" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8" /><path d="M12 17v4" /><path class="struck" d="M3 3l18 18" /></svg></button></span>
       <span class="group"><span class="rule"></span><button type="button" data-tool="undo" aria-label="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg></button></span>
@@ -760,10 +776,13 @@
   // the margin is tinted, with that side's size. What is pointed at is said to pi each time it changes, with
   // where it is written, so that "this" can be understood.
   //
-  // There are two ways to have it on. A key held on this page: pointing is on while it is held, and when it
-  // is let go nothing is pointed at any more and the page is the app's again. Or the switch
-  // (`state.pointing`) flipped from elsewhere, by pi or any other tool: then it is on until it is switched
-  // off. The key uses that same switch, so whoever asks is told the same.
+  // Pointing is one of the tools, of which one is on at a time: with Point nothing of this shows and the
+  // page is the app's, and Inspect is pointing. There are two ways to have it on. A key held on this page:
+  // the tool is Inspect while it is held, and when it is let go the tool is the one before, nothing is pointed
+  // at any more and the page is the app's again. Or Inspect chosen, on the toolbar, with its keys, or by pi or
+  // any other program flipping the switch (`state.pointing`): then it is on until another tool is chosen,
+  // and holding the key and letting it go changes nothing. The key uses that same switch, so whoever asks is
+  // told the same.
   //
   // While it is on, a click locks what is under the pointer, and a click on something locked lets it go, so
   // several things can be locked. What is said to pi is every locked thing and what the pointer is over.
@@ -799,7 +818,13 @@
   const live = () => !ending && (pointing || aiming);
   /** What was last asked of the switch: what is said to pi waits for it, so pi hears them in order. */
   let switched = Promise.resolve();
-  const turn = (on) => (switched = fetch(`${base}/point`, { method: "POST", body: JSON.stringify({ on }) }).catch(() => {}));
+  const turn = (tool) => (switched = switched.then(() => fetch(`${base}/tool`, { method: "POST", body: JSON.stringify({ tool }) })).catch(() => {}));
+  /** The tools, in the order the toolbar has them. */
+  const TOOLS = ["point", "inspect"];
+  /** The tool pi says is on. */
+  const toolNow = () => (pablo.state && pablo.state.pointing ? "inspect" : "point");
+  /** The tool to go back to when the key is let go. */
+  let before = "point";
   /** What the pointer is over. */
   let aimed = null;
   /** What is locked with a click, in the order it was: the element, its box drawn, and what it was, to find it again. */
@@ -1126,24 +1151,66 @@
   }
   /** Whether the keys now down are exactly one of those recorded. */
   const matched = () => keys.some((one) => one.length === down.size && one.every((key) => down.has(key)));
-  /** The key is down: pointing begins afresh, on what is under the pointer. */
+  /** The key is down: the tool is Inspect, and pointing begins afresh, on what is under the pointer. */
   function begin() {
+    before = toolNow();
     aiming = keyed = true;
     ending = false;
     clear();
     aimed = lastAt ? under(...lastAt) : null;
-    turn(true);
+    turn("inspect");
+    flash();
     drawPoint();
     if (HOVER_COUNTS) tellSoon();
   }
-  /** The key is let go: pointing is off, and nothing stays pointed at or locked. */
+  /** The key is let go: the tool is the one before, and nothing stays pointed at or locked. */
   function stop() {
     aiming = keyed = false;
     ending = true;
     clear();
     tellings += 1;
-    turn(false);
+    turn(before);
+    flash();
     drawPoint();
+  }
+  /** Inspect is chosen while the key is held: it stays on when the key is let go, with what is kept. */
+  function stay() {
+    aiming = keyed = false;
+    flash();
+  }
+
+  // The shortcuts. Each is Option with a key, known by the key's place on the keyboard, since a Mac types
+  // another letter for a key held with Option. They are the page's own only while pi is there. Undo and redo
+  // are the keys they are everywhere, and stay a field's own while something is typed into it.
+  const SHORTCUTS = { KeyV: "point", KeyI: "inspect", KeyM: "voice", KeyC: "computer", Escape: "end" };
+  /** Whether a key was pressed in something of the page's that is typed into. */
+  function typing(event) {
+    const at = event.composedPath()[0];
+    return at instanceof Element && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
+  }
+  /** What a key pressed asks for, or null when it is no shortcut. */
+  function shortcutOf(event) {
+    if (!pablo.state) return null;
+    if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+      // With the key held and something kept, Escape lets go of what is kept, as it does with no key held.
+      if (event.code === "Escape" && aiming && locks.length) return null;
+      return SHORTCUTS[event.code] || null;
+    }
+    const command = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (command && !event.altKey && event.code === "KeyZ" && !typing(event)) return event.shiftKey ? "redo" : "undo";
+    return null;
+  }
+  /** Does what a shortcut asks. A tool the key held has already gone to is not asked for again. */
+  function act(name, turned) {
+    const state = pablo.state;
+    if (TOOLS.includes(name)) {
+      if (!turned) turn(name);
+      return flash();
+    }
+    // A pi with no hearing has no microphone to switch, and no computer to hear.
+    if (name === "voice" && state.hearing === "none") return;
+    if (name === "computer" && (state.hearing === "none" || !state.computer)) return;
+    pablo.say(name);
   }
   /** A key that says it is held when it is not, since its letting go was not seen, is taken as let go. */
   function settle(event) {
@@ -1154,8 +1221,9 @@
   addEventListener("keydown", (event) => {
     if (recording) return recordDown(event);
     settle(event);
+    const short = shortcutOf(event);
     // While pointing, these three steer it, and are no part of the keys held.
-    if (live() && ["Escape", "ArrowUp", "ArrowDown"].includes(event.key)) {
+    if (!short && live() && ["Escape", "ArrowUp", "ArrowDown"].includes(event.key)) {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.key === "Escape") {
@@ -1176,17 +1244,31 @@
     }
     if (!event.repeat) down.add(event.code);
     const match = matched();
-    if (match && !aiming && !event.repeat) begin();
-    // Another key pressed with it means something else was meant: nothing is pointed at.
-    else if (!match && aiming) stop();
-    if (match) {
+    /** The key held has already gone to the tool a shortcut asks for. */
+    let turned = false;
+    // With Inspect chosen and no key held, the key changes nothing.
+    if (match && !aiming && !event.repeat && !(pointing && !keyed)) begin();
+    // Another key pressed with it means something else was meant: nothing is pointed at. Unless it is the
+    // key for Inspect, which then stays; and the key for another tool is the tool to go back to.
+    else if (!match && aiming) {
+      turned = TOOLS.includes(short);
+      if (short === "inspect") stay();
+      else {
+        if (turned) before = short;
+        stop();
+      }
+    }
+    if (match || short) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }
+    if (short && !event.repeat) act(short, turned);
   }, true);
   addEventListener("keyup", (event) => {
     if (recording) return recordUp(event);
     down.delete(event.code);
+    // A Mac does not say when a key held with Command is let go: when Command is, all are taken as let go.
+    if (event.key === "Meta") down.clear();
     if (aiming && !matched()) stop();
   }, true);
   // Keys let go while the page is not looked at are not seen: all are taken as let go.
@@ -1307,7 +1389,34 @@
   const toolOf = (name) => bar.querySelector(`[data-tool="${name}"]`);
   /** The pointer is near the bottom of the page. */
   let near = false;
-  const showBar = () => bar.classList.toggle("near", near);
+  /** How long the toolbar shows after a key changed the tool, in milliseconds: long enough to see which is on. */
+  const FLASH = 1500;
+  let flashing = 0;
+  const showBar = () => bar.classList.toggle("near", near || flashing !== 0);
+  /** Shows the toolbar for a moment, wherever the pointer is. */
+  function flash() {
+    clearTimeout(flashing);
+    flashing = setTimeout(() => {
+      flashing = 0;
+      showBar();
+    }, FLASH);
+    showBar();
+  }
+  // Each tool has a tip above it: its name and its keys.
+  const OPTION = mac ? "⌥" : "Alt+";
+  const COMMAND = mac ? "⌘" : "Ctrl+";
+  const SHIFT = mac ? "⇧" : "Shift+";
+  const HINTS = { point: ["Point", `${OPTION}V`], inspect: ["Inspect", `${OPTION}I`], voice: ["Microphone", `${OPTION}M`], computer: ["Hear the computer", `${OPTION}C`],
+    undo: ["Undo", `${COMMAND}Z`], redo: ["Redo", `${SHIFT}${COMMAND}Z`], end: ["End Pablo", `${OPTION}Esc`] };
+  for (const [name, [words, keys]] of Object.entries(HINTS)) {
+    const hint = document.createElement("span");
+    hint.className = "hint";
+    hint.setAttribute("role", "tooltip");
+    const key = document.createElement("kbd");
+    key.textContent = keys;
+    hint.append(words, key);
+    toolOf(name).before(hint);
+  }
   addEventListener("pointermove", (event) => {
     const now = innerHeight - event.clientY <= NEAR;
     if (now === near) return;
@@ -1326,7 +1435,9 @@
     light.dataset.state = state.working ? "working" : state.line ? "done" : "idle";
     tip.textContent = state.working ? "Working" : state.line || "Pablo";
     light.setAttribute("aria-label", `Pablo: ${tip.textContent}`);
-    toolOf("point").setAttribute("aria-pressed", String(Boolean(state.pointing)));
+    // The switch: the one tool that is on, and the pill behind it.
+    for (const name of TOOLS) toolOf(name).setAttribute("aria-checked", String(name === toolNow()));
+    bar.querySelector(".tools").style.setProperty("--at", TOOLS.indexOf(toolNow()));
     // A pi with no hearing has no microphone to switch.
     toolOf("voice").parentElement.hidden = state.hearing === "none";
     toolOf("voice").setAttribute("aria-pressed", String(state.hearing === "off"));
@@ -1338,7 +1449,7 @@
     toolOf("computer").setAttribute("aria-label", state.computer === "on" ? "Stop hearing the computer" : "Hear the computer");
     toolOf("redo").parentElement.hidden = !state.redo;
   });
-  toolOf("point").addEventListener("click", () => turn(!pointing));
+  for (const name of TOOLS) toolOf(name).addEventListener("click", () => turn(name));
   for (const name of ["voice", "computer", "undo", "redo", "end"]) toolOf(name).addEventListener("click", () => pablo.say(name));
 
   const mount = () => document.documentElement.appendChild(host);
