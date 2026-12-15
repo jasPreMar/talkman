@@ -61,3 +61,8 @@ test("what a page says of several is taken one by one, at most twelve, and what 
   assert.deepEqual(takenAll({ tag: "h1" }), [{ tag: "h1" }]);
   assert.deepEqual(takenAll({ none: true }), []);
 });
+
+test("what a stroke was drawn round or on is told in the same line, led by how it was drawn", () => {
+  assert.equal(describe({ tag: "button", text: "Choose", file: "app/page.tsx", line: 14 }, "Drawn around"), 'Drawn around: <button> "Choose" (app/page.tsx:14)');
+  assert.equal(describe({ tag: "h1", text: "Welcome", hover: true }, "Drawn on"), 'Drawn on: <h1> "Welcome"');
+});

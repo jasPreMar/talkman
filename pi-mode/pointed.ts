@@ -64,11 +64,11 @@ function ordinal(n: number): string {
   return `${n}${end}`;
 }
 
-/** The line a model is told: what is pointed at and where it is written. Null when nothing is. */
-export function describe(pointed: Partial<Pointed> | null): string | null {
+/** The line a model is told: what is pointed at and where it is written. Null when nothing is. With `lead`, the line starts with that in place of how it was pointed at. */
+export function describe(pointed: Partial<Pointed> | null, lead?: string): string | null {
   if (!pointed?.tag) return null;
   // What was chosen is what is meant. What the pointer only rests on may be, or may not.
-  let line = `${pointed.hover ? "Under the pointer" : "Pointed at"}: <${pointed.tag}>`;
+  let line = `${lead ?? (pointed.hover ? "Under the pointer" : "Pointed at")}: <${pointed.tag}>`;
   if (pointed.text) line += ` ${JSON.stringify(pointed.text)}`;
   if (pointed.component) line += ` in ${pointed.component}`;
   if (pointed.file) {
@@ -90,6 +90,29 @@ export function takenAll(said: Record<string, unknown>): Pointed[] {
 
 /** What a model is told of several things pointed at: a line for each. Null when there are none. */
 export function describeAll(pointed: Partial<Pointed>[]): string | null {
-  const lines = pointed.map(describe).filter((line): line is string => line !== null);
+  const lines = pointed.map((one) => describe(one)).filter((line): line is string => line !== null);
+  return lines.length ? lines.join("\n") : null;
+}
+
+/** A stroke of the pencil, as what it was drawn over: round them, or on them. */
+export type Mark = { how: "around" | "on"; all: Pointed[] };
+
+/** The strokes a page says were drawn, each with what it was drawn over. A stroke drawn over nothing is left out, and no more things are kept in all than may be pointed at together. */
+export function takenMarks(given: unknown): Mark[] {
+  const marks: Mark[] = [];
+  let room = MOST_POINTED;
+  for (const one of Array.isArray(given) ? given : []) {
+    if (!one || typeof one !== "object" || (one.how !== "around" && one.how !== "on") || !Array.isArray(one.all)) continue;
+    const all = (one.all as unknown[]).map((each) => (each && typeof each === "object" ? taken(each as Record<string, unknown>) : null)).filter((each): each is Pointed => each !== null).slice(0, room);
+    for (const each of all) delete each.hover;
+    room -= all.length;
+    if (all.length) marks.push({ how: one.how, all });
+  }
+  return marks;
+}
+
+/** What a model is told of what was drawn: a line for each thing, led by how the stroke lay on it. Null when nothing was drawn over. */
+export function describeMarks(marks: Mark[]): string | null {
+  const lines = marks.flatMap((mark) => mark.all.map((one) => describe(one, mark.how === "around" ? "Drawn around" : "Drawn on"))).filter((line): line is string => line !== null);
   return lines.length ? lines.join("\n") : null;
 }

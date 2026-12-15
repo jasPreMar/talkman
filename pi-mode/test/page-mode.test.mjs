@@ -397,3 +397,256 @@ test("switching the mode off switches pointing off", async () => {
   await pi.prompt("make this bigger");
   assert.equal(asked(pi), "make this bigger");
 });
+
+// The status panel: a page is sent a line for what was asked and each thing pi did, when it happened.
+
+/** The lines a page was sent, short, of these kinds. */
+const linesOf = (page, kinds = ["asked", "pointed", "doing", "outcome", "model", "trouble"]) => page.lines.filter((line) => kinds.includes(line.kind)).map((line) => `${line.kind}: ${line.text}`);
+
+test("the status panel is sent what was asked, each tool the model began, and what changed, in order", async () => {
+  const { pi, at } = await project([{ says: "say hello", then: [{ calls: [{ name: "read", arguments: { path: "src/page.jsx" } }, { name: "grep", arguments: { pattern: "Welcome" } }] }, { calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }], { args: ["--pablo"] });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await pi.prompt("say hello instead");
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.deepEqual(linesOf(page), ["asked: say hello instead", "doing: Reading src/page.jsx", "doing: Searching for Welcome", "doing: Editing src/page.jsx", "outcome: Changed src/page.jsx."]);
+  assert.equal(page.lines.find((line) => line.kind === "outcome").ok, true);
+  // Taking it back is said too, as what it is.
+  await pi.prompt("/undo");
+  await eventually(() => page.lines.filter((line) => line.kind === "outcome").length === 2);
+  assert.equal(linesOf(page).at(-1), "outcome: Took back the last change: src/page.jsx.");
+  assert.equal(page.lines.at(-1).ok, true);
+  page.close();
+});
+
+test("words the model writes are sent as the model's, and that nothing changed is said from the files", async () => {
+  const { pi, at } = await project([{ says: "is it good", then: [{ text: "It looks fine to me.\nI changed the heading." }] }], { args: ["--pablo"] });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await pi.prompt("is it good?");
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.deepEqual(linesOf(page), ["asked: is it good?", "model: It looks fine to me. I changed the heading.", "outcome: Nothing changed."]);
+  assert.equal(page.lines.find((line) => line.kind === "outcome").ok, undefined);
+  page.close();
+});
+
+test("an edit that could not be made is said, not as a change; and what was pointed at is sent with what was asked", async () => {
+  const { pi, at } = await project([{ says: "bigger", then: [{ calls: [edit("src/page.jsx", "Nowhere", "Hello")] }, { text: "" }] }], { args: ["--pablo"] });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await fetch(`${at}/tool`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ tool: "inspect" }) });
+  await say(at, { type: "pointed", all: [{ tag: "h1", text: "Welcome", file: "src/page.jsx", line: 2 }] });
+  await pi.prompt("bigger");
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.deepEqual(linesOf(page), ["asked: bigger", 'pointed: Pointed at: <h1> "Welcome" (src/page.jsx:2)', "doing: Editing src/page.jsx", "outcome: Nothing changed. An edit to src/page.jsx could not be made."]);
+  assert.equal(page.lines.find((line) => line.kind === "outcome").ok, undefined);
+  page.close();
+});
+
+test("what the mode says in the terminal is sent as a notice, and so is a page that joins", async () => {
+  const { pi, at } = await project([], { args: ["--pablo"] });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await say(at, { type: "hello", url: `${ORIGIN}/pricing` });
+  await pi.prompt("/point");
+  await pi.prompt("/point");
+  await eventually(() => page.lines.some((line) => line.text.startsWith("Press the keys")));
+  const notices = linesOf(page, ["notice"]);
+  assert.equal(notices.includes("notice: Page joined: localhost:3400"), true, notices.join("\n"));
+  assert.equal(notices.some((line) => line.startsWith("notice: Press the keys to hold for pointing")), true, notices.join("\n"));
+  // A command is not something asked of the model.
+  assert.deepEqual(linesOf(page, ["asked"]), []);
+  page.close();
+});
+
+test("a model that cannot be asked is said as trouble, with its reason", async () => {
+  const { pi, at } = await project([{ says: "break", then: [{ fail: "The stand-in is out of order." }] }], { args: ["--pablo"] });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await pi.prompt("break it");
+  await eventually(() => page.lines.some((line) => line.kind === "trouble"));
+  const trouble = linesOf(page, ["trouble"]);
+  assert.equal(trouble.length >= 1, true, linesOf(page).join("\n"));
+  assert.match(trouble[0], /^trouble: The model could not be asked: .*out of order/);
+  page.close();
+});
+
+test("with the mode off nothing is kept of what is asked", async () => {
+  const { pi, at } = await project([{ says: "hello", then: [{ text: "hi" }] }]);
+  await pi.prompt("hello");
+  await pi.prompt("/pablo");
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await page.next();
+  await new Promise((done) => setTimeout(done, 100));
+  assert.deepEqual(linesOf(page), []);
+  page.close();
+});
+
+// The model picker: the status panel offers the models that play the tiers, and a click picks one.
+
+const MODELS = ["small", "middle", "large"];
+const TIERS = { fast: { provider: "standin", model: "small", label: "Small" }, standard: { provider: "standin", model: "middle", label: "Middle" }, deep: { provider: "standin", model: "large" } };
+const OFFERED = [{ id: "standin/middle", label: "Middle" }, { id: "standin/large", label: "large" }, { id: "standin/small", label: "Small" }];
+const blue = [{ says: "blue", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }, { says: "slow", then: [{ text: "done" }] }];
+/** A project whose tier settings name the stand-in's three models. */
+async function picking(options = {}) {
+  const tiers = join(mkdtempSync(join(tmpdir(), "pablo-tiers-")), "tiers.json");
+  writeFileSync(tiers, JSON.stringify(options.tiers ?? TIERS));
+  return project(options.script ?? blue, { models: MODELS, args: ["--pablo"], ...options, env: { PABLO_TIERS: tiers, ...options.env } });
+}
+/** What a page is told of the model, once that is so: each thing it is told is looked at in turn. */
+async function modelIs(page, test) {
+  for (;;) {
+    const told = await page.next(5000);
+    if (told.model && test(told.model)) return told.model;
+  }
+}
+
+test("a fresh session in the mode starts on the model that plays the standard tier, and a page is told it and those offered", async () => {
+  const { pi, at } = await picking({ model: null });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  assert.deepEqual(await modelIs(page, (model) => model.now === "standin/middle"), { now: "standin/middle", choices: OFFERED });
+  await pi.prompt("make it blue");
+  assert.deepEqual(pi.requests().map((request) => request.model), ["middle"]);
+  page.close();
+});
+
+test("a model named when pi is started is left alone", async () => {
+  const { pi, at } = await picking({ model: ["standin", "large"] });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await modelIs(page, (model) => model.now === "standin/large");
+  await pi.prompt("make it blue");
+  assert.deepEqual(pi.requests().map((request) => request.model), ["large"]);
+  page.close();
+});
+
+test("switched on later, the mode leaves the model as it is: only a session started in the mode begins on the standard tier's", async () => {
+  // pi's own settings name the model it starts on, as a person's do.
+  const home = mkdtempSync(join(tmpdir(), "pablo-pi-home-"));
+  writeFileSync(join(home, "settings.json"), JSON.stringify({ defaultProvider: "standin", defaultModel: "large" }));
+  const { pi, at } = await picking({ model: null, args: [], home });
+  await pi.prompt("make it blue");
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await modelIs(page, (model) => model.now === "standin/large");
+  await pi.prompt("blue again");
+  assert.deepEqual([...new Set(pi.requests().map((request) => request.model))], ["large"]);
+  page.close();
+});
+
+test("a page picks a model: the next thing asked goes to it, the page is told, and the panel says so", async () => {
+  const { pi, at } = await picking({ model: null });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await modelIs(page, (model) => model.now === "standin/middle");
+  // pi has done starting once it answers a command: until then it takes itself to be at work.
+  await pi.prompt("/point off");
+  await say(at, { type: "model", id: "standin/small" });
+  assert.deepEqual(await modelIs(page, (model) => model.now === "standin/small"), { now: "standin/small", choices: OFFERED });
+  await eventually(() => page.lines.some((line) => line.text === "Model: Small"));
+  assert.equal(page.lines.some((line) => line.kind === "notice" && line.text === "Model: Small"), true, JSON.stringify(page.lines));
+  await pi.prompt("make it blue");
+  assert.deepEqual(pi.requests().map((request) => request.model), ["small"]);
+  // One that is not offered is not picked.
+  await say(at, { type: "model", id: "standin/other" });
+  await say(at, { type: "model" });
+  await new Promise((done) => setTimeout(done, 150));
+  await pi.prompt("blue again");
+  assert.equal(pi.requests().at(-1).model, "small");
+  page.close();
+});
+
+test("a model in use that is not one of those offered is told to the page as one more", async () => {
+  const { at } = await picking({ model: ["standin", "large"], tiers: { standard: TIERS.standard } });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  const model = await modelIs(page, (told) => told.now === "standin/large");
+  assert.deepEqual(model.choices.map((one) => one.id), ["standin/middle", "standin/large"]);
+  page.close();
+});
+
+test("a model picked while pi works is refused, and the panel says why", async () => {
+  const { pi, at } = await picking({ model: null, delay: 600 });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await modelIs(page, (model) => model.now === "standin/middle");
+  const run = pi.prompt("slow one");
+  await eventually(() => page.lines.some((line) => line.kind === "asked"));
+  await say(at, { type: "model", id: "standin/large" });
+  await eventually(() => page.lines.some((line) => /model can be changed when pi has finished/.test(line.text)));
+  assert.equal(page.lines.some((line) => line.level === "warning" && /model can be changed when pi has finished/.test(line.text)), true, JSON.stringify(page.lines.map((line) => line.text)));
+  await run;
+  await pi.prompt("blue");
+  assert.deepEqual(pi.requests().map((request) => request.model), ["middle", "middle"]);
+  page.close();
+});
+
+// The pencil: a drawing a page sends is given to the model as one message, with its picture when the model takes pictures.
+
+// The smallest picture there is: one red dot.
+const SHOT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const MARKS_DRAWN = [
+  { how: "around", all: [{ tag: "h1", text: "Welcome", file: "src/page.jsx", line: 2 }] },
+  { how: "on", all: [{ tag: "button", text: "Start", file: "src/button.jsx", line: 1 }] },
+];
+const draw = (at, sent) => fetch(`${at}/draw`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify(sent) });
+/** What the model's service was last sent as the user's words: each part, a picture as its first letters. */
+const lastAsked = (pi) => {
+  const content = pi.requests().at(-1)?.messages.filter((message) => message.role === "user").at(-1)?.content;
+  return (typeof content === "string" ? [{ type: "text", text: content }] : content ?? []).map((part) => (part.type === "text" ? part.text : part.image_url?.url.slice(0, 40)));
+};
+const noted = [{ says: "Notes", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }, { says: "slow", then: [{ text: "done" }] }];
+
+test("a drawing is given to a model that takes pictures as one message: what to do, what was drawn over, and the picture", async () => {
+  const { pi, at, cwd } = await project(noted, { args: ["--pablo"], pictures: true });
+  await pi.prompt("/point off");
+  const page = await listen(`${at}/events`, ORIGIN);
+  assert.equal((await draw(at, { picture: SHOT, marks: MARKS_DRAWN })).status, 200);
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.deepEqual(lastAsked(pi), ['Notes are drawn on the page in pink. Do what they ask.\nDrawn around: <h1> "Welcome" (src/page.jsx:2)\nDrawn on: <button> "Start" (src/button.jsx:1)', SHOT.slice(0, 40)]);
+  assert.match(readFileSync(join(cwd, "src/page.jsx"), "utf8"), /Hello/);
+  assert.deepEqual(linesOf(page), ["asked: Sent a drawing.", 'pointed: Drawn around: <h1> "Welcome" (src/page.jsx:2)', 'pointed: Drawn on: <button> "Start" (src/button.jsx:1)', "doing: Editing src/page.jsx", "outcome: Changed src/page.jsx."]);
+  page.close();
+});
+
+test("a drawing for a model that takes no pictures is given as what was drawn over, without one, and the panel says so", async () => {
+  const { pi, at } = await project(noted, { args: ["--pablo"] });
+  await pi.prompt("/point off");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await draw(at, { picture: SHOT, marks: MARKS_DRAWN });
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.deepEqual(lastAsked(pi), ['Notes were drawn on the page.\nDrawn around: <h1> "Welcome" (src/page.jsx:2)\nDrawn on: <button> "Start" (src/button.jsx:1)']);
+  assert.deepEqual(linesOf(page, ["asked", "notice", "pointed"]).filter((line) => !/^notice: (Page|Listening|Not listening)/.test(line)).slice(0, 3), ["asked: Sent a drawing.", "notice: This model takes no pictures. pi was told what was drawn over.", 'pointed: Drawn around: <h1> "Welcome" (src/page.jsx:2)']);
+  page.close();
+});
+
+test("a drawing whose picture could not be taken goes without it and the panel says so; with nothing drawn over either, nothing is sent", async () => {
+  const { pi, at } = await project(noted, { args: ["--pablo"], pictures: true });
+  await pi.prompt("/point off");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await draw(at, { picture: null, marks: [] });
+  await eventually(() => page.lines.some((line) => line.kind === "notice" && /Nothing was sent/.test(line.text)));
+  assert.equal(pi.requests().length, 0);
+  assert.deepEqual(linesOf(page, ["asked"]), []);
+  await draw(at, { picture: null, marks: MARKS_DRAWN });
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.match(lastAsked(pi)[0], /^Notes were drawn on the page\.\nDrawn around/);
+  assert.equal(linesOf(page, ["notice"]).includes("notice: The picture could not be taken. pi was told what was drawn over."), true, linesOf(page, ["notice"]).join("\n"));
+  page.close();
+});
+
+test("a drawing sent while pi works is the next thing it does", async () => {
+  const { pi, at, cwd } = await project(noted, { args: ["--pablo"], pictures: true, delay: 500 });
+  await pi.prompt("/point off");
+  const page = await listen(`${at}/events`, ORIGIN);
+  const first = pi.prompt("slow please");
+  await eventually(() => page.lines.some((line) => line.text === "slow please"));
+  await draw(at, { picture: SHOT, marks: MARKS_DRAWN });
+  await first;
+  await eventually(() => /Hello/.test(readFileSync(join(cwd, "src/page.jsx"), "utf8")), 8000);
+  assert.equal(lastAsked(pi).at(-1), SHOT.slice(0, 40));
+  page.close();
+});

@@ -7,7 +7,7 @@
 // It draws two things. While pi edits, a filled outline that says "Changing…" lies over whatever on the page
 // is drawn from the lines being edited, and says "✓ Changed" once they are written. And a toolbar at the
 // bottom, shown while the pointer is near it: its light says whether pi is working and what changed last,
-// and its tools switch pointing and listening, take a change back, and leave the mode.
+// and its tools choose between the app's own pointer and pointing, switch the listening, take a change back, and leave the mode.
 //
 // Which element comes from which lines is read on the page where it can be: from the code of the component
 // that writes the element, which a build for development marks with the file and line of each. Where that
@@ -36,6 +36,8 @@
   let base = null;
 
   const followers = new Set();
+  /** What is told of each line of the status panel pi sends, whichever pi this page comes to listen to. */
+  const lineFollowers = new Set();
   const pablo = {
     /** How things stand in pi, or null while pi is not there: { working, file, line, at }. */
     state: null,
@@ -107,6 +109,9 @@
     mine.port = port;
     base = mine.origin;
     const source = new EventSource(`${base}/events`);
+    source.addEventListener("log", (event) => {
+      for (const fn of lineFollowers) fn(event);
+    });
     source.onopen = () => {
       failing = dialog();
       pablo.say("hello", { url: location.href, failing });
@@ -556,10 +561,54 @@
         opacity: 0; visibility: hidden; transform: translate(-50%, 6px); pointer-events: none;
         transition: opacity 0.15s ease-out, transform 0.15s ease-out, visibility 0s 0.15s; }
       .toolbar.there { display: flex; }
+      .toolbar.raised { bottom: 60px; }
+      .ink { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; overflow: visible; pointer-events: none; touch-action: none; opacity: 1; }
+      .ink.open { pointer-events: auto; cursor: crosshair; }
+      .ink.out { opacity: 0; transition: opacity 0.5s ease-out; }
+      .ink path { fill: none; stroke: #ec4899; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+      @keyframes shake { 25% { transform: translateX(calc(-50% - 5px)); } 75% { transform: translateX(calc(-50% + 5px)); } }
+      button.send { all: unset; box-sizing: border-box; position: fixed; left: 50%; bottom: 16px; z-index: 1; transform: translateX(-50%); display: flex; align-items: center; gap: 6px;
+        height: 36px; padding: 0 12px 0 16px; border-radius: 9999px; cursor: pointer; pointer-events: auto; font: 500 14px/20px ui-sans-serif, system-ui, sans-serif; color: #fff; background: #ec4899;
+        box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1); }
+      button.send[hidden] { display: none; }
+      button.send:hover { filter: brightness(0.94); }
+      button.send:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+      button.send.refused { animation: shake 0.3s ease-in-out; }
+      button.send svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
       .toolbar.near { opacity: 1; visibility: visible; transform: translate(-50%, 0); pointer-events: auto; transition-delay: 0s; }
-      .toolbar .status { --tone: #9ca3af; position: relative; display: flex; align-items: center; align-self: stretch; padding: 0 8px 0 12px; }
-      .toolbar .status:has([data-state="working"]) { --tone: #f59e0b; }
-      .toolbar .status:has([data-state="done"]) { --tone: oklch(0.723 0.219 149.579); }
+      .toolbar { --tone: #9ca3af; }
+      .toolbar:has(.light[data-state="working"]) { --tone: #f59e0b; }
+      .toolbar:has(.light[data-state="done"]) { --tone: oklch(0.723 0.219 149.579); }
+      .toolbar button.status { position: relative; display: flex; align-items: center; align-self: stretch; padding: 0 12px; }
+      .toolbar .status[aria-expanded="true"] { background: rgb(0 0 0 / 0.1); }
+      .toolbar .status[aria-expanded="true"] .tip { display: none; }
+      .toolbar .tip::after { content: attr(data-keys); margin-left: 6px; padding: 0 4px; border-radius: 4px; font-size: 10px; color: rgb(255 255 255 / 0.8); background: rgb(255 255 255 / 0.2); }
+      .toolbar .panel { position: absolute; bottom: 100%; left: 50%; width: max(100%, 340px); max-width: 94vw; transform: translateX(-50%); margin-bottom: 8px; overflow: hidden;
+        border-radius: 16px; text-align: left; font: 11px/1.625 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; color: #d4d4d4; background: #0c0c0c;
+        box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1); }
+      .toolbar .panel .head { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid rgb(255 255 255 / 0.1); color: #737373; }
+      .toolbar .panel .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--tone); }
+      .toolbar .panel button.shut { margin: 0 -4px 0 auto; padding: 2px; border-radius: 4px; color: #737373; }
+      .toolbar .panel button.shut:hover { color: #fff; background: rgb(255 255 255 / 0.1); }
+      .toolbar .panel .shut svg { width: 12px; height: 12px; }
+      .toolbar .panel .lines { display: flex; flex-direction: column; gap: 4px; max-height: 220px; padding: 8px 12px; overflow-y: auto; overscroll-behavior: contain; }
+      .toolbar .panel .foot { display: flex; justify-content: flex-end; gap: 2px; padding: 4px 8px; border-top: 1px solid rgb(255 255 255 / 0.1); }
+      .toolbar .panel .foot[hidden] { display: none; }
+      .toolbar .panel .foot button { padding: 1px 8px; border-radius: 9999px; color: #737373; }
+      .toolbar .panel .foot button:hover { color: #fff; background: rgb(255 255 255 / 0.1); }
+      .toolbar .panel .foot button[aria-checked="true"] { color: #0c0c0c; background: #d4d4d4; }
+      .toolbar .panel .line, .toolbar .panel .now { flex: none; padding-left: 14px; white-space: pre-wrap; overflow-wrap: anywhere; color: #a3a3a3; }
+      .toolbar .panel .sign { color: #737373; }
+      .toolbar .panel [data-kind="asked"] { padding-left: 0; color: #fff; }
+      .toolbar .panel [data-kind="outcome"] { color: #fbbf24; }
+      .toolbar .panel [data-kind="outcome"][data-ok] { padding-left: 0; color: #4ade80; }
+      .toolbar .panel [data-kind="outcome"] .sign { color: inherit; }
+      .toolbar .panel [data-level="warning"] { color: #fbbf24; }
+      .toolbar .panel [data-kind="trouble"], .toolbar .panel [data-level="error"] { color: #f87171; }
+      .toolbar .panel [data-kind="model"] { font-style: italic; }
+      .toolbar .panel .now { padding-left: 0; color: #fff; }
+      .toolbar .panel .now[data-state="working"] { padding-left: 14px; color: #f59e0b; }
+      .toolbar .panel .cursor { display: inline-block; width: 6px; height: 12px; margin-left: 6px; vertical-align: -2px; background: #d4d4d4; animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
       .toolbar .light { width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
       .toolbar .light[data-state="working"] { animation: pulse 0.9s ease-in-out infinite; }
       .toolbar .tip { position: absolute; bottom: 100%; left: 16px; transform: translateX(-50%); margin-bottom: 8px; padding: 4px 8px; border-radius: 6px; white-space: nowrap;
@@ -573,7 +622,17 @@
       .toolbar button:hover { color: oklch(0.205 0 0); background: rgb(0 0 0 / 0.1); }
       .toolbar button:active { background: rgb(0 0 0 / 0.15); }
       .toolbar button:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
-      .toolbar [data-tool="point"][aria-pressed="true"] { color: #fff; background: #3b82f6; }
+      .toolbar .tools { position: relative; display: flex; align-items: center; gap: 4px; border-radius: 9999px; background: rgb(0 0 0 / 0.05); }
+      .toolbar .pill { position: absolute; top: 0; bottom: 0; left: 0; width: 32px; border-radius: 9999px; background: #3b82f6;
+        transform: translateX(calc(var(--at, 0) * 36px)); transition: transform 0.2s ease-out; }
+      .toolbar [role="radio"] { position: relative; transition: color 0.2s; }
+      .toolbar [role="radio"][aria-checked="true"], .toolbar [role="radio"][aria-checked="true"]:hover { color: #fff; background: none; }
+      .toolbar .group { position: relative; }
+      .toolbar .hint { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 8px; display: flex; align-items: center; gap: 6px;
+        padding: 4px 8px; border-radius: 6px; white-space: nowrap; font-size: 12px; line-height: 16px; color: #fff; background: oklch(0.205 0 0);
+        box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1); opacity: 0; pointer-events: none; transition: opacity 0.15s cubic-bezier(0.4, 0, 0.2, 1); }
+      .toolbar .group:has(button:hover) .hint { opacity: 1; }
+      .toolbar kbd { padding: 0 4px; border-radius: 4px; font: 10px/16px ui-sans-serif, system-ui, sans-serif; color: rgb(255 255 255 / 0.7); background: rgb(255 255 255 / 0.15); }
       .toolbar [data-tool="end"] { color: #fff; background: oklch(0.637 0.237 25.331); }
       .toolbar [data-tool="end"]:hover { color: #fff; background: oklch(0.577 0.245 27.325); }
       .toolbar [data-tool="end"]:active { background: oklch(0.505 0.213 27.518); }
@@ -589,8 +648,12 @@
         .toolbar button:hover { color: #fff; background: rgb(255 255 255 / 0.15); }
         .toolbar button:active { background: rgb(255 255 255 / 0.25); }
         .toolbar [data-tool="end"], .toolbar [data-tool="end"]:hover { color: #fff; }
+        .toolbar .tools { background: rgb(255 255 255 / 0.1); }
+        .toolbar .status[aria-expanded="true"] { background: rgb(255 255 255 / 0.15); }
+        .toolbar .hint { color: oklch(0.205 0 0); background: #fff; }
+        .toolbar .hint kbd { color: oklch(0.205 0 0 / 0.6); background: rgb(0 0 0 / 0.1); }
       }
-      @media (prefers-reduced-motion: reduce) { .toolbar .light, .mark::before { animation: none !important; } .toolbar, .toolbar .tip { transition: none; } }
+      @media (prefers-reduced-motion: reduce) { .toolbar .light, .toolbar .cursor, .mark::before { animation: none !important; } .toolbar, .toolbar .tip, .toolbar .hint, .toolbar .pill, .ink.out { transition: none; } button.send.refused { animation: none; } }
     </style>
     <div class="margin"></div><div class="edge"></div><div class="padding"></div><div class="point"></div>
     <span class="num"></span><span class="chip edgenum"></span><svg class="arc"><path /></svg><span class="chip radius"></span>
@@ -602,10 +665,20 @@
       <div class="pressing"></div>
       <div class="row"><span class="hint">Enter saves, Escape closes</span><button class="cancel">Cancel</button><button class="save">Save</button></div>
     </div>
+    <svg class="ink" aria-hidden="true"></svg>
+    <button type="button" class="send" aria-label="Send what is drawn" hidden>Send<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v7a4 4 0 0 1-4 4H4" /><path d="m9 10-5 5 5 5" /></svg></button>
     <div class="toolbar" role="toolbar" aria-label="Pablo">
-      <span class="status"><span class="light"></span><span class="tip" role="tooltip"></span></span>
-      <span class="rule"></span>
-      <span class="group"><button type="button" data-tool="point" aria-label="Point" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3l7 17 2.5-7.5L21 10z" /></svg></button></span>
+      <div class="panel" role="log" aria-label="What Pablo is doing" hidden>
+        <div class="head"><span class="dot"></span>pi · pablo<button type="button" class="shut" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg></button></div>
+        <div class="lines"><div class="now"></div></div>
+        <div class="foot" role="radiogroup" aria-label="Model" hidden></div>
+      </div>
+      <button type="button" class="status" data-tool="status" aria-expanded="false"><span class="light"></span><span class="tip" role="tooltip"></span></button>
+      <span class="tools" role="radiogroup" aria-label="Tool"><span class="pill"></span>
+        <span class="group"><button type="button" role="radio" data-tool="point" aria-label="Point" aria-checked="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3l7 17 2.5-7.5L21 10z" /></svg></button></span>
+        <span class="group"><button type="button" role="radio" data-tool="inspect" aria-label="Inspect" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.034 12.681a.498.498 0 0 1 .647-.647l9 3.5a.5.5 0 0 1-.033.943l-3.444 1.068a1 1 0 0 0-.66.66l-1.067 3.443a.5.5 0 0 1-.943.033z" /><path d="M21 11V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6" /></svg></button></span>
+        <span class="group"><button type="button" role="radio" data-tool="pencil" aria-label="Pencil" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg></button></span>
+      </span>
       <span class="group"><button type="button" data-tool="voice" aria-label="Mute" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v1a7 7 0 0 0 14 0v-1" /><path d="M12 18v4" /><path class="struck" d="M3 3l18 18" /></svg></button></span>
       <span class="group"><button type="button" data-tool="computer" aria-label="Hear the computer" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8" /><path d="M12 17v4" /><path class="struck" d="M3 3l18 18" /></svg></button></span>
       <span class="group"><span class="rule"></span><button type="button" data-tool="undo" aria-label="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg></button></span>
@@ -806,10 +879,13 @@
   // the margin is tinted, with that side's size. What is pointed at is said to pi each time it changes, with
   // where it is written, so that "this" can be understood.
   //
-  // There are two ways to have it on. A key held on this page: pointing is on while it is held, and when it
-  // is let go nothing is pointed at any more and the page is the app's again. Or the switch
-  // (`state.pointing`) flipped from elsewhere, by pi or any other tool: then it is on until it is switched
-  // off. The key uses that same switch, so whoever asks is told the same.
+  // Pointing is one of the tools, of which one is on at a time: with Point nothing of this shows and the
+  // page is the app's, and Inspect is pointing. There are two ways to have it on. A key held on this page:
+  // the tool is Inspect while it is held, and when it is let go the tool is the one before, nothing is pointed
+  // at any more and the page is the app's again. Or Inspect chosen, on the toolbar, with its keys, or by pi or
+  // any other program flipping the switch (`state.pointing`): then it is on until another tool is chosen,
+  // and holding the key and letting it go changes nothing. The key uses that same switch, so whoever asks is
+  // told the same.
   //
   // While it is on, a click locks what is under the pointer, and a click on something locked lets it go, so
   // several things can be locked. What is said to pi is every locked thing and what the pointer is over.
@@ -845,7 +921,13 @@
   const live = () => !ending && (pointing || aiming);
   /** What was last asked of the switch: what is said to pi waits for it, so pi hears them in order. */
   let switched = Promise.resolve();
-  const turn = (on) => (switched = !base ? Promise.resolve() : fetch(`${base}/point`, { method: "POST", body: JSON.stringify({ on }) }).catch(() => {}));
+  const turn = (tool) => (switched = switched.then(() => (base ? fetch(`${base}/tool`, { method: "POST", body: JSON.stringify({ tool }) }) : undefined)).catch(() => {}));
+  /** The tools, in the order the toolbar has them. */
+  const TOOLS = ["point", "inspect", "pencil"];
+  /** The tool pi says is on. */
+  const toolNow = () => (pablo.state && pablo.state.pointing ? "inspect" : pablo.state && pablo.state.pencil ? "pencil" : "point");
+  /** The tool to go back to when the key is let go. */
+  let before = "point";
   /** What the pointer is over. */
   let aimed = null;
   /** What is locked with a click, in the order it was: the element, its box drawn, and what it was, to find it again. */
@@ -1172,24 +1254,68 @@
   }
   /** Whether the keys now down are exactly one of those recorded. */
   const matched = () => keys.some((one) => one.length === down.size && one.every((key) => down.has(key)));
-  /** The key is down: pointing begins afresh, on what is under the pointer. */
+  /** The key is down: the tool is Inspect, and pointing begins afresh, on what is under the pointer. */
   function begin() {
+    before = toolNow();
     aiming = keyed = true;
     ending = false;
     clear();
     aimed = lastAt ? under(...lastAt) : null;
-    turn(true);
+    turn("inspect");
+    flash();
     drawPoint();
     if (HOVER_COUNTS) tellSoon();
   }
-  /** The key is let go: pointing is off, and nothing stays pointed at or locked. */
+  /** The key is let go: the tool is the one before, and nothing stays pointed at or locked. */
   function stop() {
     aiming = keyed = false;
     ending = true;
     clear();
     tellings += 1;
-    turn(false);
+    turn(before);
+    flash();
     drawPoint();
+  }
+  /** Inspect is chosen while the key is held: it stays on when the key is let go, with what is kept. */
+  function stay() {
+    aiming = keyed = false;
+    flash();
+  }
+
+  // The shortcuts. Each is Option with a key, known by the key's place on the keyboard, since a Mac types
+  // another letter for a key held with Option. They are the page's own only while pi is there. Undo and redo
+  // are the keys they are everywhere, and stay a field's own while something is typed into it.
+  const SHORTCUTS = { KeyV: "point", KeyI: "inspect", KeyP: "pencil", KeyM: "voice", KeyC: "computer", KeyL: "panel", Escape: "end" };
+  /** Whether a key was pressed in something of the page's that is typed into. */
+  function typing(event) {
+    const at = event.composedPath()[0];
+    return at instanceof Element && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
+  }
+  /** What a key pressed asks for, or null when it is no shortcut. */
+  function shortcutOf(event) {
+    if (!pablo.state) return null;
+    if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+      // With the key held and something kept, Escape lets go of what is kept, as it does with no key held.
+      if (event.code === "Escape" && aiming && locks.length) return null;
+      return SHORTCUTS[event.code] || null;
+    }
+    const command = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (command && !event.altKey && event.code === "KeyZ" && !typing(event)) return event.shiftKey ? "redo" : "undo";
+    return null;
+  }
+  /** Does what a shortcut asks. A tool the key held has already gone to is not asked for again. */
+  function act(name, turned) {
+    const state = pablo.state;
+    if (TOOLS.includes(name)) {
+      if (!turned) turn(name);
+      return flash();
+    }
+    // Whether the status panel is open is the page's own: pi is not asked.
+    if (name === "panel") return openPanel(!panelOpen);
+    // A pi with no hearing has no microphone to switch, and no computer to hear.
+    if (name === "voice" && state.hearing === "none") return;
+    if (name === "computer" && (state.hearing === "none" || !state.computer)) return;
+    pablo.say(name);
   }
   /** A key that says it is held when it is not, since its letting go was not seen, is taken as let go. */
   function settle(event) {
@@ -1200,8 +1326,16 @@
   addEventListener("keydown", (event) => {
     if (recording) return recordDown(event);
     settle(event);
+    const short = shortcutOf(event);
+    // With the pencil on and ink on the page, Enter sends it and Escape rubs it out. In a field they are the field's.
+    if (!short && inked() && !typing(event) && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && (event.key === "Enter" || event.key === "Escape")) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.repeat) return;
+      return void (event.key === "Enter" ? sendInk() : wipe());
+    }
     // While pointing, these three steer it, and are no part of the keys held.
-    if (live() && ["Escape", "ArrowUp", "ArrowDown"].includes(event.key)) {
+    if (!short && live() && ["Escape", "ArrowUp", "ArrowDown"].includes(event.key)) {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.key === "Escape") {
@@ -1223,17 +1357,31 @@
     if (!event.repeat) down.add(event.code);
     // With no pi for this page's app there is nothing to point for, and the keys are the page's own.
     const match = Boolean(pablo.state) && matched();
-    if (match && !aiming && !event.repeat) begin();
-    // Another key pressed with it means something else was meant: nothing is pointed at.
-    else if (!match && aiming) stop();
-    if (match) {
+    /** The key held has already gone to the tool a shortcut asks for. */
+    let turned = false;
+    // With Inspect chosen and no key held, the key changes nothing.
+    if (match && !aiming && !event.repeat && !(pointing && !keyed)) begin();
+    // Another key pressed with it means something else was meant: nothing is pointed at. Unless it is the
+    // key for Inspect, which then stays; and the key for another tool is the tool to go back to.
+    else if (!match && aiming) {
+      turned = TOOLS.includes(short);
+      if (short === "inspect") stay();
+      else {
+        if (turned) before = short;
+        stop();
+      }
+    }
+    if (match || short) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }
+    if (short && !event.repeat) act(short, turned);
   }, true);
   addEventListener("keyup", (event) => {
     if (recording) return recordUp(event);
     down.delete(event.code);
+    // A Mac does not say when a key held with Command is let go: when Command is, all are taken as let go.
+    if (event.key === "Meta") down.clear();
     if (aiming && !matched()) stop();
   }, true);
   // Keys let go while the page is not looked at are not seen: all are taken as let go.
@@ -1343,8 +1491,9 @@
   });
 
   // The toolbar: at the bottom of the page, in the middle, there while pi is and shown only while the pointer
-  // is near the bottom, so that it is never over what is being looked at. Its light says whether pi is
-  // working, and resting on it says what changed last. Its tools switch pointing, switch the listening, switch
+  // is near the bottom, so that it is never over what is being looked at; and while the status panel is open,
+  // and for a moment when a key changes the tool. Its light says whether pi is working, resting on it says
+  // what changed last, and a click on it opens the status panel. Its tools switch pointing, switch the listening, switch
   // whether what the computer plays is heard too, take the last change back or put it back, and leave the mode. Each shows only what pi says is so: a click asks pi, and nothing here changes until pi answers.
   /** How near the bottom edge of the page the pointer must be for the toolbar to show, in pixels. */
   const NEAR = 72;
@@ -1354,7 +1503,35 @@
   const toolOf = (name) => bar.querySelector(`[data-tool="${name}"]`);
   /** The pointer is near the bottom of the page. */
   let near = false;
-  const showBar = () => bar.classList.toggle("near", near);
+  /** How long the toolbar shows after a key changed the tool, in milliseconds: long enough to see which is on. */
+  const FLASH = 1500;
+  let flashing = 0;
+  // It stays up while the pencil is the tool: what is drawn is sent from beside it.
+  const showBar = () => bar.classList.toggle("near", near || flashing !== 0 || panelOpen || toolNow() === "pencil");
+  /** Shows the toolbar for a moment, wherever the pointer is. */
+  function flash() {
+    clearTimeout(flashing);
+    flashing = setTimeout(() => {
+      flashing = 0;
+      showBar();
+    }, FLASH);
+    showBar();
+  }
+  // Each tool has a tip above it: its name and its keys.
+  const OPTION = mac ? "⌥" : "Alt+";
+  const COMMAND = mac ? "⌘" : "Ctrl+";
+  const SHIFT = mac ? "⇧" : "Shift+";
+  const HINTS = { point: ["Point", `${OPTION}V`], inspect: ["Inspect", `${OPTION}I`], pencil: ["Pencil", `${OPTION}P`], voice: ["Microphone", `${OPTION}M`], computer: ["Hear the computer", `${OPTION}C`],
+    undo: ["Undo", `${COMMAND}Z`], redo: ["Redo", `${SHIFT}${COMMAND}Z`], end: ["End Pablo", `${OPTION}Esc`] };
+  for (const [name, [words, keys]] of Object.entries(HINTS)) {
+    const hint = document.createElement("span");
+    hint.className = "hint";
+    hint.setAttribute("role", "tooltip");
+    const key = document.createElement("kbd");
+    key.textContent = keys;
+    hint.append(words, key);
+    toolOf(name).before(hint);
+  }
   addEventListener("pointermove", (event) => {
     const now = innerHeight - event.clientY <= NEAR;
     if (now === near) return;
@@ -1372,8 +1549,11 @@
     if (!state) return;
     light.dataset.state = state.working ? "working" : state.line ? "done" : "idle";
     tip.textContent = state.working ? "Working" : state.line || "Pablo";
-    light.setAttribute("aria-label", `Pablo: ${tip.textContent}`);
-    toolOf("point").setAttribute("aria-pressed", String(Boolean(state.pointing)));
+    toolOf("status").setAttribute("aria-label", `Pablo: ${tip.textContent}`);
+    // The switch: the one tool that is on, and the pill behind it.
+    for (const name of TOOLS) toolOf(name).setAttribute("aria-checked", String(name === toolNow()));
+    bar.querySelector(".tools").style.setProperty("--at", TOOLS.indexOf(toolNow()));
+    showBar();
     // A pi with no hearing has no microphone to switch.
     toolOf("voice").parentElement.hidden = state.hearing === "none";
     toolOf("voice").setAttribute("aria-pressed", String(state.hearing === "off"));
@@ -1385,8 +1565,465 @@
     toolOf("computer").setAttribute("aria-label", state.computer === "on" ? "Stop hearing the computer" : "Hear the computer");
     toolOf("redo").parentElement.hidden = !state.redo;
   });
-  toolOf("point").addEventListener("click", () => turn(!pointing));
+  for (const name of TOOLS) toolOf(name).addEventListener("click", () => turn(name));
   for (const name of ["voice", "computer", "undo", "redo", "end"]) toolOf(name).addEventListener("click", () => pablo.say(name));
+
+  // The status panel: a small terminal over the toolbar, opened with the light or Option L. It shows the
+  // lines pi sends: what was asked, each tool of the model's as it began, what changed as worked out from
+  // the files, what the mode says in the terminal, and words of the model's own, marked as that. Its last
+  // line counts the seconds while pi says it is working. It never says a change is on the page: pi does not
+  // know that. Whether it is open is this page's own, kept through a reload, and pi is not asked. Its footer
+  // offers the models there are to pick from.
+  /** The most lines shown. */
+  const MOST_LINES = 200;
+  /** Where the page keeps whether the panel is open, for when it is loaded afresh. */
+  const PANEL_KEPT = "__pablo_panel";
+  const logPanel = bar.querySelector(".panel");
+  const linesBox = logPanel.querySelector(".lines");
+  const nowLine = logPanel.querySelector(".now");
+  /** The lines there are, by the pi they are of and their number: pi sends those it has again when it comes back. */
+  const had = new Set();
+  let panelOpen = false;
+  try {
+    panelOpen = sessionStorage.getItem(PANEL_KEPT) === "1";
+  } catch {
+    // A page that may keep nothing: the panel is closed when it is loaded.
+  }
+  function openPanel(to) {
+    panelOpen = to;
+    try {
+      if (to) sessionStorage.setItem(PANEL_KEPT, "1");
+      else sessionStorage.removeItem(PANEL_KEPT);
+    } catch {
+      // Not kept.
+    }
+    logPanel.hidden = !to;
+    toolOf("status").setAttribute("aria-expanded", String(to));
+    if (to) linesBox.scrollTop = linesBox.scrollHeight;
+    showBar();
+  }
+  /** What stands before a line's words, by its kind. */
+  const MARKS = { asked: "> ", model: "The model said: " };
+  function addLine(line) {
+    const key = `${line.run}:${line.n}`;
+    if (had.has(key) || typeof line.text !== "string") return;
+    had.add(key);
+    // A page that joins while pi works counts from when the last thing was asked.
+    if (line.kind === "asked" && joinedWorking && line.at < since) {
+      since = line.at;
+      drawNow();
+    }
+    const stuck = linesBox.scrollTop + linesBox.clientHeight >= linesBox.scrollHeight - 4;
+    const row = document.createElement("div");
+    row.className = "line";
+    row.dataset.kind = String(line.kind);
+    if (line.ok) row.dataset.ok = "";
+    if (line.level) row.dataset.level = String(line.level);
+    const mark = line.kind === "outcome" && line.ok ? "✓ " : MARKS[line.kind];
+    if (mark) {
+      const before = document.createElement("span");
+      before.className = "sign";
+      before.textContent = mark;
+      row.append(before);
+    }
+    row.append(line.text);
+    nowLine.before(row);
+    const all = linesBox.querySelectorAll(".line");
+    for (let extra = all.length - MOST_LINES, i = 0; i < extra; i++) all[i].remove();
+    // The newest line stays in sight, unless the lines were scrolled back to read.
+    if (stuck) linesBox.scrollTop = linesBox.scrollHeight;
+  }
+  lineFollowers.add((event) => {
+    try {
+      addLine(JSON.parse(event.data));
+    } catch {
+      // Not a line.
+    }
+  });
+  /** When pi began the work it is at, as nearly as this page knows. */
+  let since = 0;
+  /** The page joined while pi was already working: when that began is taken from the last thing asked. */
+  let joinedWorking = false;
+  let wasWorking = false;
+  let wasThere = false;
+  let ticking = 0;
+  /** The last line: the seconds pi has been working, or a cursor that waits. */
+  function drawNow() {
+    const working = Boolean(pablo.state && pablo.state.working);
+    nowLine.dataset.state = working ? "working" : "idle";
+    if (working) nowLine.textContent = `Working… ${Math.max(0, Math.floor((Date.now() - since) / 1000))}s`;
+    else nowLine.innerHTML = '<span class="sign">&gt;</span><span class="cursor"></span>';
+  }
+  pablo.follow((state) => {
+    const working = Boolean(state && state.working);
+    if (working && !wasWorking) {
+      since = Date.now();
+      joinedWorking = !wasThere;
+    }
+    if (!working) joinedWorking = false;
+    wasWorking = working;
+    wasThere = Boolean(state);
+    clearInterval(ticking);
+    if (working) ticking = setInterval(drawNow, 1000);
+    drawNow();
+  });
+  // The model picker, in the panel's footer: the models pi offers, with the one in use filled. A click asks
+  // pi for another, and the filled one moves only when pi says the model changed.
+  const foot = logPanel.querySelector(".foot");
+  let offeredAs = "";
+  pablo.follow((state) => {
+    const model = state && state.model && Array.isArray(state.model.choices) ? state.model : null;
+    const now = JSON.stringify(model);
+    if (now === offeredAs) return;
+    offeredAs = now;
+    foot.hidden = !model;
+    foot.textContent = "";
+    for (const choice of model ? model.choices : []) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("role", "radio");
+      button.dataset.model = String(choice.id);
+      button.setAttribute("aria-checked", String(choice.id === model.now));
+      button.textContent = String(choice.label);
+      button.addEventListener("click", () => {
+        if (button.getAttribute("aria-checked") !== "true") pablo.say("model", { id: choice.id });
+      });
+      foot.append(button);
+    }
+  });
+  toolOf("status").addEventListener("click", () => openPanel(!panelOpen));
+  logPanel.querySelector(".shut").addEventListener("click", () => openPanel(false));
+  tip.dataset.keys = `${OPTION}L`;
+  openPanel(panelOpen);
+
+  // The pencil: with it on, a drag on the page draws a note in ink, fixed to the window. The ink stays until
+  // it is sent or rubbed out. Sending gives pi a picture of the page as the window shows it with the ink on
+  // it, and what each stroke was drawn round or on, each as inspecting would say it.
+  const INK = "#ec4899";
+  /** A stroke shorter than this, in pixels, is a slip of the hand and not kept. */
+  const SHORTEST = 4;
+  /** The longer side of the picture sent, at most, in pixels: more than this a model is not shown anyway. */
+  const LONGEST = 1568;
+  /** The most things said to be drawn over, in all. */
+  const MOST_DRAWN = 12;
+  /** How long the picture may take, in milliseconds, before the drawing goes without it. */
+  const PICTURE_WAIT = 4000;
+  const inkLayer = root.querySelector(".ink");
+  const sendButton = root.querySelector(".send");
+  /** The strokes there are: the places each went through, in the window, and the line drawn for it. */
+  let strokes = [];
+  /** The stroke being drawn, or null. */
+  let pen = null;
+  let sending = false;
+  const pencilOn = () => toolNow() === "pencil";
+  /** The pencil is on and there is ink: there is something to send. */
+  const inked = () => pencilOn() && strokes.length > 0 && !sending;
+  const lengthOf = (points) => points.slice(1).reduce((sum, point, i) => sum + Math.hypot(point[0] - points[i][0], point[1] - points[i][1]), 0);
+  const pathOf = (points) => points.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join("");
+  function drawInk() {
+    inkLayer.classList.toggle("open", pencilOn());
+    const ready = pencilOn() && strokes.length > 0;
+    sendButton.hidden = !ready;
+    bar.classList.toggle("raised", ready);
+  }
+  /** Rubs out all the ink. */
+  function wipe() {
+    for (const stroke of strokes) stroke.path.remove();
+    strokes = [];
+    drawInk();
+  }
+  pablo.follow((state) => {
+    // With pi gone there is nobody to send the ink to.
+    if (!state) wipe();
+    if (state && state.pencil) getReady();
+    drawInk();
+  });
+  /** Whether something happened on the ink, and not on the toolbar or the page. */
+  const onInk = (event) => {
+    const first = event.composedPath()[0];
+    return first === inkLayer || (first instanceof Element && first.parentNode === inkLayer);
+  };
+  function lift() {
+    if (!pen) return;
+    if (lengthOf(pen.points) < SHORTEST) pen.path.remove();
+    else strokes.push(pen);
+    pen = null;
+    drawInk();
+  }
+  // What happens on the ink is the pencil's alone: it is heard first, here, and the page's own code is told nothing of it.
+  const INK_HEARS = {
+    pointerdown(event) {
+      if (event.button !== 0 || !pencilOn()) return;
+      inkLayer.classList.remove("out");
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      pen = { points: [[event.clientX, event.clientY]], path };
+      inkLayer.append(path);
+      inkLayer.setPointerCapture(event.pointerId);
+    },
+    pointermove(event) {
+      if (!pen) return;
+      pen.points.push([event.clientX, event.clientY]);
+      pen.path.setAttribute("d", pathOf(pen.points));
+    },
+    pointerup: lift,
+    pointercancel: lift,
+  };
+  for (const kind of ["pointerdown", "pointermove", "pointerup", "pointercancel", "mousedown", "mousemove", "mouseup", "click", "dblclick", "contextmenu"]) {
+    addEventListener(kind, (event) => {
+      if (!onInk(event)) return;
+      // The pointer's moving is still seen by what shows the toolbar.
+      if (kind !== "pointermove" && kind !== "mousemove") event.preventDefault();
+      event.stopPropagation();
+      if (INK_HEARS[kind]) INK_HEARS[kind](event);
+    }, true);
+  }
+  // With ink on the page, the page is not scrolled from under it.
+  inkLayer.addEventListener("wheel", (event) => {
+    if (strokes.length || pen) event.preventDefault();
+  }, { passive: false });
+
+  /** Whether a place is inside a stroke taken as a closed shape. */
+  function inside(points, x, y) {
+    let hit = false;
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+      const [xi, yi] = points[i];
+      const [xj, yj] = points[j];
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
+    }
+    return hit;
+  }
+  /** How much of an element's box lies inside a stroke taken as a closed shape, from none to all of it. */
+  function share(points, element) {
+    const box = element.getBoundingClientRect();
+    if (!box.width || !box.height) return 0;
+    const grid = 5;
+    let count = 0;
+    for (let i = 0; i < grid; i++) for (let j = 0; j < grid; j++) if (inside(points, box.left + ((i + 0.5) * box.width) / grid, box.top + ((j + 0.5) * box.height) / grid)) count += 1;
+    return count / (grid * grid);
+  }
+  /** The page itself is never what was drawn over: a note is about something on it. */
+  const thing = (element) => element && element !== document.body && element !== document.documentElement;
+  /** How much of a thing must lie inside a ring for the ring to be round it. */
+  const WITHIN = 0.7;
+  /**
+   * What a stroke was drawn over. One that ends near where it began is a ring: the things that lie inside
+   * it, each taken at the outermost that still does, so a ring round a card is round the card and not its
+   * words. Any other is a line: the things under its two ends, and whatever a quarter of it or more lies over,
+   * but not what one of those lies in.
+   */
+  function overOf(points) {
+    const long = lengthOf(points);
+    const xs = points.map((point) => point[0]);
+    const ys = points.map((point) => point[1]);
+    const box = { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+    const gap = Math.hypot(points[0][0] - points.at(-1)[0], points[0][1] - points.at(-1)[1]);
+    const found = new Set();
+    if (gap < long * 0.2 && box.right - box.left > 16 && box.bottom - box.top > 16) {
+      const step = Math.max(6, Math.min(box.right - box.left, box.bottom - box.top) / 12);
+      for (let x = box.left; x <= box.right; x += step) {
+        for (let y = box.top; y <= box.bottom; y += step) {
+          if (!inside(points, x, y)) continue;
+          let element = under(x, y);
+          if (!thing(element) || share(points, element) < WITHIN) continue;
+          while (thing(element.parentElement) && share(points, element.parentElement) >= WITHIN) element = element.parentElement;
+          found.add(element);
+        }
+      }
+      if (found.size) return { how: "around", elements: [...found] };
+    }
+    const counts = new Map();
+    const samples = 40;
+    for (let i = 0; i <= samples; i++) {
+      const element = under(...points[Math.round((i / samples) * (points.length - 1))]);
+      if (thing(element)) counts.set(element, (counts.get(element) || 0) + 1);
+    }
+    const ends = [under(...points[0]), under(...points.at(-1))];
+    for (const [element, count] of counts) if (count / (samples + 1) >= 0.25 || ends.includes(element)) found.add(element);
+    // What another thing found lies in is only what the line crossed on its way: an arrow from one thing to another is about those two.
+    return { how: "on", elements: [...found].filter((element) => ![...found].some((other) => other !== element && element.contains(other))) };
+  }
+  /** What every stroke was drawn over, as pi is told: nothing twice, in the order of the page, and no more than a few in all. */
+  async function marksOf() {
+    const had = new Set();
+    let room = MOST_DRAWN;
+    const marks = [];
+    for (const stroke of strokes) {
+      const { how, elements } = overOf(stroke.points);
+      const fresh = elements.filter((element) => !had.has(element)).sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)).slice(0, room);
+      for (const element of fresh) had.add(element);
+      room -= fresh.length;
+      if (fresh.length) marks.push({ how, all: await Promise.all(fresh.map(recordOf)) });
+    }
+    return marks;
+  }
+
+  // The picture. The page draws itself: the document as it stands, with its style sheets beside it, is put
+  // in an SVG and that is drawn on a canvas, so no leave is asked of the browser. An SVG drawn so may fetch
+  // nothing, so what the page's styles and pictures fetch is fetched here first and put in as it is. That
+  // starts when the pencil is picked up, to be there by the time something is sent.
+  /** What was fetched, by its address: itself as a data address, or null when it could not be. */
+  const fetched = new Map();
+  function asData(address) {
+    if (!fetched.has(address)) {
+      fetched.set(address, fetch(address).then((answer) => (answer.ok ? answer.blob() : null)).then((blob) => blob && new Promise((done) => {
+        const reader = new FileReader();
+        reader.onload = () => done(String(reader.result));
+        reader.onerror = () => done(null);
+        reader.readAsDataURL(blob);
+      })).catch(() => null));
+    }
+    return fetched.get(address);
+  }
+  /** The words of style sheets from elsewhere, which the page may not read rule by rule, by their address. */
+  const sheetWords = new Map();
+  const ADDRESS = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*\)/g;
+  /** A sheet's words with everything it fetches put in as it is. What cannot be fetched is left as written. */
+  async function filled(words, from) {
+    const found = new Set();
+    for (const match of words.matchAll(ADDRESS)) {
+      const address = (match[1] ?? match[2] ?? match[3] ?? "").trim();
+      if (address && !address.startsWith("data:") && !address.startsWith("#")) found.add(address);
+    }
+    const data = new Map();
+    await Promise.all([...found].slice(0, 60).map(async (address) => {
+      try {
+        data.set(address, await asData(new URL(address, from).href));
+      } catch {
+        // No address at all.
+      }
+    }));
+    return words.replace(ADDRESS, (all, a, b, c) => {
+      const got = data.get((a ?? b ?? c ?? "").trim());
+      return got ? `url("${got}")` : all;
+    });
+  }
+  /** Every style sheet of the page, as words, in the order they apply. */
+  async function sheets() {
+    const all = [...document.styleSheets, ...(document.adoptedStyleSheets || [])];
+    const parts = await Promise.all(all.map(async (sheet) => {
+      if (sheet.disabled) return "";
+      const from = sheet.href || document.baseURI;
+      let words = "";
+      try {
+        for (const rule of sheet.cssRules) words += `${rule.cssText}\n`;
+      } catch {
+        // A sheet from elsewhere: its words are fetched, where that is allowed.
+        if (!sheet.href) return "";
+        if (!sheetWords.has(sheet.href)) sheetWords.set(sheet.href, fetch(sheet.href).then((answer) => (answer.ok ? answer.text() : ""), () => ""));
+        words = await sheetWords.get(sheet.href);
+      }
+      const media = sheet.media && sheet.media.mediaText;
+      words = await filled(words, from);
+      return media && media !== "all" ? `@media ${media} {\n${words}}\n` : words;
+    }));
+    return parts.join("\n");
+  }
+  /** Starts fetching what the picture will need. */
+  function getReady() {
+    sheets().catch(() => {});
+  }
+  const waited = (promise, ms) => Promise.race([promise, new Promise((done) => setTimeout(() => done(null), ms))]);
+  /** A picture or a canvas of the page's as a data address, drawn at the size it shows at, or null when the page may not read it. */
+  function drawnAs(element, box) {
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(box.width));
+      canvas.height = Math.max(1, Math.round(box.height));
+      canvas.getContext("2d").drawImage(element, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/png");
+    } catch {
+      return null;
+    }
+  }
+  /** The picture: what the window shows of the page, with the ink on it and nothing of this layer's. Null when it cannot be made. */
+  async function pictureOf() {
+    const [wide, tall] = [innerWidth, innerHeight];
+    if (!wide || !tall) return null;
+    const copy = document.documentElement.cloneNode(true);
+    // What only the page as it stands knows is written onto the copy: pictures as they are, what is typed, what is drawn.
+    const live = [...document.documentElement.querySelectorAll("img, canvas, video, input, textarea, select")];
+    const copies = [...copy.querySelectorAll("img, canvas, video, input, textarea, select")];
+    for (let i = 0; i < live.length && live.length === copies.length; i++) {
+      const [element, twin] = [live[i], copies[i]];
+      const box = element.getBoundingClientRect();
+      const seen = box.width > 0 && box.height > 0 && box.bottom > 0 && box.right > 0 && box.top < tall && box.left < wide;
+      if (element instanceof HTMLInputElement) {
+        if (element.type === "checkbox" || element.type === "radio") element.checked ? twin.setAttribute("checked", "") : twin.removeAttribute("checked");
+        else if (element.type !== "file" && element.type !== "password") twin.setAttribute("value", element.value);
+      } else if (element instanceof HTMLTextAreaElement) twin.textContent = element.value;
+      else if (element instanceof HTMLSelectElement) [...twin.options].forEach((option, at) => (at === element.selectedIndex ? option.setAttribute("selected", "") : option.removeAttribute("selected")));
+      else {
+        // A picture, a canvas or a film: as it shows now, where the page may read it, and else its place left empty.
+        const ready = element instanceof HTMLImageElement ? element.complete && element.naturalWidth > 0 : element instanceof HTMLVideoElement ? element.readyState >= 2 : true;
+        let data = seen && ready ? drawnAs(element, box) : null;
+        if (!data && seen && element instanceof HTMLImageElement && element.currentSrc) data = await waited(asData(element.currentSrc), 1500);
+        const picture = document.createElement("img");
+        for (const name of ["class", "style", "id", "alt"]) if (twin.hasAttribute(name)) picture.setAttribute(name, twin.getAttribute(name));
+        picture.setAttribute("width", String(Math.round(box.width)));
+        picture.setAttribute("height", String(Math.round(box.height)));
+        if (data) picture.setAttribute("src", data);
+        twin.replaceWith(picture);
+      }
+    }
+    for (const gone of copy.querySelectorAll("script, noscript, link, style, template, iframe, object, embed, pablo-overlay, base, meta")) gone.remove();
+    const style = document.createElement("style");
+    style.textContent = (await waited(sheets(), 2500)) || "";
+    (copy.querySelector("head") || copy).append(style);
+    // Scrolled, the whole page is moved up and along by that much. What is fixed to the window stays where it is.
+    // What is placed from the top of the page moves with it.
+    if (getComputedStyle(document.documentElement).position === "static") copy.style.position = "relative";
+    copy.style.marginTop = `${-scrollY}px`;
+    copy.style.marginLeft = `${-scrollX}px`;
+    copy.style.width = `${Math.max(document.documentElement.scrollWidth, wide)}px`;
+    copy.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
+    const markup = new XMLSerializer().serializeToString(copy).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, "");
+    const image = new Image();
+    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${wide}" height="${tall}"><foreignObject x="0" y="0" width="${wide}" height="${tall}">${markup}</foreignObject></svg>`)}`;
+    await image.decode();
+    const scale = Math.min(1, LONGEST / Math.max(wide, tall));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(wide * scale);
+    canvas.height = Math.round(tall * scale);
+    const draw = canvas.getContext("2d");
+    // Behind everything is the page's own colour, which a browser spreads over the whole window.
+    const clear = (colour) => !colour || colour === "transparent" || /^rgba\(.*,\s*0\)$/.test(colour);
+    const ground = [getComputedStyle(document.documentElement).backgroundColor, document.body && getComputedStyle(document.body).backgroundColor].find((colour) => !clear(colour));
+    draw.fillStyle = ground || "#fff";
+    draw.fillRect(0, 0, canvas.width, canvas.height);
+    draw.drawImage(image, 0, 0, canvas.width, canvas.height);
+    draw.strokeStyle = INK;
+    draw.lineWidth = Math.max(2, 3 * scale);
+    draw.lineCap = draw.lineJoin = "round";
+    for (const stroke of strokes) {
+      draw.beginPath();
+      stroke.points.forEach(([x, y], i) => (i ? draw.lineTo(x * scale, y * scale) : draw.moveTo(x * scale, y * scale)));
+      draw.stroke();
+    }
+    return canvas.toDataURL("image/jpeg", 0.8);
+  }
+  /** Sends what is drawn to pi. Taken, the ink fades away. Not taken, it stays to be sent again, and the button says no. */
+  async function sendInk() {
+    if (!inked()) return;
+    sending = true;
+    const [marks, picture] = await Promise.all([marksOf().catch(() => []), waited(pictureOf().catch(() => null), PICTURE_WAIT)]);
+    const taken = base !== null && await fetch(`${base}/draw`, { method: "POST", body: JSON.stringify({ picture, marks }) }).then((answer) => answer.ok, () => false);
+    sending = false;
+    if (!taken) {
+      sendButton.classList.remove("refused");
+      void sendButton.offsetWidth;
+      sendButton.classList.add("refused");
+      return drawInk();
+    }
+    const sent = strokes;
+    strokes = [];
+    drawInk();
+    inkLayer.classList.add("out");
+    setTimeout(() => {
+      for (const stroke of sent) stroke.path.remove();
+      if (!pen) inkLayer.classList.remove("out");
+    }, 500);
+  }
+  sendButton.addEventListener("click", sendInk);
 
   const mount = () => document.documentElement.appendChild(host);
   if (document.documentElement) mount();
