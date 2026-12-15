@@ -96,7 +96,7 @@ A small toolbar lies over the page at the bottom, in the middle. It is there whi
 
 | | |
 | --- | --- |
-| The light | Grey while pi waits, amber and pulsing while it works, green once a change is made. Resting on it shows what pi last said of the files ("Changed src/page.jsx."), in a tip of the light's own colour. There is no badge in the corner any more: this is it. |
+| The light | Grey while pi waits, amber and pulsing while it works, green once a change is made. Resting on it shows what pi last said of the files ("Changed src/page.jsx."), in a tip of the light's own colour. A click on it opens the status panel (below). There is no badge in the corner any more: this is it. |
 | The switch | Two tools on one grey track, with a blue pill behind the one that is on, which slides when the tool changes, wherever it was changed. **Point** (the arrow): nothing of Pablo's is over the page, and clicks are the app's. **Inspect** (the arrow in a frame): pointing, with no key held, as `/point on` does. Holding the key slides the pill to Inspect and back. |
 | The microphone | Stops and starts the listening, as `/voice` does. It is struck through in red while listening is off, and not there in a pi with no hearing. |
 | The computer | Starts and stops hearing what the computer plays, as `/voice computer` does, so that people on a call can speak too. It is struck through in red while the computer is not heard, which is how it starts, and not there in a pi with no way to hear it. |
@@ -114,12 +114,33 @@ Everything on the toolbar has keys, on the page:
 | Option I | Inspect. Pressed while the key is held, Inspect stays on when the key is let go, with what was locked. |
 | Option M | The microphone, on and off |
 | Option C | Hearing the computer, on and off |
+| Option L | The status panel, open and closed |
 | Option Escape | End. While the key is held and something is locked, Escape lets go of that first, as it does with no key held. |
 | Command Z, Shift Command Z | Undo and redo (Control, off a Mac). Not while typing in a field of the app, where they stay the field's own. |
 
-The letters are known by their place on the keyboard, and are always held with Option, whichever key `/point` set for holding. They are taken from the app while pi is there: what Option types with those letters on a Mac cannot be typed into the app meanwhile. Keys for what this pi does not have, a microphone or the computer's sound, do nothing. When a key changes the tool, the toolbar shows for a moment (1.5 s) wherever the pointer is, so that the pill is seen to slide.
+The letters are known by their place on the keyboard, and are always held with Option, whichever key `/point` set for holding. They are taken from the app while pi is there: what Option types with those letters on a Mac cannot be typed into the app meanwhile. Keys for what this pi does not have, a microphone or the computer's sound, do nothing. When a key changes the tool, the toolbar shows for a moment (1.5 s) wherever the pointer is, so that the pill is seen to slide. It also stays while the status panel is open.
 
 A tool shows only what pi says is so. A click or a key asks pi (the page says `undo`, `redo`, `voice`, `computer` or `end`, and the tool is the channel's own switch), and nothing on the toolbar changes until pi answers: what a page is told now also says whether a change can be put back (`redo`) and whether pi is not listening (`hearing`: `"off"`, or `"none"` where there is no hearing), and whether the computer is heard (`computer`: `"on"` or `"off"`, and not there where it cannot be).
+
+### The status panel
+
+A small dark terminal over the toolbar, opened and closed with the light or Option L, and closed with its ×. It is for seeing what Pablo is doing when it seems stuck. It shows a line for each thing pi was given or did, when it happened, the newest at the bottom:
+
+| Line | What it is |
+| --- | --- |
+| `> words` | What was asked, typed or heard, as pi was given it. A command (`/undo`) is not. |
+| `Pointed at: …` | What was put ahead of it for the model. |
+| `Reading …`, `Searching for …`, `Editing …`, `Writing …` | A tool of the model's began. It does not say the tool finished, or did what it set out to. |
+| `✓ Changed …` in green | A run ended and the files show a change, or a change was taken back or put back. |
+| `Nothing changed.` and the like, in amber | A run ended, or an undo, with no change made; and an edit that could not be made. |
+| Plain lines | What the mode says in the terminal: a page that joined, the hearing switched, a port that is taken. Amber when it is a warning. |
+| `The model said: …` in slanted letters | Words the model wrote, cut short. They are the model's, and are never what says a change was made. |
+| Red lines | Trouble: the model's service refused or failed, with its reason; the page failed while a change was drawn; the page shows an error of its development server's. |
+| `Working… 4s` | Only while pi says it is working: the seconds since it began, counted on the page. A page that joins partway counts from when the last thing was asked. |
+
+It never says a change is on the page, since pi does not know that. What the hearing itself warns of (no leave to use the microphone, no model built) is still only in the terminal.
+
+The lines are the channel's (`page.ts`): pi keeps the last 200, each cut to 400 letters, and sends each once on the same stream as the state, as an event named `log` with `{ run, n, at, kind, text }` (`ok` on an outcome that made a change, `level` on a notice). A page that joins late, or is loaded afresh, is sent those kept. Whether the panel is open is the page's own, kept through a reload (in the page's `sessionStorage`), and pi is not asked.
 
 ## Drawing a change while it is typed
 

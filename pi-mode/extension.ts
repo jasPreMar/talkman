@@ -148,9 +148,12 @@ export default function pablo(pi: ExtensionAPI): void {
           pageName = "";
         }
         ui?.setStatus(PAGE_STATUS, pageName ? `page · ${pageName}` : "page");
+        channel.log("notice", pageName ? `Page joined: ${pageName}` : "Page joined.");
       }
       if (said.type === "hello" || said.type === "page") {
+        const was = failing;
         failing = said.failing === true;
+        if (failing !== was) channel.log(failing ? "trouble" : "notice", failing ? "The page is showing an error of its development server's." : "The page no longer shows an error.");
         watch();
       }
       // The page has drawn a piece and did not fail on it: the next piece need not wait any longer.
@@ -161,10 +164,13 @@ export default function pablo(pi: ExtensionAPI): void {
       }
       // Something went wrong on the page while a change is drawn early. Whatever the cause, what was written
       // early is taken back at once: the app is whole again, and the change is made when the tool makes it.
-      if (said.type === "error" && early?.showing()) early.standDown();
+      if (said.type === "error" && early?.showing()) {
+        channel.log("trouble", `The page failed while a change was drawn, and what was drawn was taken back: ${typeof said.message === "string" ? said.message : "no reason given"}`);
+        early.standDown();
+      }
       // Pointing may be switched from the page or from another tool: pi shows how it stands either way.
       if (said.type === "point") ui?.setStatus(POINT_STATUS, said.on ? "pointing" : undefined);
-      if (said.type === "keys" && Array.isArray(said.keys)) ui?.notify(`Hold to point: ${(said.keys as string[][]).map((one) => one.join(" + ")).join(", or ")}. Saved.`, "info");
+      if (said.type === "keys" && Array.isArray(said.keys) && ui) notice(ui, `Hold to point: ${(said.keys as string[][]).map((one) => one.join(" + ")).join(", or ")}. Saved.`, "info");
       // A page may ask for the last change to be taken back or put back, as `/undo` and `/redo` do.
       if ((said.type === "undo" || said.type === "redo") && on && last) void go(said.type, last);
       // A page's End leaves the mode, as `/pablo` does: once the page has been answered, since leaving closes the channel.
@@ -180,11 +186,24 @@ export default function pablo(pi: ExtensionAPI): void {
       watch();
     },
   }, { keysFile: settingsFile() });
+  /**
+   * What the mode says in the terminal is also a line of the page's status panel: whoever looks only at the
+   * page sees it there. What says how a run ended is not said here, but as an outcome.
+   */
+  function notice(to: ExtensionContext["ui"], text: string, level: "info" | "warning" | "error" = "info") {
+    to.notify(text, level);
+    channel.log("notice", text, { level });
+  }
   // A page is told whether pi is listening for a voice. Until the hearing says so, this pi has none.
   channel.tell({ hearing: "none" });
+  /** What the hearing last said, to say in the status panel only what is new. */
+  let heardAs = "";
   pi.events.on(VOICE_SET, (data) => {
     const { on: hears, computer } = data as { on?: boolean; computer?: string };
     channel.tell({ hearing: hears ? undefined : "off", computer: computer === "on" || computer === "off" ? computer : undefined });
+    const now = !hears ? "Not listening." : computer === "on" ? "Listening, and hearing the computer too." : "Listening.";
+    if (now !== heardAs && (hears || heardAs)) channel.log("notice", now);
+    heardAs = now;
   });
   /** What a page is told of whether a change can be put back. */
   const redo = () => (history.canRedo ? (true as const) : undefined);
@@ -222,7 +241,7 @@ export default function pablo(pi: ExtensionAPI): void {
    */
   function mend(ctx: ExtensionContext) {
     const line = recovered(records.recover(), ctx.cwd);
-    if (line) ctx.ui.notify(line, "warning");
+    if (line) notice(ctx.ui, line, "warning");
   }
 
   /** Makes ready to write early, the first time the mode is on. Where that cannot be, it says why if it was asked for by name. */
@@ -230,7 +249,7 @@ export default function pablo(pi: ExtensionAPI): void {
     if (!STREAM || asked) return;
     asked = true;
     if (BY_LINE) {
-      if (STREAM_ASKED) ctx.ui.notify("PABLO_STREAM does nothing together with PABLO_EDIT=lines: changes are not drawn while they are typed.", "warning");
+      if (STREAM_ASKED) notice(ctx.ui, "PABLO_STREAM does nothing together with PABLO_EDIT=lines: changes are not drawn while they are typed.", "warning");
       return;
     }
     const cwd = ctx.cwd;
@@ -251,7 +270,7 @@ export default function pablo(pi: ExtensionAPI): void {
       },
     });
     if (made.available) early = made;
-    else if (STREAM_ASKED) ctx.ui.notify("This app has no TypeScript to check half-written code with, so changes are not drawn while they are typed.", "warning");
+    else if (STREAM_ASKED) notice(ctx.ui, "This app has no TypeScript to check half-written code with, so changes are not drawn while they are typed.", "warning");
   }
   function soon() {
     if (later !== undefined || !early) return;
@@ -333,7 +352,7 @@ export default function pablo(pi: ExtensionAPI): void {
       await channel.open(port);
     } catch (error) {
       const busy = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
-      ctx.ui.notify(busy ? `Something is already using port ${port}, most likely another pi in Pablo mode. This one works as usual, but the page will not be told what it does.` : `The page will not be told what pi does: ${error}`, "warning");
+      notice(ctx.ui, busy ? `Something is already using port ${port}, most likely another pi in Pablo mode. This one works as usual, but the page will not be told what it does.` : `The page will not be told what pi does: ${error}`, "warning");
     }
   }
   /**
@@ -406,7 +425,7 @@ export default function pablo(pi: ExtensionAPI): void {
   async function switchMode(next: boolean, ctx: ExtensionContext) {
       // A run is all in the mode or all out of it, so that what it writes is never half a step.
       if (!ctx.isIdle()) {
-        ctx.ui.notify("Pablo mode can be switched when pi has finished.", "warning");
+        notice(ctx.ui, "Pablo mode can be switched when pi has finished.", "warning");
         return;
       }
       if (next !== on) {
@@ -425,7 +444,7 @@ export default function pablo(pi: ExtensionAPI): void {
         await page(ctx);
         await announce(ctx);
       }
-      ctx.ui.notify(on ? "Pablo mode is on. Say what to change. /undo and /redo move one change at a time, and /pablo leaves." : "Pablo mode is off.", "info");
+      notice(ctx.ui, on ? "Pablo mode is on. Say what to change. /undo and /redo move one change at a time, and /pablo leaves." : "Pablo mode is off.", "info");
   }
 
   /** What was written since the last thing asked is one step, and one line says what changed. */
@@ -437,6 +456,7 @@ export default function pablo(pi: ExtensionAPI): void {
     if (step || run.tried.size) ctx.ui.notify(line, step && !failed.length ? "info" : "warning");
     // The page is told the run is over and what it did at once, so it never sees one without the other.
     const said = step || !run.back;
+    if (said || run.tried.size) channel.log("outcome", line, step && !failed.length ? { ok: true } : {});
     channel.tell({ file: null, at: null, redo: redo(), ...(over ? { working: false } : {}), ...(said ? { line } : {}) });
     if (said) show(ctx, line);
     run = fresh();
@@ -447,7 +467,7 @@ export default function pablo(pi: ExtensionAPI): void {
     if (!ctx.isIdle()) {
       // Only an undo, in the mode, stops a run: it takes back what that run wrote, and nothing before it.
       if (kind !== "undo" || !on || !running) {
-        ctx.ui.notify("pi is working. Try again when it has finished.", "warning");
+        notice(ctx.ui, "pi is working. Try again when it has finished.", "warning");
         return;
       }
       const settled = new Promise<Step | null>((done) => settling.push(done));
@@ -456,6 +476,7 @@ export default function pablo(pi: ExtensionAPI): void {
       if (!step) {
         const line = "Stopped before it changed anything.";
         ctx.ui.notify(line, "info");
+        channel.log("outcome", line);
         show(ctx, line);
         return;
       }
@@ -463,6 +484,7 @@ export default function pablo(pi: ExtensionAPI): void {
     const moved = kind === "undo" ? history.undo() : history.redo();
     const line = went(kind, moved, ctx.cwd);
     ctx.ui.notify(line, moved?.moved ? "info" : "warning");
+    channel.log("outcome", line, moved?.moved ? { ok: true } : {});
     show(ctx, line);
     if (moved?.moved) {
       const text = note(kind, moved, ctx.cwd);
@@ -480,7 +502,7 @@ export default function pablo(pi: ExtensionAPI): void {
     handler: async (args, ctx) => {
       ui = ctx.ui;
       if (!on || !channel.isOpen) {
-        ctx.ui.notify("Pointing is part of Pablo mode. Switch the mode on with /pablo first.", "warning");
+        notice(ctx.ui, "Pointing is part of Pablo mode. Switch the mode on with /pablo first.", "warning");
         return;
       }
       const asked = args.trim().toLowerCase();
@@ -493,18 +515,22 @@ export default function pablo(pi: ExtensionAPI): void {
         return;
       }
       if (!listening) {
-        ctx.ui.notify("No page is listening. Open the app's page in a browser, then /point again.", "warning");
+        notice(ctx.ui, "No page is listening. Open the app's page in a browser, then /point again.", "warning");
         return;
       }
       channel.record(true);
       const now = channel.keys.map((one) => one.join(" + ")).join(", or ");
-      ctx.ui.notify(`Press the keys to hold for pointing on the page, then Save there. Now: ${now}.`, "info");
+      notice(ctx.ui, `Press the keys to hold for pointing on the page, then Save there. Now: ${now}.`, "info");
     },
   });
   // What is pointed at is put ahead of what is asked, typed or spoken, at the start of a run or within one.
   pi.on("input", async (event) => {
     const line = on ? channel.told() : null;
-    if (!line || !event.text.trim() || event.text.startsWith("/")) return { action: "continue" as const };
+    const words = event.text.trim() && !event.text.startsWith("/");
+    // The status panel is sent what was asked, as pi was given it, and what was pointed at with it.
+    if (on && words) channel.log("asked", event.text);
+    if (!line || !words) return { action: "continue" as const };
+    for (const one of line.split("\n")) channel.log("pointed", one);
     return { action: "transform" as const, text: `${line}\n${event.text}` };
   });
 
@@ -592,6 +618,7 @@ export default function pablo(pi: ExtensionAPI): void {
         const line = went(kind, moved, ctx.cwd);
         run.back = true;
         ctx.ui.notify(line, moved?.moved ? "info" : "warning");
+        channel.log("outcome", line, moved?.moved ? { ok: true } : {});
         show(ctx, line);
         return { content: [{ type: "text", text: line }], details: {} };
       },
@@ -640,7 +667,7 @@ export default function pablo(pi: ExtensionAPI): void {
     if (!WRITES.has(call.name)) return;
     if (STREAM_ASKED && early && listening === 0 && !saidNoPage) {
       saidNoPage = true;
-      ctx.ui.notify("No page that has Pablo's tag is open, so changes are not drawn while they are typed.", "warning");
+      notice(ctx.ui, "No page that has Pablo's tag is open, so changes are not drawn while they are typed.", "warning");
     }
     const path = pathOf(call.arguments, typed.type === "toolcall_end");
     const file = path ? fileOf(path, ctx.cwd) : "";
@@ -670,6 +697,7 @@ export default function pablo(pi: ExtensionAPI): void {
 
   // Whether each edit was made is taken from where pi reports every call, the ones it refuses before they run included.
   pi.on("tool_execution_start", async (event, ctx) => {
+    if (on) began(event.toolName, event.args, ctx.cwd);
     if (!on || !WRITES.has(event.toolName)) return;
     const path = (event.args as { path?: unknown } | undefined)?.path;
     const file = typeof path === "string" && path ? fileOf(path, ctx.cwd) : "";
@@ -683,6 +711,26 @@ export default function pablo(pi: ExtensionAPI): void {
     // An edit that is made answers for one before it that had no file to its name: the model tried again.
     if (!event.isError) run.tried.delete("");
     run.tried.set(path, event.isError);
+  });
+
+  /** The status panel is sent each tool of the model's as it begins: that it began, and on what. Not that it was done. */
+  function began(tool: string, args: unknown, cwd: string) {
+    const given = (args ?? {}) as { path?: unknown; pattern?: unknown };
+    const file = typeof given.path === "string" && given.path ? relative(cwd, fileOf(given.path, cwd)) : "";
+    const verb = ({ read: "Reading", edit: "Editing", write: "Writing" } as Record<string, string>)[tool];
+    if (verb) channel.log("doing", file ? `${verb} ${file}` : `${verb} a file`);
+    else if (tool === "grep") channel.log("doing", typeof given.pattern === "string" && given.pattern ? `Searching for ${given.pattern}` : "Searching");
+    else if (tool === "find") channel.log("doing", typeof given.pattern === "string" && given.pattern ? `Looking for files named ${given.pattern}` : "Looking for files");
+  }
+
+  // What the model writes in words is sent to the status panel as the model's own, and a reply that failed
+  // with the reason the model's service gave. Neither is said anywhere as what happened to the files.
+  pi.on("message_end", async (event) => {
+    if (!on || event.message.role !== "assistant") return;
+    const message = event.message as { content?: unknown; stopReason?: string; errorMessage?: string };
+    const text = Array.isArray(message.content) ? message.content.map((part) => ((part as { type?: string }).type === "text" ? ((part as { text?: string }).text ?? "") : "")).join(" ") : "";
+    if (text.trim()) channel.log("model", text);
+    if (message.stopReason === "error") channel.log("trouble", `The model could not be asked: ${message.errorMessage || "no reason given"}`);
   });
 
   pi.on("agent_settled", async (event, ctx) => {

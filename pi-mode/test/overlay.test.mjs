@@ -1310,7 +1310,7 @@ test("the toolbar shows only while the pointer is near the bottom of the page, i
 test("the toolbar's switch has one tool on at a time, with a pill that slides to it, wherever it was switched", { skip }, async () => {
   const page = await toolbarPage();
   const first = await toolbar(page);
-  assert.deepEqual(first.tools.slice(0, 2), ["point", "inspect"]);
+  assert.deepEqual(first.tools.slice(0, 3), ["status", "point", "inspect"]);
   assert.equal(first.on, "point");
   assert.equal(first.pill, true);
   await tool(page, "inspect").click();
@@ -1519,7 +1519,7 @@ test("each tool has a tip with its name and its keys", { skip }, async () => {
   await toolbarIs(page, (bar) => bar.tools.includes("redo"), "all the tools are there");
   const tips = await page.evaluate(() => {
     const bar = document.querySelector("pablo-overlay").shadowRoot.querySelector(".toolbar");
-    return Object.fromEntries([...bar.querySelectorAll("button[data-tool]")].map((button) => {
+    return Object.fromEntries([...bar.querySelectorAll("button[data-tool]:not(.status)")].map((button) => {
       const hint = button.parentElement.querySelector(".hint");
       return [button.dataset.tool, hint ? [hint.firstChild.textContent.trim(), hint.querySelector("kbd")?.textContent.replace(/Alt\+|⌥/, "Opt ").replace(/Ctrl\+|⌘/, "Cmd ").replace(/Shift\+|⇧/, "Shift ")] : null];
     }));
@@ -1648,5 +1648,164 @@ test("the toolbar's microphone says whether pi is listening, and asks pi to swit
   await toolbarIs(page, (bar) => !bar.tools.includes("voice"), "the microphone is gone");
   channel.tell({ hearing: undefined });
   await toolbarIs(page, (bar) => bar.tools.includes("voice") && !bar.pressed.includes("voice"), "listening again");
+  await page.close();
+});
+
+// The status panel: a small terminal over the toolbar that says what pi was asked and what it did.
+
+/** The panel as the page shows it: whether it is open, where it is, its heading and its lines, each as [kind, words]. */
+const panelOf = (page) =>
+  page.evaluate(() => {
+    const bar = document.querySelector("pablo-overlay").shadowRoot.querySelector(".toolbar");
+    const panel = bar.querySelector(".panel");
+    const light = bar.querySelector('[data-tool="status"]');
+    const open = Boolean(panel) && getComputedStyle(panel).display !== "none";
+    const box = panel.getBoundingClientRect();
+    const barBox = light.getBoundingClientRect();
+    const now = panel.querySelector(".now");
+    return {
+      open,
+      expanded: light.getAttribute("aria-expanded"),
+      above: open && box.bottom <= barBox.top && box.top >= 0,
+      centred: open && Math.abs(box.left + box.width / 2 - innerWidth / 2) <= 1,
+      head: panel.querySelector(".head").textContent.replace(/\s+/g, " ").trim(),
+      lines: [...panel.querySelectorAll(".line")].map((line) => [line.dataset.kind, line.textContent.replace(/\s+/g, " ").trim()]),
+      now: now ? now.textContent.replace(/\s+/g, " ").trim() : null,
+      working: now ? now.dataset.state === "working" : null,
+      tip: getComputedStyle(bar.querySelector(".tip")).display !== "none",
+    };
+  });
+async function panelIs(page, test, what) {
+  const until = Date.now() + 3000;
+  let now;
+  do {
+    now = await panelOf(page);
+    if (test(now)) return now;
+    await page.waitForTimeout(25);
+  } while (Date.now() < until);
+  assert.fail(`${what}: ${JSON.stringify(now)}`);
+}
+
+test("the light is a button that opens the status panel over the toolbar; a click on it, the panel's close button, or Option L closes it", { skip }, async () => {
+  const page = await toolbarPage();
+  const closed = await panelOf(page);
+  assert.equal(closed.open, false);
+  assert.equal(closed.expanded, "false");
+  await tool(page, "status").click();
+  const open = await panelIs(page, (panel) => panel.open, "it opens");
+  assert.equal(open.expanded, "true");
+  assert.equal(open.above, true);
+  assert.equal(open.centred, true);
+  assert.equal(open.head, "pi · pablo");
+  // The light's tip is not over the panel while it is open.
+  assert.equal(open.tip, false);
+  // With the panel open the toolbar stays, wherever the pointer is.
+  await page.mouse.move(200, 100);
+  await page.waitForTimeout(400);
+  assert.equal((await toolbar(page)).shown, true);
+  await tool(page, "status").click();
+  await panelIs(page, (panel) => !panel.open && panel.expanded === "false" && panel.tip, "a click on the light closes it");
+  await page.mouse.move(200, 100);
+  await toolbarIs(page, (bar) => !bar.shown, "and the toolbar goes, with the pointer up the page");
+  await page.keyboard.press("Alt+KeyL");
+  await panelIs(page, (panel) => panel.open, "Option L opens it");
+  await page.waitForTimeout(1700);
+  assert.equal((await toolbar(page)).shown, true);
+  // The light's tip says its keys.
+  assert.match(await page.evaluate(() => document.querySelector("pablo-overlay").shadowRoot.querySelector(".tip").dataset.keys), /^(⌥|Alt\+)L$/);
+  await page.locator("pablo-overlay").locator(".panel .shut").click();
+  await panelIs(page, (panel) => !panel.open, "its close button closes it");
+  await page.keyboard.press("Alt+KeyL");
+  await page.keyboard.press("Alt+KeyL");
+  await panelIs(page, (panel) => !panel.open, "Option L closes it");
+  // Nothing was asked of pi: open or closed is the page's own.
+  assert.deepEqual(kinds(), []);
+  await page.close();
+});
+
+test("the panel shows the lines pi sends, those from before the page joined too, each by its kind, and none twice when pi comes back", { skip }, async () => {
+  channel.log("asked", "make the heading bigger");
+  channel.log("pointed", 'Pointed at: <h1> "Welcome"');
+  const page = await toolbarPage();
+  await tool(page, "status").click();
+  const first = await panelIs(page, (panel) => panel.lines.length >= 2, "the lines from before are there");
+  assert.deepEqual(first.lines.slice(-2), [["asked", "> make the heading bigger"], ["pointed", 'Pointed at: <h1> "Welcome"']]);
+  channel.log("doing", "Editing src/page.jsx");
+  channel.log("outcome", "Changed src/page.jsx.", { ok: true });
+  channel.log("model", "I made it bigger.");
+  channel.log("outcome", "Nothing changed.");
+  channel.log("notice", "Something is odd.", { level: "warning" });
+  channel.log("trouble", "The model could not be asked: no credit");
+  const all = await panelIs(page, (panel) => panel.lines.length >= first.lines.length + 6, "each new line is added");
+  assert.deepEqual(all.lines.slice(-6), [
+    ["doing", "Editing src/page.jsx"],
+    ["outcome", "✓ Changed src/page.jsx."],
+    ["model", "The model said: I made it bigger."],
+    ["outcome", "Nothing changed."],
+    ["notice", "Something is odd."],
+    ["trouble", "The model could not be asked: no credit"],
+  ]);
+  // A change made is green, one not made is not, and trouble is red.
+  const colours = await page.evaluate(() => [...document.querySelector("pablo-overlay").shadowRoot.querySelectorAll(".panel .line")].slice(-6).map((line) => getComputedStyle(line).color));
+  assert.notEqual(colours[1], colours[3]);
+  assert.notEqual(colours[5], colours[0]);
+  assert.notEqual(colours[5], colours[1]);
+  // The newest line is in sight.
+  assert.equal(await page.evaluate(() => {
+    const lines = document.querySelector("pablo-overlay").shadowRoot.querySelector(".panel .lines");
+    return lines.scrollTop + lines.clientHeight >= lines.scrollHeight - 2;
+  }), true);
+  // pi goes and comes back, and sends what it has again: no line is shown twice.
+  const count = all.lines.length;
+  channel.close();
+  await page.waitForFunction(() => window.__pablo.state === null);
+  await channel.open(port);
+  await page.waitForFunction(() => window.__pablo.state, null, { timeout: 15_000 });
+  channel.log("doing", "Reading src/page.jsx");
+  const back = await panelIs(page, (panel) => panel.lines.at(-1)?.[1] === "Reading src/page.jsx", "the new line is there");
+  assert.equal(back.lines.length, count + 1);
+  await page.close();
+});
+
+test("while pi works the panel's last line counts the seconds, and otherwise waits", { skip }, async () => {
+  const page = await toolbarPage();
+  await tool(page, "status").click();
+  const idle = await panelIs(page, (panel) => panel.open, "open");
+  assert.equal(idle.working, false);
+  assert.equal(/Working/.test(idle.now), false);
+  channel.tell({ working: true });
+  const began = await panelIs(page, (panel) => panel.working && /^Working… \ds$/.test(panel.now), "it says it is working, and for how long");
+  await page.waitForTimeout(1200);
+  const later = await panelOf(page);
+  assert.equal(Number(later.now.match(/\d+/)[0]) > Number(began.now.match(/\d+/)[0]), true, `${began.now} then ${later.now}`);
+  channel.tell({ working: false });
+  await panelIs(page, (panel) => !panel.working && !/Working/.test(panel.now), "and no longer when pi is done");
+  await page.close();
+});
+
+test("a page that joins while pi works counts from when the last thing was asked", { skip }, async () => {
+  channel.log("asked", "something long");
+  await new Promise((done) => setTimeout(done, 2100));
+  channel.tell({ working: true });
+  const page = await toolbarPage();
+  await tool(page, "status").click();
+  const panel = await panelIs(page, (now) => now.working && /\ds$/.test(now.now), "working");
+  assert.equal(Number(panel.now.match(/\d+/)[0]) >= 2, true, panel.now);
+  await page.close();
+});
+
+test("the panel stays open through a reload of the page", { skip }, async () => {
+  const page = await toolbarPage();
+  await tool(page, "status").click();
+  await panelIs(page, (panel) => panel.open, "open");
+  await page.reload();
+  await page.waitForFunction(() => window.__pablo?.state);
+  await panelIs(page, (panel) => panel.open && panel.expanded === "true", "still open");
+  assert.equal((await toolbar(page)).shown, true);
+  await page.locator("pablo-overlay").locator(".panel .shut").click();
+  await page.reload();
+  await page.waitForFunction(() => window.__pablo?.state);
+  await page.waitForTimeout(150);
+  assert.equal((await panelOf(page)).open, false);
   await page.close();
 });

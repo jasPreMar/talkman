@@ -312,3 +312,54 @@ test("a page that leaves Inspect for another tool is still told of what was poin
   await new Promise((done) => setTimeout(done, 250));
   assert.equal(made.told(), null);
 });
+
+/** Waits until something is so. */
+async function eventually(test: () => boolean, ms = 2000) {
+  const until = Date.now() + ms;
+  while (!test() && Date.now() < until) await new Promise((done) => setTimeout(done, 10));
+  return test();
+}
+const short = (lines: { kind: string; text: string }[]) => lines.map((line) => `${line.kind}: ${line.text}`);
+
+test("a line of what pi is doing is sent to every page, numbered and timed, apart from how things stand", async () => {
+  const { made, at } = await channel();
+  const page = await listen(`${at}/events`, PAGE);
+  await page.next();
+  const before = Date.now();
+  made.log("asked", "make it blue");
+  made.log("outcome", "Changed src/page.jsx.", { ok: true });
+  made.log("notice", "Something is odd.", { level: "warning" });
+  await eventually(() => page.lines.length === 3);
+  assert.deepEqual(short(page.lines), ["asked: make it blue", "outcome: Changed src/page.jsx.", "notice: Something is odd."]);
+  assert.deepEqual(page.lines.map((line: { n: number }) => line.n), [1, 2, 3]);
+  assert.equal(page.lines[1].ok, true);
+  assert.equal(page.lines[2].level, "warning");
+  assert.equal(page.lines.every((line: { at: number }) => line.at >= before && line.at <= Date.now()), true);
+  // Every line says which pi it is of, so a page can tell one it has from one it has not.
+  assert.equal(typeof page.lines[0].run, "string");
+  assert.equal(new Set(page.lines.map((line: { run: string }) => line.run)).size, 1);
+  // How things stand was not told again.
+  made.tell({ working: true });
+  assert.deepEqual(await page.next(), { working: true, file: null, line: null, at: null });
+  page.close();
+});
+
+test("a page that joins late is sent the lines it missed, after how things stand; only the last 200 are kept, each cut short", async () => {
+  const { made, at } = await channel();
+  for (let n = 1; n <= 205; n++) made.log("doing", `step ${n}`);
+  made.log("model", "x".repeat(1000));
+  made.log("doing", "   ");
+  const page = await listen(`${at}/events`, PAGE);
+  await page.next();
+  await eventually(() => page.lines.length === 200);
+  assert.equal(page.lines.length, 200);
+  assert.equal(page.lines[0].text, "step 7");
+  assert.equal(page.lines.at(-1).kind, "model");
+  assert.equal(page.lines.at(-1).text.length <= 401, true);
+  assert.equal(page.lines.at(-1).n, 206);
+  // Words on several lines are one line here.
+  made.log("asked", "one\ntwo");
+  await eventually(() => page.lines.length === 201);
+  assert.equal(page.lines.at(-1).text, "one two");
+  page.close();
+});

@@ -396,3 +396,88 @@ test("switching the mode off switches pointing off", async () => {
   await pi.prompt("make this bigger");
   assert.equal(asked(pi), "make this bigger");
 });
+
+// The status panel: a page is sent a line for what was asked and each thing pi did, when it happened.
+
+/** The lines a page was sent, short, of these kinds. */
+const linesOf = (page, kinds = ["asked", "pointed", "doing", "outcome", "model", "trouble"]) => page.lines.filter((line) => kinds.includes(line.kind)).map((line) => `${line.kind}: ${line.text}`);
+
+test("the status panel is sent what was asked, each tool the model began, and what changed, in order", async () => {
+  const { pi, at } = await project([{ says: "say hello", then: [{ calls: [{ name: "read", arguments: { path: "src/page.jsx" } }, { name: "grep", arguments: { pattern: "Welcome" } }] }, { calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }], { args: ["--pablo"] });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await pi.prompt("say hello instead");
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.deepEqual(linesOf(page), ["asked: say hello instead", "doing: Reading src/page.jsx", "doing: Searching for Welcome", "doing: Editing src/page.jsx", "outcome: Changed src/page.jsx."]);
+  assert.equal(page.lines.find((line) => line.kind === "outcome").ok, true);
+  // Taking it back is said too, as what it is.
+  await pi.prompt("/undo");
+  await eventually(() => page.lines.filter((line) => line.kind === "outcome").length === 2);
+  assert.equal(linesOf(page).at(-1), "outcome: Took back the last change: src/page.jsx.");
+  assert.equal(page.lines.at(-1).ok, true);
+  page.close();
+});
+
+test("words the model writes are sent as the model's, and that nothing changed is said from the files", async () => {
+  const { pi, at } = await project([{ says: "is it good", then: [{ text: "It looks fine to me.\nI changed the heading." }] }], { args: ["--pablo"] });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await pi.prompt("is it good?");
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.deepEqual(linesOf(page), ["asked: is it good?", "model: It looks fine to me. I changed the heading.", "outcome: Nothing changed."]);
+  assert.equal(page.lines.find((line) => line.kind === "outcome").ok, undefined);
+  page.close();
+});
+
+test("an edit that could not be made is said, not as a change; and what was pointed at is sent with what was asked", async () => {
+  const { pi, at } = await project([{ says: "bigger", then: [{ calls: [edit("src/page.jsx", "Nowhere", "Hello")] }, { text: "" }] }], { args: ["--pablo"] });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await fetch(`${at}/tool`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ tool: "inspect" }) });
+  await say(at, { type: "pointed", all: [{ tag: "h1", text: "Welcome", file: "src/page.jsx", line: 2 }] });
+  await pi.prompt("bigger");
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.deepEqual(linesOf(page), ["asked: bigger", 'pointed: Pointed at: <h1> "Welcome" (src/page.jsx:2)', "doing: Editing src/page.jsx", "outcome: Nothing changed. An edit to src/page.jsx could not be made."]);
+  assert.equal(page.lines.find((line) => line.kind === "outcome").ok, undefined);
+  page.close();
+});
+
+test("what the mode says in the terminal is sent as a notice, and so is a page that joins", async () => {
+  const { pi, at } = await project([], { args: ["--pablo"] });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await say(at, { type: "hello", url: `${ORIGIN}/pricing` });
+  await pi.prompt("/point");
+  await pi.prompt("/point");
+  await eventually(() => page.lines.some((line) => line.text.startsWith("Press the keys")));
+  const notices = linesOf(page, ["notice"]);
+  assert.equal(notices.includes("notice: Page joined: localhost:3400"), true, notices.join("\n"));
+  assert.equal(notices.some((line) => line.startsWith("notice: Press the keys to hold for pointing")), true, notices.join("\n"));
+  // A command is not something asked of the model.
+  assert.deepEqual(linesOf(page, ["asked"]), []);
+  page.close();
+});
+
+test("a model that cannot be asked is said as trouble, with its reason", async () => {
+  const { pi, at } = await project([{ says: "break", then: [{ fail: "The stand-in is out of order." }] }], { args: ["--pablo"] });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await pi.prompt("break it");
+  await eventually(() => page.lines.some((line) => line.kind === "trouble"));
+  const trouble = linesOf(page, ["trouble"]);
+  assert.equal(trouble.length >= 1, true, linesOf(page).join("\n"));
+  assert.match(trouble[0], /^trouble: The model could not be asked: .*out of order/);
+  page.close();
+});
+
+test("with the mode off nothing is kept of what is asked", async () => {
+  const { pi, at } = await project([{ says: "hello", then: [{ text: "hi" }] }]);
+  await pi.prompt("hello");
+  await pi.prompt("/pablo");
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  await page.next();
+  await new Promise((done) => setTimeout(done, 100));
+  assert.deepEqual(linesOf(page), []);
+  page.close();
+});

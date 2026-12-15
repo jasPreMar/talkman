@@ -12,6 +12,10 @@
 // switch (POST /point) and ask what is pointed at (GET /pointed): a page, pi, or another tool altogether.
 // And it keeps the keys that are held to point (GET /keys, POST /keys), in a settings file when given one.
 //
+// It keeps, too, the lines of the status panel: what was asked and what pi did, each said when it happened
+// (`log`). They are no part of how things stand. Each is sent once, under a name of its own (`event: log`),
+// and a page that joins late is sent those kept.
+//
 // Pointing is one of the tools a page has, of which one is on at a time (POST /tool): "point", with which
 // nothing of Pablo's is over the page, and "inspect", which is pointing switched on.
 import { readFileSync } from "node:fs";
@@ -59,6 +63,15 @@ export type At = { path: string; lines: [from: number, to: number][]; written: b
 export const TOOLS = ["point", "inspect"] as const;
 export type Tool = (typeof TOOLS)[number];
 
+/**
+ * A line of the status panel: something pi was given or did, said when it happened. `run` is the same for
+ * every line of one pi and `n` counts them, so a page can tell a line it has from one it has not. `kind` says
+ * what the line is: "asked" (what was asked), "pointed" (what was pointed at with it), "doing" (a tool of the
+ * model's began), "outcome" (what changed, worked out from the files, with `ok` when a change was made),
+ * "notice" (something the mode says, with its `level`), "model" (words the model wrote) and "trouble".
+ */
+export type Line = { run: string; n: number; at: number; kind: string; text: string; ok?: boolean; level?: string };
+
 /** What a page says: a kind, and whatever goes with it. */
 export type Said = { type: string; [more: string]: unknown };
 
@@ -69,6 +82,9 @@ export const LINGER = 1500;
 const HERE_DIR = dirname(fileURLToPath(import.meta.url));
 /** The scripts a page may fetch: the mode's own, and the one it uses to find where an element was written. */
 const SCRIPTS: Record<string, string> = { "/pablo.js": join(HERE_DIR, "overlay.js"), "/source.js": join(HERE_DIR, "vendor", "bippy.js") };
+/** The most lines of the status panel kept for a page that joins late, and the most letters in one. */
+const MOST_LINES = 200;
+const MOST_LINE = 400;
 /** The most a page may say at once. */
 const MAX_BYTES = 100_000;
 /** A page on this machine, by its own address or the one it asks for. */
@@ -163,6 +179,26 @@ export class Channel {
     return next;
   }
 
+  /** The lines of the status panel, the newest last. */
+  private lines: Line[] = [];
+  private run = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  private count = 0;
+
+  /** Adds a line to the status panel, and sends it to every page listening. Words on several lines are put on one, and cut short. Nothing is kept while the channel is closed. */
+  log(kind: string, text: string, more: { ok?: boolean; level?: string } = {}): void {
+    const words = text.replace(/\s+/g, " ").trim();
+    // With the channel closed there is no page to show a line to, now or later.
+    if (!words || !this.server) return;
+    const line: Line = { run: this.run, n: ++this.count, at: Date.now(), kind, text: words.length > MOST_LINE ? `${words.slice(0, MOST_LINE)}…` : words, ...more };
+    this.lines.push(line);
+    if (this.lines.length > MOST_LINES) this.lines.splice(0, this.lines.length - MOST_LINES);
+    for (const page of this.listening) this.sendLine(page, line);
+  }
+
+  private sendLine(page: ServerResponse, line: Line): void {
+    page.write(`event: log\ndata: ${JSON.stringify(line)}\n\n`);
+  }
+
   /** The tool that is on. */
   get tool(): Tool {
     return this.pointing ? "inspect" : "point";
@@ -228,6 +264,7 @@ export class Channel {
       response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive", ...(origin ? { "Access-Control-Allow-Origin": origin, Vary: "Origin" } : {}) });
       this.listening.add(response);
       this.send(response);
+      for (const line of this.lines) this.sendLine(response, line);
       this.on.pages(this.listening.size);
       response.on("close", () => {
         if (this.listening.delete(response)) this.on.pages(this.listening.size);

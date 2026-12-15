@@ -511,9 +511,34 @@
         transition: opacity 0.15s ease-out, transform 0.15s ease-out, visibility 0s 0.15s; }
       .toolbar.there { display: flex; }
       .toolbar.near { opacity: 1; visibility: visible; transform: translate(-50%, 0); pointer-events: auto; transition-delay: 0s; }
-      .toolbar .status { --tone: #9ca3af; position: relative; display: flex; align-items: center; align-self: stretch; padding: 0 8px 0 12px; }
-      .toolbar .status:has([data-state="working"]) { --tone: #f59e0b; }
-      .toolbar .status:has([data-state="done"]) { --tone: oklch(0.723 0.219 149.579); }
+      .toolbar { --tone: #9ca3af; }
+      .toolbar:has(.light[data-state="working"]) { --tone: #f59e0b; }
+      .toolbar:has(.light[data-state="done"]) { --tone: oklch(0.723 0.219 149.579); }
+      .toolbar button.status { position: relative; display: flex; align-items: center; align-self: stretch; padding: 0 12px; }
+      .toolbar .status[aria-expanded="true"] { background: rgb(0 0 0 / 0.1); }
+      .toolbar .status[aria-expanded="true"] .tip { display: none; }
+      .toolbar .tip::after { content: attr(data-keys); margin-left: 6px; padding: 0 4px; border-radius: 4px; font-size: 10px; color: rgb(255 255 255 / 0.8); background: rgb(255 255 255 / 0.2); }
+      .toolbar .panel { position: absolute; bottom: 100%; left: 50%; width: max(100%, 340px); max-width: 94vw; transform: translateX(-50%); margin-bottom: 8px; overflow: hidden;
+        border-radius: 16px; text-align: left; font: 11px/1.625 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; color: #d4d4d4; background: #0c0c0c;
+        box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1); }
+      .toolbar .panel .head { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid rgb(255 255 255 / 0.1); color: #737373; }
+      .toolbar .panel .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--tone); }
+      .toolbar .panel button.shut { margin: 0 -4px 0 auto; padding: 2px; border-radius: 4px; color: #737373; }
+      .toolbar .panel button.shut:hover { color: #fff; background: rgb(255 255 255 / 0.1); }
+      .toolbar .panel .shut svg { width: 12px; height: 12px; }
+      .toolbar .panel .lines { display: flex; flex-direction: column; gap: 4px; max-height: 220px; padding: 8px 12px; overflow-y: auto; overscroll-behavior: contain; }
+      .toolbar .panel .line, .toolbar .panel .now { flex: none; padding-left: 14px; white-space: pre-wrap; overflow-wrap: anywhere; color: #a3a3a3; }
+      .toolbar .panel .sign { color: #737373; }
+      .toolbar .panel [data-kind="asked"] { padding-left: 0; color: #fff; }
+      .toolbar .panel [data-kind="outcome"] { color: #fbbf24; }
+      .toolbar .panel [data-kind="outcome"][data-ok] { padding-left: 0; color: #4ade80; }
+      .toolbar .panel [data-kind="outcome"] .sign { color: inherit; }
+      .toolbar .panel [data-level="warning"] { color: #fbbf24; }
+      .toolbar .panel [data-kind="trouble"], .toolbar .panel [data-level="error"] { color: #f87171; }
+      .toolbar .panel [data-kind="model"] { font-style: italic; }
+      .toolbar .panel .now { padding-left: 0; color: #fff; }
+      .toolbar .panel .now[data-state="working"] { padding-left: 14px; color: #f59e0b; }
+      .toolbar .panel .cursor { display: inline-block; width: 6px; height: 12px; margin-left: 6px; vertical-align: -2px; background: #d4d4d4; animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
       .toolbar .light { width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
       .toolbar .light[data-state="working"] { animation: pulse 0.9s ease-in-out infinite; }
       .toolbar .tip { position: absolute; bottom: 100%; left: 16px; transform: translateX(-50%); margin-bottom: 8px; padding: 4px 8px; border-radius: 6px; white-space: nowrap;
@@ -554,10 +579,11 @@
         .toolbar button:active { background: rgb(255 255 255 / 0.25); }
         .toolbar [data-tool="end"], .toolbar [data-tool="end"]:hover { color: #fff; }
         .toolbar .tools { background: rgb(255 255 255 / 0.1); }
+        .toolbar .status[aria-expanded="true"] { background: rgb(255 255 255 / 0.15); }
         .toolbar .hint { color: oklch(0.205 0 0); background: #fff; }
         .toolbar .hint kbd { color: oklch(0.205 0 0 / 0.6); background: rgb(0 0 0 / 0.1); }
       }
-      @media (prefers-reduced-motion: reduce) { .toolbar .light, .mark::before { animation: none !important; } .toolbar, .toolbar .tip, .toolbar .hint, .toolbar .pill { transition: none; } }
+      @media (prefers-reduced-motion: reduce) { .toolbar .light, .toolbar .cursor, .mark::before { animation: none !important; } .toolbar, .toolbar .tip, .toolbar .hint, .toolbar .pill { transition: none; } }
     </style>
     <div class="margin"></div><div class="edge"></div><div class="padding"></div><div class="point"></div>
     <span class="num"></span><span class="chip edgenum"></span><svg class="arc"><path /></svg><span class="chip radius"></span>
@@ -570,8 +596,11 @@
       <div class="row"><span class="hint">Enter saves, Escape closes</span><button class="cancel">Cancel</button><button class="save">Save</button></div>
     </div>
     <div class="toolbar" role="toolbar" aria-label="Pablo">
-      <span class="status"><span class="light"></span><span class="tip" role="tooltip"></span></span>
-      <span class="rule"></span>
+      <div class="panel" role="log" aria-label="What Pablo is doing" hidden>
+        <div class="head"><span class="dot"></span>pi · pablo<button type="button" class="shut" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg></button></div>
+        <div class="lines"><div class="now"></div></div>
+      </div>
+      <button type="button" class="status" data-tool="status" aria-expanded="false"><span class="light"></span><span class="tip" role="tooltip"></span></button>
       <span class="tools" role="radiogroup" aria-label="Tool"><span class="pill"></span>
         <span class="group"><button type="button" role="radio" data-tool="point" aria-label="Point" aria-checked="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3l7 17 2.5-7.5L21 10z" /></svg></button></span>
         <span class="group"><button type="button" role="radio" data-tool="inspect" aria-label="Inspect" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.034 12.681a.498.498 0 0 1 .647-.647l9 3.5a.5.5 0 0 1-.033.943l-3.444 1.068a1 1 0 0 0-.66.66l-1.067 3.443a.5.5 0 0 1-.943.033z" /><path d="M21 11V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6" /></svg></button></span>
@@ -1182,7 +1211,7 @@
   // The shortcuts. Each is Option with a key, known by the key's place on the keyboard, since a Mac types
   // another letter for a key held with Option. They are the page's own only while pi is there. Undo and redo
   // are the keys they are everywhere, and stay a field's own while something is typed into it.
-  const SHORTCUTS = { KeyV: "point", KeyI: "inspect", KeyM: "voice", KeyC: "computer", Escape: "end" };
+  const SHORTCUTS = { KeyV: "point", KeyI: "inspect", KeyM: "voice", KeyC: "computer", KeyL: "panel", Escape: "end" };
   /** Whether a key was pressed in something of the page's that is typed into. */
   function typing(event) {
     const at = event.composedPath()[0];
@@ -1207,6 +1236,8 @@
       if (!turned) turn(name);
       return flash();
     }
+    // Whether the status panel is open is the page's own: pi is not asked.
+    if (name === "panel") return openPanel(!panelOpen);
     // A pi with no hearing has no microphone to switch, and no computer to hear.
     if (name === "voice" && state.hearing === "none") return;
     if (name === "computer" && (state.hearing === "none" || !state.computer)) return;
@@ -1378,8 +1409,9 @@
   });
 
   // The toolbar: at the bottom of the page, in the middle, there while pi is and shown only while the pointer
-  // is near the bottom, so that it is never over what is being looked at. Its light says whether pi is
-  // working, and resting on it says what changed last. Its tools switch pointing, switch the listening, switch
+  // is near the bottom, so that it is never over what is being looked at; and while the status panel is open,
+  // and for a moment when a key changes the tool. Its light says whether pi is working, resting on it says
+  // what changed last, and a click on it opens the status panel. Its tools switch pointing, switch the listening, switch
   // whether what the computer plays is heard too, take the last change back or put it back, and leave the mode. Each shows only what pi says is so: a click asks pi, and nothing here changes until pi answers.
   /** How near the bottom edge of the page the pointer must be for the toolbar to show, in pixels. */
   const NEAR = 72;
@@ -1392,7 +1424,7 @@
   /** How long the toolbar shows after a key changed the tool, in milliseconds: long enough to see which is on. */
   const FLASH = 1500;
   let flashing = 0;
-  const showBar = () => bar.classList.toggle("near", near || flashing !== 0);
+  const showBar = () => bar.classList.toggle("near", near || flashing !== 0 || panelOpen);
   /** Shows the toolbar for a moment, wherever the pointer is. */
   function flash() {
     clearTimeout(flashing);
@@ -1434,7 +1466,7 @@
     if (!state) return;
     light.dataset.state = state.working ? "working" : state.line ? "done" : "idle";
     tip.textContent = state.working ? "Working" : state.line || "Pablo";
-    light.setAttribute("aria-label", `Pablo: ${tip.textContent}`);
+    toolOf("status").setAttribute("aria-label", `Pablo: ${tip.textContent}`);
     // The switch: the one tool that is on, and the pill behind it.
     for (const name of TOOLS) toolOf(name).setAttribute("aria-checked", String(name === toolNow()));
     bar.querySelector(".tools").style.setProperty("--at", TOOLS.indexOf(toolNow()));
@@ -1451,6 +1483,109 @@
   });
   for (const name of TOOLS) toolOf(name).addEventListener("click", () => turn(name));
   for (const name of ["voice", "computer", "undo", "redo", "end"]) toolOf(name).addEventListener("click", () => pablo.say(name));
+
+  // The status panel: a small terminal over the toolbar, opened with the light or Option L. It shows the
+  // lines pi sends: what was asked, each tool of the model's as it began, what changed as worked out from
+  // the files, what the mode says in the terminal, and words of the model's own, marked as that. Its last
+  // line counts the seconds while pi says it is working. It never says a change is on the page: pi does not
+  // know that. Whether it is open is this page's own, kept through a reload, and pi is not asked.
+  /** The most lines shown. */
+  const MOST_LINES = 200;
+  /** Where the page keeps whether the panel is open, for when it is loaded afresh. */
+  const PANEL_KEPT = "__pablo_panel";
+  const logPanel = bar.querySelector(".panel");
+  const linesBox = logPanel.querySelector(".lines");
+  const nowLine = logPanel.querySelector(".now");
+  /** The lines there are, by the pi they are of and their number: pi sends those it has again when it comes back. */
+  const had = new Set();
+  let panelOpen = false;
+  try {
+    panelOpen = sessionStorage.getItem(PANEL_KEPT) === "1";
+  } catch {
+    // A page that may keep nothing: the panel is closed when it is loaded.
+  }
+  function openPanel(to) {
+    panelOpen = to;
+    try {
+      if (to) sessionStorage.setItem(PANEL_KEPT, "1");
+      else sessionStorage.removeItem(PANEL_KEPT);
+    } catch {
+      // Not kept.
+    }
+    logPanel.hidden = !to;
+    toolOf("status").setAttribute("aria-expanded", String(to));
+    if (to) linesBox.scrollTop = linesBox.scrollHeight;
+    showBar();
+  }
+  /** What stands before a line's words, by its kind. */
+  const MARKS = { asked: "> ", model: "The model said: " };
+  function addLine(line) {
+    const key = `${line.run}:${line.n}`;
+    if (had.has(key) || typeof line.text !== "string") return;
+    had.add(key);
+    // A page that joins while pi works counts from when the last thing was asked.
+    if (line.kind === "asked" && joinedWorking && line.at < since) {
+      since = line.at;
+      drawNow();
+    }
+    const stuck = linesBox.scrollTop + linesBox.clientHeight >= linesBox.scrollHeight - 4;
+    const row = document.createElement("div");
+    row.className = "line";
+    row.dataset.kind = String(line.kind);
+    if (line.ok) row.dataset.ok = "";
+    if (line.level) row.dataset.level = String(line.level);
+    const mark = line.kind === "outcome" && line.ok ? "✓ " : MARKS[line.kind];
+    if (mark) {
+      const before = document.createElement("span");
+      before.className = "sign";
+      before.textContent = mark;
+      row.append(before);
+    }
+    row.append(line.text);
+    nowLine.before(row);
+    const all = linesBox.querySelectorAll(".line");
+    for (let extra = all.length - MOST_LINES, i = 0; i < extra; i++) all[i].remove();
+    // The newest line stays in sight, unless the lines were scrolled back to read.
+    if (stuck) linesBox.scrollTop = linesBox.scrollHeight;
+  }
+  source.addEventListener("log", (event) => {
+    try {
+      addLine(JSON.parse(event.data));
+    } catch {
+      // Not a line.
+    }
+  });
+  /** When pi began the work it is at, as nearly as this page knows. */
+  let since = 0;
+  /** The page joined while pi was already working: when that began is taken from the last thing asked. */
+  let joinedWorking = false;
+  let wasWorking = false;
+  let wasThere = false;
+  let ticking = 0;
+  /** The last line: the seconds pi has been working, or a cursor that waits. */
+  function drawNow() {
+    const working = Boolean(pablo.state && pablo.state.working);
+    nowLine.dataset.state = working ? "working" : "idle";
+    if (working) nowLine.textContent = `Working… ${Math.max(0, Math.floor((Date.now() - since) / 1000))}s`;
+    else nowLine.innerHTML = '<span class="sign">&gt;</span><span class="cursor"></span>';
+  }
+  pablo.follow((state) => {
+    const working = Boolean(state && state.working);
+    if (working && !wasWorking) {
+      since = Date.now();
+      joinedWorking = !wasThere;
+    }
+    if (!working) joinedWorking = false;
+    wasWorking = working;
+    wasThere = Boolean(state);
+    clearInterval(ticking);
+    if (working) ticking = setInterval(drawNow, 1000);
+    drawNow();
+  });
+  toolOf("status").addEventListener("click", () => openPanel(!panelOpen));
+  logPanel.querySelector(".shut").addEventListener("click", () => openPanel(false));
+  tip.dataset.keys = `${OPTION}L`;
+  openPanel(panelOpen);
 
   const mount = () => document.documentElement.appendChild(host);
   if (document.documentElement) mount();
