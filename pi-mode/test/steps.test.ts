@@ -207,3 +207,18 @@ test("a redo passes over a step whose files are no longer as the undo left them"
   assert.equal(history.redo(), null);
   assert.equal(held.get("/a"), "someone else's");
 });
+
+test("it says whether a change can be put back: only after one is taken back, and until it is put back or another is made", () => {
+  const { held, files } = memory({ "/a": "a1" });
+  const history = new History(files);
+  assert.equal(history.canRedo, false);
+  run(history, held, { "/a": "a2" });
+  assert.equal(history.canRedo, false);
+  history.undo();
+  assert.equal(history.canRedo, true);
+  history.redo();
+  assert.equal(history.canRedo, false);
+  history.undo();
+  run(history, held, { "/a": "a3" });
+  assert.equal(history.canRedo, false);
+});

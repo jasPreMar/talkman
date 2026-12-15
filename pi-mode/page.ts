@@ -34,6 +34,10 @@ export type State = {
   recording?: true;
   /** How many times the keys held to point have been saved since the channel was made: a page that sees it change asks for them anew. Not there until they are. */
   keysSaved?: number;
+  /** A change was taken back and can be put back. Not there when none can. */
+  redo?: true;
+  /** pi is not listening for a voice: "off" when listening is switched off, "none" when this pi has no hearing at all. Not there while it listens. */
+  hearing?: "off" | "none";
 };
 
 /**

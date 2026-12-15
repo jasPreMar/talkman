@@ -47,7 +47,7 @@ before(async () => {
     // A page with the tag as an app carries it, asking at the port named.
     const asks = /^\/tag\/(\d+)$/.exec(request.url ?? "");
     if (asks) return response.end(`<!doctype html><html><head>${tag(Number(asks[1]), 100)}</head><body><h1>Welcome</h1></body></html>`);
-    const body = request.url === "/marks" ? MARKS : "<h1>Welcome</h1>";
+    const body = request.url === "/marks" ? MARKS : request.url === "/card" ? CARD : "<h1>Welcome</h1>";
     response.end(`<!doctype html><html><head><script src="http://127.0.0.1:${port}/pablo.js" async></script></head><body>${body}</body></html>`);
   });
   await new Promise((done) => app.listen(0, "127.0.0.1", done));
@@ -56,7 +56,7 @@ before(async () => {
 
 // Each test starts with pi at rest and nothing heard.
 beforeEach(() => {
-  channel?.tell({ working: false, file: null, line: null, at: null });
+  channel?.tell({ working: false, file: null, line: null, at: null, redo: undefined, hearing: undefined });
   channel?.point(false);
   channel?.record(false);
   channel?.setKeys([["AltLeft"]]);
@@ -78,6 +78,14 @@ const MARKS = `
     <button data-at="/work/app/src/button.jsx:2">Two</button>
     <em data-at="/work/app/other/src/page.jsx:4">Elsewhere</em>
   </main>`;
+
+// A page with one card that has a margin, a border, padding and rounded corners, and words inside it.
+const CARD = `
+  <div data-at="/work/app/src/card.jsx:2" style="padding:60px;background:#eee">
+    <div id="card" data-at="/work/app/src/card.jsx:3" style="margin:16px;width:260px;height:120px;border:2px solid #999;border-radius:16px;padding:24px 20px;background:#fff">
+      <p data-at="/work/app/src/card.jsx:4" style="margin:0">Grace Hopper</p>
+    </div>
+  </div>`;
 
 /** Opens the page of marked elements, with the place of each read from the page itself. */
 async function marksPage() {
@@ -600,6 +608,134 @@ async function saidPointed(...expected) {
   assert.deepEqual(last && short(last), expected);
 }
 
+/** What pointing shows of the measures of what is pointed at: for each part, its words when it shows, and null when it does not. */
+const measured = (page) =>
+  page.evaluate(() => {
+    const root = document.querySelector("pablo-overlay").shadowRoot;
+    const shown = {};
+    for (const name of ["margin", "edge", "padding", "point", "num", "edgenum", "radius", "arc", "wide", "tall", "label"]) {
+      const part = root.querySelector(`.${name}`);
+      shown[name] = part && getComputedStyle(part).display !== "none" ? part.textContent.replace(/\s+/g, " ").trim() : null;
+    }
+    const round = (rect) => [rect.left, rect.top, rect.width, rect.height].map(Math.round);
+    shown.box = shown.point === null ? null : round(root.querySelector(".point").getBoundingClientRect());
+    shown.rounding = shown.point === null ? null : getComputedStyle(root.querySelector(".point")).borderTopLeftRadius;
+    shown.labelTop = shown.label === null ? null : Math.round(root.querySelector(".label").getBoundingClientRect().top);
+    return shown;
+  });
+/** Waits for what pointing shows to be so. */
+async function measuredIs(page, test, what) {
+  const until = Date.now() + 3000;
+  let now;
+  do {
+    now = await measured(page);
+    if (test(now)) return now;
+    await page.waitForTimeout(25);
+  } while (Date.now() < until);
+  assert.fail(`${what}: ${JSON.stringify(now)}`);
+}
+/** A page with the card on it, the place of each element read from the page itself, and pointing on. */
+async function cardPage() {
+  const page = await browser.newPage();
+  await page.goto(`http://localhost:${app.address().port}/card`);
+  await page.waitForFunction(() => window.__pablo?.state);
+  await page.evaluate(() => {
+    window.__pablo.sourceOf = async (element) => {
+      const [filePath, line] = (element.getAttribute("data-at") ?? "").split(":");
+      return filePath ? { filePath, lineNumber: Number(line) } : null;
+    };
+  });
+  channel.point(true);
+  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  return page;
+}
+
+test("the box around what is pointed at is rounded as it is, and in its middle its width and height are shown and nothing else", { skip }, async () => {
+  const page = await cardPage();
+  const card = await page.locator("#card").boundingBox();
+  await page.mouse.move(card.x + card.width / 2, card.y + 100);
+  const shown = await measuredIs(page, (now) => now.wide !== null, "the width shows");
+  assert.deepEqual(shown.box, [card.x, card.y, card.width, card.height].map(Math.round));
+  assert.equal(shown.rounding, "16px");
+  assert.equal(shown.label, "<div>");
+  assert.equal(shown.wide, String(Math.round(card.width)));
+  assert.equal(shown.tall, String(Math.round(card.height)));
+  for (const name of ["margin", "edge", "padding", "num", "edgenum", "radius", "arc"]) assert.equal(shown[name], null, name);
+  await page.close();
+});
+
+test("over its padding the padding is tinted with that side's size, over its border the border with its thickness, and near a corner that corner's rounding", { skip }, async () => {
+  const page = await cardPage();
+  const card = await page.locator("#card").boundingBox();
+  // In the padding at the top, far from a corner.
+  await page.mouse.move(card.x + card.width / 2, card.y + 12);
+  let shown = await measuredIs(page, (now) => now.padding !== null, "the padding shows");
+  assert.equal(shown.num, "24");
+  for (const name of ["margin", "edge", "edgenum", "wide", "tall", "radius"]) assert.equal(shown[name], null, name);
+  // In the padding at the left: that side's.
+  await page.mouse.move(card.x + 12, card.y + card.height / 2);
+  await measuredIs(page, (now) => now.padding !== null && now.num === "20", "the left padding shows");
+  // On the border itself.
+  await page.mouse.move(card.x + card.width / 2, card.y + 1);
+  shown = await measuredIs(page, (now) => now.edge !== null, "the border shows");
+  assert.equal(shown.edgenum, "border 2");
+  for (const name of ["margin", "padding", "num", "wide", "tall"]) assert.equal(shown[name], null, name);
+  // Near the top left corner, inside its curve.
+  await page.mouse.move(card.x + 8, card.y + 8);
+  shown = await measuredIs(page, (now) => now.radius !== null, "the rounding shows");
+  assert.equal(shown.radius, "16");
+  assert.notEqual(shown.arc, null);
+  await page.close();
+});
+
+test("gone from a thing into its margin it is still what is pointed at: the margin is tinted with that side's size, and the label keeps clear of it", { skip }, async () => {
+  const page = await cardPage();
+  const card = await page.locator("#card").boundingBox();
+  await page.mouse.move(card.x + card.width / 2, card.y + 100);
+  const inside = await measuredIs(page, (now) => now.wide !== null, "the card is pointed at");
+  await page.mouse.move(card.x + card.width / 2, card.y - 8);
+  const shown = await measuredIs(page, (now) => now.margin !== null, "the margin shows");
+  assert.equal(shown.num, "16");
+  assert.deepEqual(shown.box, inside.box);
+  assert.equal(shown.labelTop, inside.labelTop - 16);
+  await saidPointed("~div Grace Hopper");
+  // Past the margin, it is what lies around it that is pointed at.
+  await page.mouse.move(card.x + card.width / 2, card.y - 40);
+  await measuredIs(page, (now) => now.box && now.box[1] < inside.box[1] - 16, "what is around it is pointed at");
+  await page.close();
+});
+
+test("what is locked has a filled box and a label that says it is locked", { skip }, async () => {
+  const page = await pointingPage();
+  await page.mouse.click(...(await middle(page, "Welcome")));
+  await page.waitForFunction(() => document.querySelector("pablo-overlay").shadowRoot.querySelector(".lock"));
+  const lock = await page.evaluate(() => {
+    const box = document.querySelector("pablo-overlay").shadowRoot.querySelector(".lock");
+    return { label: box.dataset.label, fill: getComputedStyle(box, "::before").backgroundColor, says: getComputedStyle(box, "::after").content };
+  });
+  assert.equal(lock.label, "<h1> · locked");
+  assert.match(lock.says, /attr\(data-label\)|locked/);
+  assert.notEqual(lock.fill, "rgba(0, 0, 0, 0)");
+  await page.close();
+});
+
+test("the outline of what is being changed says so, and says it is changed once it is", { skip }, async () => {
+  const page = await marksPage();
+  const says = () => page.evaluate(() => {
+    const mark = document.querySelector("pablo-overlay").shadowRoot.querySelector(".mark:not(.out)");
+    return mark ? { says: getComputedStyle(mark, "::after").content, fill: getComputedStyle(mark, "::before").backgroundColor } : null;
+  });
+  channel.tell(at("src/page.jsx", [[4, 4]]));
+  await outlines(page, ["Welcome"]);
+  const changing = await says();
+  assert.equal(changing.says, '"Changing…"');
+  assert.notEqual(changing.fill, "rgba(0, 0, 0, 0)");
+  channel.tell(at("src/page.jsx", [[4, 4]], true));
+  await page.waitForFunction(() => document.querySelector("pablo-overlay").shadowRoot.querySelector(".mark.written:not(.out)"));
+  assert.equal((await says()).says, '"✓ Changed"');
+  await page.close();
+});
+
 test("with pointing off nothing shows under the pointer, and nothing is said of it", { skip }, async () => {
   const page = await pointingPage(false);
   await page.mouse.move(...(await middle(page, "Welcome")));
@@ -613,13 +749,13 @@ test("with pointing on, what is under the pointer has a box around it and a labe
   const page = await pointingPage();
   await page.mouse.move(...(await middle(page, "Welcome")));
   const shown = await boxIs(page, "Welcome");
-  assert.match(shown.label, /^h1\b/);
-  assert.match(shown.label, /300 × \d+/);
+  assert.equal(shown.label, "<h1>");
+  assert.equal((await measured(page)).wide, "300");
   assert.equal(shown.held, false);
   // No file and no line are shown: where the code is stays out of sight.
   assert.doesNotMatch(shown.label, /page\.jsx|:\d/);
   await page.mouse.move(...(await middle(page, "Words")));
-  assert.match((await boxIs(page, "Words")).label, /^p\b/);
+  assert.equal((await boxIs(page, "Words")).label, "<p>");
   await page.close();
 });
 
@@ -1119,5 +1255,131 @@ test("with pi there from the start the tag brings the layer in at once", { skip 
   const page = await browser.newPage();
   await page.goto(`http://localhost:${app.address().port}/tag/${port}`);
   await page.waitForFunction(() => window.__pablo && window.__pablo.state, null, { timeout: 5000 });
+  await page.close();
+});
+
+// The toolbar: at the bottom of the page, in the middle, shown only while the pointer is near the bottom.
+
+/** How near the bottom edge the pointer must be for the toolbar to show: a place well inside that, and one well outside. */
+const nearBottom = (page) => page.evaluate(() => [innerWidth / 4, innerHeight - 20]);
+/** The toolbar as the page shows it: whether it shows, where it is, its tools, which are pressed, and what its light says. Null when it is not there at all. */
+const toolbar = (page) =>
+  page.evaluate(() => {
+    const bar = document.querySelector("pablo-overlay").shadowRoot.querySelector(".toolbar");
+    if (!bar || getComputedStyle(bar).display === "none") return null;
+    const box = bar.getBoundingClientRect();
+    const seen = (element) => getComputedStyle(element).display !== "none" && !element.closest("[hidden]");
+    const tools = [...bar.querySelectorAll("button")].filter(seen);
+    return {
+      shown: getComputedStyle(bar).visibility === "visible" && getComputedStyle(bar).opacity === "1",
+      middle: Math.abs(box.left + box.width / 2 - innerWidth / 2) <= 1,
+      below: Math.round(innerHeight - box.bottom),
+      tools: tools.map((tool) => tool.dataset.tool),
+      pressed: tools.filter((tool) => tool.getAttribute("aria-pressed") === "true").map((tool) => tool.dataset.tool),
+      light: bar.querySelector(".tip").textContent.trim(),
+    };
+  });
+/** Waits for the toolbar to be so. */
+async function toolbarIs(page, test, what) {
+  const until = Date.now() + 3000;
+  let now;
+  do {
+    now = await toolbar(page);
+    if (test(now)) return now;
+    await page.waitForTimeout(25);
+  } while (Date.now() < until);
+  assert.fail(`${what}: ${JSON.stringify(now)}`);
+}
+const tool = (page, name) => page.locator("pablo-overlay").locator(`[data-tool="${name}"]`);
+/** A page with the pointer near the bottom, so that the toolbar shows. */
+async function toolbarPage() {
+  const page = await marksPage();
+  await page.mouse.move(...(await nearBottom(page)));
+  await toolbarIs(page, (bar) => bar?.shown, "the toolbar shows");
+  return page;
+}
+
+test("the toolbar shows only while the pointer is near the bottom of the page, in the middle, and is gone when pi is", { skip }, async () => {
+  const page = await marksPage();
+  await page.mouse.move(200, 100);
+  await toolbarIs(page, (bar) => bar && !bar.shown, "it does not show with the pointer up the page");
+  await page.mouse.move(...(await nearBottom(page)));
+  const bar = await toolbarIs(page, (now) => now?.shown, "it shows with the pointer near the bottom");
+  assert.equal(bar.middle, true);
+  assert.equal(bar.below, 16);
+  // Over the toolbar itself it stays.
+  await tool(page, "undo").hover();
+  await page.waitForTimeout(300);
+  assert.equal((await toolbar(page)).shown, true);
+  await page.mouse.move(200, 100);
+  await toolbarIs(page, (now) => now && !now.shown, "it goes when the pointer leaves the bottom");
+  // Nothing of the page's own was touched.
+  assert.equal(await page.evaluate(() => document.querySelectorAll("body *:not(pablo-overlay)").length), 7);
+  await page.mouse.move(...(await nearBottom(page)));
+  await toolbarIs(page, (now) => now?.shown, "it shows again");
+  // Out of the page altogether by its bottom edge, the pointer is near nothing.
+  await page.evaluate(() => document.body.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, relatedTarget: null })));
+  await toolbarIs(page, (now) => now && !now.shown, "it goes when the pointer leaves the page");
+  await page.mouse.move(...(await nearBottom(page)).map((n) => n - 1));
+  await toolbarIs(page, (now) => now?.shown, "and shows when it is back");
+  channel.close();
+  await page.waitForFunction(() => window.__pablo.state === null);
+  assert.equal(await toolbar(page), null);
+  await channel.open(port);
+  await page.close();
+});
+
+test("the toolbar's pointing tool switches pointing on and off, and shows how it stands wherever it was switched", { skip }, async () => {
+  const page = await toolbarPage();
+  assert.deepEqual((await toolbar(page)).pressed, []);
+  await tool(page, "point").click();
+  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  assert.equal(channel.pointing, true);
+  await toolbarIs(page, (bar) => bar.pressed.includes("point"), "the tool is pressed");
+  // With pointing on a click on the page locks, but a click on the toolbar is the toolbar's.
+  await tool(page, "point").click();
+  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  assert.equal(channel.pointing, false);
+  await toolbarIs(page, (bar) => !bar.pressed.includes("point"), "the tool is let go");
+  channel.point(true);
+  await toolbarIs(page, (bar) => bar.pressed.includes("point"), "switched from elsewhere, the tool is pressed");
+  await page.close();
+});
+
+test("the toolbar's undo asks pi to take the last change back, and redo is there only when pi says a change can be put back", { skip }, async () => {
+  const page = await toolbarPage();
+  assert.equal((await toolbar(page)).tools.includes("redo"), false);
+  await tool(page, "undo").click();
+  await page.waitForTimeout(150);
+  assert.deepEqual(heard.filter((said) => said.type !== "hello"), [{ type: "undo" }]);
+  channel.tell({ redo: true });
+  await toolbarIs(page, (bar) => bar.tools.includes("redo"), "redo is there");
+  await tool(page, "redo").click();
+  await page.waitForTimeout(150);
+  assert.deepEqual(heard.at(-1), { type: "redo" });
+  channel.tell({ redo: undefined });
+  await toolbarIs(page, (bar) => !bar.tools.includes("redo"), "redo is gone");
+  await page.close();
+});
+
+test("the toolbar's light and its microphone say whether pi is listening, and the microphone asks pi to switch", { skip }, async () => {
+  const page = await toolbarPage();
+  // Nothing said of hearing: pi is listening.
+  assert.equal((await toolbar(page)).light, "Listening");
+  assert.equal((await toolbar(page)).tools.includes("voice"), true);
+  await tool(page, "voice").click();
+  await page.waitForTimeout(150);
+  assert.deepEqual(heard.at(-1), { type: "voice" });
+  // Only pi's word changes what is shown: the click by itself does not.
+  assert.deepEqual((await toolbar(page)).pressed, []);
+  channel.tell({ hearing: "off" });
+  const off = await toolbarIs(page, (bar) => bar.pressed.includes("voice"), "the microphone shows it is off");
+  assert.equal(off.light, "Not listening");
+  // A pi with no hearing at all has no microphone to switch.
+  channel.tell({ hearing: "none" });
+  const none = await toolbarIs(page, (bar) => !bar.tools.includes("voice"), "the microphone is gone");
+  assert.equal(none.light, "Not listening");
+  channel.tell({ hearing: undefined });
+  await toolbarIs(page, (bar) => bar.light === "Listening" && bar.tools.includes("voice"), "listening again");
   await page.close();
 });

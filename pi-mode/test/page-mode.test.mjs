@@ -118,7 +118,41 @@ test("a page is told of a change taken back", async () => {
   const page = await listen(`${at}/events`, ORIGIN);
   assert.deepEqual(await page.next(), { working: false, file: null, line: "Changed src/page.jsx.", at: null });
   await pi.prompt("/undo");
-  assert.deepEqual(await page.next(), { working: false, file: null, line: "Took back the last change: src/page.jsx.", at: null });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: "Took back the last change: src/page.jsx.", at: null, redo: true });
+  page.close();
+});
+
+test("a page that says undo has the last change taken back, and one that says redo has it put back; the page is told when there is something to put back", async () => {
+  const { pi, at, cwd } = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }]);
+  const say = (type) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type }) });
+  const file = () => readFileSync(join(cwd, "src/page.jsx"), "utf8");
+  await pi.prompt("/pablo");
+  await pi.prompt("greet");
+  assert.match(file(), /Hello/);
+  const page = await listen(`${at}/events`, ORIGIN);
+  assert.deepEqual(await page.next(), { working: false, file: null, line: "Changed src/page.jsx.", at: null });
+  await say("undo");
+  assert.deepEqual(await page.next(), { working: false, file: null, line: "Took back the last change: src/page.jsx.", at: null, redo: true });
+  assert.match(file(), /Welcome/);
+  await say("redo");
+  assert.equal((await page.next()).redo, undefined);
+  assert.match(file(), /Hello/);
+  page.close();
+});
+
+test("a page is told when pi stops listening and when it listens again, and a page that says voice switches it", async () => {
+  const { pi, at } = await project([]);
+  const say = (type) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type }) });
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  // Listening, nothing is said of it.
+  assert.equal((await page.next()).hearing, undefined);
+  await pi.prompt("/voice");
+  assert.equal((await page.next()).hearing, "off");
+  await say("voice");
+  assert.equal((await page.next()).hearing, undefined);
+  await say("voice");
+  assert.equal((await page.next()).hearing, "off");
   page.close();
 });
 
