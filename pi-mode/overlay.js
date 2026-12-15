@@ -4,8 +4,10 @@
 //   <script src="http://127.0.0.1:3418/pablo.js" async></script>
 //
 // It listens to pi, says hello back, and keeps how things stand where anything drawn on the page can read it.
-// It draws two things. A small badge in a corner says whether pi is working and what changed last. And while
-// pi edits, an outline lies over whatever on the page is drawn from the lines being edited.
+// It draws three things. A small badge in a corner says whether pi is working and what changed last. While
+// pi edits, a filled outline that says "Changing…" lies over whatever on the page is drawn from the lines
+// being edited, and says "✓ Changed" once they are written. And a toolbar at
+// the bottom, shown while the pointer is near it, switches pointing and listening and takes a change back.
 //
 // Which element comes from which lines is read on the page where it can be: from the code of the component
 // that writes the element, which a build for development marks with the file and line of each. Where that
@@ -509,21 +511,44 @@
       [data-state="working"] .dot { background: #f59e0b; animation: pulse 0.9s ease-in-out infinite; }
       [data-state="done"] .dot { background: #22c55e; }
       @keyframes pulse { 50% { opacity: 0.25; } }
-      .mark { position: fixed; box-sizing: border-box; border-radius: 4px; outline: 2px solid #f59e0b; outline-offset: 2px;
-        box-shadow: 0 0 0 5px rgba(245, 158, 11, 0.22); opacity: 1; transition: opacity 0.35s ease-out, outline-color 0.2s, box-shadow 0.2s;
-        animation: glow 1.1s ease-in-out infinite; }
-      .mark.written { outline-color: #22c55e; box-shadow: 0 0 0 5px rgba(34, 197, 94, 0.22); animation: none; }
+      .mark, .lock { position: fixed; box-sizing: border-box; --tint: 245 158 11; --r: 4px; }
+      .mark { opacity: 1; transition: opacity 0.35s ease-out; }
+      .mark.written { --tint: 34 197 94; }
       .mark.out { opacity: 0; }
-      @keyframes glow { 50% { box-shadow: 0 0 0 9px rgba(245, 158, 11, 0.08); } }
-      .margin, .padding, .point, .label { position: fixed; box-sizing: border-box; display: none; }
-      .margin { background: rgba(246, 178, 107, 0.3); }
-      .padding { background: rgba(147, 196, 125, 0.35); }
-      .point { outline: 1.5px solid #3b82f6; border-radius: 2px; }
-      .point.held { outline-width: 2px; box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.25); }
-      .label { font: 11px/1.5 ui-sans-serif, system-ui, sans-serif; color: #fff; background: #3b82f6; padding: 1px 6px;
-        border-radius: 3px; white-space: nowrap; max-width: 90vw; overflow: hidden; text-overflow: ellipsis; }
-      .label b { font-weight: 600; }
-      .label span { opacity: 0.8; margin-left: 3px; }
+      .lock { display: none; --tint: 59 130 246; }
+      .mark::before, .lock::before { content: ""; position: absolute; inset: -4px; box-sizing: border-box; border: 2px solid rgb(var(--tint));
+        background: rgb(var(--tint) / 0.1); border-radius: var(--r); transition: border-color 0.2s, background-color 0.2s; }
+      .mark:not(.written)::before { animation: glow 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+      @keyframes glow { 50% { opacity: 0.5; } }
+      .mark::after, .lock::after, .label { font: 11px/16.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; color: #fff;
+        padding: 2px 6px; border-radius: 6px; white-space: nowrap; }
+      .mark::after, .lock::after { position: absolute; left: -4px; top: -28px; background: rgb(var(--tint)); transition: background-color 0.2s; }
+      .mark.low::after, .lock.low::after { left: 2px; top: 2px; }
+      .mark::after { content: "Changing…"; }
+      .mark.written::after { content: "✓ Changed"; }
+      .lock::after { content: attr(data-label); }
+      .margin, .edge, .padding, .point, .label, .num, .edgenum, .radius, .arc, .wide, .tall { position: fixed; box-sizing: border-box; display: none; }
+      .margin, .edge, .padding { border: 0 solid; }
+      .margin { border-color: rgba(246, 178, 107, 0.66); }
+      .edge { border-color: rgba(255, 214, 102, 0.85); }
+      .padding { border-color: rgba(147, 196, 125, 0.55); }
+      .point { outline: 1px solid #0d99ff; }
+      .label { background: #0d99ff; max-width: 90vw; overflow: hidden; text-overflow: ellipsis; }
+      .num, .chip { font: 10px/16px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: nowrap; }
+      .num { color: #171717; transform: translate(-50%, -50%); }
+      .chip { padding: 0 4px; border-radius: 2px; color: #fff; background: #f24822; }
+      .edgenum { color: #171717; background: #ffd666; transform: translate(-50%, -50%); }
+      .arc { overflow: visible; fill: none; stroke: #f24822; stroke-width: 1.5; stroke-linecap: round; }
+      .wide, .tall { background: #f24822; }
+      .wide { height: 1px; }
+      .tall { width: 1px; }
+      .wide i, .tall i { position: absolute; background: #f24822; }
+      .wide i { top: -4px; width: 1px; height: 9px; }
+      .tall i { left: -4px; width: 9px; height: 1px; }
+      .wide i + i { right: 0; }
+      .tall i + i { bottom: 0; }
+      .wide .chip { position: absolute; left: 50%; top: 4px; transform: translateX(-50%); }
+      .tall .chip { position: absolute; left: 4px; top: 50%; transform: translateY(-50%); }
       .recorder { display: none; position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); pointer-events: auto;
         min-width: 300px; max-width: 80vw; padding: 14px 16px; border-radius: 12px; color: #fff; background: rgba(20, 20, 20, 0.94);
         box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35); font: 13px/1.5 ui-sans-serif, system-ui, sans-serif; }
@@ -540,14 +565,60 @@
       .recorder .row button { all: unset; cursor: pointer; padding: 4px 12px; border-radius: 6px; background: rgba(255, 255, 255, 0.14); }
       .recorder .row .save { background: #3b82f6; }
       .recorder .row .save[disabled] { opacity: 0.4; cursor: default; }
-      @media (prefers-reduced-motion: reduce) { .dot, .mark { animation: none !important; } }
+      .toolbar { display: none; position: fixed; left: 50%; bottom: 16px; z-index: 1; align-items: center; gap: 4px; padding: 4px;
+        border-radius: 9999px; font: 14px/20px ui-sans-serif, system-ui, sans-serif; color: oklch(0.205 0 0); background: rgb(255 255 255 / 0.9);
+        box-shadow: 0 0 0 1px rgb(0 0 0 / 0.1), 0 1px 3px 0 rgb(0 0 0 / 0.05), 0 1px 2px -1px rgb(0 0 0 / 0.05);
+        opacity: 0; visibility: hidden; transform: translate(-50%, 6px); pointer-events: none;
+        transition: opacity 0.15s ease-out, transform 0.15s ease-out, visibility 0s 0.15s; }
+      .toolbar.there { display: flex; }
+      .toolbar.near { opacity: 1; visibility: visible; transform: translate(-50%, 0); pointer-events: auto; transition-delay: 0s; }
+      .toolbar .status { position: relative; display: flex; align-items: center; align-self: stretch; padding: 0 8px 0 12px; }
+      .toolbar .light { width: 8px; height: 8px; border-radius: 50%; background: oklch(0.723 0.219 149.579); }
+      .toolbar .light.off { background: #9ca3af; }
+      .toolbar .tip { position: absolute; bottom: 100%; left: 4px; margin-bottom: 8px; padding: 4px 8px; border-radius: 6px; white-space: nowrap;
+        font-size: 12px; line-height: 16px; color: #fff; background: oklch(0.205 0 0); box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+        opacity: 0; pointer-events: none; transition: opacity 0.15s cubic-bezier(0.4, 0, 0.2, 1); }
+      .toolbar .status:hover .tip { opacity: 1; }
+      .toolbar .rule { width: 1px; height: 16px; background: rgb(0 0 0 / 0.15); }
+      .toolbar .group { display: flex; align-items: center; gap: 4px; }
+      .toolbar [hidden] { display: none; }
+      .toolbar button { all: unset; box-sizing: border-box; cursor: pointer; padding: 6px 8px; border-radius: 9999px; color: oklch(0.205 0 0 / 0.7); }
+      .toolbar button:hover { color: oklch(0.205 0 0); background: rgb(0 0 0 / 0.1); }
+      .toolbar button:active { background: rgb(0 0 0 / 0.15); }
+      .toolbar button:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
+      .toolbar [data-tool="point"][aria-pressed="true"] { color: #fff; background: #3b82f6; }
+      .toolbar svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      .toolbar [data-tool="redo"] svg { transform: scaleX(-1); }
+      .toolbar [data-tool="voice"] .struck { display: none; }
+      .toolbar [data-tool="voice"][aria-pressed="true"] svg { color: oklch(0.637 0.237 25.331); }
+      .toolbar [data-tool="voice"][aria-pressed="true"] .struck { display: inline; }
+      @media (prefers-color-scheme: dark) {
+        .toolbar { color: #fff; background: oklch(0.205 0 0 / 0.9); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 3px 0 rgb(0 0 0 / 0.05), 0 1px 2px -1px rgb(0 0 0 / 0.05); }
+        .toolbar .tip { color: oklch(0.205 0 0); background: #fff; }
+        .toolbar .rule { background: rgb(255 255 255 / 0.2); }
+        .toolbar button { color: rgb(255 255 255 / 0.8); }
+        .toolbar button:hover { color: #fff; background: rgb(255 255 255 / 0.15); }
+        .toolbar button:active { background: rgb(255 255 255 / 0.25); }
+      }
+      @media (prefers-reduced-motion: reduce) { .dot, .mark::before { animation: none !important; } .toolbar, .toolbar .tip { transition: none; } }
     </style>
-    <div class="margin"></div><div class="padding"></div><div class="point"></div><div class="label"></div>
+    <div class="margin"></div><div class="edge"></div><div class="padding"></div><div class="point"></div>
+    <span class="num"></span><span class="chip edgenum"></span><svg class="arc"><path /></svg><span class="chip radius"></span>
+    <div class="wide"><i></i><i></i><span class="chip"></span></div><div class="tall"><i></i><i></i><span class="chip"></span></div>
+    <div class="label"></div>
     <div class="recorder" role="dialog" aria-label="Keys to hold for pointing">
       <div class="title">Keys to hold for pointing</div>
       <div class="keys"></div>
       <div class="pressing"></div>
       <div class="row"><span class="hint">Enter saves, Escape closes</span><button class="cancel">Cancel</button><button class="save">Save</button></div>
+    </div>
+    <div class="toolbar" role="toolbar" aria-label="Pablo">
+      <span class="status"><span class="light"></span><span class="tip" role="tooltip"></span></span>
+      <span class="rule"></span>
+      <span class="group"><button type="button" data-tool="point" aria-label="Point" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3l7 17 2.5-7.5L21 10z" /></svg></button></span>
+      <span class="group"><button type="button" data-tool="voice" aria-label="Mute" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v1a7 7 0 0 0 14 0v-1" /><path d="M12 18v4" /><path class="struck" d="M3 3l18 18" /></svg></button></span>
+      <span class="group"><span class="rule"></span><button type="button" data-tool="undo" aria-label="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg></button></span>
+      <span class="group" hidden><button type="button" data-tool="redo" aria-label="Redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg></button></span>
     </div>
     <div class="badge" part="badge"><span class="dot"></span><span class="words"></span></div>`;
   const badge = root.querySelector(".badge");
@@ -655,6 +726,20 @@
     }
   }
 
+  /** How much room a label above a box takes. */
+  const ROOM = 30;
+  /** How round each corner of an element is, in pixels: top left, top right, bottom right, bottom left. */
+  function roundingOf(element, box) {
+    const style = getComputedStyle(element);
+    return ["TopLeft", "TopRight", "BottomRight", "BottomLeft"].map((corner) => {
+      const value = String(style[`border${corner}Radius`] || "0").split(" ")[0];
+      const number = parseFloat(value) || 0;
+      return Math.round(Math.max(0, Math.min(value.endsWith("%") ? (number * box.width) / 100 : number, box.width / 2, box.height / 2)));
+    });
+  }
+  /** The rounding of a box drawn four pixels out from one rounded so. */
+  const around = (rounding) => rounding.map((r) => `${r + 4}px`).join(" ");
+
   function drop(element, mark) {
     marks.delete(element);
     mark.classList.add("out");
@@ -674,7 +759,10 @@
       const bottom = box ? Math.min(box.bottom, innerHeight - EDGE) : 0;
       const there = box && (box.width > 0 || box.height > 0) && right >= left && bottom >= top;
       mark.style.display = there ? "" : "none";
-      if (there) Object.assign(mark.style, { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` });
+      if (!there) continue;
+      Object.assign(mark.style, { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` });
+      mark.style.setProperty("--r", around(roundingOf(element, box)));
+      mark.classList.toggle("low", top < ROOM);
     }
     if (marks.size) frame = requestAnimationFrame(place);
   }
@@ -727,9 +815,12 @@
   });
 
   // Pointing. Nothing of it shows, and nothing of the page's is touched, until it is on. What is under the
-  // pointer then has a box around it, tinted where its padding and margin are, and a label saying what it
-  // is. What is pointed at is said to pi each time it changes, with where it is written, so that "this" can
-  // be understood.
+  // pointer then has a thin box around it, rounded as it is, and a label saying what it is. What else shows
+  // is the measure of the part of it the pointer is on. In the middle: its width and its height. On its
+  // padding: the padding tinted, and that side's size. On its border: the border tinted, and its thickness.
+  // Near a corner: how round that corner is. And gone out into its margin, it is still what is pointed at:
+  // the margin is tinted, with that side's size. What is pointed at is said to pi each time it changes, with
+  // where it is written, so that "this" can be understood.
   //
   // There are two ways to have it on. A key held on this page: pointing is on while it is held, and when it
   // is let go nothing is pointed at any more and the page is the app's again. Or the switch
@@ -747,11 +838,16 @@
   // written, and what component it is in, is asked of `sourceOf` and of React, and is left out where unknown.
   /** Whether what the pointer is only over counts as pointed at. With false, only a click does. */
   const HOVER_COUNTS = true;
-  /** Whether padding and margin are tinted. */
+  /** Whether the measures are shown: the tints, the sizes and the rounding. */
   const TINTS = true;
+  /** How near an edge counts as near a corner, in pixels; less on something small. */
+  const CORNER = 24;
   /** How long the pointer rests on something before it is said, in milliseconds. */
   const REST = 120;
-  const [marginBox, paddingBox, pointBox, label] = ["margin", "padding", "point", "label"].map((name) => root.querySelector(`.${name}`));
+  const [marginBox, edgeBox, paddingBox, pointBox, label, num, edgeNum, radiusNum, arc, wide, tall] =
+    ["margin", "edge", "padding", "point", "label", "num", "edgenum", "radius", "arc", "wide", "tall"].map((name) => root.querySelector(`.${name}`));
+  /** All that is drawn for what the pointer is over. */
+  const drawn = [marginBox, edgeBox, paddingBox, pointBox, label, num, edgeNum, radiusNum, arc, wide, tall];
   let pointing = false;
   /** Pointing was begun with the key on this page. */
   let keyed = false;
@@ -805,9 +901,21 @@
     }
     return "";
   }
+  /** What an element is, as its label says it: its tag, and the component it is in where that is known. */
+  const labelOf = (element) => {
+    const name = componentName(element);
+    return `<${element.tagName.toLowerCase()}>${name ? ` ${name}` : ""}`;
+  };
+  /** Whether a place is in the margin of what is pointed at, and what is under it there is what that lies in: then it is still pointed at. */
+  function inMargin(now, x, y) {
+    if (!TINTS || !aimed || !aimed.isConnected || !now || now === aimed || !now.contains(aimed)) return false;
+    const rect = aimed.getBoundingClientRect();
+    const style = getComputedStyle(aimed);
+    const [top, right, bottom, left] = ["Top", "Right", "Bottom", "Left"].map((side) => Math.max(0, parseFloat(style[`margin${side}`]) || 0));
+    return x >= rect.left - left && x <= rect.right + right && y >= rect.top - top && y <= rect.bottom + bottom;
+  }
   const put = (box, left, top, width, height) => Object.assign(box.style, { display: "block", left: `${left}px`, top: `${top}px`, width: `${Math.max(0, width)}px`, height: `${Math.max(0, height)}px` });
   const size = (value) => parseFloat(value) || 0;
-  const escaped = (text) => text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
 
   /** Draws a box over each locked thing, and the box, the tints and the label over what the pointer is over; every frame, since the page may scroll or move. */
   function drawPoint() {
@@ -824,12 +932,15 @@
     }
     if (lost) tell();
     if (aimed && !aimed.isConnected) aimed = null;
-    for (const box of [marginBox, paddingBox, pointBox, label]) box.style.display = "none";
+    for (const box of drawn) box.style.display = "none";
     for (const lock of locks) lock.mark.style.display = "none";
     if (!live()) return;
     for (const lock of locks) {
       const rect = lock.element.getBoundingClientRect();
       put(lock.mark, rect.left, rect.top, rect.width, rect.height);
+      lock.mark.style.setProperty("--r", around(roundingOf(lock.element, rect)));
+      lock.mark.dataset.label = `${labelOf(lock.element)} · locked`;
+      lock.mark.classList.toggle("low", rect.top < ROOM);
     }
     const element = aimed;
     if (!element) {
@@ -841,22 +952,69 @@
     const sides = ["Top", "Right", "Bottom", "Left"];
     const margin = sides.map((side) => Math.max(0, size(style[`margin${side}`])));
     const padding = sides.map((side) => size(style[`padding${side}`]));
-    const inner = sides.map((side, i) => padding[i] + size(style[`border${side}Width`]));
-    if (TINTS && margin.some(Boolean)) {
-      put(marginBox, rect.left - margin[3], rect.top - margin[0], rect.width + margin[1] + margin[3], rect.height + margin[0] + margin[2]);
-      marginBox.style.clipPath = hole(margin, rect.width + margin[1] + margin[3], rect.height + margin[0] + margin[2]);
+    const border = sides.map((side) => size(style[`border${side}Width`]));
+    const rounding = roundingOf(element, rect);
+    const radius = (from) => rounding.map((r) => `${Math.max(0, r + from)}px`).join(" ");
+    // Which part of it the pointer is on: how far in from each edge, and the edge it is nearest.
+    const [x, y] = lastAt || [rect.left + rect.width / 2, rect.top + rect.height / 2];
+    const far = [y - rect.top, rect.right - x, rect.bottom - y, x - rect.left];
+    const side = far.indexOf(Math.min(...far));
+    const zone = !TINTS ? "" : far[side] < 0 ? "margin" : border[side] > 0 && far[side] <= border[side] + 1 ? "border" : far[side] <= border[side] + padding[side] ? "padding" : "middle";
+    /** Puts a number in the middle of a band along the nearest side, this far in from that edge. */
+    const number = (part, words, inward, along = 0.5) => {
+      part.textContent = words;
+      part.style.display = "block";
+      part.style.left = `${side === 1 ? rect.right - inward : side === 3 ? rect.left + inward : rect.left + rect.width / 2}px`;
+      part.style.top = `${side === 0 ? rect.top + inward : side === 2 ? rect.bottom - inward : rect.top + rect.height * along}px`;
+    };
+    /** Draws a band inside these edges, as wide on each side as given. */
+    const band = (part, out, widths, round) => {
+      put(part, rect.left - out[3], rect.top - out[0], rect.width + out[1] + out[3], rect.height + out[0] + out[2]);
+      part.style.borderWidth = widths.map((width) => `${width}px`).join(" ");
+      part.style.borderRadius = round;
+    };
+    if (zone === "margin") {
+      band(marginBox, margin, margin, radius(margin[0]));
+      if (margin[side] > 0) number(num, Math.round(margin[side]), -margin[side] / 2);
     }
-    if (TINTS && padding.some(Boolean)) {
-      put(paddingBox, rect.left, rect.top, rect.width, rect.height);
-      paddingBox.style.clipPath = hole(inner, rect.width, rect.height);
+    if (zone === "border") {
+      band(edgeBox, [0, 0, 0, 0], border, radius(0));
+      number(edgeNum, `border ${Math.round(border[side])}`, border[side] / 2, 0.3);
+    } else {
+      put(pointBox, rect.left, rect.top, rect.width, rect.height);
+      pointBox.style.borderRadius = radius(0);
     }
-    put(pointBox, rect.left, rect.top, rect.width, rect.height);
+    if (zone === "padding") {
+      band(paddingBox, border.map((width) => -width), padding, radius(-border[0]));
+      if (padding[side] > 0) number(num, Math.round(padding[side]), border[side] + padding[side] / 2);
+    }
+    if (zone === "middle") {
+      put(wide, rect.left, rect.bottom + 24, rect.width, 1);
+      wide.lastElementChild.textContent = Math.round(rect.width);
+      put(tall, rect.right + 24, rect.top, 1, rect.height);
+      tall.lastElementChild.textContent = Math.round(rect.height);
+    }
+    // Near a corner: a line curved as that corner is, a little outside it, and how round it is.
+    const near = Math.min(CORNER, rect.width / 4, rect.height / 4);
+    const top = far[0] <= far[2];
+    const left = far[3] <= far[1];
+    const r = rounding[top ? (left ? 0 : 1) : left ? 3 : 2];
+    if (TINTS && r > 0 && Math.min(far[0], far[2]) < near && Math.min(far[1], far[3]) < near) {
+      arc.style.display = "block";
+      Object.assign(arc.style, { left: `${left ? rect.left - 4 : rect.right + 4}px`, top: `${top ? rect.top - 4 : rect.bottom + 4}px`, width: "1px", height: "1px", transform: `scale(${left ? 1 : -1}, ${top ? 1 : -1})`, transformOrigin: "0 0" });
+      arc.firstElementChild.setAttribute("d", `M0 ${r + 10} V${r + 4} A${r + 4} ${r + 4} 0 0 1 ${r + 4} 0 H${r + 10}`);
+      radiusNum.textContent = r;
+      radiusNum.style.display = "block";
+      radiusNum.style.left = `${left ? rect.left - 8 - radiusNum.offsetWidth : rect.right + 8}px`;
+      radiusNum.style.top = `${top ? rect.top - 8 : rect.bottom - 8}px`;
+    }
     pointBox.classList.toggle("held", Boolean(lockOf(element)));
-    const name = componentName(element);
-    label.innerHTML = `<b>${escaped(element.tagName.toLowerCase())}</b>${name ? ` in ${escaped(name)}` : ""} <span>${Math.round(rect.width)} × ${Math.round(rect.height)}</span>${TINTS && padding.some(Boolean) ? ` <span>padding ${padding.map(Math.round).join(" ")}</span>` : ""}`;
+    label.textContent = labelOf(element);
     label.style.display = "block";
     label.style.left = `${Math.max(4, Math.min(rect.left, innerWidth - label.offsetWidth - 4))}px`;
-    label.style.top = `${rect.top >= 24 ? rect.top - 22 : Math.min(rect.bottom + 4, innerHeight - 22)}px`;
+    // The label is above, clear of the margin when the top of that is what shows; with no room above, below.
+    const above = rect.top - 24 - (zone === "margin" && side === 0 ? margin[0] : 0);
+    label.style.top = `${above >= 0 ? above : Math.min(rect.bottom + 4, innerHeight - 22)}px`;
     pointFrame = requestAnimationFrame(drawPoint);
   }
   // An edit may have the page draw anew what it had, as another element that looks the same. What was locked
@@ -881,7 +1039,7 @@
     if (lock) unlock(lock);
     else {
       const mark = document.createElement("div");
-      mark.className = "point held lock";
+      mark.className = "lock";
       root.appendChild(mark);
       locks.push({ element, mark, tag: element.tagName.toLowerCase(), text: wordsOf(element), box: element.getBoundingClientRect() });
     }
@@ -897,9 +1055,6 @@
     lastSaid = "";
     clearTimeout(resting);
   }
-  /** A shape that covers a box but for what is inside these edges of it: top, right, bottom, left. */
-  const hole = ([top, right, bottom, left], width, height) =>
-    `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${left}px ${top}px, ${left}px ${height - bottom}px, ${width - right}px ${height - bottom}px, ${width - right}px ${top}px, ${left}px ${top}px)`;
 
   // A file that a change is being drawn into a piece at a time holds code the model has not finished. pi
   // takes the file to hold what it truly does until the edit is made, and so does the model: a line read
@@ -992,7 +1147,7 @@
     if (!live()) return;
     const now = under(event.clientX, event.clientY);
     // Gone up to with the arrow, it stays pointed at while the pointer is inside it.
-    if (now === aimed || (climbed && aimed && now && aimed.contains(now))) return;
+    if (now === aimed || (climbed && aimed && now && aimed.contains(now)) || inMargin(now, event.clientX, event.clientY)) return;
     aimed = now;
     climbed = false;
     descent.length = 0;
@@ -1007,7 +1162,7 @@
       event.stopImmediatePropagation();
       if (kind !== "click") return;
       const now = under(event.clientX, event.clientY);
-      if (!(climbed && aimed && now && aimed.contains(now))) {
+      if (!(climbed && aimed && now && aimed.contains(now)) && !inMargin(now, event.clientX, event.clientY)) {
         aimed = now;
         climbed = false;
         descent.length = 0;
@@ -1063,24 +1218,24 @@
   // this one, while the pointer is over this one. So keys are heard on this page and on every page it lies
   // in that lets it listen: those from the same place as this one. The pointer needs no such thing, since
   // what it does over a frame is told to the frame's own page.
-  const around = [];
+  const pagesAround = [];
   try {
     for (let outer = window; outer !== outer.parent; ) {
       outer = outer.parent;
       // A page from elsewhere does not let its document be read, and is not listened to.
-      if (outer.document) around.push(outer);
+      if (outer.document) pagesAround.push(outer);
     }
   } catch {
     // The rest are from elsewhere.
   }
   /** The outermost page keys are heard on: the keyboard is with the browser's page while it is with this or with anything in it. */
-  const outermost = around.at(-1) || window;
+  const outermost = pagesAround.at(-1) || window;
   /** What is listened for on the pages around, to be taken off them when this page goes: they stay, and it does not. */
   const lent = [];
   /** Listens on this page and on those around it. */
   function onKeys(kind, heard, capture) {
     addEventListener(kind, heard, capture);
-    for (const outer of around) {
+    for (const outer of pagesAround) {
       // A page that has gone hears nothing more, and what it lent is taken back.
       const theirs = (event) => (document.defaultView ? heard(event) : unlend());
       outer.addEventListener(kind, theirs, capture);
@@ -1253,6 +1408,48 @@
       drawRecorder();
     });
   });
+
+  // The toolbar: at the bottom of the page, in the middle, there while pi is and shown only while the pointer
+  // is near the bottom, so that it is never over what is being looked at. Its light says whether pi is
+  // listening for a voice. Its tools switch pointing, switch the listening, and take the last change back or
+  // put it back. Each shows only what pi says is so: a click asks pi, and nothing here changes until pi answers.
+  /** How near the bottom edge of the page the pointer must be for the toolbar to show, in pixels. */
+  const NEAR = 72;
+  const bar = root.querySelector(".toolbar");
+  const light = bar.querySelector(".light");
+  const tip = bar.querySelector(".tip");
+  const toolOf = (name) => bar.querySelector(`[data-tool="${name}"]`);
+  /** The pointer is near the bottom of the page. */
+  let near = false;
+  const showBar = () => bar.classList.toggle("near", near);
+  addEventListener("pointermove", (event) => {
+    const now = innerHeight - event.clientY <= NEAR;
+    if (now === near) return;
+    near = now;
+    showBar();
+  }, true);
+  // Gone from the page altogether, the pointer is near nothing.
+  addEventListener("pointerout", (event) => {
+    if (event.relatedTarget) return;
+    near = false;
+    showBar();
+  }, true);
+  pablo.follow((state) => {
+    bar.classList.toggle("there", Boolean(state));
+    if (!state) return;
+    const listening = !state.hearing;
+    light.classList.toggle("off", !listening);
+    tip.textContent = listening ? "Listening" : "Not listening";
+    light.setAttribute("aria-label", `Pablo: ${tip.textContent}`);
+    toolOf("point").setAttribute("aria-pressed", String(Boolean(state.pointing)));
+    // A pi with no hearing has no microphone to switch.
+    toolOf("voice").parentElement.hidden = state.hearing === "none";
+    toolOf("voice").setAttribute("aria-pressed", String(state.hearing === "off"));
+    toolOf("voice").setAttribute("aria-label", state.hearing === "off" ? "Unmute" : "Mute");
+    toolOf("redo").parentElement.hidden = !state.redo;
+  });
+  toolOf("point").addEventListener("click", () => turn(!pointing));
+  for (const name of ["voice", "undo", "redo"]) toolOf(name).addEventListener("click", () => pablo.say(name));
 
   const mount = () => document.documentElement.appendChild(host);
   if (document.documentElement) mount();

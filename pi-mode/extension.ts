@@ -76,6 +76,8 @@ const POINT_STATUS = "pablo-point";
  * pi's footer and notices. What one of them starts in answer it adds to `until`, and the switch waits for it.
  */
 const MODE_SET = "pablo:mode";
+/** What the hearing says on pi's shared events when it starts or stops listening: `{ on }`. */
+const VOICE_SET = "pablo:voice";
 /** What is kept in the session: the steps, the mode with the tools pi had before it, and notes not yet given. */
 const HISTORY = "pablo-history";
 const MODE = "pablo-mode";
@@ -114,6 +116,8 @@ export default function pablo(pi: ExtensionAPI): void {
 
   /** pi's footer and notices, as last given: what a page says arrives outside any of pi's own events. */
   let ui: ExtensionContext["ui"] | undefined;
+  /** pi itself, as last given: what a page asks for is done as if asked at the terminal. */
+  let last: ExtensionContext | undefined;
   /** How many pages are listening, and whether the one last heard from shows an error of its development server's. */
   let listening = 0;
   let failing = false;
@@ -158,6 +162,8 @@ export default function pablo(pi: ExtensionAPI): void {
       // Pointing may be switched from the page or from another tool: pi shows how it stands either way.
       if (said.type === "point") ui?.setStatus(POINT_STATUS, said.on ? "pointing" : undefined);
       if (said.type === "keys" && Array.isArray(said.keys)) ui?.notify(`Hold to point: ${(said.keys as string[][]).map((one) => one.join(" + ")).join(", or ")}. Saved.`, "info");
+      // A page may ask for the last change to be taken back or put back, as `/undo` and `/redo` do.
+      if ((said.type === "undo" || said.type === "redo") && on && last) void go(said.type, last);
       pi.events.emit(PAGE_SAID, said);
     },
     pages(count) {
@@ -166,6 +172,11 @@ export default function pablo(pi: ExtensionAPI): void {
       watch();
     },
   }, { keysFile: settingsFile() });
+  // A page is told whether pi is listening for a voice. Until the hearing says so, this pi has none.
+  channel.tell({ hearing: "none" });
+  pi.events.on(VOICE_SET, (data) => channel.tell({ hearing: (data as { on?: boolean }).on ? undefined : "off" }));
+  /** What a page is told of whether a change can be put back. */
+  const redo = () => (history.canRedo ? (true as const) : undefined);
 
   pi.registerFlag("pablo", { description: "Start in Pablo mode", type: "boolean", default: false });
 
@@ -285,7 +296,7 @@ export default function pablo(pi: ExtensionAPI): void {
   /** The mode's line in pi's footer. A line that says what happened is also told to the page. */
   const show = (ctx: ExtensionContext, line?: string) => {
     ctx.ui.setStatus(STATUS, on ? (line ? `pablo · ${line}` : "pablo") : undefined);
-    if (on && line) channel.tell({ line });
+    if (on && line) channel.tell({ line, redo: redo() });
   };
 
   /** Tells other extensions the mode was switched, and waits for what they do about it. */
@@ -298,6 +309,7 @@ export default function pablo(pi: ExtensionAPI): void {
   /** The channel to the page is open while the mode is on, and only then. The mode works the same without it. */
   async function page(ctx: ExtensionContext) {
     ui = ctx.ui;
+    last = ctx;
     if (!on) {
       channel.close();
       ctx.ui.setStatus(POINT_STATUS, undefined);
@@ -348,6 +360,7 @@ export default function pablo(pi: ExtensionAPI): void {
       }
     }
     history = new History(disk, entries, (entry) => pi.appendEntry(HISTORY, entry));
+    channel.tell({ redo: redo() });
     run = fresh();
     const flag = pi.getFlag("pablo") === true;
     // The flag is for the start of pi. After that the session says, so moving in its tree does not switch the mode back on.
@@ -409,7 +422,7 @@ export default function pablo(pi: ExtensionAPI): void {
     if (step || run.tried.size) ctx.ui.notify(line, step && !failed.length ? "info" : "warning");
     // The page is told the run is over and what it did at once, so it never sees one without the other.
     const said = step || !run.back;
-    channel.tell({ file: null, at: null, ...(over ? { working: false } : {}), ...(said ? { line } : {}) });
+    channel.tell({ file: null, at: null, redo: redo(), ...(over ? { working: false } : {}), ...(said ? { line } : {}) });
     if (said) show(ctx, line);
     run = fresh();
     return step;

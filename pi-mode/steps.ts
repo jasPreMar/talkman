@@ -94,6 +94,11 @@ export class History {
     return step;
   }
 
+  /** There is a step that was taken back and can be put forward. */
+  get canRedo() {
+    return this.at < this.steps.length;
+  }
+
   /** Takes the last step back. `null` when there is none. A run still writing is ended first. */
   undo(): Moved | null {
     if (this.writing) this.end();

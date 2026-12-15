@@ -258,6 +258,8 @@ test("a change is drawn in the story while it is typed, a piece at a time, and t
   });
   let tab;
   try {
+    // pi takes a moment to answer on the channel's port, and a page loaded before it does has no script to bring in.
+    for (let waited = 0; waited < 20_000 && !(await fetch("http://127.0.0.1:3418/keys").then((answer) => answer.ok, () => false)); waited += 100) await new Promise((done) => setTimeout(done, 100));
     const opened = await story();
     tab = opened.tab;
     const frame = opened.frame;
