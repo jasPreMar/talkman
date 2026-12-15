@@ -14,7 +14,7 @@ The first time pi listens, macOS asks whether the terminal may use the microphon
 
 ## How it works
 
-- Listening starts and stops with Pablo mode: `/pablo`, or starting pi with `--pablo` (which `./pablo` does). `/voice` stops and starts it by itself, with the mode as it is.
+- Listening starts and stops with Pablo mode: `/pablo`, or starting pi with `--pablo` (which `./pablo` does). `/voice` stops and starts it by itself, with the mode as it is. So does the microphone on the page's toolbar: the mode tells the hearing when a page asks, and the hearing says on pi's shared events (`pablo:voice`) when it starts and stops, which the page is then told.
 - `listener.mjs` runs in a thread of its own, so pi's screen never waits on it. It opens the microphone (`decibri`) and gives the sound, in pieces of 80 ms, to a model on this machine (NVIDIA's Nemotron streaming model, through `sherpa-onnx-node`).
 - pi's footer shows the words as they are heard.
 - `stretch.mjs` decides when a stretch of speech is over: when the sound has been quiet for 0.4 seconds, judged from loudness. A model's words trail the voice, so at that moment the model is given a second of silence at once, writes its last words straight away, and starts afresh. On Jason's Mac the words were in hand about half a second after the voice stopped.

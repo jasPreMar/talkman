@@ -19,6 +19,10 @@ import { Worker } from "node:worker_threads";
 const STATUS = "voice";
 /** What Pablo mode says on pi's shared events when it is switched on or off: `{ on, ctx, until }`. */
 const MODE = "pablo:mode";
+/** What Pablo mode says on pi's shared events when a page says something: what the page said, with its `type`. */
+const PAGE = "pablo:page";
+/** What is said on pi's shared events when listening starts or stops: `{ on }`. */
+const SET = "pablo:voice";
 /** What is kept in the session for each stretch of speech: its words and its times. */
 const HEARD = "voice-heard";
 /** What is kept each time words that waited are given to pi together: the pieces, and when. */
@@ -51,6 +55,8 @@ const MAX_BYTES = 20_000;
 export default function voice(pi: ExtensionAPI): void {
   /** Listening is switched on. */
   let on = false;
+  /** pi itself, as last given: a page may ask for listening to be switched. */
+  let last: ExtensionContext | null = null;
   /** The thread that hears. */
   let ears: Worker | null = null;
   let server: Server | null = null;
@@ -176,6 +182,7 @@ export default function voice(pi: ExtensionAPI): void {
 
   function close() {
     on = false;
+    pi.events.emit(SET, { on });
     void ears?.terminate();
     ears = null;
     server?.closeAllConnections();
@@ -260,6 +267,7 @@ export default function voice(pi: ExtensionAPI): void {
 
   /** Starts or stops listening. */
   async function listen(next: boolean, ctx: ExtensionContext) {
+    last = ctx;
     if (!next) {
       close();
       ctx.ui.setStatus(STATUS, undefined);
@@ -273,6 +281,7 @@ export default function voice(pi: ExtensionAPI): void {
     if (speaker && !hear(ctx)) return close();
     if (!speaker && !server) return void ctx.ui.notify("Nothing to listen with: pi is not at a terminal.", "warning");
     on = true;
+    pi.events.emit(SET, { on });
     announce(ctx);
   }
 
@@ -288,6 +297,11 @@ export default function voice(pi: ExtensionAPI): void {
   pi.events.on(MODE, (data) => {
     const { on: mode, ctx, until } = data as { on: boolean; ctx: ExtensionContext; until: Promise<unknown>[] };
     if (mode !== on) until.push(listen(mode, ctx));
+  });
+
+  // A page may ask for listening to be switched, as `/voice` does.
+  pi.events.on(PAGE, (data) => {
+    if ((data as { type?: unknown }).type === "voice" && last) void listen(!on, last);
   });
 
   pi.on("session_shutdown", async () => close());
