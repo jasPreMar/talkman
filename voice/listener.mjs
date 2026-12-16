@@ -110,7 +110,8 @@ async function play(sherpa, path, hear) {
 function microphone(decibri, hear) {
   let mic;
   try {
-    mic = new decibri.Microphone({ sampleRate: RATE, channels: 1, framesPerBuffer: PIECE });
+    // The microphone asked for, by the name it is known by on this machine; with none asked for, the machine's own choice.
+    mic = new decibri.Microphone({ sampleRate: RATE, channels: 1, framesPerBuffer: PIECE, ...(workerData.device ? { device: { id: workerData.device } } : {}) });
   } catch (error) {
     return say({ kind: "failed", why: "microphone", detail: error.message });
   }
@@ -164,6 +165,15 @@ if (sherpa && (file || program || decibri)) {
     /** Nothing more is heard once this has been told to stop, and nothing while it is paused. */
     const hear = (pcm) => stopped || paused || taken(pcm);
     say({ kind: "ready" });
+    // The microphones there are, for whoever wants to choose: those that can be asked for by a name that lasts.
+    if (!program) {
+      try {
+        const list = process.env.PABLO_VOICE_MICS ? JSON.parse(process.env.PABLO_VOICE_MICS) : decibri ? decibri.Microphone.devices() : null;
+        if (Array.isArray(list)) say({ kind: "devices", list: list.filter((one) => one && one.id && one.name).map((one) => ({ id: String(one.id), name: String(one.name), isDefault: one.isDefault === true })) });
+      } catch {
+        // None can be said: the machine's own choice is used.
+      }
+    }
     if (program) output(program, hear);
     else if (file) play(sherpa, file, hear).catch((error) => say({ kind: "failed", why: "microphone", detail: error.message }));
     else microphone(decibri, hear);

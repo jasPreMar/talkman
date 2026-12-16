@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Entry, type Files, History } from "../steps.ts";
+import { bake } from "../dials/bake.ts";
+import { type Baker, type Entry, type Files, History, type Layer, type Values } from "../steps.ts";
 
 /** Files held in memory, with what is asked of them written down. */
 function memory(start: Record<string, string> = {}) {
@@ -221,4 +222,314 @@ test("it says whether a change can be put back: only after one is taken back, an
   history.undo();
   run(history, held, { "/a": "a3" });
   assert.equal(history.canRedo, false);
+});
+
+// A dial layer: dial code added over a step's files after the run, then baked or taken off.
+
+/** A run that changes /a from "a1" to "plain", then a layer that puts dials over it. */
+function layered(recorded?: Entry[], takeOut: Baker | null = null) {
+  const { held, files } = memory({ "/a": "a1" });
+  const history = new History(files, [], recorded ? (entry) => recorded.push(entry) : undefined, takeOut);
+  run(history, held, { "/a": "plain" });
+  held.set("/a", "dialled");
+  const layer: Layer = { files: [{ path: "/a", plain: "plain", dialled: "dialled" }], first: { box: { size: 1 } }, latest: { box: { size: 1 } } };
+  history.setLayer(layer);
+  return { held, files, history };
+}
+
+/** Writes the values in after the dialled text, so what was baked can be seen. */
+const baker = (_plain: string, dialled: string, values: Values) => `${dialled} baked ${JSON.stringify(values)}`;
+/** Takes "dialled" out of whatever is around it, writing the values in its place; a file with none is given back as it is. */
+const outOf = (_plain: string, now: string, values: Values) => (now.includes("dialled") ? now.replace("dialled", `baked ${JSON.stringify(values)}`) : now);
+
+test("undo takes the layer off first, then the step; redo puts the step forward only, and putOn puts the dials back", () => {
+  const { held, history } = layered();
+  assert.equal(history.layerOn, true);
+  assert.deepEqual(history.undo(), { moved: true, restored: ["/a"], left: [] });
+  assert.equal(held.get("/a"), "a1");
+  assert.equal(history.layerOn, false);
+  assert.deepEqual(history.redo(), { moved: true, restored: ["/a"], left: [] });
+  assert.equal(held.get("/a"), "plain");
+  assert.equal(history.layerOn, false);
+  assert.deepEqual(history.putOn(), { moved: true, restored: ["/a"], left: [] });
+  assert.equal(held.get("/a"), "dialled");
+  assert.equal(history.layerOn, true);
+});
+
+test("takeOff puts the plain text back, and putOn the dialled", () => {
+  const { held, history } = layered();
+  assert.deepEqual(history.takeOff(), { moved: true, restored: ["/a"], left: [] });
+  assert.equal(held.get("/a"), "plain");
+  assert.equal(history.layerOn, false);
+  assert.deepEqual(history.putOn(), { moved: true, restored: ["/a"], left: [] });
+  assert.equal(held.get("/a"), "dialled");
+});
+
+test("undo of the step after a layered one leaves that step current with its layer off, ready to put on", () => {
+  const { held, history } = layered();
+  history.bakeLayer(baker);
+  run(history, held, { "/a": "next" });
+  assert.equal(history.layerOn, false);
+  assert.deepEqual(history.undo(), { moved: true, restored: ["/a"], left: [] });
+  assert.equal(held.get("/a"), "plain");
+  assert.deepEqual(history.current?.changes, [{ path: "/a", before: "a1", after: "plain" }]);
+  assert.deepEqual(history.current?.layer?.files, [{ path: "/a", plain: "plain", dialled: "dialled" }]);
+  assert.equal(history.layerOn, false);
+  assert.deepEqual(history.putOn(), { moved: true, restored: ["/a"], left: [] });
+  assert.equal(held.get("/a"), "dialled");
+});
+
+test("a bake with nothing moved puts each file back as plain, and the step is as it was", () => {
+  const { held, history } = layered();
+  assert.equal(history.moved, false);
+  assert.deepEqual(history.bakeLayer(baker), { kept: [], back: ["/a"], lost: [], beside: [], stuck: [] });
+  assert.equal(held.get("/a"), "plain");
+  assert.deepEqual(history.current?.changes, [{ path: "/a", before: "a1", after: "plain" }]);
+  assert.equal(history.layerOn, false);
+});
+
+test("a bake with a value moved writes the baked text, and it becomes what the step left", () => {
+  const { held, history } = layered();
+  history.tellValues({ box: { size: 2 } });
+  assert.equal(history.moved, true);
+  assert.deepEqual(history.bakeLayer(baker), { kept: ["/a"], back: [], lost: [], beside: [], stuck: [] });
+  const baked = 'dialled baked {"box":{"size":2}}';
+  assert.equal(held.get("/a"), baked);
+  assert.deepEqual(history.current?.changes, [{ path: "/a", before: "a1", after: baked }]);
+  assert.equal(history.current?.layer?.files[0].plain, baked);
+  // The dialled text still starts each dial where it did: first stays so, and what plain now holds is kept beside it.
+  assert.deepEqual(history.current?.layer?.first, { box: { size: 1 } });
+  assert.deepEqual(history.current?.layer?.baked, { box: { size: 2 } });
+  assert.deepEqual(history.current?.layer?.latest, { box: { size: 2 } });
+  assert.equal(history.moved, false, "nothing moved since the bake");
+  assert.equal(history.layerOn, false);
+  assert.deepEqual(history.undo(), { moved: true, restored: ["/a"], left: [] });
+  assert.equal(held.get("/a"), "a1");
+});
+
+test("a layer put on again after a bake that kept values: a file changed beside its dials is baked, taken off and undone with the kept values, not the config's starts", () => {
+  for (const act of ["bake", "takeOff", "undo"] as const) {
+    const { held, history } = layered(undefined, outOf);
+    history.tellValues({ box: { size: 2 } });
+    history.bakeLayer(baker);
+    history.putOn();
+    assert.equal(held.get("/a"), "dialled");
+    held.set("/a", "dialled mine");
+    if (act === "bake") assert.deepEqual(history.bakeLayer(outOf), { kept: [], back: [], lost: [], beside: ["/a"], stuck: [] });
+    if (act === "takeOff") history.takeOff();
+    if (act === "undo") history.undo();
+    assert.equal(held.get("/a"), 'baked {"box":{"size":2}} mine', act);
+  }
+});
+
+test("a layer put on again after a bake: a value moved again is moved, and is baked in", () => {
+  const { held, history } = layered();
+  history.tellValues({ box: { size: 2 } });
+  history.bakeLayer(baker);
+  history.putOn();
+  assert.equal(history.moved, false);
+  history.tellValues({ box: { size: 3 } });
+  assert.equal(history.moved, true);
+  assert.deepEqual(history.bakeLayer(baker), { kept: ["/a"], back: [], lost: [], beside: [], stuck: [] });
+  assert.equal(held.get("/a"), 'dialled baked {"box":{"size":3}}');
+});
+
+test("a file changed by something else while the layer is on is left alone by bake, takeOff and undo", () => {
+  for (const act of ["bake", "takeOff", "undo"] as const) {
+    const { held, history } = layered();
+    history.tellValues({ box: { size: 2 } });
+    held.set("/a", "someone else's");
+    if (act === "bake") assert.deepEqual(history.bakeLayer(outOf), { kept: [], back: [], lost: ["/a"], beside: [], stuck: [] });
+    if (act === "takeOff") assert.deepEqual(history.takeOff(), { moved: false, restored: [], left: ["/a"] });
+    if (act === "undo") assert.deepEqual(history.undo(), { moved: false, restored: [], left: ["/a"] });
+    assert.equal(held.get("/a"), "someone else's", act);
+    assert.deepEqual(history.layerOn, false, act);
+  }
+});
+
+test("a bake whose baker cannot bake a moved file puts it back as plain, and says its values were lost", () => {
+  const { held, history } = layered();
+  history.tellValues({ box: { size: 2 } });
+  assert.deepEqual(history.bakeLayer(() => null), { kept: [], back: [], lost: ["/a"], beside: [], stuck: [] });
+  assert.equal(held.get("/a"), "plain");
+  assert.deepEqual(history.current?.changes, [{ path: "/a", before: "a1", after: "plain" }]);
+});
+
+test("a history rebuilt from what it recorded has the same layer, values and baked text, with the layer off", () => {
+  const recorded: Entry[] = [];
+  const { held, files, history } = layered(recorded);
+  history.tellValues({ box: { size: 2 } });
+  history.bakeLayer(baker);
+  history.putOn();
+  history.tellValues({ box: { size: 3 } });
+  assert.deepEqual(recorded.map((entry) => entry.kind), ["step", "layer", "values", "baked", "values"]);
+
+  const again = new History(files, recorded);
+  assert.deepEqual(again.current, history.current);
+  assert.equal(again.moved, true);
+  assert.equal(again.layerOn, false);
+  // What the files hold now is the layer, which a rebuilt history does not know is on; take it off by hand.
+  held.set("/a", 'dialled baked {"box":{"size":2}}');
+  again.undo();
+  assert.equal(held.get("/a"), "a1");
+});
+
+test("with no layer, putOn, takeOff and bakeLayer do nothing and say so", () => {
+  const { held, files } = memory({ "/a": "a1" });
+  const history = new History(files);
+  assert.equal(history.current, null);
+  assert.equal(history.putOn(), null);
+  run(history, held, { "/a": "a2" });
+  assert.equal(history.putOn(), null);
+  assert.equal(history.takeOff(), null);
+  assert.equal(history.bakeLayer(baker), null);
+  assert.equal(history.layerOn, false);
+  assert.equal(history.moved, false);
+  assert.equal(held.get("/a"), "a2");
+});
+
+test("a bake that keeps values while a step could be put forward ends what could be redone, as any new change does", () => {
+  const recorded: Entry[] = [];
+  const { held, files, history } = layered(recorded);
+  history.bakeLayer(baker);
+  run(history, held, { "/a": "next" });
+  history.undo();
+  history.putOn();
+  history.tellValues({ box: { size: 2 } });
+  assert.equal(history.canRedo, true);
+  assert.deepEqual(history.bakeLayer(baker), { kept: ["/a"], back: [], lost: [], beside: [], stuck: [] });
+  const baked = 'dialled baked {"box":{"size":2}}';
+  assert.equal(history.canRedo, false);
+  assert.equal(history.redo(), null);
+  assert.equal(held.get("/a"), baked);
+
+  const again = new History(files, recorded);
+  assert.equal(again.canRedo, false);
+  assert.deepEqual(again.current, history.current);
+
+  history.undo();
+  assert.equal(held.get("/a"), "a1");
+});
+
+test("a bake that keeps nothing leaves what could be redone", () => {
+  const { held, history } = layered();
+  history.bakeLayer(baker);
+  run(history, held, { "/a": "next" });
+  history.undo();
+  history.putOn();
+  assert.deepEqual(history.bakeLayer(baker), { kept: [], back: ["/a"], lost: [], beside: [], stuck: [] });
+  assert.equal(history.canRedo, true);
+  assert.deepEqual(history.redo(), { moved: true, restored: ["/a"], left: [] });
+  assert.equal(held.get("/a"), "next");
+});
+
+test("undo takes off dial code the history did not know was on: a run started over the layer, then two undos", () => {
+  const { held, history } = layered();
+  run(history, held, { "/a": "next" });
+  history.undo();
+  assert.equal(held.get("/a"), "dialled");
+  history.undo();
+  assert.equal(held.get("/a"), "a1");
+  assert.equal(history.current, null);
+});
+
+test("undo takes off dial code still in the files when the history was rebuilt", () => {
+  const recorded: Entry[] = [];
+  const { held, files } = layered(recorded);
+  const again = new History(files, recorded);
+  assert.equal(held.get("/a"), "dialled");
+  assert.deepEqual(again.undo(), { moved: true, restored: ["/a"], left: [] });
+  assert.equal(held.get("/a"), "a1");
+  assert.equal(again.current, null);
+});
+
+test("redo takes off dial code still in the files when the history was rebuilt", () => {
+  const recorded: Entry[] = [];
+  const { held, files, history } = layered(recorded);
+  history.bakeLayer(baker);
+  run(history, held, { "/a": "next" });
+  history.undo();
+  history.putOn();
+  const again = new History(files, recorded);
+  assert.equal(held.get("/a"), "dialled");
+  assert.deepEqual(again.redo(), { moved: true, restored: ["/a"], left: [] });
+  assert.equal(held.get("/a"), "next");
+});
+
+test("setLayer with no step does nothing and records nothing", () => {
+  const { files } = memory({ "/a": "a1" });
+  const recorded: Entry[] = [];
+  const history = new History(files, [], (entry) => recorded.push(entry));
+  history.setLayer({ files: [{ path: "/a", plain: "a1", dialled: "dialled" }], first: {}, latest: {} });
+  assert.equal(history.current, null);
+  assert.equal(history.layerOn, false);
+  assert.deepEqual(recorded, []);
+});
+
+// The rule for a file something else touched while its dials are in: the dials are taken out of the file as
+// it is now, and the step's text is never written over it.
+
+
+test("a file changed beside its dials: bake takes the dials out of it as it is now with the values last told, keeps the change, and the step stays as it was", () => {
+  const { held, history } = layered();
+  history.tellValues({ box: { size: 2 } });
+  held.set("/a", "dialled and more");
+  assert.deepEqual(history.bakeLayer(outOf), { kept: [], back: [], lost: [], beside: ["/a"], stuck: [] });
+  assert.equal(held.get("/a"), 'baked {"box":{"size":2}} and more');
+  assert.deepEqual(history.current?.changes, [{ path: "/a", before: "a1", after: "plain" }]);
+  assert.equal(history.layerOn, false);
+});
+
+test("with nothing moved, a file changed beside its dials is baked with no values told: each dial as the file now starts it", () => {
+  const { held, history } = layered();
+  held.set("/a", "dialled and more");
+  assert.deepEqual(history.bakeLayer(outOf), { kept: [], back: [], lost: [], beside: ["/a"], stuck: [] });
+  assert.equal(held.get("/a"), "baked {} and more");
+});
+
+test("a file changed beside its dials is baked with only the dials that moved; the others start as the file now says", () => {
+  const { held, files } = memory({ "/a": "a1" });
+  const history = new History(files);
+  run(history, held, { "/a": "plain" });
+  held.set("/a", "dialled");
+  history.setLayer({ files: [{ path: "/a", plain: "plain", dialled: "dialled" }], first: { box: { size: 1, gap: 4 }, other: { on: true } }, latest: { box: { size: 1, gap: 4 }, other: { on: true } } });
+  history.tellValues({ box: { size: 2, gap: 4 }, other: { on: true } });
+  held.set("/a", "dialled and more");
+  history.bakeLayer(outOf);
+  assert.equal(held.get("/a"), 'baked {"box":{"size":2}} and more');
+});
+
+test("a file whose dials cannot be taken out is left as it is, and said so", () => {
+  const { held, history } = layered();
+  history.tellValues({ box: { size: 2 } });
+  held.set("/a", "dialled and more");
+  assert.deepEqual(history.bakeLayer(() => null), { kept: [], back: [], lost: ["/a"], beside: [], stuck: ["/a"] });
+  assert.equal(held.get("/a"), "dialled and more");
+});
+
+test("takeOff and undo take the dials out of a file changed beside them, with the dials moved and the rest as the file now starts them, and leave the change", () => {
+  for (const act of ["takeOff", "undo"] as const) {
+    const { held, files } = memory({ "/a": "a1" });
+    const history = new History(files, [], undefined, outOf);
+    run(history, held, { "/a": "plain" });
+    held.set("/a", "dialled");
+    history.setLayer({ files: [{ path: "/a", plain: "plain", dialled: "dialled" }], first: { box: { size: 1 } }, latest: { box: { size: 1 } } });
+    history.tellValues({ box: { size: 3 } });
+    held.set("/a", "dialled and more");
+    const moved = act === "takeOff" ? history.takeOff() : history.undo();
+    assert.deepEqual(moved, { moved: false, restored: [], left: ["/a"] }, act);
+    assert.equal(held.get("/a"), 'baked {"box":{"size":3}} and more', act);
+  }
+});
+
+test("a panel with a template in it, unmoved and untouched, bakes to the step's text byte for byte", () => {
+  const plain = "export function Box() {\n  return <div style={{ padding: `10px 18px` }} />;\n}\n";
+  const dialled = 'import { useDialKit } from "dialkit";\nexport function Box() {\n  const b = useDialKit("Box", { y: [10, 0, 40] }, { id: "pablo:box" });\n  return <div style={{ padding: `${b.y}px 18px` }} />;\n}\n';
+  const { held, files } = memory({ "/a": "a1" });
+  const history = new History(files);
+  run(history, held, { "/a": plain });
+  held.set("/a", dialled);
+  history.setLayer({ files: [{ path: "/a", plain, dialled }], first: { "pablo:box": { y: 10 } }, latest: { "pablo:box": { y: 10 } } });
+  history.bakeLayer((p, now, values) => bake(p, now, values as never));
+  assert.equal(held.get("/a"), plain);
 });

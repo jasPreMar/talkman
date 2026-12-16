@@ -33,9 +33,9 @@ test("the tiers that come with the mode can be used, and are the ones Jason chos
   const { readFileSync } = await import("node:fs");
   const { DEFAULT_TIERS } = await import("../route/router.ts");
   assert.deepEqual(tiersFrom(readFileSync(DEFAULT_TIERS, "utf8")), {
-    fast: { provider: "anthropic", model: "claude-haiku-5-5", effort: "low" },
-    standard: { provider: "anthropic", model: "claude-sonnet-5-5", effort: "low" },
-    deep: { provider: "anthropic", model: "claude-opus-5-5", effort: "medium" },
+    fast: { provider: "anthropic", model: "claude-haiku-5-5", effort: "low", label: "Haiku" },
+    standard: { provider: "anthropic", model: "claude-sonnet-5-5", effort: "low", label: "Sonnet" },
+    deep: { provider: "anthropic", model: "claude-opus-5-5", effort: "medium", label: "Opus" },
   });
   const { judgeFrom } = await import("../route/tiers.ts");
   assert.deepEqual(judgeFrom(readFileSync(DEFAULT_TIERS, "utf8")), { provider: "openrouter", model: "typesafe/jev-1.14", within: 400, race: true });

@@ -91,16 +91,47 @@ test("/voice computer again stops hearing the computer and leaves the listening 
   assert.equal(pi.requests().length, 0);
 });
 
-test("/voice off stops the computer being heard too, and it is off when listening starts again", { skip }, async () => {
+test("whether the computer is heard is kept while listening is off: /voice off stops both, and both start again with /voice on", { skip }, async () => {
   const { pi } = await project([]);
   await pi.prompt("/pablo");
   await pi.prompt("/voice computer");
   await pi.until((record) => record.type === "extension_ui_request" && record.method === "setStatus" && /after/i.test(record.statusText ?? ""), 20_000);
-  await pi.prompt("/voice off");
+  const off = await pi.prompt("/voice off");
+  assert.equal(status(off.records, "voice"), undefined);
   const turned = await pi.prompt("/voice on");
-  assert.equal(status(turned.records, "voice"), "voice · listening");
-  await pause(9000);
-  assert.equal(pi.requests().length, 0);
+  assert.equal(status(turned.records, "voice"), "voice · listening · computer");
+  // Switched off for the computer alone, it stays off through the same.
+  await pi.prompt("/voice computer off");
+  await pi.prompt("/voice off");
+  const again = await pi.prompt("/voice on");
+  assert.equal(status(again.records, "voice"), "voice · listening");
+});
+
+test("/voice mic says the microphones there are and the one in use, and /voice mic with a name listens with that one", { skip }, async () => {
+  const mics = [{ id: "coreaudio:a", name: "Built-in Microphone", isDefault: true }, { id: "coreaudio:b", name: "Desk Mic", isDefault: false }, { id: "", name: "Nameless", isDefault: false }];
+  const { pi } = await project([], { PABLO_VOICE_FILE: RECORDING, PABLO_VOICE_MICS: JSON.stringify(mics) });
+  await pi.prompt("/pablo");
+  let said;
+  for (let tries = 0; tries < 40; tries++) {
+    said = notices((await pi.prompt("/voice mic")).records).join("\n");
+    if (/Built-in/.test(said)) break;
+    await pause(250);
+  }
+  assert.match(said, /Built-in Microphone \(in use\)/);
+  assert.match(said, /Desk Mic/);
+  assert.doesNotMatch(said, /Desk Mic \(in use\)|Nameless/);
+  const picked = await pi.prompt("/voice mic desk");
+  assert.match(notices(picked.records).join("\n"), /Listening with Desk Mic/);
+  assert.equal(status(picked.records, "voice") ?? "voice · listening", "voice · listening");
+  for (let tries = 0; tries < 40; tries++) {
+    said = notices((await pi.prompt("/voice mic")).records).join("\n");
+    if (/Desk Mic \(in use\)/.test(said)) break;
+    await pause(250);
+  }
+  assert.match(said, /Desk Mic \(in use\)/);
+  assert.doesNotMatch(said, /Built-in Microphone \(in use\)/);
+  const none = await pi.prompt("/voice mic nothing-like-it");
+  assert.match(notices(none.records).join("\n"), /no microphone/i);
 });
 
 test("a listener told to stop ends by itself, and the program it heard ends with it", { skip: !PACKAGES || !MODEL ? "the hearing is not set up: run `sh setup.sh`" : false }, async () => {

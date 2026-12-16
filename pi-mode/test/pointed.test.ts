@@ -1,7 +1,7 @@
 // What the model is told of an element pointed at: one line, made only from what is known.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describe, describeAll, taken, takenAll } from "../pointed.ts";
+import { describe, describeAll, describeComments, describeMarks, taken, takenAll, takenComments, takenMarks } from "../pointed.ts";
 
 test("an element is named with its text, its component, and where it is written", () => {
   assert.equal(describe({ tag: "button", text: "Choose", component: "Plan", file: "app/page.tsx", line: 14 }), 'Pointed at: <button> "Choose" in Plan (app/page.tsx:14)');
@@ -60,4 +60,45 @@ test("what a page says of several is taken one by one, at most twelve, and what 
   assert.equal(takenAll({ all: Array.from({ length: 30 }, () => ({ tag: "li" })) }).length, 12);
   assert.deepEqual(takenAll({ tag: "h1" }), [{ tag: "h1" }]);
   assert.deepEqual(takenAll({ none: true }), []);
+});
+
+test("what a stroke was drawn round or on is told in the same line, led by how it was drawn", () => {
+  assert.equal(describe({ tag: "button", text: "Choose", file: "app/page.tsx", line: 14 }, "Drawn around"), 'Drawn around: <button> "Choose" (app/page.tsx:14)');
+  assert.equal(describe({ tag: "h1", text: "Welcome", hover: true }, "Drawn on"), 'Drawn on: <h1> "Welcome"');
+});
+
+test("words written on the page are kept with what they were written on, and told ahead of it; written on nothing, they are still told", () => {
+  const marks = takenMarks([
+    { how: "on", note: "  make this\n bigger ", all: [{ tag: "H1", text: "Welcome", file: "app/page.tsx", line: 3 }] },
+    { how: "on", note: "more room here", all: [] },
+    { how: "on", note: "   ", all: [] },
+    { how: "on", note: 7, all: [{ tag: "p", text: "Words" }] },
+    { how: "around", note: "x".repeat(500), all: [{ tag: "button", text: "One" }] },
+  ]);
+  assert.deepEqual(marks.slice(0, 3), [
+    { how: "on", note: "make this bigger", all: [{ tag: "h1", text: "Welcome", file: "app/page.tsx", line: 3 }] },
+    { how: "on", note: "more room here", all: [] },
+    { how: "on", all: [{ tag: "p", text: "Words" }] },
+  ]);
+  assert.equal(marks[3].note?.length, 200);
+  assert.equal(describeMarks(marks.slice(0, 3)), 'Written "make this bigger" on: <h1> "Welcome" (app/page.tsx:3)\nWritten on the page, on nothing of its own: "more room here"\nDrawn on: <p> "Words"');
+});
+
+test("comments are kept as their notes and what each was left on, and told with a line for each note", () => {
+  const comments = takenComments([
+    { notes: ["  make this   bigger ", "and bolder", 7, ""], all: [{ tag: "h1", text: "Welcome", file: "app/page.tsx", line: 3, hover: true }] },
+    { notes: ["more room here"], all: [] },
+    { notes: [], all: [{ tag: "p" }] },
+    { notes: ["x".repeat(900)], all: [{ nonsense: 1 }] },
+    "nonsense",
+  ]);
+  assert.deepEqual(comments.slice(0, 2), [
+    { notes: ["make this bigger", "and bolder"], all: [{ tag: "h1", text: "Welcome", file: "app/page.tsx", line: 3 }] },
+    { notes: ["more room here"], all: [] },
+  ]);
+  assert.equal(comments.length, 3);
+  assert.equal(comments[2].notes[0].length, 500);
+  assert.equal(describeComments(comments.slice(0, 2)), 'Comment "make this bigger" on: <h1> "Welcome" (app/page.tsx:3)\nComment "and bolder" on: <h1> "Welcome" (app/page.tsx:3)\nComment on the page, on nothing of its own: "more room here"');
+  assert.equal(describeComments([]), null);
+  assert.deepEqual(takenComments(null), []);
 });
