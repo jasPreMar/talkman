@@ -1,1 +1,112 @@
 @import "tailwindcss";
+
+/* Dark follows the system, but a part of the page may set its own shade with data-shade, as Pablo's toolbar does. */
+@custom-variant dark {
+  @media (prefers-color-scheme: dark) {
+    &:not(:where([data-shade="light"], [data-shade="light"] *)) {
+      @slot;
+    }
+  }
+  &:where([data-shade="dark"], [data-shade="dark"] *) {
+    @slot;
+  }
+}
+
+/* A smoother, iOS-like continuous corner, at the same radius. */
+[class*="corner-shape:squircle"] {
+  corner-shape: superellipse(2.5) !important;
+}
+
+/* Toolbar style: Aqua. Glossy blue gel capsule, candy buttons, pinstripe panels. */
+[data-variant="pill"],
+[data-variant="pill"] button,
+[data-variant="pill"] [aria-hidden="true"] {
+  border-radius: 9999px !important;
+}
+[data-variant="pill"] {
+  position: fixed;
+  background: linear-gradient(180deg, #d6ecff 0%, #7fbcf5 48%, #3a8be0 52%, #8fd0ff 100%) !important;
+  border: 1px solid #1c5da8;
+  backdrop-filter: none !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 2px rgba(0, 60, 140, 0.45),
+    0 1px 0 rgba(255, 255, 255, 0.3),
+    0 10px 24px rgba(10, 60, 140, 0.45) !important;
+  color: #fff !important;
+}
+/* The glossy half. */
+[data-variant="pill"]::before {
+  content: "";
+  position: absolute;
+  inset: 1px 6px 50% 6px;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.2));
+  pointer-events: none;
+}
+[data-variant="pill"] button {
+  color: #fff !important;
+  filter: drop-shadow(0 1px 1px rgba(0, 40, 110, 0.65));
+}
+[data-variant="pill"] button:hover {
+  background: radial-gradient(circle at 50% 30%, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.1)) !important;
+}
+/* The three tools sit in one pill-shaped track drawn once behind them: no seams, no stray square corners. */
+[data-variant="pill"] .rounded-l-lg,
+[data-variant="pill"] .rounded-r-lg,
+[data-variant="pill"] .pl-1 {
+  background: none !important;
+  border-radius: 0 !important;
+}
+[data-variant="pill"] [style*="--n"] {
+  isolation: isolate;
+}
+[data-variant="pill"] [style*="--n"]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: -2px;
+  top: -2px;
+  height: calc(100% + 4px);
+  width: calc(var(--n) * 36px);
+  border-radius: 9999px;
+  background: rgba(0, 50, 130, 0.28);
+  box-shadow: inset 0 1px 2px rgba(0, 30, 90, 0.45);
+}
+/* The selected tool: a deep blue gel drop. */
+[data-variant="pill"] [aria-hidden="true"] {
+  background: linear-gradient(180deg, #6db3ff 0%, #1763d6 48%, #0a46a8 52%, #4b9dff 100%) !important;
+  border: 1px solid #0a3a85;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 1px 2px rgba(0, 30, 90, 0.6);
+}
+[data-variant="pill"] button.bg-red-500 {
+  background: linear-gradient(180deg, #ffb0b0 0%, #ee3a3f 48%, #b70a10 52%, #ff7878 100%) !important;
+  border: 1px solid #7a0508;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+[data-variant="pill"] .bg-blue-500\/15 {
+  background: rgba(0, 30, 100, 0.35) !important;
+  box-shadow: inset 0 1px 2px rgba(0, 20, 80, 0.6);
+}
+/* Panels: white pinstripes, thin steel border, soft drop shadow. */
+[data-variant="pill"] [role="menu"] {
+  border-radius: 14px !important;
+  color: #1a1a1a !important;
+  background: repeating-linear-gradient(0deg, #ffffff 0 2px, #f0f2f5 2px 4px) !important;
+  border: 1px solid #8c9bb0;
+  box-shadow: inset 0 1px 0 #fff, 0 10px 24px rgba(0, 30, 80, 0.35) !important;
+}
+[data-variant="pill"] [role="menu"] button {
+  color: #1a1a1a !important;
+  filter: none;
+}
+[data-variant="pill"] [role="menu"] button:hover {
+  background: linear-gradient(180deg, #6db3ff, #1763d6) !important;
+  color: #fff !important;
+}
+[data-variant="pill"] [data-menu].font-mono {
+  border-radius: 14px !important;
+  background: linear-gradient(180deg, #3a3f47, #0e1014 12%, #0c0e12) !important;
+  border: 1px solid #1c5da8;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 10px 24px rgba(0, 30, 80, 0.45) !important;
+}

@@ -64,11 +64,11 @@ function ordinal(n: number): string {
   return `${n}${end}`;
 }
 
-/** The line a model is told: what is pointed at and where it is written. Null when nothing is. */
-export function describe(pointed: Partial<Pointed> | null): string | null {
+/** The line a model is told: what is pointed at and where it is written. Null when nothing is. With `lead`, the line starts with that in place of how it was pointed at. */
+export function describe(pointed: Partial<Pointed> | null, lead?: string): string | null {
   if (!pointed?.tag) return null;
   // What was chosen is what is meant. What the pointer only rests on may be, or may not.
-  let line = `${pointed.hover ? "Under the pointer" : "Pointed at"}: <${pointed.tag}>`;
+  let line = `${lead ?? (pointed.hover ? "Under the pointer" : "Pointed at")}: <${pointed.tag}>`;
   if (pointed.text) line += ` ${JSON.stringify(pointed.text)}`;
   if (pointed.component) line += ` in ${pointed.component}`;
   if (pointed.file) {
@@ -90,6 +90,74 @@ export function takenAll(said: Record<string, unknown>): Pointed[] {
 
 /** What a model is told of several things pointed at: a line for each. Null when there are none. */
 export function describeAll(pointed: Partial<Pointed>[]): string | null {
-  const lines = pointed.map(describe).filter((line): line is string => line !== null);
+  const lines = pointed.map((one) => describe(one)).filter((line): line is string => line !== null);
+  return lines.length ? lines.join("\n") : null;
+}
+
+/** A stroke of the pencil, as what it was drawn over: round them, or on them. */
+export type Mark = { how: "around" | "on"; all: Pointed[]; note?: string };
+/** The most letters kept of words written on the page. */
+const MOST_NOTE = 200;
+
+/**
+ * The strokes a page says were drawn, each with what it was drawn over, and the notes it says were written,
+ * each with its words. A stroke drawn over nothing is left out; words written over nothing are kept, since
+ * they say something by themselves. No more things are kept in all than may be pointed at together.
+ */
+export function takenMarks(given: unknown): Mark[] {
+  const marks: Mark[] = [];
+  let room = MOST_POINTED;
+  for (const one of Array.isArray(given) ? given : []) {
+    if (!one || typeof one !== "object" || (one.how !== "around" && one.how !== "on") || !Array.isArray(one.all)) continue;
+    const all = (one.all as unknown[]).map((each) => (each && typeof each === "object" ? taken(each as Record<string, unknown>) : null)).filter((each): each is Pointed => each !== null).slice(0, room);
+    for (const each of all) delete each.hover;
+    room -= all.length;
+    const note = typeof one.note === "string" ? one.note.replace(/\s+/g, " ").trim().slice(0, MOST_NOTE) : "";
+    if (all.length || note) marks.push({ how: one.how, ...(note ? { note } : {}), all });
+  }
+  return marks;
+}
+
+/** What a model is told of what was drawn: a line for each thing, led by how the stroke lay on it, or by the words written on it. Null when nothing was drawn over or written. */
+export function describeMarks(marks: Mark[]): string | null {
+  const lines = marks.flatMap((mark) => {
+    const said = mark.note ? JSON.stringify(mark.note) : null;
+    if (said && !mark.all.length) return [`Written on the page, on nothing of its own: ${said}`];
+    return mark.all.map((one) => describe(one, said ? `Written ${said} on` : mark.how === "around" ? "Drawn around" : "Drawn on"));
+  }).filter((line): line is string => line !== null);
+  return lines.length ? lines.join("\n") : null;
+}
+
+/** A comment left on the page: its notes, the first and those added after, and what it was left on. */
+export type Comment = { notes: string[]; all: Pointed[] };
+/** The most letters of one note of a comment. */
+const MOST_COMMENT = 500;
+/** The most comments taken at once, and the most notes of one. */
+const MOST_COMMENTS = 30;
+
+/** What a page says was commented, kept as far as it can be trusted. A comment with no note is left out. */
+export function takenComments(given: unknown): Comment[] {
+  const comments: Comment[] = [];
+  for (const one of Array.isArray(given) ? given : []) {
+    if (!one || typeof one !== "object" || !Array.isArray(one.notes)) continue;
+    const notes = (one.notes as unknown[]).map((note) => (typeof note === "string" ? note.replace(/\s+/g, " ").trim().slice(0, MOST_COMMENT) : "")).filter(Boolean).slice(0, MOST_COMMENTS);
+    if (!notes.length) continue;
+    const all = (Array.isArray(one.all) ? (one.all as unknown[]) : []).map((each) => (each && typeof each === "object" ? taken(each as Record<string, unknown>) : null)).filter((each): each is Pointed => each !== null).slice(0, MOST_POINTED);
+    for (const each of all) delete each.hover;
+    comments.push({ notes, all });
+    if (comments.length === MOST_COMMENTS) break;
+  }
+  return comments;
+}
+
+/** What a model is told of comments: a line for each note, with what it was left on. Null when there are none. */
+export function describeComments(comments: Comment[]): string | null {
+  const lines = comments.flatMap((comment) =>
+    comment.notes.flatMap((note) => {
+      const said = JSON.stringify(note);
+      if (!comment.all.length) return [`Comment on the page, on nothing of its own: ${said}`];
+      return comment.all.map((one) => describe(one, `Comment ${said} on`));
+    }),
+  ).filter((line): line is string => line !== null);
   return lines.length ? lines.join("\n") : null;
 }

@@ -1,6 +1,6 @@
 {
-  "fast": { "provider": "anthropic", "model": "claude-haiku-5-5", "effort": "low" },
-  "standard": { "provider": "anthropic", "model": "claude-sonnet-5-5", "effort": "low" },
-  "deep": { "provider": "anthropic", "model": "claude-opus-5-5", "effort": "medium" },
+  "fast": { "provider": "anthropic", "model": "claude-haiku-5-5", "effort": "low", "label": "Haiku" },
+  "standard": { "provider": "anthropic", "model": "claude-sonnet-5-5", "effort": "low", "label": "Sonnet" },
+  "deep": { "provider": "anthropic", "model": "claude-opus-5-5", "effort": "medium", "label": "Opus" },
   "judge": { "provider": "openrouter", "model": "typesafe/jev-1.14", "within": 400 }
 }
