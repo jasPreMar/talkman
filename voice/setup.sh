@@ -1,6 +1,7 @@
 #!/bin/sh
 # Once, before Pablo can hear: fetches the two packages, and the model that turns sound into words
-# (a 465 MB download, 660 MB kept in ~/.pablo/models, outside the repository).
+# (a 465 MB download, 660 MB kept in ~/.pablo/models, outside the repository). On a Mac it also builds the
+# program that hears what the computer plays (tap/), into ~/.pablo/bin.
 #   sh setup.sh          the model Pablo uses
 #   sh setup.sh small    also a small, poor model (70 MB), which the tests can use in its place
 set -e
@@ -25,5 +26,13 @@ fetch nemotron-560 sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026
 if [ "$1" = "small" ]; then
   fetch zipformer-2023 sherpa-onnx-streaming-zipformer-en-2023-06-26 tokens.txt test_wavs \
     encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx decoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx
+fi
+# What the computer plays can be heard too, on a Mac that can build the program for it.
+if [ "$(uname)" = "Darwin" ]; then
+  if command -v swiftc >/dev/null 2>&1; then
+    sh tap/build.sh || echo "The computer's own sound will not be heard: the program for it did not build."
+  else
+    echo "The computer's own sound will not be heard until Apple's command line tools are here: xcode-select --install, then sh setup.sh again."
+  fi
 fi
 echo "Ready. Pablo can hear."

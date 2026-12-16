@@ -53,7 +53,7 @@ With this, while the mode is on, the model is shown files with each line's numbe
 
 ## The page
 
-pi is in a terminal and the app is in a browser beside it (any browser; [terminal-browser](https://github.com/zenbu-labs/terminal-browser) keeps both in one terminal). While the mode is on, pi answers on this machine at port 3418 (`PABLO_PAGE_PORT` names another), and a page that brings in one script can listen to it and speak to it. Put the tag in the app's page, for development only:
+pi is in a terminal and the app is in a browser beside it (any browser; [terminal-browser](https://github.com/zenbu-labs/terminal-browser) keeps both in one terminal). While the mode is on, pi answers on this machine, and a page that brings in one script can listen to it and speak to it. Put the tag in the app's page, for development only. It is the same tag for every app:
 
 ```html
 <script src="http://127.0.0.1:3418/pablo.js" async></script>
@@ -61,34 +61,193 @@ pi is in a terminal and the app is in a browser beside it (any browser; [termina
 
 - **pi tells the page how things stand** (`page.ts`): whether it is working, the file being edited and the lines the edit is on, and the last line the mode showed. Each change is sent whole, and a page that joins late is told at once.
 - **The page can speak** to pi. What it says is given to other extensions as the `pablo:page` event. When it says hello, pi's footer names the page.
-- **On the page** (`overlay.js`), `window.__pablo` has `state`, `follow(fn)` and `say(type, more)`. Anything to be drawn on the page is built on those, in a shadow root of its own. It draws a small badge in the corner, and an outline over what is being edited.
-- **What is being edited is outlined** on the page. While the model is still typing an edit, pi finds the lines it will replace (`where.ts`) and the page outlines every element drawn from them, in amber. Once the edit is written, pi sends the lines that changed, and the outline turns green on what the page then draws, and fades. A page not drawn by React is outlined nowhere yet. An edit to something that is not an element, such as a stylesheet, outlines nothing.
+- **On the page** (`overlay.js`), `window.__pablo` has `state`, `follow(fn)` and `say(type, more)`. Anything to be drawn on the page is built on those, in a shadow root of its own. It draws the toolbar, whose light says what pi is doing, and an outline over what is being edited.
+- **What is being edited is outlined** on the page. While the model is still typing an edit, pi finds the lines it will replace (`where.ts`) and the page outlines every element drawn from them: a filled amber box, rounded as the element is, with a label that says "Changing…". Once the edit is written, pi sends the lines that changed, and the box turns green and says "✓ Changed" on what the page then draws, and fades. A page not drawn by React is outlined nowhere yet. An edit to something that is not an element, such as a stylesheet, outlines nothing.
 - **Which element comes from which lines** is read on the page itself where it can be. A build for development writes, beside every element in a component's code, the file and line it is on, and the component's code is on the page and is new after every edit. So an element is found among the elements its component's code writes: the one of its kind, and where there are several, the one written as far down the code as React says the element was made. For what the server drew, whose code is not on the page, the app's development server is asked, which Next.js answers; and last, [bippy](https://www.npmjs.com/package/bippy), kept in `vendor/` and served beside the script, reads the source maps. React keeps for an element the place it was first drawn from and does not renew it when the element stays on the page through an edit, so the place is taken from what the element's parent was last given to draw, which is always of the code as it now is. Nothing is added to the app's build. `spikes/lines` checks this on a real development server: every element, after every edit.
 
-Only pages on this machine are answered. With the mode off nothing listens, and without the tag, or when the port is taken, the mode works as before.
+Only pages on this machine are answered. With the mode off nothing listens, and without the tag the mode works as before.
+
+### One Pablo for each app
+
+Pablo may be running in several apps at once, each started in its own app's folder. Each belongs to that app: an app's page shows Pablo only while a Pablo is running for that app, and its toolbar reaches that one and no other. Nothing is set for it, and no port is picked.
+
+- **Each pi has a channel of its own** (`page.ts`), on any free port, and keeps a small record of itself in `~/.pablo/running/` while the mode is on: its process, the folder it was started in, and its port (`running.ts`; `PABLO_RUNNING` names another folder). The record of a pi that is gone is ignored and cleared away.
+- **The port in the tag, 3418, is a front door** (`PABLO_PAGE_PORT` names another). Whichever pi in the mode has it serves the script there. The others try for it once a second, so when that pi ends another answers there.
+- **A page asks at the front door which pi is its own** (`GET /mine`), and then listens and speaks to that pi's own port. The answer is worked out from folders. The program listening on the page's port is the app's development server, and `lsof` says which folder it was started in. The page's pi is the one started in that folder, or in a folder that holds it, or in one inside it: the nearest, and of two as near, the one started later. Every pi answers this the same way.
+- **With no Pablo for its app a page draws nothing** and takes no key, though one may be running for another app. It asks again every two seconds, so a Pablo started later is found without the page being loaded again. When its pi goes away it draws nothing and asks afresh.
+- So **start Pablo in the app's folder**, or one inside it, as the development server was. A workspace's tools that start the server in a package's folder are matched to a Pablo started in the package or anywhere above it in the workspace.
+
+What it cannot do: find the folder of a development server that is not a program on this machine listening on the page's own port. One in a container or on another machine, or behind something else that answers on that port, is matched to no Pablo, and its page shows nothing. `lsof` must be there, as it is on macOS and most Linux.
+
+The hearing is shared out the same way, one Pablo at a time: see "More than one Pablo" in `voice/README.md`. A page whose pi is not the one hearing says `{ type: "front" }` to it when the page is brought to the front or clicked.
 
 What it cannot do yet: it knows a change reached the file, not that it drew on screen.
 
 ## Pointing
 
-Point at something on the page and say what to do with it. Nothing of it shows until a key is held.
+Point at something on the page and say what to do with it. Nothing of it shows until a key is held, or Inspect is chosen on the toolbar (below).
 
-- **Hold a key on the page**: the left Option key (Alt, off a Mac) until others are set. While it is held, what is under the pointer has a blue box around it, tinted where its padding and margin are, and a label: what it is, the component it is in, its size. No file and no line are shown. Let the key go and pointing is over: no box stays, nothing stays pointed at, and the page is the app's again. The key pressed together with another key is not pointing.
-- **A click locks.** While pointing, a click on something locks it, with a box that stays, and a click on it again lets it go. Several things can be locked. The clicks do not reach the app. Escape lets go of all that is locked. The up arrow takes what the pointed-at thing lies in, the down arrow goes back, and a click then locks that. All that is locked is let go when the key is.
+- **Hold a key on the page**: the left Option key (Alt, off a Mac) until others are set. While it is held, what is under the pointer has a thin blue box around it, rounded as it is, and a label: what it is and the component it is in. What else shows is the measure of the part the pointer is on. In the middle: its width and height, on red lines below and beside it. On its padding: the padding tinted green, with that side's size. On its border: the border tinted yellow, with its thickness. Near a corner: a red curve and how round that corner is. Gone out into its margin, it is still what is pointed at, and the margin is tinted orange with that side's size. What is locked has a filled blue box and a label that ends "locked". No file and no line are shown. Let the key go and pointing is over: the tool is the one it was before, no box stays, nothing stays pointed at, and the page is the app's again. The key pressed together with another key is not pointing. With Inspect already chosen, holding the key and letting it go changes nothing.
+- **A click locks.** While pointing, a click on something locks it, with a box that stays, and a click on it again lets it go. Several things can be locked. The clicks do not reach the app. Escape lets go of all that is locked. The up arrow takes what the pointed-at thing lies in, the down arrow goes back, and a click then locks that. All that is locked is let go when the key is. With Inspect chosen and no key held, what is locked stays so until Escape, or until another tool is chosen.
 - **`/point` sets the keys.** It opens a recorder on the page, since a terminal is not told of a key such as Option pressed by itself. Press a key, or several together, and it is listed; press more to add more; × takes one out. Save, or Enter, keeps them; Escape, or `/point` again, closes it with nothing changed. Holding any one of the keys listed points. They are kept in `~/.pablo/settings.json` as `pointKeys` (`PABLO_SETTINGS` names another file), each by its place on the keyboard: `[["AltLeft"], ["ControlLeft", "KeyD"]]`.
 - **What is pointed at goes with what is asked.** The page says to pi what is pointed at each time that changes: every locked thing, and what the pointer is over. Of each: what it is, its words, its component, its file and line, and which one it is of several drawn from the same line. pi puts a line for each ahead of whatever is typed or said while pointing, at the start of a run or within one: `Pointed at: <button> "Choose" in Plan (app/page.tsx:14, 2nd of 3 drawn from this line)` for what is locked, and `Under the pointer: ...` for what the pointer rests on. Words spoken while pointing reach pi a moment after they were said, so for 1.5 s after the key is let go what was pointed at is still told (`LINGER` in `page.ts`). After that, nothing is.
 - **Through an edit**, what is locked stays so, and its line is said anew when the edit moves it. When the page draws it anew as another element, the one of the same kind with the same words is taken instead.
 - **While a change is drawn a piece at a time** (below), the file holds code the model has not finished, and pi and the model go by what it truly holds. A line read off the page then is a line of neither. So of what is written in that file only the file is told, with no line, until the edit is made or the pieces are taken back; then the line is told again. In a browser, something pointed at on line 9 was told as line 11 partway through a change before this, and as line 19 only when the change was whole. The words told are the page's own at that moment, and may be a piece's.
 - **For anything else that wants it**, all of it is plain requests to the channel on this machine, so another harness or tool can use the same:
+  - `POST /tool` with `{"tool": "point"}`, `{"tool": "inspect"}` or `{"tool": "pencil"}` chooses the tool, and answers with the one now on. Inspect is pointing switched on, and the other two are it switched off: it is the one switch. A page is told `pencil: true` while the pencil is on, never together with `pointing`.
   - `POST /point` with `{"on": true}` or `{"on": false}` switches pointing without a key (with nothing sent, it is switched over); `/point on` and `/point off` in pi do the same. Switched on this way, it is as if the key were held until it is switched off.
   - `GET /pointed` gives `{ pointing, pointed, line }`: the records, as a list, and the same lines, ready to be put ahead of a prompt. A page says them as `{"type": "pointed", "all": [...]}`.
   - `GET /keys` and `POST /keys` with `{"keys": [...]}` read and set the keys; `POST /record` with `{"on": true}` opens the recorder.
 
 pi's footer says `pointing` while the key is held or the switch is on. Switching the mode off switches it off.
 
-What can be changed in one place, at the top of the pointing part of `overlay.js`: whether what the pointer rests on is told while the key is held (`HOVER_COUNTS`), and the tints (`TINTS`).
+What can be changed in one place, at the top of the pointing part of `overlay.js`: whether what the pointer rests on is told while the key is held (`HOVER_COUNTS`), and the measures (`TINTS`).
 
 What it does not do yet: measure between two elements; point at something that is not an element; work in a page inside a frame. The key is seen only while the page is the one being typed into: click the page once if the key does nothing. The component and the line need React while developing; without them the box and label still show, and the model is told the element and its words. Tried in Chromium only. The record (`pointed.ts`) says nothing of how the page is made, so another kind of layer could send the same.
+
+## The toolbar
+
+A small toolbar lies over the page, at the bottom in the middle until it is moved. It is there while pi is, and keeps out of the way of work on the page. It shows:
+
+- while the pointer is within 72 pixels of the side of the page it rests at, unless the pointer is held down from somewhere else, which is drawing or dragging and not reaching for a tool;
+- for a moment when there is something to see: a page finds pi, a key changes the tool, pi starts on something, and, a little longer, pi is done;
+- for as long as something of its own is open (the status panel, a menu).
+
+No tool keeps it up: with the pencil, text or comments on, it goes when the pointer leaves it.
+
+**Where it rests.** The dots at its left are a handle: dragged by them it follows the pointer, and let go it rests at the nearest of eight places, which the page keeps for the app. In the middle of the top or the bottom it lies flat; in the middle of the left or the right it stands upright. Its tips, menus and panel open away from the side it is at. In a corner it is one small button, always there, that opens out flat while the pointer is on it or something of its own is open, and folds again a moment after.
+
+**Put away.** The last button, and Escape, put Pablo away: the mode is switched off, as `/pablo` does, which stops the listening, and the toolbar folds to its one button wherever it rests, always there. A click on it starts Pablo again (the page says `start`). The button's X turns into a T as it folds, and back. Put away, no key is taken from the app. `/pablo` typed in pi starts it again too; `/pablo` typed while Pablo is on leaves the page altogether, as before.
+
+| | |
+| --- | --- |
+| The light | At the left, beside the dots, with a divider between it and the tools. Grey while pi is ready, whether or not it listens, which is the microphone's to say. Blue while a voice is being heard (what a page is told says `speaking`). Amber and pulsing while pi works. Green for a moment when it is done, and then grey again. Resting on it shows what pi last said of the files ("Changed src/page.jsx."), in a tip of the light's own colour. A click on it opens the status panel (below). Close round it is a ring for how much of the model's limit is used: not there until the model's service has said, a whole ring in grey for what is left, filled from the top as more is used, green until nine tenths are used and red from there, whole when all is. |
+| The tools | Five buttons, of which one is on at a time, wherever it was changed: it is light blue, with its icon filled in a dark blue. **Point** (the arrow): nothing of Pablo's is over the page, and clicks are the app's. **Inspect** (the arrow in a frame): pointing, with no key held, as `/point on` does. Holding the key lights Inspect, and Point again when it is let go. **Pencil**: a drag on the page draws a note (below). |
+| Text | The fourth tool. A click on the page starts a note that is typed (see the pencil, below). |
+| Comment | The fifth. A click on the page leaves a comment there (see Comments, below). |
+| More | Opens a panel. First Undo and Redo, which take the last change back and put it back as `/undo` and `/redo` do; Redo can be pressed only while there is a change to put back, and the panel stays open to take back more than one. Then every tool with its icon. One chosen there is the tool; the one that is on is lit light blue with a dark blue icon, and chosen again it is off, and the tool is Point. The pin beside each takes it off the toolbar or puts it back, which the page keeps for the app. On a page that has kept nothing, Comment and Dials are off the toolbar and the other four tools are on it. While the tool that is on is off the toolbar, More is lit as that tool would be. Resting on a row shows its keys in a tip out to its left. |
+| Dials | A switch, as the microphone is, in the More panel with a pin, and on the toolbar only when pinned, to the left of More as the tools are. Option D. Switches the dials on and off, as `/dials` does (see Dials, below). Light blue with its knobs filled while on, pulsing slowly while a panel is made, and greyed, with why in its tip, where the app cannot have them. |
+| The microphone | Stops and starts the listening, as `/voice` does. Filled, light blue and breathing while pi listens; a plain grey outline while it does not. Not there in a pi with no hearing. It is the one button for everything heard: off, the computer is not heard either. |
+| The arrow beside it | As tall as the buttons beside it. Opens a panel with the microphones there are, the one in use ticked, where the hearing can say them: a click listens with another. Under them is a switch, "Computer audio", for whether what the computer plays is heard too, as `/voice computer` sets, so that people on a call can speak. It is a setting: switched with the microphone off, it is kept for when the microphone is on again. The switch is there only when the program for it has been built. |
+| Theme | Last in the More panel, under a rule, with a chevron: its choices stand out beside it while the pointer is on it, to the right, or to the left where there is no room. The toolbar's look is chosen there, Humanist (the plain one, and the one a page begins with) or Cyanic (a glossy blue capsule, the tools in one track, pinstriped panels, a dark terminal for the status panel, a red last button), and whether it is light, dark or as the system is. Cyanic in the dark is the same gel with the lights off. Both choices are the page's own, kept for the app. |
+| Pause | The grey button at the end: it puts Pablo away (see above). While pi works it is a stop button instead, a square: a click stops what pi is doing, as Escape in pi does (the page says `stop`), and Pablo stays on. |
+
+Resting on a tool shows a tip above it, with its name and its keys.
+
+Everything on the toolbar has keys, on the page:
+
+| Keys | |
+| --- | --- |
+| V | Point |
+| I | Inspect. Pressed while the key is held, it stays on when the key is let go, with what was locked. |
+| P | Pencil |
+| T | Text: a click on the page starts a note that is typed, written in pink in a hand's letters. Enter keeps it, Escape gives it up. It is ink as a stroke is: sent, cleared, taken back and put back with the rest. Send is there from its first letter, and one still being typed is sent with the rest. A click on a note already written edits it where it stands: Enter keeps what it now says, Escape leaves it as it was. Undo in a note with no letters gives the note up and takes back the one before it. |
+| M | The microphone, on and off |
+| C | Comment |
+| . | The More panel, open and closed |
+| H | Hearing the computer, on and off |
+| L | The status panel, open. Open, its line is typed on, where L is a letter: Escape, the light or its × closes it. |
+| Escape | Stops what pi is doing while it works; while pi waits, puts Pablo away. Both only when there is nothing else for it. Escape first rubs out ink, or lets go of what is locked, or closes a menu or the status panel. |
+| Command Z, Shift Command Z | Undo and redo (Control, off a Mac). Not while typing in a field of the app, where they stay the field's own. |
+
+Each is the key by itself, known by its place on the keyboard: no Option, Command, Control or Shift with it. (The key held for pointing may be Option, and a letter pressed while it is held still counts.) They are taken from the app while pi is there, except in something that is typed into: in a field, a text area, a list to choose from or editable text, every key is the app's own. Keys for what this pi does not have, a microphone or the computer's sound, do nothing. When a key changes the tool, the toolbar shows for a moment (1.5 s) wherever the pointer is, so that the pill is seen to slide. It also stays while the status panel is open, and while the pencil is the tool.
+
+A tool shows only what pi says is so. A click or a key asks pi (the page says `undo`, `redo`, `voice`, `computer`, `mic` with a microphone's id, `ask` with words typed on the status panel's line, `end` or `start`, and the tool is the channel's own switch), and nothing on the toolbar changes until pi answers: what a page is told now also says whether Pablo is put away (`resting`), whether a change can be put back (`redo`) and whether pi is not listening (`hearing`: `"off"`, or `"none"` where there is no hearing), and whether the computer is heard (`computer`: `"on"` or `"off"`, and not there where it cannot be).
+
+### The status panel
+
+A small terminal over the toolbar, light where the page is light and dark where it is dark, opened with the light or L, and closed with the light, its × or Escape. It is for seeing what Pablo is doing when it seems stuck. It shows a line for each thing pi was given or did, when it happened, the newest at the bottom:
+
+| Line | What it is |
+| --- | --- |
+| `> words` | What was asked, typed or heard, as pi was given it. A command (`/undo`) is not. |
+| `Pointed at: …` | What was put ahead of it for the model. |
+| `Reading …`, `Searching for …`, `Editing …`, `Writing …` | A tool of the model's began. It does not say the tool finished, or did what it set out to. |
+| `✓ Changed …` in green | A run ended and the files show a change, or a change was taken back or put back. |
+| `Nothing changed.` and the like, in amber | A run ended, or an undo, with no change made; and an edit that could not be made. |
+| Plain lines | What the mode says in the terminal: a page that joined, the hearing switched, a port that is taken. Amber when it is a warning. |
+| `The model said: …` in slanted letters | Words the model wrote, cut short. They are the model's, and are never what says a change was made. |
+| Red lines | Trouble: the model's service refused or failed, with its reason; the page failed while a change was drawn; the page shows an error of its development server's. |
+| `Working… 4s` | Only while pi says it is working: the seconds since it began, counted on the page. A page that joins partway counts from when the last thing was asked. |
+| `>` and a line to type on | The last line. What is typed there is asked of pi on Enter, as if typed in the terminal (the page says `ask` with the words); Shift Enter is a new line. While pi works it is what pi does next. No key typed there is the app's or a shortcut. |
+
+It never says a change is on the page, since pi does not know that. What the hearing itself warns of (no leave to use the microphone, no model built) is still only in the terminal.
+
+The lines are the channel's (`page.ts`): pi keeps the last 200, each cut to 400 letters, and sends each once on the same stream as the state, as an event named `log` with `{ run, n, at, kind, text }` (`ok` on an outcome that made a change, `level` on a notice). A page that joins late, or is loaded afresh, is sent those kept. Whether the panel is open is the page's own, kept through a reload (in the page's `sessionStorage`), and pi is not asked.
+
+### Picking the model
+
+The status panel's footer offers the models to pick from, with the one in use filled. A click asks pi for another, as `/model` would, and the filled one moves when pi says the model changed; the panel then says `Model: …`.
+
+- **Which models**: whoever plays the `standard`, `deep` and `fast` tiers in the tier settings (`route/tiers.json`, or the file `PABLO_TIERS` names; see below), in that order. As it comes that is Sonnet, Opus and Haiku. Each is shown by its `"label"` there, or else by its name. No model is named in the mode's code, and nothing in the mode asks which is in use.
+- **Only what pi can use** is offered: a model pi does not know, or is not signed in to, is left out, and with none left there is no footer.
+- **A new session started in the mode begins on the standard tier's model** (`./pablo`, `--pablo`), whatever pi's own default is, unless pi was started with `--model`, `--provider` or `--models`. A session carried on (`--continue`) keeps the model it had, and so does a pi whose mode is switched on later with `/pablo`. pi's own default is not changed.
+- **A pick lasts for the session.** It is pi's own change of model, which pi keeps with the session.
+- **Between runs only.** A run stays with the model it began on: a pick while pi works is refused, and the panel says so.
+- A model in use that is none of the three (`--model pablo/auto`) is offered as one more, by its own name.
+- Only the model is changed. How hard it is to think stays as pi has it.
+
+A page is told `model: { now, choices: [{ id, label }] }` and asks with `{"type": "model", "id": "…"}`.
+
+### The pencil
+
+Some things are quicker to draw than to say: this one, these three, this moved over there. With the pencil on (the third tool, or P) the pointer is a crosshair, and a drag anywhere on the app draws a pink stroke. The app is given none of the press.
+
+- **Ink stays** through anything said, through pi working, and through another tool and back. It is fixed to the window, so while there is ink the wheel does not scroll the page from under it. Escape rubs all of it out, as does the Clear button beside Send, and so does loading the page afresh. While there is ink, undo takes back the last stroke and redo puts it back, by the keys and by the toolbar; with no stroke left to take back or put back they are pi's again, and take back or put back a change to the app. A press with no drag is no stroke.
+- **Send.** While there is ink and the pencil is on, one pink button, "Send" with a return key on it, sits where the toolbar is, and the toolbar and the status panel move up to make room. Enter, or a click on it, sends. Enter in a field of the app's is the field's own.
+- **What pi is given**, as one message: the line "Notes are drawn on the page in pink. Do what they ask.", a line for each thing drawn over, and a picture of the page as the window shows it with the ink on it. Sending is itself what is asked. While pi works, the drawing is what it does next. Words written with the text tool are told with what they were written on: `Written "make this bigger" on: <h1> …`.
+- **Ink goes with what is asked.** Say or type something while there is ink, with any tool on, and pi asks the page for the drawing: the words go as one message with the line "Notes are drawn on the page in pink, and go with what is asked.", what was drawn over, and the picture. The ink is then rubbed out, so Send need not be pressed. A page that does not answer in 5 s is not waited for, and keeps its ink. Words asked again with more after them, as a voice does when it goes on speaking, carry the drawing the first had.
+- **What was drawn over** is worked out from each stroke, and said as inspecting says it, with where it is written: `Drawn around: <h1> "Welcome" (app/page.tsx:4)`. A stroke that ends near where it began is a ring, round the things at least seven tenths inside it, each taken at the outermost that still is: a ring round a card is round the card, not its words. Any other stroke is a line, `Drawn on:` the things under its two ends and whatever a quarter of it or more lies over, but not what one of those lies in: an arrow from one thing to another is about those two. The page itself is never counted. At most twelve things in all.
+- **The picture** is drawn by the page itself, so the browser asks leave for nothing: the document as it stands and its style sheets are put in an SVG and drawn on a canvas, with what the styles fetch, the page's pictures, and what is typed in its fields put in first. That begins when the pencil is picked up. It is no more than 1568 pixels on its longer side, a JPEG, with nothing of Pablo's own in it. It is not a photograph: a picture or a font from another site that may not be read, what is inside a frame or an element's own shadow root, something scrolled inside the page, and how things look under the pointer may be drawn plain or not at all. The ink, and where things lie, are right.
+- **After sending** the ink fades in half a second and Send goes. The pencil stays on. If pi did not take it, the ink stays and Send shakes.
+- **With no picture.** The picture goes only when one was made and pi lists the model in use as taking pictures. Otherwise the first line reads "Notes were drawn on the page.", what was drawn over still goes, and the panel says which it was: "The picture could not be taken." or "This model takes no pictures." With no picture and nothing drawn over, nothing is sent, and the panel says so.
+- **The panel** says "Sent a drawing." and each `Drawn around` and `Drawn on` line.
+
+A page sends `POST /draw` with `{"picture": "data:image/jpeg;base64,…", "marks": [{"how": "around" | "on", "all": [the same records pointing sends]}]}`, up to 4 MB. Any program on this machine may send one.
+
+Not tried: Safari and Firefox, and how well a real model reads the ink.
+
+## Dials
+
+A request gets a design close. The last part is feel: a little more radius, a slower spring. Saying each of those is slow. With the dials on, every request that changes the app is followed by a panel of DialKit dials made for that change, and what was dialled is written into the code as plain values when the next request starts. The design is `docs/superpowers/specs/2026-12-16-dialkit-mode-design.md`; the code is in `dials/`.
+
+**Switching.** `/dials`, the Dials button, or Option D on the page. It is a switch, as the microphone is, not one of the five tools: it is in the More panel with a pin, and on the toolbar only when pinned, to the left of More as the tools are. On or off is kept with the session. `/dials` works only while the mode is on. `/dials model <provider> <id>` names the model that makes the dials; `/dials model` alone goes back to the session's.
+
+**Setting an app up, once.** The first time the dials are switched on, the nearest `package.json` at or above pi's folder that has `react` is read (`dials/setup.ts`). Where there is none, the dials cannot be used, and the button is greyed with why: "DialKit needs React, Solid, Svelte or Vue.", "DialKit in Solid, Svelte and Vue apps is not built yet." or "This app's DialKit is older than 3.0.0." Where `dialkit` is missing, pi installs `dialkit@3` with the app's package manager, known from its lock file; the model still has no shell. Then Pablo writes one small file, `pablo-dials.tsx` (or `.jsx`), in `src/` or the app's folder, which draws `<DialRoot />` and hands DialKit's store to the page as `window.__pabloDials`. An app that draws its own `DialRoot` gets a file that only hands over the store. A side agent (below) adds the one line to the app's root that renders it, and the file and that line are one step: undoing it takes both away and switches the dials off. `package.json` and the lock file are not part of the step. An install that fails, or a root that is not found, leaves the dials off and says why. Something asked meanwhile is never held up: the dials stay off.
+
+**After a request.** The run ends as always: the outcome line is shown and pi is free. Then, if the dials are on and files changed, a side agent starts: a second pi in RPC mode, with no session and no other extension, given the designer's words and each changed file before and after (`dials/side.ts`, `dials/agent.ts`, its rules in `dials/rules.ts`). It works in a new folder of its own holding copies of the step's files, laid out as they are around the app, so each is named to it as it is named from the app, in the app's folder or beside it. It can edit only those copies, and reads any other file from the app; nothing of the designer's is touched while it works. The folder is removed when it ends, and a pi that starts removes any left by a pi that was killed. Meanwhile a page is told `dials: "making"` and the button pulses slowly; the light is not changed. When it is done, its copies are read, and the panel is put up (the dialled text written into the real files) only if they are in shape, the step is still the current one, each real file still holds the step's text, and pi is not in a run; in a run, the result waits for the run to settle and is judged then. Something asked meanwhile does not stop it. A new step, an undo, the dials or the mode going off, and pi closing do. One runs at a time. Something asked that joins a run under way makes the step before it a step of its own; when the run settles, the current step gets a side agent if the run made it and none was tried for it. It is ended after three minutes (`PABLO_DIALS_LONGEST` in ms says otherwise).
+
+**Why there was no panel.** Each side agent's end is kept with the session as a `pablo-dials-made` entry: the step's files, the model asked, the seconds it took, and how it ended. When there is no panel, the terminal and the status panel say why, worked out from the files and the process: "No panel: no dials were added for this change.", "No panel: " and the shape's own reason, "No panel: making it took longer than 180 seconds.", "No panel: the file changed before the panel was ready.", "No panel: pi could not be started to make it.", "No panel: the pi making it ended before it answered (exit code N).", "No panel: pi refused to make it: " and what pi's process said, or "No panel: the folder for its copies could not be made (...)." When it tried edits and none was made (each failed or was refused) it is "No panel: the dials could not be written." Nothing is said when it was stopped for a new step, which gets its own.
+
+With no panel, the entry also holds what is needed to see why afterwards: `tried`, each tool call the side agent made, in order and up to 40, with the file and, for a call that failed or was refused, pi's own error or the child's refusal; and `wrote`, each copy it changed, up to 20,000 characters and marked where cut. A refusal of the shape is recorded in full, with what the check found and its line, as in "the file could not be read surely at line 9: a / that may start a regular expression or divide"; the designer is told only the short reason, which for a file that cannot be read still gives the line. What the model said is never kept. `/dials why` prints the last entry: how it ended, the seconds, the model, each call, each repair asked, and the first 40 lines of each copy it wrote.
+
+**Repairs.** The side agent is not ended when it first settles. Pablo checks its copies as it would for a panel. If a copy it changed is not in the shape, or it changed nothing and an edit of its failed, the same pi is told so as its next prompt, keeping what it was asked before. It is told which file, that the edit was not accepted and why (the check's full reason with its line, and that line as written), and to correct the file so that it is valid code in the required shape, changing nothing else, or put it back exactly as it was. The complaint is built from the files and the check, never from what the model said. A side agent that changed nothing and tried no edit chose to add nothing, and is not asked again. It is asked at most twice, all within the one time limit. The entry keeps `repairs` and each complaint sent, and its outcome is whatever the last run made.
+
+**The strict shape.** The side agent's edits are kept only if every file it changed is in one shape, checked by reading the code, not by asking a model (`dials/bake.ts`): one `const NAME = useDialKit("Title", { ... }, { id: "pablo:..." })` at the top of a component, on lines of its own, its import, each value read as `NAME.key` or `NAME.folder.key` and in no other way, and only slider, toggle, text, colour, select, spring and folder. A file may be given `"use client"` if it is not async and imports nothing marked for the server. A Tailwind class or a constant in a changed file may be rewritten into a value read from a dial; a style sheet is never touched, and nothing else in the file may change. Code outside the shape gets no panel, and its reason is said. Panels of the app's own, without the `pablo:` id, are never touched.
+
+**Values.** The panel is DialKit's own, drawn by the app. The page follows the store: it tells pi a panel's values when it appears, which is where it starts, and again 150 ms after the last movement (`POST /dials` with `{"values": {id: {key: value}}}`). A folder's values may come flat (`"folder.key"`) or nested, and the id with or without `pablo:`; the panel's own config says which object is a spring, kept whole. A panel, or a dial, whose values were never told is baked as its config starts it. pi keeps with the step where the panel's config starts each dial, which never changes, the values last baked into the plain code, and the latest. So a panel that comes back after a bake still has its baked values counted as moved, and a file changed beside its dials is baked, taken off or put back with them, never with the config's starts. A page is told `dialSet` with the values to put back into a panel that came back.
+
+**Baking.** When the next request starts, when the dials are switched off, when the mode is switched off and when pi closes, each file is baked: every read is replaced by the value last told, and the `useDialKit` call and its import are taken out. The result is what the step left, so the next request starts from plain code. If no dial was moved and the file is exactly as Pablo dialled it, the file is put back byte for byte as the request left it (a class rewritten into a dial comes back as the class), and a panel nobody used leaves no trace. That is the one case the step's text is written; it is never written over a file changed by hand, or by anything else, since the panel came up: the dials are taken out of the file as it is now, with the values last told, and the change is kept. Undo does the same with the values the panel started at. A file whose dials cannot be read any more is left as it is, and "Some dial code could not be taken out: its file was changed around it." is said. A request also bakes before what is pointed at is told to the model, and the lines the page gave are moved to where they are in the baked file. Values kept are a change of their own, so after them nothing can be redone.
+
+**A request that changes nothing gives the panel back.** The bake at its start is recorded as final, so a pi killed during the run leaves plain code the session agrees with. When the run settles, stopped or not, with no new step and each file exactly as baked, the panel goes back up: the dialled text written back, the layer on the step again, and the page told `dialSet` with the values last told. Nothing is said. A run that made a step, a file that differs, an undo or redo, or the dials, the mode or pi going off leave the bake as it is. A run started before the give-back was judged carries it to its own end.
+
+**Undo and redo.** A step keeps its dial layer: each file with dials, and the values last told. Undo takes the current panel off without baking, then takes the step back, and if the step now current has a panel it is put on again with its values. Redo is the mirror. A redo after a dial was moved on a panel that undo brought back goes ahead, and those values are lost. With the dials off, layers are kept but not put on; switching on puts the current one back.
+
+**What is not kept** is always said, in the terminal and on the status panel: "The dialled values were not kept." It is said when moved values could not be baked into a file, when values on a panel were moved and it was taken off without baking (a redo, moving in the session's tree), and when a killed pi left dials behind.
+
+**A pi that is killed.** While a panel is up, a record of its files is kept on disk beside the app (`dials/held.ts`), as `stream/record.ts` does for a change being drawn. The next pi to start in the app takes Pablo's dials out of each file as it is then, keeps any other change made to it since, and says "The dialled values were not kept." if a dial had been moved. A panel being made needs no record: nothing real is written until it is up. A session carried on does not bring a panel back live.
+
+**The store.** DialKit 3's store calls are all behind one adapter, `dialStore` in `overlay.js`, the one place that touches `window.__pabloDials`. They are tried on the real DialKit 3.0.1 in `spikes/dials`: `getPanels`, `getValues` (flat, by path), `getDefaults`, `updateValues`, `resetValues`, `subscribeGlobal` for panels coming and going, and `subscribe` for each panel's values, since DialKit tells its global listeners nothing when a value changes. DialKit keeps a panel's values under its id after the panel goes, and gives them to the next panel with that id; so a panel that comes back is first put back to its own starting values, and then given what the page kept for it, if anything. A hot update keeps a moved dial. Nothing has been tried with a real model. DialKit's timeline is the second stage, and is not built.
+
+## Comments
+
+With Comment on, a click on the page leaves a comment where it was clicked, on what was under the pointer, and it is typed at once. They are like a design tool's comments: each is a numbered pin with a card for its thread.
+
+- **Enter leaves it there.** The card closes and the pin stays. A click on a pin opens its thread again, and what is typed then is added to it. Shift Enter is a new line. Escape closes the card and drops what was being typed; a comment with nothing in it is not left. The card has a button to delete it.
+- **Command Enter sends that one** (Control Enter off a Mac), and so does the arrow on its card. **Send all**, a blue button over the toolbar with the number there are, sends every one together.
+- **They stay until they are sent**: through anything said, a drawing sent, another tool, pi working. Sent, a comment fades away as sent ink does. If pi does not take them they stay.
+- **What pi is given**, as one message: "Comments were left on the page. Do what they ask." and a line for each note with what it was left on, as pointing says it: `Comment "make it friendlier" on: <h1> "Welcome" (src/page.jsx:2)`. While pi works, they are what it does next. The page posts them to `/comment`.
+- A pin follows what it was left on as the page scrolls or changes. They are not kept when the page is loaded afresh.
 
 ## Drawing a change while it is typed
 
@@ -154,11 +313,11 @@ There are three tiers, and they are roles, not models: `fast` (one small change)
 
 It also names the judge: Jev, a decision model, reached through OpenRouter and waited for 400 ms.
 
-`PABLO_TIERS=/path/to/tiers.json` names another file in its place, written the same way:
+`PABLO_TIERS=/path/to/tiers.json` names another file in its place, written the same way (`"label"` is the short name the model picker shows, and may be left out):
 
 ```json
 {
-  "fast": { "provider": "…", "model": "…", "effort": "low" },
+  "fast": { "provider": "…", "model": "…", "effort": "low", "label": "…" },
   "standard": { "provider": "…", "model": "…" },
   "deep": { "provider": "…", "model": "…", "effort": "high" },
   "judge": { "provider": "…", "model": "…", "within": 400, "race": true }
@@ -219,12 +378,20 @@ The last row is the middle of the requests that wrote a file. If a request fails
 node --test
 ```
 
-from this folder, with Node 24 or later. `steps`, `outcome`, `standin`, `measure`, `where` and `page` are tested by themselves. `overlay` runs the page's script in a real browser, and is skipped where Playwright is not installed. `mode`, `page-mode` and `speed` run the real pi (the one named in `PI_BIN`, else a copy in `agent/pi` if this checkout has one, else the `pi` you have installed) in its RPC mode against the scripted stand-in in `test/standin.mjs`. No model is asked and pi's own settings are not touched.
+from this folder, with Node 24 or later. `steps`, `outcome`, `standin`, `measure`, `where`, `page`, `running` and `picker` are tested by themselves. `overlay` and `apps-page` run the page's script in a real browser, and are skipped where Playwright is not installed. `mode`, `page-mode`, `apps-mode` and `speed` run the real pi (the one named in `PI_BIN`, else a copy in `agent/pi` if this checkout has one, else the `pi` you have installed) in its RPC mode against the scripted stand-in in `test/standin.mjs`. No model is asked and pi's own settings are not touched.
+
+More than one Pablo at once is in `apps-mode` (two pis in two folders, each with a small program listening on a port as its development server) and `apps-page` (a real page among several channels). Each pi a test starts keeps its record in a folder of its own, so a test never meets a Pablo that is really running.
 
 What draws a change while it is typed has its parts tested by themselves (`scan`, `predict`, `gate`, `swap`, `record`, `speculate`, `quiet`) and through pi (`stream-mode`, `quiet-mode`). Fast mode has the same two (`fast`, `fast-mode`). The tests of the page's channel (`page-mode`) switch it off, so that what they tell of is the mode without it. The parts that check with TypeScript borrow the one in `spikes/blank-app`, and are skipped where there is none (`test/typescript.mjs`). After a change to `stream/`, also run the recorded edits, which live outside this folder because they are of one app:
 
 ```bash
 (cd ../spikes/stream && node --test)
+```
+
+The dials have their parts tested by themselves (`bake`, `setup`, `held`, and the layer in `steps`), the side agent as a second pi against the stand-in (`side`), and the whole through pi (`dials-mode`), where both pis talk to the stand-in. Installing is a pretend program named in `PABLO_DIALS_INSTALL`. The button and the page following the store are in `overlay`, against a pretend store that behaves as DialKit 3's does. The real DialKit is tried in `spikes/dials`, on a copy of the blank app with a development server of its own on port 3417: the mount, a panel in the rules' shape, a dial dragged, values set, the bake, a new panel under a used id, and a hot update. Run it after any change to the dials code in `overlay.js`, to `dials/setup.ts` or `dials/rules.ts`, or to the DialKit version:
+
+```bash
+(cd ../spikes/dials && node --test)
 ```
 
 This folder has no `node_modules` on purpose: pi supplies its own packages to an extension, and a second copy here could get in their way.

@@ -26,24 +26,28 @@ export function piBin(env = process.env, has = existsSync) {
  * `wait` is how long a prompt may take, in milliseconds, before it is given up on.
  * `env` is added to what pi is started with.
  * `models` are the names the stand-in answers to, as models that can be told how hard to think, and `model`
- * is the one pi starts with, as [provider, name]: by default the stand-in's first.
+ * is the one pi starts with, as [provider, name]: by default the stand-in's first. With `model: null` pi is
+ * started with no model named. With `pictures` the stand-in's models are listed as taking pictures.
  */
-export async function start({ cwd, script, args = [], bin = piBin(), extension = PACKAGE, home, session = false, delay = 0, typing = 0, quiet = 0, wait = 30_000, env: more = {}, models = ["scripted"], model: starts = ["standin", models[0]] }) {
+export async function start({ cwd, script, args = [], bin = piBin(), extension = PACKAGE, home, session = false, delay = 0, typing = 0, quiet = 0, headers, wait = 30_000, env: more = {}, models = ["scripted"], model: starts = ["standin", models[0]], pictures = false }) {
   const made = home ? null : mkdtempSync(join(tmpdir(), "pablo-pi-home-"));
   const dir = home ?? made;
   const log = join(dir, "requests.jsonl");
-  const model = script ? await serve(script, { log, delay, typing, quiet }) : null;
+  const model = script ? await serve(script, { log, delay, typing, quiet, headers }) : null;
   // The channel to the page and the door for heard words take any free port unless a test names one, so pis run side by side never meet.
-  const env = { PABLO_PAGE_PORT: "0", PABLO_VOICE_PORT: "0", ...process.env, ...more };
+  // No tap unless a test names one: whether this machine has one built must change no test.
+  // Each pi keeps its record of itself in its own folder unless a test names one to share: it never meets a real Pablo's.
+  const env = { PABLO_PAGE_PORT: "0", PABLO_VOICE_PORT: "0", ...process.env, PABLO_VOICE_TAP: "", PABLO_RUNNING: join(dir, "running"), ...more };
   // A name given as undefined is taken away, so a test can start pi without it.
   for (const name of Object.keys(more)) if (more[name] === undefined) delete env[name];
   const chosen = [];
   if (model) {
     // Nothing is fetched while the stand-in answers. A real model is run as pi is set up.
     env.PI_OFFLINE = "1";
-    writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { standin: { baseUrl: model.url, api: "openai-completions", apiKey: "none", models: models.map((id) => (models.length > 1 ? { id, reasoning: true } : { id })) } } }));
+    writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { standin: { baseUrl: model.url, api: "openai-completions", apiKey: "none", models: models.map((id) => ({ id, ...(models.length > 1 ? { reasoning: true } : {}), ...(pictures ? { input: ["text", "image"] } : {}) })) } } }));
     env.PI_CODING_AGENT_DIR = dir;
-    chosen.push("--provider", starts[0], "--model", starts[1]);
+    // With no model named, pi starts on whichever it would by itself.
+    if (starts) chosen.push("--provider", starts[0], "--model", starts[1]);
   }
   const child = spawn(bin, ["--mode", "rpc", ...(session ? [] : ["--no-session"]), ...(extension ? ["-e", extension] : []), ...chosen, ...args], { cwd, env });
   let errors = "";
@@ -148,6 +152,8 @@ export async function start({ cwd, script, args = [], bin = piBin(), extension =
     stop,
     kill,
     pid: child.pid,
+    /** pi's settings folder, where it keeps its sessions. */
+    home: dir,
     records,
     errors: () => errors,
     /** What the stand-in was asked, one entry for each request. */
