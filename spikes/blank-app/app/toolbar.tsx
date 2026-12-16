@@ -39,7 +39,7 @@ const TIPS: Record<string, [string, string]> = {
 type Tool = "Point" | "Hand" | "Draw" | "Text" | "Comment";
 
 // The two looks, by the names the real toolbar gives them, and the three shades.
-const THEMES: [string, string][] = [["soft", "Neo-humanist"], ["pill", "Cyanic"]];
+const THEMES: [string, string][] = [["soft", "Humanist"], ["pill", "Cyanic"]];
 const SHADES: [string, string][] = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
 
 const TICK = (
@@ -68,7 +68,8 @@ export function Toolbar({ position = "bottom-4", context = false, bar = false, v
   const [status, setStatus] = useState(false);
   const [menu, setMenu] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [pinned, setPinned] = useState<string[]>(PINNABLE);
+  // Comment and Dials begin off the toolbar, in the More menu, as on the real one.
+  const [pinned, setPinned] = useState<string[]>(PINNABLE.filter((name) => name !== "Comment"));
   const [draft, setDraft] = useState("");
   const [log, setLog] = useState<string[][]>([
     ["you", "Add a pencil icon"],
@@ -88,7 +89,7 @@ export function Toolbar({ position = "bottom-4", context = false, bar = false, v
   const MICS = ["MacBook Mic", "USB Mic", "AirPods"];
   const [mic, setMic] = useState(MICS[0]);
   const buttons = [...BUTTONS.filter((b) => (b === "Dials" ? dialsPinned : !PINNABLE.includes(b) || pinned.includes(b))), "Close"];
-  // In Cyanic the pinned tools sit in one track with a drop that slides; in Neo-humanist each is a button of its own.
+  // In Cyanic the pinned tools sit in one track with a drop that slides; in Humanist each is a button of its own.
   const track = PINNABLE.filter((g) => pinned.includes(g));
   const grp = theme === "pill" && track.length > 1 ? track : [];
   // As a bar across the top, panels open downward instead of upward.

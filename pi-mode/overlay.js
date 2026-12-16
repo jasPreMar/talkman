@@ -732,6 +732,9 @@
       .toolbar [data-tool="dials"][data-dials="making"] svg { animation: breathe 3s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
       .toolbar [data-tool="dials"]:disabled { opacity: 0.4; cursor: default; }
       .toolbar .dots { fill: currentColor; stroke: none; }
+      /* The arrow is the only thing in its group, which would be no taller than the arrow: the group is stretched to the toolbar's
+         height (its width, where the toolbar stands upright), and the arrow with it, so it is as tall as the buttons beside it. */
+      .toolbar .group:has(> [data-tool="voicemenu"]) { align-self: stretch; }
       .toolbar button[data-tool="voicemenu"] { display: flex; align-items: center; align-self: stretch; margin-left: -4px; padding: 0 2px; }
       .toolbar [data-tool="voicemenu"] svg { width: 12px; height: 12px; }
       .toolbar :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"] { background: rgb(0 0 0 / 0.1); }
@@ -2059,11 +2062,20 @@
   // The tools that may be taken off the toolbar. Which are off is the page's own, kept for the app: pi is not asked.
   const PINNABLE = ["point", "inspect", "pencil", "text", "comment"];
   const PINS_KEPT = "__pablo_unpinned";
-  const unpinned = new Set();
+  // Off the toolbar until pinned, on a page that has kept nothing: the tools used least. They are in the More panel.
+  const UNPINNED_AT_FIRST = ["comment"];
+  const unpinned = new Set(UNPINNED_AT_FIRST);
   try {
-    for (const name of JSON.parse(localStorage.getItem(PINS_KEPT) || "[]")) if (PINNABLE.includes(name)) unpinned.add(name);
+    const kept = localStorage.getItem(PINS_KEPT);
+    if (kept !== null) {
+      const names = JSON.parse(kept);
+      unpinned.clear();
+      for (const name of names) if (PINNABLE.includes(name)) unpinned.add(name);
+    }
   } catch {
-    // A page that may keep nothing: every tool is on the toolbar.
+    // A page that may keep nothing, or kept something else: the tools are as they are at first.
+    unpinned.clear();
+    for (const name of UNPINNED_AT_FIRST) unpinned.add(name);
   }
   // The switches that may be put on the toolbar: only the dials. They begin off it, so what is kept of them is which are on.
   const TOGGLES = ["dials"];
@@ -2213,7 +2225,7 @@
   }
   // Last, Theme: the toolbar's look, and whether it is light, dark or as the system is. Both are the page's own,
   // kept for the app. Its choices are in a menu that stands out beside the row while the pointer is on it.
-  const THEMES = [["neo-humanist", "Neo-humanist"], ["cyanic", "Cyanic"]];
+  const THEMES = [["humanist", "Humanist"], ["cyanic", "Cyanic"]];
   const SHADES = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
   const keptChoice = (key, among, otherwise) => {
     try {
@@ -2223,7 +2235,7 @@
       return otherwise;
     }
   };
-  let theme = keptChoice("__pablo_theme", THEMES, "neo-humanist");
+  let theme = keptChoice("__pablo_theme", THEMES, "humanist");
   let shade = keptChoice("__pablo_shade", SHADES, "system");
   const sheet = root.querySelector("style");
   const SHEET = sheet.textContent;

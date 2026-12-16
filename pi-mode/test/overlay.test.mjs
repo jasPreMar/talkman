@@ -1281,6 +1281,14 @@ async function fromMore(page, name) {
 /** Whether the More panel's Redo can be pressed. */
 const canRedo = (page) => page.evaluate(() => !document.querySelector("pablo-overlay").shadowRoot.querySelector('.menu [data-item="redo"]').disabled);
 /** A page with the pointer near the bottom, so that the toolbar shows. */
+/** Puts a tool that begins off the toolbar on it, with its pin in the More panel, as a designer would. */
+async function pinned(page, name) {
+  await tool(page, "more").click();
+  await page.locator("pablo-overlay").locator(`.menu[data-menu="more"] [data-pin="${name}"]`).click();
+  await toolbarIs(page, (now) => now.tools.includes(name), `${name} is on the toolbar`);
+  await page.keyboard.press("Period");
+}
+
 async function toolbarPage() {
   const page = await marksPage();
   await page.mouse.move(...(await nearBottom(page)));
@@ -1724,6 +1732,9 @@ test("the toolbar's look: corners of 12 and 8, a hairline of shadow in place of 
 
 test("Comment is the fifth tool of the switch, with C, and its icon is filled while it is on", { skip }, async () => {
   const page = await toolbarPage();
+  // It begins off the toolbar, in the More panel.
+  assert.deepEqual((await toolbar(page)).tools.slice(0, 6), ["status", "point", "inspect", "pencil", "text", "more"]);
+  await pinned(page, "comment");
   assert.deepEqual((await toolbar(page)).tools.slice(0, 7), ["status", "point", "inspect", "pencil", "text", "comment", "more"]);
   assert.equal(await ofBar(page, (bar) => [...bar.querySelectorAll('.tools [role="radio"]')].map((one) => one.dataset.tool).join()), "point,inspect,pencil,text,comment");
   await tool(page, "comment").click();
@@ -1764,6 +1775,7 @@ const commentsAre = async (page, test, what) => {
 const sentComments = () => heard.filter((said) => said.type === "comments").map((said) => said.comments.map((one) => `${one.all.map((each) => `${each.tag} ${each.text}`).join()}: ${one.notes.join(" | ")}`));
 async function commentPage() {
   const page = await toolbarPage();
+  await pinned(page, "comment");
   await tool(page, "comment").click();
   await page.waitForFunction(() => window.__pablo.state?.comment === true);
   await page.mouse.move(200, 100);
@@ -1934,6 +1946,49 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
   await page.close();
 });
 
+test("on a page that has kept nothing, Comment and Dials are off the toolbar and the other tools are on it", { skip }, async () => {
+  const page = await toolbarPage();
+  await page.evaluate(() => { localStorage.removeItem("__pablo_unpinned"); localStorage.removeItem("__pablo_pinned"); });
+  await page.reload();
+  await page.mouse.move(...(await nearBottom(page)));
+  const bar = await toolbarIs(page, (now) => now?.shown, "the toolbar shows");
+  assert.deepEqual(bar.tools.filter((name) => name !== "voicemenu" && name !== "voice"), ["status", "point", "inspect", "pencil", "text", "more", "end"]);
+  // Both are still in the More panel, with a pin that puts them on the toolbar, and that is kept.
+  await tool(page, "more").click();
+  await page.locator("pablo-overlay").locator('.menu[data-menu="more"] [data-pin="comment"]').click();
+  await toolbarIs(page, (now) => now.tools.includes("comment") && !now.tools.includes("dials"), "Comment pinned, Dials not");
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("__pablo_unpinned"))), []);
+  await page.reload();
+  await page.mouse.move(...(await nearBottom(page)));
+  await toolbarIs(page, (now) => now?.shown && now.tools.includes("comment"), "kept through a reload");
+  await page.close();
+});
+
+test("the arrow beside the microphone is as tall as the microphone, in both looks, and as wide where the toolbar stands upright", { skip }, async () => {
+  const page = await toolbarPage();
+  channel.tell({ hearing: undefined, computer: "off", mics: [{ id: "a", name: "Built-in" }], mic: "a" });
+  await page.waitForFunction(() => window.__pablo.state?.mics?.length === 1);
+  const sizes = () => ofBar(page, (bar) => {
+    const box = (name) => bar.querySelector(`[data-tool="${name}"]`).getBoundingClientRect();
+    const [arrow, mic] = [box("voicemenu"), box("voice")];
+    return { arrow: [arrow.width, arrow.height, arrow.top, arrow.left], mic: [mic.width, mic.height, mic.top, mic.left] };
+  });
+  for (const theme of ["plain", "cyanic"]) {
+    await ofBar(page, `(bar) => { if ("${theme}" === "cyanic") bar.dataset.theme = "cyanic"; else delete bar.dataset.theme; }`);
+    const flat = await sizes();
+    assert.ok(flat.mic[1] > 20, "the microphone has a height to compare with");
+    assert.equal(flat.arrow[1], flat.mic[1], `${theme}: as tall`);
+    assert.equal(flat.arrow[2], flat.mic[2], `${theme}: and level with it`);
+    assert.ok(flat.arrow[0] < flat.mic[0], `${theme}: and still narrower`);
+  }
+  await ofBar(page, (bar) => { delete bar.dataset.theme; bar.dataset.place = "l"; });
+  const upright = await sizes();
+  assert.equal(upright.arrow[0], upright.mic[0], "upright: as wide");
+  assert.equal(upright.arrow[3], upright.mic[3], "upright: and in line with it");
+  assert.ok(upright.arrow[1] < upright.mic[1], "upright: and still shorter");
+  await page.close();
+});
+
 test("the microphone is filled and blue while pi listens and a plain outline while it does not; its arrow opens the microphones there are and whether the computer is heard", { skip }, async () => {
   const page = await toolbarPage();
   channel.tell({ hearing: undefined, computer: "off", mics: [{ id: "a", name: "Built-in" }, { id: "b", name: "Desk" }], mic: "a" });
@@ -2058,20 +2113,20 @@ test("Theme, last in the More panel, opens a menu beside it: the look of the too
   });
   const pick = (item) => page.locator("pablo-overlay").locator(`.menu .sub [data-item="${item}"]`).click();
   const plain = await look();
-  assert.deepEqual([plain.theme, plain.shade, plain.radius, plain.gel, plain.back], ["neo-humanist", "system", "12px", false, "rgba(255, 255, 255, 0.9)"]);
+  assert.deepEqual([plain.theme, plain.shade, plain.radius, plain.gel, plain.back], ["humanist", "system", "12px", false, "rgba(255, 255, 255, 0.9)"]);
   await tool(page, "more").click();
   let now = await sub();
-  assert.deepEqual([now.last, now.icon, now.says, now.open], [true, true, "ThemeNeo-humanist", false]);
+  assert.deepEqual([now.last, now.icon, now.says, now.open], [true, true, "ThemeHumanist", false]);
   await page.locator("pablo-overlay").locator('.menu [data-item="theme"]').hover();
   now = await sub();
-  assert.deepEqual([now.open, now.inside, now.beside, now.items], [true, true, true, ["neo-humanist*", "cyanic", "system*", "light", "dark"]]);
+  assert.deepEqual([now.open, now.inside, now.beside, now.items], [true, true, true, ["humanist*", "cyanic", "system*", "light", "dark"]]);
   await pick("cyanic");
   now = await sub();
-  assert.deepEqual([now.says, now.items], ["ThemeCyanic", ["neo-humanist", "cyanic*", "system*", "light", "dark"]]);
+  assert.deepEqual([now.says, now.items], ["ThemeCyanic", ["humanist", "cyanic*", "system*", "light", "dark"]]);
   const cyanic = await look();
   assert.deepEqual([cyanic.theme, cyanic.radius, cyanic.gel], ["cyanic", "9999px", true]);
   // Dark, whatever the page is: the plain toolbar is then the dark one.
-  await pick("neo-humanist");
+  await pick("humanist");
   await pick("dark");
   assert.equal((await look()).shade, "dark");
   // Cyanic in the dark is the same gel with the lights off: a darker capsule, and a fainter shine on it.
@@ -2083,7 +2138,7 @@ test("Theme, last in the More panel, opens a menu beside it: the look of the too
   assert.match(cyanic.end, /rgb\(238, 58, 63\)/);
   assert.match(unlit.end, /rgb\(156, 32, 38\)/);
   assert.notEqual(unlit.shine, cyanic.shine);
-  await pick("neo-humanist");
+  await pick("humanist");
   assert.notEqual((await look()).back, "rgba(255, 255, 255, 0.9)");
   await pick("light");
   assert.equal((await look()).back, "rgba(255, 255, 255, 0.9)");
@@ -2119,7 +2174,7 @@ test("the toolbar ends with a grey button that puts Pablo away: pi is asked to e
   const page = await toolbarPage();
   const bar = await toolbar(page);
   // The microphone's arrow is there only where pi has said what there is to choose.
-  assert.deepEqual(bar.tools.filter((name) => name !== "voicemenu"), ["status", "point", "inspect", "pencil", "text", "comment", "more", "voice", "end"]);
+  assert.deepEqual(bar.tools.filter((name) => name !== "voicemenu"), ["status", "point", "inspect", "pencil", "text", "more", "voice", "end"]);
   // The light is beside the dots, with a divider between it and the tools.
   assert.deepEqual(await ofBar(page, (bar) => [...bar.children].filter((one) => !one.matches(".panel")).slice(0, 4).map((one) => one.className.split(" ")[0])), ["handle", "status", "rule", "tools"]);
   assert.equal(await tool(page, "end").getAttribute("aria-label"), "Pause");
@@ -2498,7 +2553,7 @@ test("the dials button is pressed and lit as the microphone is while the dials a
   now = await look();
   assert.deepEqual([now.pressed, now.pulses, now.row], ["true", false, "true"]);
   assert.match(now.dials, /^rgb\(29, 78, 216\) \| rgba\(59, 130, 246, 0\.15\)/);
-  for (const [theme, shade] of [["neo-humanist", "dark"], ["cyanic", "light"], ["cyanic", "dark"]]) {
+  for (const [theme, shade] of [["humanist", "dark"], ["cyanic", "light"], ["cyanic", "dark"]]) {
     await page.evaluate(([theme, shade]) => {
       localStorage.setItem("__pablo_theme", theme);
       localStorage.setItem("__pablo_shade", shade);
