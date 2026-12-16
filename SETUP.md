@@ -2,7 +2,7 @@
 
 Pablo changes a running app while you talk to it. You say or type what you want, point at things on the page, and the page changes in front of you. This page gets it working on your Mac.
 
-If you use Claude Code, the `pablo` skill does all of this for you: say "start pablo".
+If you use a coding agent with a terminal and a browser, the `pablo` skill does all of this for you: say "start pablo". The skill is a page in Notion, in Design Home / Runbooks / Skill Files, and that page is the one copy of it. `skills/pablo/SKILL.md` here only points to it.
 
 ## What you need
 
