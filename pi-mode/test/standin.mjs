@@ -9,6 +9,9 @@
 //   { "edit": { "path", "oldText", "newText" } }      one call of the edit tool
 //   { "write": { "path", "content" } }                one call of the write tool
 //   { "calls": [{ "name", "arguments" }, ...] }       any tool calls, in one reply
+//   { "fail": "why" }                                 no reply: the service refuses the request, with this reason
+//
+// Any reply may also have "wait": ms, a wait before that one reply is answered, as a slow model's.
 //
 // The first entry whose words are in what was asked since the model last spoke is used, and its replies are
 // given in order, one for each time the model is asked within that run. Past the end, and when nothing
@@ -49,9 +52,9 @@ const chunk = (fields) => `data: ${JSON.stringify({ id: "x", object: "chat.compl
  * `delay` is a wait before each answer. `typing` is a wait between the pieces of a tool call's arguments,
  * which then arrive a few characters at a time, one call after another, as a model types them; without it
  * they arrive whole. `quiet` is a wait once the calls have arrived, before the reply is over: a model that
- * stops typing for a while.
+ * stops typing for a while. `headers` are sent with each answer, as a service sends what it has to say of its limits.
  */
-export function serve(script, { log, delay = 0, typing = 0, quiet = 0 } = {}) {
+export function serve(script, { log, delay = 0, typing = 0, quiet = 0, headers = {} } = {}) {
   let n = 0;
   const server = createServer(async (request, response) => {
     if (request.method !== "POST") {
@@ -65,7 +68,13 @@ export function serve(script, { log, delay = 0, typing = 0, quiet = 0 } = {}) {
     const reply = answer(script, body.messages ?? []);
     if (log) appendFileSync(log, `${JSON.stringify({ model: body.model, effort: body.reasoning_effort, tools: (body.tools ?? []).map((tool) => tool.function?.name), messages: body.messages, reply })}\n`);
     if (delay) await new Promise((done) => setTimeout(done, delay));
-    response.writeHead(200, { "Content-Type": "text/event-stream" });
+    if (reply.wait) await new Promise((done) => setTimeout(done, reply.wait));
+    if (reply.fail) {
+      response.writeHead(400, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ error: { message: reply.fail, type: "invalid_request_error" } }));
+      return;
+    }
+    response.writeHead(200, { "Content-Type": "text/event-stream", ...headers });
     const calls = callsOf(reply);
     if (calls.length) {
       const tool_calls = calls.map((call, index) => ({ index, id: `call_${++n}`, type: "function", function: { name: call.name, arguments: typing ? "" : JSON.stringify(call.arguments) } }));

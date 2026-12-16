@@ -11,12 +11,26 @@
 // It also keeps the one switch for pointing, and what is pointed at. Anything on this machine may flip the
 // switch (POST /point) and ask what is pointed at (GET /pointed): a page, pi, or another tool altogether.
 // And it keeps the keys that are held to point (GET /keys, POST /keys), in a settings file when given one.
+//
+// More than one pi may be in the mode, each for a different app, and every app's tag names the same port. So
+// each channel answers on a port of its own, and whichever has the tag's port answers there too: that is the
+// front door. Any channel says which pi is a page's own (GET /mine, see running.ts), and the page then listens
+// and speaks to that one alone.
+//
+// It keeps, too, the lines of the status panel: what was asked and what pi did, each said when it happened
+// (`log`). They are no part of how things stand. Each is sent once, under a name of its own (`event: log`),
+// and a page that joins late is sent those kept.
+//
+// Pointing is one of the tools a page has, of which one is on at a time (POST /tool): "point", with which
+// nothing of Pablo's is over the page, and "inspect", which is pointing switched on.
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checked, DEFAULT_KEYS, type Keys, load, save } from "./keys.ts";
-import { describeAll, takenAll, type Pointed } from "./pointed.ts";
+import { describeAll, takenAll, takenComments, type Mark, takenMarks, type Pointed } from "./pointed.ts";
+import { all, folderOf, nearest, portOf, remove, write } from "./running.ts";
+import type { Values } from "./steps.ts";
 
 /** How things stand: what every page is told, whole, each time any of it changes. */
 export type State = {
@@ -30,15 +44,46 @@ export type State = {
   at: At | null;
   /** Pointing is switched on: the page shows what is under the pointer, and says what is pointed at. Not there when off. */
   pointing?: true;
+  /** The pencil is the tool: a drag on the page draws a note. Never with `pointing`. Not there when it is not. */
+  pencil?: true;
+  /** Text is the tool: a click on the page starts a note that is typed. Never with `pointing` or `pencil`. Not there when it is not. */
+  text?: true;
+  /** The comment tool is on: a click on the page leaves a comment there. */
+  comment?: true;
   /** The recorder of the keys held to point is open on the page. Not there when closed. */
   recording?: true;
   /** How many times the keys held to point have been saved since the channel was made: a page that sees it change asks for them anew. Not there until they are. */
   keysSaved?: number;
   /** A change was taken back and can be put back. Not there when none can. */
   redo?: true;
+  /** Pablo rests: a page put it away, the mode is off, and the page may start it again. Not there otherwise. */
+  resting?: true;
+  /** How much of the model's limit is used, from 0 to 1, as the service last said. Not there until it has said. */
+  usage?: number;
   /** pi is not listening for a voice: "off" when listening is switched off, "none" when this pi has no hearing at all. Not there while it listens. */
   hearing?: "off" | "none";
+  /** A voice is being heard, now. Not there otherwise. */
+  speaking?: true;
+  /** The model in use, by its id, and those a page may pick from, each with the name to show it by. Not there when none is offered. */
+  model?: { now: string; choices: { id: string; label: string }[] };
+  /** Whether what the computer plays is heard as well as the microphone: "on" while it is, "off" when it is not and could be. Not there when this pi has no way to hear it. */
+  computer?: "on" | "off";
+  /** The microphones there are to listen with, and the one in use. Not there where pi cannot say. */
+  mics?: { id: string; name: string }[];
+  mic?: string;
+  /** The dials: "on" while a panel is up or can be, "making" while one is made for the last change, "none" where this app cannot have them. Not there when the tool is off. */
+  dials?: "on" | "making" | "none";
+  /** Why the dials cannot be had here, in a few words, with "none". */
+  dialsWhy?: string;
+  /** Values a page is to put into its dials, for a panel that came back. Not there otherwise. */
+  dialSet?: Values;
 };
+
+/** Whether what was sent is values for dials: an object of panels, each an object of dials. */
+function isValues(given: unknown): given is Values {
+  const plain = (one: unknown) => one !== null && typeof one === "object" && !Array.isArray(one);
+  return plain(given) && Object.values(given as object).every(plain);
+}
 
 /**
  * Where an edit is: the file by its whole path, since a page may know its code by that and not from the
@@ -50,18 +95,44 @@ export type State = {
  */
 export type At = { path: string; lines: [from: number, to: number][]; written: boolean; early?: boolean; piece?: number };
 
+/** What a page drew: a picture of itself with the notes on it, when one could be taken, and what each note was drawn round or on. */
+export type Drawing = { picture: { data: string; mimeType: string } | null; marks: Mark[] };
+/** The tools, of which one is on at a time. With "point" nothing of the mode's is over the page; "inspect" is pointing; "pencil" draws notes. */
+export const TOOLS = ["point", "inspect", "pencil", "text", "comment"] as const;
+export type Tool = (typeof TOOLS)[number];
+
+/**
+ * A line of the status panel: something pi was given or did, said when it happened. `run` is the same for
+ * every line of one pi and `n` counts them, so a page can tell a line it has from one it has not. `kind` says
+ * what the line is: "asked" (what was asked), "pointed" (what was pointed at with it), "doing" (a tool of the
+ * model's began), "outcome" (what changed, worked out from the files, with `ok` when a change was made),
+ * "notice" (something the mode says, with its `level`), "model" (words the model wrote) and "trouble".
+ */
+export type Line = { run: string; n: number; at: number; kind: string; text: string; ok?: boolean; level?: string };
+
 /** What a page says: a kind, and whatever goes with it. */
 export type Said = { type: string; [more: string]: unknown };
 
 /** One port every time, so the tag in the app's page never changes. */
 export const PORT = 3418;
+/** How often a channel that is not at the tag's port tries for it, in milliseconds. */
+export const KNOCK = 1000;
+/** How long the folder found for a page's port is taken to still be right, in milliseconds. */
+const FOLDER_FOR = 2000;
 /** How long what was pointed at is still told after the key is let go, in milliseconds: words spoken while pointing are heard a moment later. */
 export const LINGER = 1500;
 const HERE_DIR = dirname(fileURLToPath(import.meta.url));
 /** The scripts a page may fetch: the mode's own, and the one it uses to find where an element was written. */
 const SCRIPTS: Record<string, string> = { "/pablo.js": join(HERE_DIR, "overlay.js"), "/source.js": join(HERE_DIR, "vendor", "bippy.js") };
+/** The most lines of the status panel kept for a page that joins late, and the most letters in one. */
+const MOST_LINES = 200;
+const MOST_LINE = 400;
 /** The most a page may say at once. */
 const MAX_BYTES = 100_000;
+/** The most a drawing may be: it carries a picture of the page. */
+const MAX_DRAWN = 4_000_000;
+/** A picture as a page sends it: what kind, and the picture itself in base64. */
+const PICTURE = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
 /** A page on this machine, by its own address or the one it asks for. */
 const HERE = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
 
@@ -78,6 +149,14 @@ function local(origin: string | undefined): boolean {
 
 export class Channel {
   private server: Server | null = null;
+  /** The front door, when this channel answers at the tag's port as well as at its own. */
+  private door: Server | null = null;
+  /** The next try for the tag's port. */
+  private knocking: ReturnType<typeof setInterval> | undefined;
+  /** Where every pi in the mode keeps its record, and the folder this one was started in. Without it this is the only pi there is. */
+  private running: { dir: string; cwd: string } | undefined;
+  /** The folder last found for a page's port, and when. */
+  private folders = new Map<number, { folder: string | null; at: number }>();
   private listening = new Set<ServerResponse>();
   private state: State = { working: false, file: null, line: null, at: null };
   private on: { heard: (said: Said) => void; pages: (count: number) => void };
@@ -90,8 +169,9 @@ export class Channel {
   /** The keys held to point: each one key, or several held together. */
   keys: Keys[];
 
-  constructor(on: { heard: (said: Said) => void; pages: (count: number) => void }, options: { keysFile?: string; linger?: number } = {}) {
+  constructor(on: { heard: (said: Said) => void; pages: (count: number) => void }, options: { keysFile?: string; linger?: number; running?: { dir: string; cwd: string } } = {}) {
     this.on = on;
+    this.running = options.running;
     this.linger = options.linger ?? LINGER;
     this.keysFile = options.keysFile;
     this.keys = this.keysFile ? load(this.keysFile) : DEFAULT_KEYS.map((one) => [...one]);
@@ -140,6 +220,9 @@ export class Channel {
    */
   told(): string | null {
     if (this.pointing) return describeAll(this.pointed);
+    // What a page keeps locked with pointing off is pointed at for as long as it is kept.
+    const kept = this.pointed.length ? describeAll(this.pointed) : null;
+    if (kept) return kept;
     return this.left && Date.now() - this.left.at <= this.linger ? this.left.line : null;
   }
 
@@ -149,9 +232,77 @@ export class Channel {
     if (next === this.pointing) return next;
     if (next) this.left = null;
     else this.pointed = [];
-    this.tell({ pointing: next ? true : undefined });
+    // Pointing takes the pencil's place, in one telling.
+    this.tell({ pointing: next ? true : undefined, ...(next ? { pencil: undefined, text: undefined, comment: undefined } : {}) });
     this.on.heard({ type: "point", on: next });
     return next;
+  }
+
+  /** The lines of the status panel, the newest last. */
+  private lines: Line[] = [];
+  private run = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  private count = 0;
+
+  /** Adds a line to the status panel, and sends it to every page listening. Words on several lines are put on one, and cut short. Nothing is kept while the channel is closed. */
+  log(kind: string, text: string, more: { ok?: boolean; level?: string } = {}): void {
+    const words = text.replace(/\s+/g, " ").trim();
+    // With the channel closed there is no page to show a line to, now or later.
+    if (!words || !this.server) return;
+    const line: Line = { run: this.run, n: ++this.count, at: Date.now(), kind, text: words.length > MOST_LINE ? `${words.slice(0, MOST_LINE)}…` : words, ...more };
+    this.lines.push(line);
+    if (this.lines.length > MOST_LINES) this.lines.splice(0, this.lines.length - MOST_LINES);
+    for (const page of this.listening) this.sendLine(page, line);
+  }
+
+  /** A page has notes drawn on it that were not sent: it says so, and says when they are gone. */
+  inked = false;
+  /** Whoever is waiting for a drawing that was asked for, by the number it was asked with. */
+  private asked = new Map<number, (drawing: Drawing | null) => void>();
+  private asks = 0;
+
+  /**
+   * Asks the page for what is drawn on it, to go with something asked: the picture and what was drawn over, or
+   * null when no page has ink, and when none answers in `ms`. The page rubs its ink out once this has it.
+   */
+  drawing(ms = 5000): Promise<Drawing | null> {
+    if (!this.inked || !this.listening.size) return Promise.resolve(null);
+    const n = ++this.asks;
+    for (const page of this.listening) page.write(`event: draw\ndata: ${JSON.stringify({ n })}\n\n`);
+    return new Promise((done) => {
+      const timer = setTimeout(() => {
+        this.asked.delete(n);
+        done(null);
+      }, ms);
+      this.asked.set(n, (drawing) => {
+        clearTimeout(timer);
+        this.asked.delete(n);
+        done(drawing);
+      });
+    });
+  }
+
+  private sendLine(page: ServerResponse, line: Line): void {
+    page.write(`event: log\ndata: ${JSON.stringify(line)}\n\n`);
+  }
+
+  /** The tool that is on. */
+  get tool(): Tool {
+    return this.pointing ? "inspect" : this.state.pencil ? "pencil" : this.state.text ? "text" : this.state.comment ? "comment" : "point";
+  }
+
+  /** Puts a tool on in place of the one that is. Gives the one now on. */
+  setTool(to: Tool): Tool {
+    if (to !== "pencil" && to !== "text" && to !== "comment") {
+      this.point(to === "inspect");
+      this.tell({ pencil: undefined, text: undefined, comment: undefined });
+    } else if (this.tool !== to) {
+      // The pencil and text take pointing's place, and each other's, in one telling.
+      const was = this.pointing;
+      if (was) this.pointed = [];
+      this.tell({ pointing: undefined, pencil: to === "pencil" ? true : undefined, text: to === "text" ? true : undefined, comment: to === "comment" ? true : undefined });
+      if (was) this.on.heard({ type: "point", on: false });
+    }
+    return this.tool;
   }
 
   /** Starts answering on this machine only, and gives the port. 0 is any free port. Fails when the port is taken. */
@@ -168,15 +319,82 @@ export class Channel {
     return typeof at === "object" && at ? at.port : port;
   }
 
+  /**
+   * Opens for a pi that may be one of several. `door` is the port the tag names: it is taken when it is free,
+   * and when another pi has it this channel opens on a port of its own and keeps trying for the door, so that
+   * someone answers there for as long as any pi is in the mode. A record of this pi is kept for the others.
+   * Gives this channel's own port.
+   */
+  async join(door: number = PORT): Promise<number> {
+    let port: number;
+    try {
+      port = await this.open(door);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+      port = await this.open(0);
+      this.knocking = setInterval(() => this.knock(door), KNOCK);
+      this.knocking.unref();
+    }
+    if (this.running) write(this.running.dir, { pid: process.pid, cwd: this.running.cwd, port, started: Date.now() });
+    return port;
+  }
+
+  /** Tries for the tag's port, and answers there as well when it is to be had. */
+  private knock(door: number): void {
+    if (!this.server || this.door) return;
+    const made = createServer((request, response) => void this.answer(request, response));
+    made.once("error", () => {});
+    made.listen(door, "127.0.0.1", () => {
+      if (!this.server || this.door) return void made.close();
+      this.door = made;
+      clearInterval(this.knocking);
+    });
+  }
+
+  /** The port of the pi whose app a page at `origin` is of, or null when there is none. Alone, this is the pi. */
+  private async mine(origin: string): Promise<number | null> {
+    const own = this.server?.address();
+    if (!this.running) return typeof own === "object" && own ? own.port : null;
+    const port = portOf(origin);
+    if (port === null) return null;
+    let found = this.folders.get(port);
+    if (!found || Date.now() - found.at > FOLDER_FOR) {
+      found = { folder: await folderOf(port), at: Date.now() };
+      this.folders.set(port, found);
+    }
+    return found.folder ? (nearest(found.folder, all(this.running.dir))?.port ?? null) : null;
+  }
+
+  /** Pablo is put away by a page: the pages are still answered and told, with no tool on and nothing pointed at. */
+  rest(): void {
+    this.pointed = [];
+    this.left = null;
+    this.inked = false;
+    for (const give of [...this.asked.values()]) give(null);
+    this.tell({ pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined, working: false, file: null, at: null, resting: true });
+  }
+
+  /** Pablo is started again. */
+  wake(): void {
+    this.tell({ resting: undefined });
+  }
+
   close(): void {
     const had = this.listening.size;
     this.listening.clear();
-    this.server?.closeAllConnections();
-    this.server?.close();
+    clearInterval(this.knocking);
+    for (const server of [this.server, this.door]) {
+      server?.closeAllConnections();
+      server?.close();
+    }
+    if (this.server && this.running) remove(this.running.dir, process.pid);
     this.server = null;
+    this.door = null;
     this.pointed = [];
     this.left = null;
-    this.state = { ...this.state, pointing: undefined, recording: undefined };
+    this.inked = false;
+    for (const give of [...this.asked.values()]) give(null);
+    this.state = { ...this.state, pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, resting: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined };
     if (had) this.on.pages(0);
   }
 
@@ -204,40 +422,110 @@ export class Channel {
     // The scripts say nothing of the project, and a tag fetches them without saying whose page it is.
     if (request.method === "GET" && Object.hasOwn(SCRIPTS, url.pathname)) return end(200, readFileSync(SCRIPTS[url.pathname], "utf8"), "text/javascript; charset=utf-8");
     if (!local(origin)) return end(403, "Not allowed.");
+    // Which pi is this page's own. Only a browser's page says whose it is, so no one else is told of any.
+    if (request.method === "GET" && url.pathname === "/mine") return end(200, JSON.stringify({ port: origin ? await this.mine(origin) : null }), "application/json; charset=utf-8");
     if (request.method === "GET" && url.pathname === "/events") {
       response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive", ...(origin ? { "Access-Control-Allow-Origin": origin, Vary: "Origin" } : {}) });
       this.listening.add(response);
       this.send(response);
+      for (const line of this.lines) this.sendLine(response, line);
       this.on.pages(this.listening.size);
       response.on("close", () => {
         if (this.listening.delete(response)) this.on.pages(this.listening.size);
+        // Ink is a page's own: with no page left there is none to ask for.
+        if (!this.listening.size) this.inked = false;
       });
       return;
     }
     if (request.method === "GET" && url.pathname === "/pointed") return end(200, JSON.stringify({ pointing: this.pointing, pointed: this.pointed, line: this.told() }), "application/json; charset=utf-8");
     if (request.method === "GET" && url.pathname === "/keys") return end(200, JSON.stringify({ keys: this.keys }), "application/json; charset=utf-8");
-    if (request.method === "POST" && ["/point", "/record", "/keys"].includes(url.pathname)) {
+    if (request.method === "POST" && ["/point", "/tool", "/record", "/keys"].includes(url.pathname)) {
       let raw = "";
       for await (const part of request) {
         raw += part;
         if (raw.length > MAX_BYTES) return end(400, "Too long.");
       }
-      let sent: { on?: unknown; keys?: unknown } = {};
+      let sent: { on?: unknown; keys?: unknown; tool?: unknown } = {};
       try {
         if (raw.trim()) sent = JSON.parse(raw) ?? {};
       } catch {
         return end(400, "Not understood.");
       }
       const json = "application/json; charset=utf-8";
-      if (url.pathname === "/point") {
-        // A page that switches it off was pointing with a key now let go.
-        const line = origin && sent.on === false && this.pointing ? describeAll(this.pointed) : null;
-        const now = this.point(typeof sent.on === "boolean" ? sent.on : undefined);
+      if (url.pathname === "/point" || url.pathname === "/tool") {
+        const tool = TOOLS.find((one) => one === sent.tool);
+        if (url.pathname === "/tool" && !tool) return end(400, "No such tool.");
+        const on = tool ? tool === "inspect" : typeof sent.on === "boolean" ? sent.on : undefined;
+        // A page that switches it off was pointing, with a key now let go or with the tool it now leaves.
+        const line = origin && on === false && this.pointing ? describeAll(this.pointed) : null;
+        const now = tool ? this.setTool(tool) === "inspect" : this.point(on);
         if (line && !now) this.left = { line, at: Date.now() };
-        return end(200, JSON.stringify({ pointing: now }), json);
+        return end(200, JSON.stringify(tool ? { tool: this.tool } : { pointing: now }), json);
       }
       if (url.pathname === "/record") return end(200, JSON.stringify({ recording: this.record(sent.on === true) }), json);
       return this.setKeys(sent.keys) ? end(200, JSON.stringify({ keys: this.keys }), json) : end(400, "No keys.");
+    }
+    // Comments left on the page, sent one or all together: each with its notes and what it was left on.
+    if (request.method === "POST" && url.pathname === "/comment") {
+      let raw = "";
+      for await (const part of request) {
+        raw += part;
+        if (raw.length > MAX_DRAWN) return end(400, "Too long.");
+      }
+      let sent: { comments?: unknown } | null = null;
+      try {
+        sent = JSON.parse(raw);
+      } catch {}
+      const comments = sent && typeof sent === "object" ? takenComments(sent.comments) : [];
+      if (!comments.length) return end(400, "Not understood.");
+      this.on.heard({ type: "comments", comments });
+      return end(200, JSON.stringify({ taken: true }), "application/json; charset=utf-8");
+    }
+    // Where a page's dials are, said a little after they were last moved.
+    if (request.method === "POST" && url.pathname === "/dials") {
+      let raw = "";
+      for await (const part of request) {
+        raw += part;
+        if (raw.length > MAX_BYTES) return end(400, "Too long.");
+      }
+      let sent: { values?: unknown } | null = null;
+      try {
+        sent = JSON.parse(raw);
+      } catch {}
+      if (!sent || typeof sent !== "object" || !isValues(sent.values)) return end(400, "Not understood.");
+      this.on.heard({ type: "dialValues", values: sent.values });
+      return end(200, JSON.stringify({ taken: true }), "application/json; charset=utf-8");
+    }
+    if (request.method === "POST" && url.pathname === "/draw") {
+      // What is too long is heard out and dropped: a browser cut off while sending is told nothing at all.
+      let raw = "";
+      let long = false;
+      for await (const part of request) {
+        if (!long) raw += part;
+        if (raw.length > MAX_DRAWN) {
+          long = true;
+          raw = "";
+        }
+      }
+      if (long) return end(400, "Too long.");
+      let sent: { picture?: unknown; marks?: unknown; asked?: unknown } | null = null;
+      try {
+        sent = JSON.parse(raw);
+      } catch {}
+      if (!sent || typeof sent !== "object") return end(400, "Not understood.");
+      // What is no picture is left out, and the rest still goes: what was drawn over says the most.
+      const found = typeof sent.picture === "string" ? PICTURE.exec(sent.picture) : null;
+      const drawing: Drawing = { picture: found ? { data: found[2], mimeType: found[1] } : null, marks: takenMarks(sent.marks) };
+      // A drawing that was asked for goes to whoever asked, with what was said. One nobody waits for any
+      // longer is not taken, and the page keeps its ink.
+      if (sent.asked !== undefined) {
+        const give = typeof sent.asked === "number" ? this.asked.get(sent.asked) : undefined;
+        if (!give) return end(409, "Not waited for.");
+        give(drawing);
+        return end(200, JSON.stringify({ taken: true }), "application/json; charset=utf-8");
+      }
+      this.on.heard({ type: "drawing", ...drawing });
+      return end(200, JSON.stringify({ taken: true }), "application/json; charset=utf-8");
     }
     if (request.method === "POST" && url.pathname === "/say") {
       let raw = "";
@@ -253,7 +541,11 @@ export class Channel {
       }
       if (!said || typeof said !== "object" || typeof (said as Said).type !== "string") return end(400, "Not understood.");
       // What a page points at is kept here, for whoever asks. With pointing off, a page points at nothing.
-      if ((said as Said).type === "pointed") this.pointed = this.pointing ? takenAll(said as Said) : [];
+      // And what it says it keeps locked after: that, and nothing the pointer is only over.
+      if ((said as Said).type === "pointed") this.pointed = this.pointing ? takenAll(said as Said) : (said as Said).kept === true ? takenAll(said as Said).filter((one) => !one.hover) : [];
+      if ((said as Said).type === "ink") this.inked = (said as Said).on === true;
+      // A page just loaded has no ink: the page it took the place of may not have been seen to go yet.
+      if ((said as Said).type === "hello") this.inked = false;
       this.on.heard(said as Said);
       return end(200, "ok");
     }

@@ -151,13 +151,16 @@ test("the tag in preview-head.html puts the layer in the story's frame: it says 
     const hello = await heardOf((one) => one.type === "hello");
     assert.match(String(hello?.url), /iframe\.html/);
     assert.equal(await tab.evaluate(() => typeof window.__pablo), "undefined", "Storybook's own page around the story is left alone");
+    // The toolbar is in the frame, where it can be seen, and its light says what pi is doing.
     channel.tell({ working: true });
-    await frame.waitForFunction(() => document.querySelector("pablo-overlay").shadowRoot.querySelector(".badge").dataset.state === "working");
-    const badge = await frame.evaluate(() => {
-      const box = document.querySelector("pablo-overlay").shadowRoot.querySelector(".badge").getBoundingClientRect();
-      return box.width > 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+    await frame.waitForFunction(() => window.__pablo.state?.working === true);
+    const toolbar = await frame.evaluate(() => {
+      const bar = document.querySelector("pablo-overlay").shadowRoot.querySelector(".toolbar");
+      const box = bar.getBoundingClientRect();
+      return { there: bar.classList.contains("there"), inside: box.width > 0 && box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight, light: bar.querySelector(".light")?.dataset.state };
     });
-    assert.ok(badge, "the badge is inside the frame, where it can be seen");
+    assert.ok(toolbar.there && toolbar.inside, JSON.stringify(toolbar));
+    assert.equal(toolbar.light, "working");
   } finally {
     await tab.close();
   }

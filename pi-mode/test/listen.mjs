@@ -8,6 +8,10 @@ export async function listen(url, origin) {
   if (response.status !== 200) throw new Error(`The channel answered ${response.status}.`);
   const told = [];
   const waiting = [];
+  /** The lines of the status panel it was sent, in order. */
+  const lines = [];
+  /** Each time it was asked for what is drawn on it, in order. */
+  const asks = [];
   (async () => {
     let buffer = "";
     const decoder = new TextDecoder();
@@ -16,10 +20,20 @@ export async function listen(url, origin) {
         buffer += decoder.decode(part, { stream: true });
         let end;
         while ((end = buffer.indexOf("\n\n")) >= 0) {
-          const data = buffer.slice(0, end).split("\n").filter((line) => line.startsWith("data: ")).map((line) => line.slice(6)).join("\n");
+          const block = buffer.slice(0, end).split("\n");
+          const data = block.filter((line) => line.startsWith("data: ")).map((line) => line.slice(6)).join("\n");
           buffer = buffer.slice(end + 2);
           if (!data) continue;
           const value = JSON.parse(data);
+          // A line of the status panel comes under a name of its own, and is no part of how things stand.
+          if (block.includes("event: log")) {
+            lines.push(value);
+            continue;
+          }
+          if (block.includes("event: draw")) {
+            asks.push(value);
+            continue;
+          }
           const wait = waiting.shift();
           if (wait) wait(value);
           else told.push(value);
@@ -40,6 +54,8 @@ export async function listen(url, origin) {
               done(value);
             });
           }),
+    lines,
+    asks,
     close: () => stop.abort(),
   };
 }
@@ -49,12 +65,15 @@ export async function listen(url, origin) {
  * hello, and says each piece of a change is drawn as soon as it is told of it. `drawn: false` makes it one
  * that never says so, and `failing` one that shows an error of its development server's when it says hello.
  * It listens once `join` finds pi answering at `at`, and stops when pi stops answering there.
- * `say` says something more to pi, `told` is every state it was told with when (`heardAt`, in ms), and
+ * `say` says something more to pi, `told` is every state it was told with when (`heardAt`, in ms), `lines`
+ * is every line of the status panel it was sent, and
  * `close` takes the page away.
  */
 export function watcher(at, origin, { drawn = true, failing = false } = {}) {
   let open = null;
   const told = [];
+  /** The lines of the status panel it was sent. */
+  const lines = [];
   const say = (said) => fetch(`${at}/say`, { method: "POST", headers: { Origin: origin }, body: JSON.stringify(said) }).then((response) => response.ok, () => false);
   /** Listens, if pi is answering there and it is not listening already. Gives whether it is listening now. */
   async function join() {
@@ -76,9 +95,14 @@ export function watcher(at, origin, { drawn = true, failing = false } = {}) {
           buffer += decoder.decode(part, { stream: true });
           let end;
           while ((end = buffer.indexOf("\n\n")) >= 0) {
-            const data = buffer.slice(0, end).split("\n").filter((line) => line.startsWith("data: ")).map((line) => line.slice(6)).join("\n");
+            const block = buffer.slice(0, end).split("\n");
+            const data = block.filter((line) => line.startsWith("data: ")).map((line) => line.slice(6)).join("\n");
             buffer = buffer.slice(end + 2);
             if (!data) continue;
+            if (block.includes("event: log")) {
+              lines.push(JSON.parse(data));
+              continue;
+            }
             const state = JSON.parse(data);
             told.push({ ...state, heardAt: performance.now() });
             if (drawn && state.at?.early && state.at.piece) void say({ type: "drawn", piece: state.at.piece });
@@ -102,7 +126,7 @@ export function watcher(at, origin, { drawn = true, failing = false } = {}) {
     }
     return true;
   }
-  return { join, joined, say, told, close: () => open?.abort() };
+  return { join, joined, say, told, lines, close: () => open?.abort() };
 }
 
 /** A port nothing is using now. */
