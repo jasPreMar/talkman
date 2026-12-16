@@ -10,6 +10,8 @@ export async function listen(url, origin) {
   const waiting = [];
   /** The lines of the status panel it was sent, in order. */
   const lines = [];
+  /** Each time it was asked for what is drawn on it, in order. */
+  const asks = [];
   (async () => {
     let buffer = "";
     const decoder = new TextDecoder();
@@ -26,6 +28,10 @@ export async function listen(url, origin) {
           // A line of the status panel comes under a name of its own, and is no part of how things stand.
           if (block.includes("event: log")) {
             lines.push(value);
+            continue;
+          }
+          if (block.includes("event: draw")) {
+            asks.push(value);
             continue;
           }
           const wait = waiting.shift();
@@ -49,6 +55,7 @@ export async function listen(url, origin) {
             });
           }),
     lines,
+    asks,
     close: () => stop.abort(),
   };
 }

@@ -154,6 +154,22 @@ test("a page is told that the computer cannot be heard when nothing is there to 
   page.close();
 });
 
+test("a page is told while a voice is being heard, and that it is over when the voice goes quiet", { skip: deaf }, async () => {
+  const { pi, at } = await project([], { env: { PABLO_VOICE_FILE: join(MODEL, "test_wavs", "0.wav") } });
+  await pi.prompt("/pablo");
+  const told = await listen(`${at}/events`, ORIGIN);
+  let now;
+  const seen = [];
+  const until = Date.now() + 20_000;
+  do {
+    now = await told.next(20_000);
+    seen.push(now.speaking);
+  } while (!(seen.includes(true) && now.speaking === undefined) && Date.now() < until);
+  assert.equal(seen.includes(true), true, "the page was not told a voice was heard");
+  assert.equal(now.speaking, undefined, "the page was not told the voice was over");
+  told.close();
+});
+
 test("a page is told when the computer is heard and when it is not, and a page that says computer switches it", { skip: deaf }, async () => {
   const { pi, at } = await project([], { env: { PABLO_VOICE_TAP: TAP } });
   const say = (type) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type }) });
@@ -167,24 +183,61 @@ test("a page is told when the computer is heard and when it is not, and a page t
   assert.equal((await page.next()).computer, "off");
   await pi.prompt("/voice computer");
   assert.equal((await page.next()).computer, "on");
-  // Listening switched off takes the computer with it.
+  // Listening switched off stops the computer being heard with it, and the switch for it stays as it was set.
   await pi.prompt("/voice");
   const off = await page.next();
   assert.equal(off.hearing, "off");
-  assert.equal(off.computer, "off");
+  assert.equal(off.computer, "on");
+  // Switched while nothing is listened to, it is only set: listening does not start.
+  await say("computer");
+  const set = await page.next();
+  assert.deepEqual([set.hearing, set.computer], ["off", "off"]);
+  await say("computer");
+  assert.equal((await page.next()).computer, "on");
+  // Listening again, the computer is heard again.
+  await pi.prompt("/voice");
+  const again = await page.next();
+  assert.deepEqual([again.hearing, again.computer], [undefined, "on"]);
   page.close();
 });
 
-test("a page that says end has Pablo mode switched off, as /pablo does, and is told pi is gone", async () => {
+test("a page that says end has Pablo mode switched off but is not left: it is told Pablo rests, and a page that says start, or /pablo, has the mode on again", async () => {
   const { pi, at } = await project([]);
+  const say = (type) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type }) });
+  const until = async (test) => {
+    let now;
+    do now = await page.next();
+    while (!test(now));
+    return now;
+  };
   await pi.prompt("/pablo");
+  await pi.prompt("/point on");
   assert.equal(status(pi.records), "pablo");
   const page = await listen(`${at}/events`, ORIGIN);
-  await page.next();
-  await fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type: "end" }) });
+  assert.equal((await page.next()).resting, undefined);
+  // Start does nothing while the mode is on.
+  await say("start");
+  await say("end");
+  // Resting, the mode is off and nothing is pointed with; the page is still told.
+  const resting = await until((now) => now.resting === true);
+  assert.equal(resting.pointing, undefined);
   for (let tries = 0; tries < 100 && status(pi.records) !== undefined; tries++) await new Promise((done) => setTimeout(done, 20));
   assert.equal(status(pi.records), undefined);
   assert.match(notices(pi.records).join("\n"), /Pablo mode is off/);
+  assert.equal(await answers(at), true);
+  await say("start");
+  await until((now) => now.resting === undefined);
+  for (let tries = 0; tries < 100 && status(pi.records) !== "pablo"; tries++) await new Promise((done) => setTimeout(done, 20));
+  assert.equal(status(pi.records), "pablo");
+  // And from the terminal: /pablo while it rests is Pablo on again, and /pablo then leaves the page as it always did.
+  await say("end");
+  await until((now) => now.resting === true);
+  for (let tries = 0; tries < 100 && status(pi.records) !== undefined; tries++) await new Promise((done) => setTimeout(done, 20));
+  await pi.prompt("/pablo");
+  await until((now) => now.resting === undefined);
+  assert.equal(status(pi.records), "pablo");
+  await pi.prompt("/pablo");
+  await eventually(async () => !(await answers(at)));
   page.close();
 });
 
@@ -612,6 +665,70 @@ test("a drawing is given to a model that takes pictures as one message: what to 
   page.close();
 });
 
+test("a page that says stop while pi works stops what it is doing, as Escape in pi does, and Pablo stays on; said while pi waits, it does nothing", async () => {
+  const { pi, at, cwd } = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }], { delay: 1500 });
+  const say = (type) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type }) });
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await page.next();
+  await say("stop");
+  const asked = pi.prompt("greet");
+  let now;
+  do now = await page.next();
+  while (!now.working);
+  await say("stop");
+  do now = await page.next();
+  while (now.working);
+  await asked.catch(() => {});
+  assert.match(now.line, /^Stopped\./);
+  assert.match(readFileSync(join(cwd, "src/page.jsx"), "utf8"), /Welcome/);
+  assert.match(status(pi.records), /^pablo/);
+  assert.equal(now.resting, undefined);
+  page.close();
+});
+
+test("a page is told how much of the model's limit is used, when the service's reply says", async () => {
+  const { pi, at } = await project([{ says: "say hello", then: [{ text: "hello" }] }], { headers: { "x-ratelimit-limit-tokens": "1000", "x-ratelimit-remaining-tokens": "400" } });
+  await pi.prompt("/pablo");
+  const page = await listen(`${at}/events`, ORIGIN);
+  assert.equal((await page.next()).usage, undefined);
+  await pi.prompt("say hello");
+  let now;
+  do now = await page.next();
+  while (now.usage === undefined);
+  assert.equal(now.usage, 0.6);
+  page.close();
+});
+
+test("what is typed on the status panel's line is asked of pi as if typed in the terminal", async () => {
+  const { pi, at, cwd } = await project([{ says: "say hello", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }], { args: ["--pablo"] });
+  await pi.prompt("/point off");
+  const page = await listen(`${at}/events`, ORIGIN);
+  const say = (more) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type: "ask", ...more }) });
+  await say({ text: "   " });
+  await say({ text: 7 });
+  await say({ text: " say hello " });
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.deepEqual(lastAsked(pi), ["say hello"]);
+  assert.match(readFileSync(join(cwd, "src/page.jsx"), "utf8"), /Hello/);
+  assert.equal(linesOf(page, ["asked"])[0], "asked: say hello");
+  assert.equal(pi.requests().length >= 1 && linesOf(page, ["asked"]).length, 1);
+  page.close();
+});
+
+test("comments sent from a page are given to the model as one message, each note with what it was left on", async () => {
+  const { pi, at, cwd } = await project([{ says: "Comments", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }], { args: ["--pablo"] });
+  await pi.prompt("/point off");
+  const page = await listen(`${at}/events`, ORIGIN);
+  const sent = await fetch(`${at}/comment`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ comments: [{ notes: ["make it friendlier", "and shorter"], all: [{ tag: "h1", text: "Welcome", file: "src/page.jsx", line: 2 }] }] }) });
+  assert.equal(sent.status, 200);
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.deepEqual(lastAsked(pi), ['Comments were left on the page. Do what they ask.\nComment "make it friendlier" on: <h1> "Welcome" (src/page.jsx:2)\nComment "and shorter" on: <h1> "Welcome" (src/page.jsx:2)']);
+  assert.match(readFileSync(join(cwd, "src/page.jsx"), "utf8"), /Hello/);
+  assert.deepEqual(linesOf(page, ["asked", "pointed"]).slice(0, 3), ["asked: Sent 1 comment.", 'pointed: Comment "make it friendlier" on: <h1> "Welcome" (src/page.jsx:2)', 'pointed: Comment "and shorter" on: <h1> "Welcome" (src/page.jsx:2)']);
+  page.close();
+});
+
 test("a drawing for a model that takes no pictures is given as what was drawn over, without one, and the panel says so", async () => {
   const { pi, at } = await project(noted, { args: ["--pablo"] });
   await pi.prompt("/point off");
@@ -635,6 +752,76 @@ test("a drawing whose picture could not be taken goes without it and the panel s
   await eventually(() => page.lines.some((line) => line.kind === "outcome"));
   assert.match(lastAsked(pi)[0], /^Notes were drawn on the page\.\nDrawn around/);
   assert.equal(linesOf(page, ["notice"]).includes("notice: The picture could not be taken. pi was told what was drawn over."), true, linesOf(page, ["notice"]).join("\n"));
+  page.close();
+});
+
+/** A page with ink on it, that sends its drawing each time it is asked for it. */
+async function inkedPage(at, sent = { picture: SHOT, marks: MARKS_DRAWN }) {
+  const page = await listen(`${at}/events`, ORIGIN);
+  const ink = (on) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type: "ink", on }) });
+  await ink(true);
+  let answered = 0;
+  const timer = setInterval(async () => {
+    if (page.asks.length <= answered) return;
+    const { n } = page.asks[answered++];
+    // Sent, the ink is gone, as a real page's is.
+    if ((await draw(at, { ...sent, asked: n })).ok) await ink(false);
+  }, 20);
+  // A test that fails before it closes the page is not kept waiting by this.
+  timer.unref();
+  return { ...page, close: () => (clearInterval(timer), page.close()) };
+}
+const helloed = [{ says: "say hello", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }];
+const ALONG = "Notes are drawn on the page in pink, and go with what is asked.";
+const LINES_DRAWN = 'Drawn around: <h1> "Welcome" (src/page.jsx:2)\nDrawn on: <button> "Start" (src/button.jsx:1)';
+
+test("what is asked while a page has ink goes as one message with the drawing: what was drawn over, the words, and the picture", async () => {
+  const { pi, at, cwd } = await project(helloed, { args: ["--pablo"], pictures: true });
+  await pi.prompt("/point off");
+  const page = await inkedPage(at);
+  await pi.prompt("make this say hello");
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.deepEqual(lastAsked(pi), [`${ALONG}\n${LINES_DRAWN}\nmake this say hello`, SHOT.slice(0, 40)]);
+  assert.match(readFileSync(join(cwd, "src/page.jsx"), "utf8"), /Hello/);
+  assert.deepEqual(linesOf(page), ["asked: make this say hello", ...LINES_DRAWN.split("\n").map((line) => `pointed: ${line}`), "doing: Editing src/page.jsx", "outcome: Changed src/page.jsx."]);
+  // The ink went with that: what is asked next goes by itself.
+  await pi.prompt("say hello again");
+  assert.deepEqual(lastAsked(pi), ["say hello again"]);
+  page.close();
+});
+
+test("with ink, a model that takes no pictures is given what was drawn over with the words; a command is given nothing", async () => {
+  const { pi, at } = await project(helloed, { args: ["--pablo"] });
+  await pi.prompt("/point off");
+  const page = await inkedPage(at);
+  // A command is not something asked: the ink stays for what is.
+  assert.deepEqual(page.asks, []);
+  await pi.prompt("make this say hello");
+  assert.deepEqual(lastAsked(pi), [`Notes were drawn on the page, and go with what is asked.\n${LINES_DRAWN}\nmake this say hello`]);
+  assert.equal(page.asks.length, 1);
+  page.close();
+});
+
+test("words asked again with more said, as a voice does when it goes on, carry the drawing the first had", async () => {
+  const { pi, at } = await project([{ says: "say hello", then: [{ text: "done" }] }], { args: ["--pablo"], pictures: true });
+  await pi.prompt("/point off");
+  const page = await inkedPage(at);
+  await pi.prompt("make this say hello");
+  await pi.prompt("make this say hello and make it bigger");
+  assert.deepEqual(lastAsked(pi), [`${ALONG}\n${LINES_DRAWN}\nmake this say hello and make it bigger`, SHOT.slice(0, 40)]);
+  // Other words do not.
+  await pi.prompt("now say hello in red");
+  assert.deepEqual(lastAsked(pi), ["now say hello in red"]);
+  page.close();
+});
+
+test("words written on the page are given to the model with what they were written on", async () => {
+  const { pi, at } = await project(noted, { args: ["--pablo"], pictures: true });
+  await pi.prompt("/point off");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await draw(at, { picture: SHOT, marks: [{ how: "on", note: "make this say Hello", all: MARKS_DRAWN[0].all }, { how: "on", note: "more room", all: [] }] });
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.deepEqual(lastAsked(pi), ['Notes are drawn on the page in pink. Do what they ask.\nWritten "make this say Hello" on: <h1> "Welcome" (src/page.jsx:2)\nWritten on the page, on nothing of its own: "more room"', SHOT.slice(0, 40)]);
   page.close();
 });
 

@@ -21,8 +21,9 @@ import { Type } from "typebox";
 import { join, relative } from "node:path";
 import { ended, note, recovered, went } from "./outcome.ts";
 import { settingsFile } from "./keys.ts";
-import { Channel, PORT, type Said } from "./page.ts";
-import { describeMarks, type Mark } from "./pointed.ts";
+import { usedOf } from "./usage.ts";
+import { Channel, type Drawing, PORT, type Said } from "./page.ts";
+import { type Comment, describeComments, describeMarks, type Mark } from "./pointed.ts";
 import { fileOf } from "./paths.ts";
 import { rangesOf } from "./lines.ts";
 import { lineTools } from "./linetools.ts";
@@ -31,13 +32,15 @@ import { changed, found, pathOf } from "./where.ts";
 import { RULES, RULES_BY_LINE } from "./rules.ts";
 import { quiet } from "./quiet.ts";
 import { runningDir } from "./running.ts";
-import { disk, type Entry, History, type Step } from "./steps.ts";
+import { disk, type Entry, History, type Step, type Values } from "./steps.ts";
 import { Records } from "./stream/record.ts";
 import { type Early, Speculator } from "./stream/speculate.ts";
 import { swapping } from "./stream/swap.ts";
 import { DEFAULT_TIERS, routing } from "./route/router.ts";
 import { tiersFrom } from "./route/tiers.ts";
 import { asked as askedFor, type Choice, choicesFrom, offered } from "./picker.ts";
+import { DIALS, DialTool, type Kept as DialsKept, MADE, type Outcome, whyOf } from "./dials/tool.ts";
+import { outOf } from "./dials/held.ts";
 
 /** What the model may use while the mode is on: reading, searching, editing, and going back. */
 const READ_AND_EDIT = ["read", "grep", "find", "edit", "write"];
@@ -116,7 +119,7 @@ export default function pablo(pi: ExtensionAPI): void {
   let on = false;
   /** The tools pi had before the mode was switched on, to give back when it is switched off. */
   let own: string[] | undefined;
-  let history = new History(disk);
+  let history = new History(disk, [], undefined, outOf);
   /** What the model is to be told at its next turn about changes taken back or put forward. */
   let notes: string[] = [];
   /** For each file, whether its last edit could not be made ("" is an edit that never had a file). */
@@ -148,6 +151,10 @@ export default function pablo(pi: ExtensionAPI): void {
     early.flush();
     soon();
   }
+  /** A page put Pablo away: the mode is off, and the channel stays so that the page can start it again. */
+  let resting = false;
+  /** A line said when pi started, kept for the first page to say hello. */
+  let unshown: string | null = null;
   const channel = new Channel({
     heard(said: Said) {
       if (said.type === "hello" && typeof said.url === "string") {
@@ -158,6 +165,9 @@ export default function pablo(pi: ExtensionAPI): void {
         }
         ui?.setStatus(PAGE_STATUS, pageName ? `page · ${pageName}` : "page");
         channel.log("notice", pageName ? `Page joined: ${pageName}` : "Page joined.");
+        // What was put back when pi started, before any page was there to be shown it.
+        if (unshown) channel.log("notice", unshown, { level: "warning" });
+        unshown = null;
       }
       if (said.type === "hello" || said.type === "page") {
         const was = failing;
@@ -186,10 +196,28 @@ export default function pablo(pi: ExtensionAPI): void {
       if (said.type === "model" && on && last) void pick(said.id, last).catch((error) => ui?.notify(`The model could not be changed: ${error}`, "warning"));
       // A page may send what was drawn on it with the pencil.
       if (said.type === "drawing" && on && last) sendDrawing(said, last);
-      // A page's End leaves the mode, as `/pablo` does: once the page has been answered, since leaving closes the channel.
+      // A page may switch the dials tool, as `/dials` does.
+      if (said.type === "dials" && on && last) void dials.toggle(last.model);
+      if (said.type === "dialValues" && on) dials.values(said.values as Values);
+      // What is typed on the status panel's line is asked as if typed here. While pi works it is what it does next.
+      if (said.type === "ask" && on && last && typeof said.text === "string" && said.text.trim()) pi.sendUserMessage(said.text.trim(), last.isIdle() ? undefined : { deliverAs: "followUp" });
+      // And the comments left on it.
+      if (said.type === "comments" && on && last) sendComments(said, last);
+      // A page's End puts Pablo away: the mode is off, as `/pablo` leaves it, but the page is still answered,
+      // so that it can start Pablo again.
       if (said.type === "end" && on && last) {
         const ctx = last;
-        setTimeout(() => void switchMode(false, ctx), 0);
+        setTimeout(async () => {
+          resting = true;
+          await switchMode(false, ctx);
+          if (on) resting = false;
+        }, 0);
+      }
+      // A page's Stop stops what pi is doing, as Escape here does. The mode stays on.
+      if (said.type === "stop" && on && last && !last.isIdle()) last.abort();
+      if (said.type === "start" && !on && resting && last) {
+        const ctx = last;
+        setTimeout(() => void switchMode(true, ctx), 0);
       }
       pi.events.emit(PAGE_SAID, said);
     },
@@ -212,14 +240,36 @@ export default function pablo(pi: ExtensionAPI): void {
   /** What the hearing last said, to say in the status panel only what is new. */
   let heardAs = "";
   pi.events.on(VOICE_SET, (data) => {
-    const { on: hears, computer } = data as { on?: boolean; computer?: string };
-    channel.tell({ hearing: hears ? undefined : "off", computer: computer === "on" || computer === "off" ? computer : undefined });
+    const { on: hears, computer, mics, mic, speaking } = data as { on?: boolean; computer?: string; mics?: unknown; mic?: unknown; speaking?: boolean };
+    // While a voice is heard the page's light says so.
+    channel.tell({ speaking: hears && speaking === true ? true : undefined });
+    // The microphones there are to choose from, where the hearing can say.
+    const known = (Array.isArray(mics) ? mics : []).filter((one): one is { id: string; name: string } => Boolean(one) && typeof one.id === "string" && typeof one.name === "string").map(({ id, name }) => ({ id, name }));
+    channel.tell({ hearing: hears ? undefined : "off", computer: computer === "on" || computer === "off" ? computer : undefined, mics: known.length ? known : undefined, mic: known.length && typeof mic === "string" ? mic : undefined });
     const now = !hears ? "Not listening." : computer === "on" ? "Listening, and hearing the computer too." : "Listening.";
     if (now !== heardAs && (hears || heardAs)) channel.log("notice", now);
     heardAs = now;
   });
   /** What a page is told of whether a change can be put back. */
   const redo = () => (history.canRedo ? (true as const) : undefined);
+
+  // The dials tool (see dials/tool.ts). Here it is only given what it needs and told when things happen.
+  const dials = new DialTool({
+    history: () => history,
+    live: () => on,
+    tell: (told) => channel.tell(told),
+    notice: (text, level) => (ui ? notice(ui, text, level) : channel.log("notice", text, { level })),
+    keep: (kept) => pi.appendEntry(DIALS, kept),
+    record: (outcome) => pi.appendEntry(MADE, outcome),
+    stepped(step) {
+      const line = ended({ step, failed: [], aborted: false, cwd: process.cwd() });
+      ui?.notify(line, "info");
+      channel.log("outcome", line, { ok: true });
+      if (last) show(last, line);
+    },
+    cwd: process.cwd(),
+    beside: join(process.cwd(), "node_modules", ".cache", "pablo"),
+  });
 
   pi.registerFlag("pablo", { description: "Start in Pablo mode", type: "boolean", default: false });
 
@@ -405,6 +455,13 @@ export default function pablo(pi: ExtensionAPI): void {
   async function page(ctx: ExtensionContext) {
     ui = ctx.ui;
     last = ctx;
+    if (!on && resting && channel.isOpen) {
+      channel.rest();
+      ctx.ui.setStatus(POINT_STATUS, undefined);
+      return;
+    }
+    resting = false;
+    channel.wake();
     if (!on) {
       channel.close();
       ctx.ui.setStatus(POINT_STATUS, undefined);
@@ -442,20 +499,25 @@ export default function pablo(pi: ExtensionAPI): void {
    * the session and never from what is active now.
    */
   async function restore(ctx: ExtensionContext, reason: string) {
+    // A panel of the history being left is taken down before the history is read again.
+    if (dials.busy) await dials.drop();
     const entries: Entry[] = [];
     let mode: Mode | undefined;
+    let dialsKept: DialsKept | undefined;
     notes = [];
     for (const entry of ctx.sessionManager.getBranch()) {
       if (entry.type !== "custom") continue;
       if (entry.customType === HISTORY) entries.push(entry.data as Entry);
       if (entry.customType === MODE) mode = entry.data as Mode;
+      if (entry.customType === DIALS) dialsKept = entry.data as DialsKept;
       if (entry.customType === NOTE) {
         const kept = entry.data as Note;
         if (kept.told) notes = [];
         else if (kept.text) notes.push(kept.text);
       }
     }
-    history = new History(disk, entries, (entry) => pi.appendEntry(HISTORY, entry));
+    history = new History(disk, entries, (entry) => pi.appendEntry(HISTORY, entry), outOf);
+    dials.restore(dialsKept);
     channel.tell({ redo: redo() });
     run = fresh();
     const flag = pi.getFlag("pablo") === true;
@@ -470,6 +532,7 @@ export default function pablo(pi: ExtensionAPI): void {
     if (on !== (mode?.on ?? false)) pi.appendEntry(MODE, { on, own } satisfies Mode);
     if (on || was) show(ctx);
     await page(ctx);
+    dials.show();
     // A new session started in the mode begins on the model that plays the standard tier, unless one was
     // named. A session carried on has the mode on record, and keeps the model it had.
     if (on) await findUsable(ctx);
@@ -480,6 +543,8 @@ export default function pablo(pi: ExtensionAPI): void {
 
   pi.on("session_start", async (event, ctx) => {
     mend(ctx);
+    ui = ctx.ui;
+    unshown = dials.recover();
     await restore(ctx, event.reason);
   });
   pi.on("session_tree", async (_event, ctx) => restore(ctx, "tree"));
@@ -499,6 +564,8 @@ export default function pablo(pi: ExtensionAPI): void {
         notice(ctx.ui, "Pablo mode can be switched when pi has finished.", "warning");
         return;
       }
+      // Nothing of the dials is left in a file once the mode is off. Done first, so the switch itself is as it was.
+      if (!next && on && dials.busy) await dials.leave();
       if (next !== on) {
         on = next;
         changeOver();
@@ -513,6 +580,7 @@ export default function pablo(pi: ExtensionAPI): void {
         pi.appendEntry(MODE, { on, own } satisfies Mode);
         ctx.ui.setStatus(STATUS, on ? "pablo" : undefined);
         await page(ctx);
+        dials.show();
         if (on) await findUsable(ctx);
         tellModel(ctx);
         await announce(ctx);
@@ -523,6 +591,8 @@ export default function pablo(pi: ExtensionAPI): void {
   /** What was written since the last thing asked is one step, and one line says what changed. */
   function close(ctx: ExtensionContext, aborted: boolean, over = true): Step | null {
     const step = history.end();
+    // The dials tool is told of every step, partway through a run or at its end.
+    if (step) dials.stepped(step);
     const failed = [...run.tried].filter(([, bad]) => bad).map(([path]) => path);
     const line = ended({ step, failed, aborted, cwd: ctx.cwd });
     // An answer in words, or the model going back, is not announced: only what was done to the files, or tried.
@@ -554,17 +624,40 @@ export default function pablo(pi: ExtensionAPI): void {
         return;
       }
     }
+    const lost = await dials.beforeMove(kind);
     const moved = kind === "undo" ? history.undo() : history.redo();
     const line = went(kind, moved, ctx.cwd);
     ctx.ui.notify(line, moved?.moved ? "info" : "warning");
     channel.log("outcome", line, moved?.moved ? { ok: true } : {});
     show(ctx, line);
+    dials.afterMove(lost);
     if (moved?.moved) {
       const text = note(kind, moved, ctx.cwd);
       notes.push(text);
       pi.appendEntry(NOTE, { text } satisfies Note);
     }
   }
+
+  pi.registerCommand("dials", {
+    description: "Switch the dials on or off (Pablo mode): after each change, a panel of dials for it. /dials model <provider> <id> names the model that makes them; /dials why says what the last one to make them did",
+    handler: async (args, ctx) => {
+      ui = ctx.ui;
+      last = ctx;
+      const [word, provider, model] = args.trim().split(/\s+/);
+      if (word === "model") return dials.name(provider, model);
+      if (word === "why") {
+        // Read from the session's record, so it is there after a reload or in a session taken up again.
+        const made = ctx.sessionManager.getBranch().filter((entry) => entry.type === "custom" && entry.customType === MADE);
+        ctx.ui.notify(whyOf((made.at(-1) as { data?: Outcome } | undefined)?.data), "info");
+        return;
+      }
+      if (!on) {
+        notice(ctx.ui, "The dials are part of Pablo mode. Switch the mode on with /pablo first.", "warning");
+        return;
+      }
+      await dials.toggle(ctx.model);
+    },
+  });
 
   // Pointing: the page shows what is under the pointer, and what is pointed at goes to the model with what
   // is asked. It is on while a key is held on the page. Which key is recorded on the page too, where every
@@ -619,20 +712,61 @@ export default function pablo(pi: ExtensionAPI): void {
     // While pi works, the drawing is what it does next.
     pi.sendUserMessage(content, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
   }
+  // Comments: a page sends those left on it, one or all together. They are what is asked, as a drawing is.
+  const COMMENTED = "Comments were left on the page. Do what they ask.";
+  function sendComments(said: Said, ctx: ExtensionContext) {
+    const comments = (said.comments ?? []) as Comment[];
+    const lines = describeComments(comments);
+    if (!lines) return;
+    channel.log("asked", `Sent ${comments.length} comment${comments.length === 1 ? "" : "s"}.`);
+    for (const one of lines.split("\n")) channel.log("pointed", one);
+    const words = `${COMMENTED}\n${lines}`;
+    drawnWords = words;
+    pi.sendUserMessage(words, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
+  }
   // What is pointed at is put ahead of what is asked, typed or spoken, at the start of a run or within one.
-  pi.on("input", async (event) => {
+  // Ink on the page goes with what is asked next, typed or spoken, as one message, and the page then rubs it
+  // out: nobody has to press Send. What was drawn over goes always, the picture when the model takes pictures.
+  const ALONG_WITH = "Notes are drawn on the page in pink, and go with what is asked.";
+  const ALONG_WITHOUT = "Notes were drawn on the page, and go with what is asked.";
+  /**
+   * The drawing that last went with something asked, and those words. A voice that goes on speaking asks the
+   * same words again with more after them, and by then the page has no ink: the drawing is carried over.
+   */
+  let carried: { text: string; sketch: Drawing } | null = null;
+  async function sketchFor(text: string): Promise<Drawing | null> {
+    const fresh = await channel.drawing();
+    const again = !fresh && carried && text.length > carried.text.length && text.startsWith(carried.text) ? carried.sketch : null;
+    const sketch = fresh ?? again;
+    carried = sketch ? { text, sketch } : null;
+    return sketch;
+  }
+  pi.on("input", async (event, ctx) => {
     // A drawing was said to the panel when it was sent, and nothing is pointed at with it but what it was drawn over.
     if (event.source === "extension" && drawnWords !== null && event.text === drawnWords) {
       drawnWords = null;
       return { action: "continue" as const };
     }
-    const line = on ? channel.told() : null;
-    const words = event.text.trim() && !event.text.startsWith("/");
+    const words = Boolean(event.text.trim()) && !event.text.startsWith("/");
+    // A panel that is up is baked before anything is told of where things are written: the page told those
+    // lines of the files with their dials in, so they are moved to where they are once baked.
+    const baked = on && words && ctx.isIdle();
+    if (baked) await dials.beforeRun();
+    const moved = (text: string | null) => (baked && text ? dials.moveLines(text) : text);
+    const line = on ? moved(channel.told()) : null;
     // The status panel is sent what was asked, as pi was given it, and what was pointed at with it.
     if (on && words) channel.log("asked", event.text);
-    if (!line || !words) return { action: "continue" as const };
-    for (const one of line.split("\n")) channel.log("pointed", one);
-    return { action: "transform" as const, text: `${line}\n${event.text}` };
+    if (on && words) dials.asked(event.text);
+    if (!on || !words) return { action: "continue" as const };
+    const sketch = await sketchFor(event.text.trim());
+    const drawn = sketch ? moved(describeMarks(sketch.marks)) : null;
+    const picture = sketch?.picture && ctx.model?.input?.includes("image") === true ? sketch.picture : null;
+    if (sketch?.picture && !picture) notice(ctx.ui, "This model takes no pictures. pi was told what was drawn over.", "warning");
+    if (!line && !drawn && !picture) return { action: "continue" as const };
+    for (const one of [...(line?.split("\n") ?? []), ...(drawn?.split("\n") ?? [])]) channel.log("pointed", one);
+    const along = drawn || picture ? [picture ? ALONG_WITH : ALONG_WITHOUT, ...(drawn ? [drawn] : [])] : [];
+    const text = [...(line ? [line] : []), ...along, event.text].join("\n");
+    return { action: "transform" as const, text, ...(picture ? { images: [...(event.images ?? []), { type: "image" as const, data: picture.data, mimeType: picture.mimeType }] } : {}) };
   });
 
   pi.registerCommand("undo", { description: "Take back the last change Pablo mode made, without asking the model", handler: async (_args, ctx) => go("undo", ctx) });
@@ -727,6 +861,8 @@ export default function pablo(pi: ExtensionAPI): void {
   }
 
   pi.on("before_agent_start", async (event) => {
+    // A panel the dials tool has up is baked before the run reads anything.
+    await dials.beforeRun();
     if (on) {
       // The role opens the prompt in place of pi's own opening. pi's is for a coding assistant, and brings rules
       // with it that tell the model to reply and to name files, which is the opposite of the role.
@@ -783,6 +919,11 @@ export default function pablo(pi: ExtensionAPI): void {
 
   // While the mode is on the model is asked for no summary of its reasoning. With the mode off the request is pi's own.
   pi.on("before_provider_request", (event) => (on && QUIET ? quiet(event.payload) : undefined));
+  // What a reply's headers say of the model's limit is told to the page, for the ring round its light.
+  pi.on("after_provider_response", (event) => {
+    const used = usedOf(event.headers ?? {});
+    if (used !== null) channel.tell({ usage: used });
+  });
 
   // Before a write: keep what the file holds. The path is made whole, so pi writes exactly the file that was kept.
   pi.on("tool_call", async (event, ctx) => {
@@ -843,16 +984,21 @@ export default function pablo(pi: ExtensionAPI): void {
     if (route.moving()) {
       history.end();
       run = fresh();
+      dials.settled(ctx.model, { again: true });
       for (const done of waiting) done(null);
       return;
     }
     const step = on || history.writing ? close(ctx, event.aborted) : null;
+    // The dials tool follows the step with a panel, once the outcome is said. Not a run that was stopped,
+    // nor one an undo is waiting to take back.
+    dials.settled(ctx.model, { panel: on && !event.aborted && !waiting.length });
     for (const done of waiting) done(step);
     channel.tell({ working: false, file: null, at: null });
   });
 
   // Nothing drawn early outlives the session it was drawn in.
   pi.on("session_shutdown", async () => {
+    await dials.leave();
     early?.takeBack();
     channel.close();
   });

@@ -29,11 +29,11 @@ export function piBin(env = process.env, has = existsSync) {
  * is the one pi starts with, as [provider, name]: by default the stand-in's first. With `model: null` pi is
  * started with no model named. With `pictures` the stand-in's models are listed as taking pictures.
  */
-export async function start({ cwd, script, args = [], bin = piBin(), extension = PACKAGE, home, session = false, delay = 0, typing = 0, quiet = 0, wait = 30_000, env: more = {}, models = ["scripted"], model: starts = ["standin", models[0]], pictures = false }) {
+export async function start({ cwd, script, args = [], bin = piBin(), extension = PACKAGE, home, session = false, delay = 0, typing = 0, quiet = 0, headers, wait = 30_000, env: more = {}, models = ["scripted"], model: starts = ["standin", models[0]], pictures = false }) {
   const made = home ? null : mkdtempSync(join(tmpdir(), "pablo-pi-home-"));
   const dir = home ?? made;
   const log = join(dir, "requests.jsonl");
-  const model = script ? await serve(script, { log, delay, typing, quiet }) : null;
+  const model = script ? await serve(script, { log, delay, typing, quiet, headers }) : null;
   // The channel to the page and the door for heard words take any free port unless a test names one, so pis run side by side never meet.
   // No tap unless a test names one: whether this machine has one built must change no test.
   // Each pi keeps its record of itself in its own folder unless a test names one to share: it never meets a real Pablo's.
@@ -152,6 +152,8 @@ export async function start({ cwd, script, args = [], bin = piBin(), extension =
     stop,
     kill,
     pid: child.pid,
+    /** pi's settings folder, where it keeps its sessions. */
+    home: dir,
     records,
     errors: () => errors,
     /** What the stand-in was asked, one entry for each request. */

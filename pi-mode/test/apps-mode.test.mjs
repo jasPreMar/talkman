@@ -116,7 +116,7 @@ test("a page is told what its own pi does, and nothing of what the other does", 
   pageOther.close();
 });
 
-test("a page's toolbar takes back and ends only its own pi", async () => {
+test("a page's toolbar takes back and puts away only its own pi", async () => {
   const { door, one, other, first, second } = await two();
   const atOther = await eventually(() => mine(door, other.origin));
   assert.ok(atOther, "the second app's page finds no Pablo");
@@ -125,10 +125,20 @@ test("a page's toolbar takes back and ends only its own pi", async () => {
   await say(atOther, other.origin, "undo");
   assert.ok(await eventually(() => other.read().includes("Welcome")), "the page's own app was not put back");
   assert.equal(one.read().includes("Hello"), true);
-  // End on the second app's page: its pi leaves the mode, and the first app's page still has its own.
+  // End on the second app's page: its Pablo is put away, which leaves it there for the page to start again,
+  // and it is that one alone that rests. The first app's page still has its own, at work.
   await say(atOther, other.origin, "end");
-  assert.ok(await eventually(async () => (await mine(door, other.origin)) === null), "the second app's page still finds a Pablo");
+  const told = async (at, origin) => {
+    const stop = new AbortController();
+    const reply = await fetch(`${at}/events`, { headers: { Origin: origin }, signal: stop.signal });
+    const { value } = await reply.body.getReader().read();
+    stop.abort();
+    return JSON.parse(new TextDecoder().decode(value).split("data: ")[1].split("\n")[0]);
+  };
+  assert.ok(await eventually(async () => (await told(atOther, other.origin)).resting === true), "the second app's Pablo does not rest");
+  assert.equal(await mine(door, other.origin), atOther);
   const atOne = await mine(door, one.origin);
+  assert.equal((await told(atOne, one.origin)).resting, undefined);
   assert.ok(atOne);
   assert.equal((await fetch(`${atOne}/pablo.js`)).status, 200);
 });
