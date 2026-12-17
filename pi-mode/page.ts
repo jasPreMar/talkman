@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 import { checked, DEFAULT_KEYS, type Keys, load, save } from "./keys.ts";
 import { describeAll, takenAll, takenComments, type Mark, takenMarks, type Pointed } from "./pointed.ts";
 import { all, folderOf, nearest, portOf, remove, write } from "./running.ts";
+import type { Values } from "./steps.ts";
 
 /** How things stand: what every page is told, whole, each time any of it changes. */
 export type State = {
@@ -70,7 +71,19 @@ export type State = {
   /** The microphones there are to listen with, and the one in use. Not there where pi cannot say. */
   mics?: { id: string; name: string }[];
   mic?: string;
+  /** The dials: "on" while a panel is up or can be, "making" while one is made for the last change, "none" where this app cannot have them. Not there when the tool is off. */
+  dials?: "on" | "making" | "none";
+  /** Why the dials cannot be had here, in a few words, with "none". */
+  dialsWhy?: string;
+  /** Values a page is to put into its dials, for a panel that came back. Not there otherwise. */
+  dialSet?: Values;
 };
+
+/** Whether what was sent is values for dials: an object of panels, each an object of dials. */
+function isValues(given: unknown): given is Values {
+  const plain = (one: unknown) => one !== null && typeof one === "object" && !Array.isArray(one);
+  return plain(given) && Object.values(given as object).every(plain);
+}
 
 /**
  * Where an edit is: the file by its whole path, since a page may know its code by that and not from the
@@ -361,7 +374,7 @@ export class Channel {
     this.left = null;
     this.inked = false;
     for (const give of [...this.asked.values()]) give(null);
-    this.tell({ pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, working: false, file: null, at: null, resting: true });
+    this.tell({ pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined, working: false, file: null, at: null, resting: true });
   }
 
   /** Talkman is started again. */
@@ -384,7 +397,7 @@ export class Channel {
     this.left = null;
     this.inked = false;
     for (const give of [...this.asked.values()]) give(null);
-    this.state = { ...this.state, pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, resting: undefined };
+    this.state = { ...this.state, pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, resting: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined };
     if (had) this.on.pages(0);
   }
 
@@ -469,6 +482,21 @@ export class Channel {
       const comments = sent && typeof sent === "object" ? takenComments(sent.comments) : [];
       if (!comments.length) return end(400, "Not understood.");
       this.on.heard({ type: "comments", comments });
+      return end(200, JSON.stringify({ taken: true }), "application/json; charset=utf-8");
+    }
+    // Where a page's dials are, said a little after they were last moved.
+    if (request.method === "POST" && url.pathname === "/dials") {
+      let raw = "";
+      for await (const part of request) {
+        raw += part;
+        if (raw.length > MAX_BYTES) return end(400, "Too long.");
+      }
+      let sent: { values?: unknown } | null = null;
+      try {
+        sent = JSON.parse(raw);
+      } catch {}
+      if (!sent || typeof sent !== "object" || !isValues(sent.values)) return end(400, "Not understood.");
+      this.on.heard({ type: "dialValues", values: sent.values });
       return end(200, JSON.stringify({ taken: true }), "application/json; charset=utf-8");
     }
     if (request.method === "POST" && url.pathname === "/draw") {

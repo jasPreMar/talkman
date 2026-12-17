@@ -599,3 +599,62 @@ test("comment is a tool as the pencil and text are", async () => {
   made.point(true);
   assert.equal(made.state.comment, undefined);
 });
+
+test("a page is told how the dials stand: making, on, or none and why, and the values to put back", async () => {
+  const { made, at } = await channel();
+  const page = await listen(`${at}/events`, PAGE);
+  await page.next();
+  made.tell({ dials: "making" });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, dials: "making" });
+  made.tell({ dials: "on", dialSet: { "talkman:card": { radius: 12, "shadow.blur": 4 } } });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, dials: "on", dialSet: { "talkman:card": { radius: 12, "shadow.blur": 4 } } });
+  made.tell({ dials: "none", dialsWhy: "DialKit needs React", dialSet: undefined });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, dials: "none", dialsWhy: "DialKit needs React" });
+  page.close();
+});
+
+test("resting and closing put the dials away", async () => {
+  const { made } = await channel();
+  const all = { dials: "none", dialsWhy: "no React", dialSet: { "talkman:x": { a: 1 } } } as const;
+  made.tell(all);
+  made.rest();
+  assert.equal(made.state.dials, undefined);
+  assert.equal(made.state.dialsWhy, undefined);
+  assert.equal(made.state.dialSet, undefined);
+  made.wake();
+  made.tell(all);
+  made.close();
+  assert.equal(made.state.dials, undefined);
+  assert.equal(made.state.dialsWhy, undefined);
+  assert.equal(made.state.dialSet, undefined);
+});
+
+test("the values a page's dials are at are heard, by panel and then by path", async () => {
+  const { heard, at } = await channel();
+  const values = { "talkman:card": { radius: 16, "shadow.blur": 8, tint: "#ff0000", on: true, spring: { type: "spring", visualDuration: 0.3, bounce: 0.2 } } };
+  const sent = await post(`${at}/dials`, { values });
+  assert.equal(sent.status, 200);
+  assert.equal(sent.headers.get("access-control-allow-origin"), PAGE);
+  assert.deepEqual(heard, [{ type: "dialValues", values }]);
+});
+
+test("what is not values for dials is refused, and nothing is heard", async () => {
+  const { heard, at } = await channel();
+  for (const body of ["not json", JSON.stringify(null), JSON.stringify({}), JSON.stringify({ values: "x" }), JSON.stringify({ values: [] }), JSON.stringify({ values: null }), JSON.stringify({ values: { "talkman:x": 3 } }), JSON.stringify({ values: { "talkman:x": [1] } }), JSON.stringify({ values: { a: { b: "x".repeat(200_000) } } })]) {
+    const sent = await fetch(`${at}/dials`, { method: "POST", headers: { Origin: PAGE }, body });
+    assert.equal(sent.status, 400, body.slice(0, 60));
+  }
+  assert.deepEqual(heard, []);
+});
+
+test("a page from elsewhere cannot tell the dials' values", async () => {
+  const { heard, at } = await channel();
+  assert.equal((await post(`${at}/dials`, { values: { "talkman:x": { a: 1 } } }, "https://example.com")).status, 403);
+  assert.deepEqual(heard, []);
+});
+
+test("a page switches the dials with what it says, as anything else it says", async () => {
+  const { heard, at } = await channel();
+  assert.equal((await post(`${at}/say`, { type: "dials" })).status, 200);
+  assert.deepEqual(heard, [{ type: "dials" }]);
+});
