@@ -1,6 +1,6 @@
 // A new, blank component for the designer to speak into existence.
 //
-// Pablo only has to decide two things: what the file is called, and where it
+// Talkman only has to decide two things: what the file is called, and where it
 // goes. Both are read from the project itself: a new component goes in the
 // folder that already holds the most components, as the same kind of file.
 import path from "node:path";

@@ -20,7 +20,7 @@ import { pickPath } from "@/lib/search";
 import { useHost, useWhere, type Host } from "@/lib/host";
 import type { Effect, PointTarget } from "@/lib/protocol";
 import { createZen } from "@/lib/zen";
-import { usePablo, type Caption, type Connection, type DesignTarget } from "@/lib/usePablo";
+import { useTalkman, type Caption, type Connection, type DesignTarget } from "@/lib/useTalkman";
 import type { View } from "@/lib/view";
 
 const CONNECTION_TEXT: Record<Connection, string> = {
@@ -38,12 +38,12 @@ const HOLD_MS = 180;
 const DOUBLE_TAP_MS = 350;
 /** After Command is released the microphone stays open this long, so the last word is not clipped. */
 const RELEASE_TAIL_MS = 250;
-/** Pablo's controls fade away once the pointer has rested this long: as long as the pointer itself takes to be put away. */
+/** Talkman's controls fade away once the pointer has rested this long: as long as the pointer itself takes to be put away. */
 const ZEN_IDLE_MS = 4000;
 /** After Command and full stop, a movement of the pointer this soon is the hand settling. */
 const ZEN_SETTLE_MS = 500;
 /** Where the browser keeps whether pointing is on. It is, until it is switched off. */
-const POINTING_KEY = "pablo.pointing";
+const POINTING_KEY = "talkman.pointing";
 /** Quick edits just appear. Only work that takes longer than this is shown as work. */
 const SLOW_WORK_MS = 700;
 /** How long the name of a change stays up after it lands. */
@@ -74,7 +74,7 @@ function canvasFrame(): CanvasFrame {
 
 const noSubscription = () => () => {};
 
-// Pablo's own surfaces follow the system's light or dark setting.
+// Talkman's own surfaces follow the system's light or dark setting.
 const DARK = "(prefers-color-scheme: dark)";
 const watchTheme = (onChange: () => void) => {
   const query = window.matchMedia(DARK);
@@ -163,9 +163,9 @@ function Workbench({
   setChatOpen,
 }: WorkbenchProps) {
   const frame = useRef<HTMLIFrameElement>(null);
-  // A session's project, running. Pablo's layer on that page talks to this window.
+  // A session's project, running. Talkman's layer on that page talks to this window.
   const running = useRef<HTMLIFrameElement>(null);
-  // A second canvas, hidden behind the stage, where Pablo tries an edit before showing it.
+  // A second canvas, hidden behind the stage, where Talkman tries an edit before showing it.
   const trial = useRef<HTMLIFrameElement>(null);
   const input = useRef<HTMLInputElement>(null);
   // The talk key's state: whether Command is down, held long enough to talk, and when it was last tapped.
@@ -210,7 +210,7 @@ function Workbench({
           }
         : { kind: "none" },
   );
-  const pablo = usePablo(
+  const talkman = useTalkman(
     () => (currentId ? running.current : frame.current)?.contentWindow,
     target,
     () => trial.current?.contentWindow,
@@ -251,13 +251,13 @@ function Workbench({
   // nothing picked fills the canvas, and a scratch design depends on whether it is a page.
   const auto: View = currentId
     ? { kind: file && !wholePage ? "fit" : "fill" }
-    : { kind: pablo.content.page ? "fill" : "fit" };
+    : { kind: talkman.content.page ? "fill" : "fit" };
   // A whole project page has no size of its own to centre: only a picked component does.
   const view: View = !chosenView || (currentId && !file && chosenView.kind === "fit") ? auto : chosenView;
   const dark = useSyncExternalStore(watchTheme, isDark, () => false);
-  const { setStage } = pablo;
+  const { setStage } = talkman;
   useEffect(() => {
-    // The surface around a centred design matches Pablo's own: white, or near black.
+    // The surface around a centred design matches Talkman's own: white, or near black.
     setStage(view.kind === "fit" ? "fit" : "fill", dark ? "#0a0a0a" : "#ffffff");
   }, [setStage, view.kind, dark]);
   // The window's own size, for the readout when the design fills it.
@@ -274,7 +274,7 @@ function Workbench({
   }, []);
   // A picked component on its own: 100% asks the project's page to hide everything
   // else and centre it. Fill, or a device size, shows it where the app uses it.
-  const code = pablo.timeline.states[pablo.timeline.view]?.code ?? "";
+  const code = talkman.timeline.states[talkman.timeline.view]?.code ?? "";
   const names = useMemo(() => (file ? componentNames(code, file) : []), [code, file]).join(",");
   const alone = file !== null && view.kind === "fit";
   const [solo, setSolo] = useState<{ found: boolean; width: number; height: number } | null>(null);
@@ -312,8 +312,8 @@ function Workbench({
     // A file with no component in it yet has nothing to preview.
     alone: alone && names !== "",
     found: solo ? solo.found : null,
-    agentReady: pablo.connection === "ready",
-    write: pablo.writePreview,
+    agentReady: talkman.connection === "ready",
+    write: talkman.writePreview,
     page: () => running.current?.contentWindow,
   });
   const missing = alone && solo !== null && !solo.found;
@@ -326,9 +326,9 @@ function Workbench({
   // The dialog that names a new component, opened from the start screen or the component menu.
   const [creating, setCreating] = useState(false);
   /** A component that was just created: its file is there and has nothing in it yet. */
-  const blank = file !== null && pablo.timeline.states.length > 0 && code.trim() === "";
+  const blank = file !== null && talkman.timeline.states.length > 0 && code.trim() === "";
 
-  const natural = file ? (solo?.found ? solo : null) : pablo.content.width > 0 ? pablo.content : null;
+  const natural = file ? (solo?.found ? solo : null) : talkman.content.width > 0 ? talkman.content : null;
   const readout = view.kind === "size" ? view : view.kind === "fit" && natural ? natural : stageSize;
   const sized = view.kind === "size";
 
@@ -338,19 +338,19 @@ function Workbench({
   // Null while rendering on the server, where there is no location to read.
   const canvas = useSyncExternalStore(noSubscription, canvasFrame, () => null);
 
-  const { timeline, scrub } = pablo;
+  const { timeline, scrub } = talkman;
   const count = timeline.states.length;
   const state = timeline.states[timeline.view];
   // Looking at the past shows the words behind that state, until the designer speaks again.
-  const lastWordsAt = pablo.captions.at(-1)?.at ?? 0;
-  const reviewing = pablo.replaying || (!timeline.following && lastWordsAt <= pablo.scrubbedAt);
+  const lastWordsAt = talkman.captions.at(-1)?.at ?? 0;
+  const reviewing = talkman.replaying || (!timeline.following && lastWordsAt <= talkman.scrubbedAt);
 
-  const { mic, setMic, picking, setPicking, selection, clearSelection, cant, again, dismissCant } = pablo;
+  const { mic, setMic, picking, setPicking, selection, clearSelection, cant, again, dismissCant } = talkman;
 
-  // With the hands off the mouse, Pablo's own controls get out of the way (see lib/zen.ts). Moving
+  // With the hands off the mouse, Talkman's own controls get out of the way (see lib/zen.ts). Moving
   // the mouse brings them back, and Command with full stop hides or shows them on purpose.
   const [zen, setZen] = useState(false);
-  const { setMovedHandler } = pablo;
+  const { setMovedHandler } = talkman;
   useEffect(() => {
     const typing = () => {
       const active = document.activeElement;
@@ -395,7 +395,7 @@ function Workbench({
     }
   }, [picking, setPicking]);
 
-  // Return takes the first thing Pablo offers when nothing came of a message, unless the
+  // Return takes the first thing Talkman offers when nothing came of a message, unless the
   // designer is typing or is inside the design, where Return is theirs.
   useEffect(() => {
     if (!cant) return;
@@ -413,7 +413,7 @@ function Workbench({
 
   // A component opened because a change belongs to it starts with that change: the
   // designer's words are put to it as if typed here, with what they had pointed at.
-  const { sendText } = pablo;
+  const { sendText } = talkman;
   const carriedOver = useRef(false);
   useEffect(() => {
     if (!carry || carriedOver.current) return;
@@ -424,13 +424,13 @@ function Workbench({
 
   // A change that belongs to another component is made in that component's file,
   // and the component is then offered to open: a button, and Enter. When the
-  // change could not be made from here, Pablo says where it belongs and the
+  // change could not be made from here, Talkman says where it belongs and the
   // offer carries the words along instead. Either way it stands while it is the
   // last thing that happened.
   // Gone back past it, the change is not there to open.
-  const changedIn = pablo.timeline.following ? changedElsewhere(pablo.log) : null;
-  const offered = offerIn(pablo.log);
-  const offeredId = pablo.log.at(-1)?.id ?? 0;
+  const changedIn = talkman.timeline.following ? changedElsewhere(talkman.log) : null;
+  const offered = offerIn(talkman.log);
+  const offeredId = talkman.log.at(-1)?.id ?? 0;
   const [found, setFound] = useState<{ id: number; file: string | null } | null>(null);
   const [declined, setDeclined] = useState(0);
   useEffect(() => {
@@ -596,7 +596,7 @@ function Workbench({
   }, [scrub, timeline.view, count, mic, setMic, togglePointing, selection, clearSelection, textMode, offerFile, offeredId, cant, dismissCant]);
 
   // Work is only worth showing once it has gone on for a moment.
-  const working = pablo.activity.status !== "idle";
+  const working = talkman.activity.status !== "idle";
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setSlow(working), working ? SLOW_WORK_MS : 0);
@@ -604,7 +604,7 @@ function Workbench({
   }, [working]);
 
   // The name of each change shows briefly as it lands.
-  const { landed } = pablo;
+  const { landed } = talkman;
   const [flash, setFlash] = useState<string | null>(null);
   useEffect(() => {
     if (!landed) return;
@@ -619,7 +619,7 @@ function Workbench({
   }, [landed]);
 
   // The latest reply floats above the dock for a few seconds.
-  const lastSay = [...pablo.log].reverse().find((entry) => entry.kind === "say");
+  const lastSay = [...talkman.log].reverse().find((entry) => entry.kind === "say");
   useEffect(() => {
     if (!lastSay) return;
     const timer = setTimeout(() => setHiddenSay(lastSay.id), SAY_VISIBLE_MS);
@@ -629,29 +629,29 @@ function Workbench({
 
   // What the words became: the state being looked at, the work under way, or the change that just landed.
   const LONG_WORK = { building: "Building", fixing: "Fixing", checking: "Looking again" } as const;
-  const longWork = pablo.activity.status in LONG_WORK;
+  const longWork = talkman.activity.status in LONG_WORK;
   let result: { text: string; working: boolean; detail?: string; effect?: Effect } | null = null;
   if (reviewing) result = state ? { text: state.label, working: false, effect: state.effect } : null;
   else if (longWork) {
     result = {
-      text: LONG_WORK[pablo.activity.status as keyof typeof LONG_WORK],
+      text: LONG_WORK[talkman.activity.status as keyof typeof LONG_WORK],
       working: true,
-      detail: pablo.activity.detail,
+      detail: talkman.activity.detail,
     };
   } else if (landed && flash === landed.id) result = { text: landed.label, working: false, effect: landed.effect };
 
-  const status = CONNECTION_TEXT[pablo.connection];
-  const showHint = count <= 1 && pablo.captions.length === 0 && pablo.connection !== "error";
+  const status = CONNECTION_TEXT[talkman.connection];
+  const showHint = count <= 1 && talkman.captions.length === 0 && talkman.connection !== "error";
 
-  const failed = pablo.connection === "offline" || pablo.connection === "error";
+  const failed = talkman.connection === "offline" || talkman.connection === "error";
 
   return (
     <main
       data-zen={zen}
-      className="pablo-pointer fixed inset-0 flex flex-col bg-white dark:bg-neutral-900"
-      style={{ "--pablo-cursor": CURSORS[pablo.picking ? "measure" : pablo.mic ? "talk" : "arrow"] } as CSSProperties}
+      className="talkman-pointer fixed inset-0 flex flex-col bg-white dark:bg-neutral-900"
+      style={{ "--talkman-cursor": CURSORS[talkman.picking ? "measure" : talkman.mic ? "talk" : "arrow"] } as CSSProperties}
     >
-      {/* The design owns the whole window. Pablo's own interface floats over it. */}
+      {/* The design owns the whole window. Talkman's own interface floats over it. */}
       <div className="relative min-h-0 flex-1">
         {/* The stage. A viewport of a chosen size sits centred on it and scrolls when it
             is larger than the window. Otherwise the canvas takes all of it. The markup
@@ -704,7 +704,7 @@ function Workbench({
           </div>
         </div>
 
-        {/* Before anything is designed, the canvas is Pablo's own empty page and follows the
+        {/* Before anything is designed, the canvas is Talkman's own empty page and follows the
             system theme. Once there is a design, its own colours show instead. */}
         {!currentId && count <= 1 && (
           <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-white px-6 text-center text-neutral-400 dark:bg-neutral-950 dark:text-neutral-500">
@@ -727,7 +727,7 @@ function Workbench({
         {/* A new component is a blank file: the same invitation as a design made from nothing. */}
         {session && blank && (
           <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-white px-6 text-center text-neutral-400 dark:bg-neutral-950 dark:text-neutral-500">
-            {pablo.captions.length === 0 && <p>Hold ⌘ and say what you want, then let go. Or type it.</p>}
+            {talkman.captions.length === 0 && <p>Hold ⌘ and say what you want, then let go. Or type it.</p>}
           </div>
         )}
 
@@ -768,14 +768,14 @@ function Workbench({
             aria-label="Show sessions"
             title="Sessions"
             // A plain secondary button: its own surface, so it reads on any design.
-            className="pablo-chrome absolute left-3 top-3 z-20 grid size-9 place-items-center rounded-lg border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 shadow-sm hover:bg-neutral-50 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-neutral-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
+            className="talkman-chrome absolute left-3 top-3 z-20 grid size-9 place-items-center rounded-lg border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 shadow-sm hover:bg-neutral-50 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-neutral-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white"
           >
             <PanelLeft size={18} />
           </button>
         )}
 
         {(session ? preview?.status === "ready" && file !== null : count > 1) && (
-          <div className={`pablo-chrome absolute top-3 z-20 ${chatOpen ? "left-[364px]" : "left-14"}`}>
+          <div className={`talkman-chrome absolute top-3 z-20 ${chatOpen ? "left-[364px]" : "left-14"}`}>
             <ViewControls view={view} readout={readout} canFit={!currentId || file !== null} onChange={setChosenView} />
           </div>
         )}
@@ -786,7 +786,7 @@ function Workbench({
               {componentPreview.status === "failed" ? (
                 <>
                   <p>
-                    Pablo could not make a preview of {fileName}, so the whole app is showing. Anything you say
+                    Talkman could not make a preview of {fileName}, so the whole app is showing. Anything you say
                     still changes {fileName}.
                   </p>
                   <button
@@ -805,14 +805,14 @@ function Workbench({
                 </>
               ) : (
                 <p>
-                  {fileName} is not on screen in your app right now, and Pablo cannot make a preview page in this
+                  {fileName} is not on screen in your app right now, and Talkman cannot make a preview page in this
                   kind of project yet, so the whole app is showing. Use the app until it appears and it will be
                   pulled out on its own. Anything you say still changes {fileName}.
                 </p>
               )}
               {pattern && (
                 <p className="mt-1.5">
-                  Its page is at <code className="break-all">{pattern}</code>, which has a part that changes, so Pablo
+                  Its page is at <code className="break-all">{pattern}</code>, which has a part that changes, so Talkman
                   could not open it for you. Go to one in the app.
                 </p>
               )}
@@ -825,7 +825,7 @@ function Workbench({
           <div className="pointer-events-none absolute inset-x-0 top-14 z-20 flex justify-center px-3" role="status">
             <p className="pointer-events-auto max-w-md rounded-lg border border-black/10 bg-white px-3 py-2 text-center text-xs leading-5 text-neutral-600 shadow-sm dark:border-white/15 dark:bg-neutral-900 dark:text-neutral-300">
               {fileName} {wholePage ? "is the page at" : "belongs to the page at"} <code className="break-all">{pattern}</code>.
-              Part of that address changes, so Pablo
+              Part of that address changes, so Talkman
               could not open it for you and the app&apos;s first page is showing. Go to one in the app. Anything you say
               still changes {fileName}.
             </p>
@@ -855,7 +855,7 @@ function Workbench({
         )}
 
         {session && (
-          <div className="pablo-chrome absolute right-3 top-3 z-20 flex items-start gap-2">
+          <div className="talkman-chrome absolute right-3 top-3 z-20 flex items-start gap-2">
             {file && (
               <FilePicker
                 host={host}
@@ -879,39 +879,39 @@ function Workbench({
           onSelect={setCurrent}
           file={file}
           onLeaveFile={() => setFile(null)}
-          log={pablo.log}
+          log={talkman.log}
           timeline={timeline}
           onJump={scrub}
         />
 
         {/* Always there, so it knows where the pointer is: while looking at the past it shows no words. */}
         <CursorWords
-          captions={reviewing ? NO_CAPTIONS : pablo.captions}
+          captions={reviewing ? NO_CAPTIONS : talkman.captions}
           canvas={canvasRect}
-          onFrameCursor={pablo.setCursorHandler}
-          talking={pablo.mic}
-          idle={pablo.pointerIdle}
+          onFrameCursor={talkman.setCursorHandler}
+          talking={talkman.mic}
+          idle={talkman.pointerIdle}
         />
 
-        {/* Pablo's own interface floats over the bottom of the design: what was said, then the toolbar. */}
+        {/* Talkman's own interface floats over the bottom of the design: what was said, then the toolbar. */}
         {/* With no component picked there is nothing for words to change, so the toolbar is not shown. */}
         <div
           className={`pointer-events-none absolute inset-x-0 bottom-3 z-20 flex-col items-center gap-2 px-3 ${
             designing ? "flex" : "hidden"
           }`}
         >
-          {pablo.problem && (
+          {talkman.problem && (
             <p className="max-w-lg rounded-2xl bg-red-600 px-4 py-2 text-sm text-white shadow-lg" role="alert">
-              {pablo.problem}
+              {talkman.problem}
             </p>
           )}
-          {/* Nothing came of a message: Pablo says so and offers what can be done, the first on Return. */}
-          {cant && !pablo.problem && (
+          {/* Nothing came of a message: Talkman says so and offers what can be done, the first on Return. */}
+          {cant && !talkman.problem && (
             <div
               role="alert"
               className="pointer-events-auto flex max-w-lg flex-wrap items-center justify-end gap-x-2 gap-y-1 rounded-2xl bg-neutral-900 py-1.5 pl-4 pr-1.5 text-sm text-white shadow-lg dark:bg-white dark:text-neutral-900"
             >
-              {/* What Pablo offers may be its own words for something to do instead, and longer than "Try again". */}
+              {/* What Talkman offers may be its own words for something to do instead, and longer than "Try again". */}
               <span className="min-w-40 flex-1 pr-1">{cant.text}</span>
               {cant.options.map((option, index) => (
                 <button
@@ -935,8 +935,8 @@ function Workbench({
               ))}
             </div>
           )}
-          {/* A change that belongs to another component: Pablo says so, and offers to open it. */}
-          {offerFile && !pablo.problem ? (
+          {/* A change that belongs to another component: Talkman says so, and offers to open it. */}
+          {offerFile && !talkman.problem ? (
             <div
               role="status"
               className="pointer-events-auto flex max-w-lg items-center gap-3 rounded-2xl bg-neutral-900 py-1.5 pl-4 pr-1.5 text-sm text-white shadow-lg dark:bg-white dark:text-neutral-900"
@@ -959,7 +959,7 @@ function Workbench({
             </div>
           ) : (
             sayText &&
-            !pablo.problem && (
+            !talkman.problem && (
               <p className="max-w-md rounded-2xl bg-neutral-900 dark:bg-white px-4 py-2 text-sm text-white dark:text-neutral-900 shadow-lg" role="status">
                 {sayText}
               </p>
@@ -974,12 +974,12 @@ function Workbench({
             >
               <span className={`size-1.5 shrink-0 rounded-full ${failed ? "bg-red-500" : "animate-pulse bg-amber-500"}`} />
               <span className="truncate">
-                {pablo.connection === "error" && pablo.errorText ? pablo.errorText : status}
+                {talkman.connection === "error" && talkman.errorText ? talkman.errorText : status}
               </span>
               {failed && (
                 <button
                   type="button"
-                  onClick={pablo.reconnect}
+                  onClick={talkman.reconnect}
                   className="shrink-0 font-medium text-neutral-900 dark:text-neutral-100 underline underline-offset-2"
                 >
                   Retry
@@ -988,40 +988,40 @@ function Workbench({
             </span>
           )}
 
-          <div className="pablo-chrome pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 p-1.5 shadow-lg">
+          <div className="talkman-chrome pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full border border-black/10 dark:border-white/15 bg-white dark:bg-neutral-900 p-1.5 shadow-lg">
             <div className="min-w-0">
               <Dock
-                mic={pablo.mic}
-                micTrack={pablo.micTrack}
-                voice={pablo.voice}
-                disabled={pablo.connection === "error"}
+                mic={talkman.mic}
+                micTrack={talkman.micTrack}
+                voice={talkman.voice}
+                disabled={talkman.connection === "error"}
                 picking={picking}
                 selection={selection}
                 inputRef={input}
-                connecting={pablo.connection !== "ready" && pablo.connection !== "error"}
+                connecting={talkman.connection !== "ready" && talkman.connection !== "error"}
                 textMode={textMode}
                 onTextMode={setTextMode}
-                onSend={(text, slower) => pablo.sendText(text, undefined, slower)}
-                onMic={pablo.setMic}
-                onVoice={pablo.setVoice}
+                onSend={(text, slower) => talkman.sendText(text, undefined, slower)}
+                onMic={talkman.setMic}
+                onVoice={talkman.setVoice}
                 onPick={togglePointing}
                 onClearSelection={clearSelection}
-                onPointed={pablo.setPointedHandler}
-                onTyping={pablo.keepPointer}
-                usage={pablo.usage}
-                models={pablo.models}
-                onModel={pablo.setModel}
-                rewound={count > 0 && !timeline.following && !pablo.replaying}
+                onPointed={talkman.setPointedHandler}
+                onTyping={talkman.keepPointer}
+                usage={talkman.usage}
+                models={talkman.models}
+                onModel={talkman.setModel}
+                rewound={count > 0 && !timeline.following && !talkman.replaying}
                 history={
                   count > 0 ? (
                     <Scrubber
                       timeline={timeline}
-                      replaying={pablo.replaying}
+                      replaying={talkman.replaying}
                       busy={longWork || slow}
                       onScrub={scrub}
-                      onReplay={pablo.replay}
-                      onStopReplay={pablo.stopReplay}
-                      onNew={target.kind === "scratch" ? () => void pablo.newSession() : undefined}
+                      onReplay={talkman.replay}
+                      onStopReplay={talkman.stopReplay}
+                      onNew={target.kind === "scratch" ? () => void talkman.newSession() : undefined}
                     />
                   ) : null
                 }

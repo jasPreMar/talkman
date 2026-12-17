@@ -2,7 +2,7 @@
 
 These scripts measure the standard voice test from pi's own record of the session. They were written while the test runs were being made, and are kept so that the next run is measured the same way. They are rough and are not tested.
 
-pi keeps each session as a file in `~/.pi/agent/sessions/`. The blank app's sessions are in the folder `--Users-jason.marsh-code-pablo-spikes-blank-app--`. Each saved run's `session.txt` names its file. The files are only on the computer that ran the test.
+pi keeps each session as a file in `~/.pi/agent/sessions/`. The blank app's sessions are in the folder `--Users-jason.marsh-code-talkman-spikes-blank-app--`. Each saved run's `session.txt` names its file. The files are only on the computer that ran the test.
 
 ## One run
 
@@ -27,7 +27,7 @@ Also useful: `model` (check it is the one meant), `failedEdits`, `undoTool` and 
 ## All runs
 
 ```bash
-node spikes/voice-in/measure/all-runs.cjs ~/.pi/agent/sessions/--Users-jason.marsh-code-pablo-spikes-blank-app-- spikes/voice-in/runs
+node spikes/voice-in/measure/all-runs.cjs ~/.pi/agent/sessions/--Users-jason.marsh-code-talkman-spikes-blank-app-- spikes/voice-in/runs
 ```
 
 This rewrites `runs/all-runs.html`. It counts the rereads for each run (a reply that reads a file the model had already read or edited) from the session files. Everything else for each run is written in the list at the top of the script: the numbers from `run.cjs`, a rank and a reason. The rank and reason are a reading of the card against what was said, not a measurement. Add a new run to that list.

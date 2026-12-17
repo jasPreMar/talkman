@@ -32,7 +32,7 @@ export type LogEntry =
   // `side` is the other file the step changed, when the change belonged to a component this file only uses.
   // `effect` is what the step did on screen, once the page has measured it.
   | { id: number; kind: "op"; label: string; stateId: string; stateKind: DesignState["kind"]; side?: string; effect?: Effect }
-  // With `open`, Pablo is saying the change belongs to another component. `words` and
+  // With `open`, Talkman is saying the change belongs to another component. `words` and
   // `about` are what the designer asked and pointed at, to take there.
   | { id: number; kind: "say"; text: string; open?: OpenHint; words?: string; about?: PointTarget }
   | { id: number; kind: "note"; text: string };
@@ -42,7 +42,7 @@ export type Activity = { status: ActivityStatus; detail: string };
 /** Consecutive states from the same words stay on screen at least this long, so options are legible. */
 const DWELL_MS = 300;
 const HELLO_RETRY_MS = 1500;
-const MIC_KEY = "pablo.mic";
+const MIC_KEY = "talkman.mic";
 const VIEW_DEBOUNCE_MS = 200;
 /** The pointer has to rest this long before the agent hears about it, so sweeps are not sent. */
 const POINT_REST_MS = 70;
@@ -61,7 +61,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 /** What is being designed. */
 export type DesignTarget =
-  /** A design made from nothing, compiled in Pablo's own canvas and kept in the browser. */
+  /** A design made from nothing, compiled in Talkman's own canvas and kept in the browser. */
   | { kind: "scratch" }
   /** A file of a real project, in a session's worktree. The project's own dev server shows it. */
   | {
@@ -96,7 +96,7 @@ export type PreviewRequest = Omit<Extract<ClientMessage, { t: "preview" }>, "t" 
 const PREVIEW_WAIT_MS = 90_000;
 
 let asked = 0;
-/** Ask Pablo's layer on a project's page whether the page is showing an error. */
+/** Ask Talkman's layer on a project's page whether the page is showing an error. */
 export function askForError(page: Window | null | undefined): Promise<string | null> {
   if (!page) return Promise.resolve(null);
   const n = ++asked;
@@ -141,14 +141,14 @@ export function askToMeasure(page: Window | null | undefined, line: number): Pro
  * @param target What is being designed. It must not change for the life of the
  *   component: remount (with a `key`) to switch to something else.
  */
-export function usePablo(
+export function useTalkman(
   getFrameWindow: () => Window | null | undefined,
   target: DesignTarget = SCRATCH,
   /** A second canvas, hidden, where an edit can be drawn and measured before the designer sees it. */
   getTrialWindow?: () => Window | null | undefined,
 ) {
   const targetRef = useRef(target);
-  const storageKey = target.kind === "file" ? `pablo.file:${target.key}` : SCRATCH_KEY;
+  const storageKey = target.kind === "file" ? `talkman.file:${target.key}` : SCRATCH_KEY;
   const [timeline, setTimeline] = useState<Timeline>(EMPTY);
   const [connection, setConnection] = useState<Connection>("connecting");
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -167,7 +167,7 @@ export function usePablo(
   const [voice, setVoiceState] = useState(false);
   const [replaying, setReplaying] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  // How close Pablo is to the model service's limits, and which model does what, as the agent last said.
+  // How close Talkman is to the model service's limits, and which model does what, as the agent last said.
   const [usage, setUsage] = useState<Usage | null>(null);
   const [models, setModels] = useState<Models | null>(null);
   // The element the designer selected, and whether the next click selects one.
@@ -175,7 +175,7 @@ export function usePablo(
   const [picking, setPickingState] = useState(false);
   // Kept beside the state, for the canvas bridge that is made again when the connection is.
   const pickingRef = useRef(false);
-  // Nothing came of the last message: what Pablo says of it and what it offers.
+  // Nothing came of the last message: what Talkman says of it and what it offers.
   const [cant, setCant] = useState<Cant | null>(null);
   // The pointer over the design has been put away for not moving.
   const [pointerIdle, setPointerIdle] = useState(false);
@@ -272,7 +272,7 @@ export function usePablo(
   );
 
   /**
-   * Put a state on screen. The scratch design is compiled in Pablo's canvas,
+   * Put a state on screen. The scratch design is compiled in Talkman's canvas,
    * which checks it out of sight first. A project file is written to disk and
    * the project's own dev server rebuilds the page: if the page then shows an
    * error, the previous content goes back and the change is reported as failed.
@@ -361,7 +361,7 @@ export function usePablo(
         await where.others.write(path, code);
         known.set(path, code);
       } catch (error) {
-        console.warn("[pablo] could not restore", path, error);
+        console.warn("[talkman] could not restore", path, error);
       }
     }
   }, []);
@@ -665,7 +665,7 @@ export function usePablo(
     bridge.current = frame;
     const trial = where.kind === "scratch" && getTrialWindow ? new FrameBridge(getTrialWindow) : null;
     trier.current = trial ? createTrier(trial) : null;
-    frame.onRuntimeError = (_id, error) => console.warn("[pablo] design error:", error);
+    frame.onRuntimeError = (_id, error) => console.warn("[talkman] design error:", error);
     frame.onHistoryKey = (direction) => scrubRef.current(tl.current.view + direction);
     frame.onPicked = () => setPickingState(false);
     frame.setPointing({ picking: pickingRef.current, sticky: true });
@@ -679,11 +679,11 @@ export function usePablo(
       if (at) onMoved.current();
     };
     frame.onSeen = (seen) => {
-      // A state the designer went to by hand is measured too, so that Pablo knows what is on
+      // A state the designer went to by hand is measured too, so that Talkman knows what is on
       // screen. It is marked: what differs from the screen before says nothing about what it did.
       send({ t: "seen", ...seen, ...(arrived.current.has(seen.id) ? {} : { hand: true }) });
     };
-    // Pablo's toolbar and other controls float over the design. A pointer on them is
+    // Talkman's toolbar and other controls float over the design. A pointer on them is
     // on this page, which hears it move, and so it is not pointing at what lies under them.
     let onDesign = false;
     frame.onPresence = (state) => {
@@ -710,7 +710,7 @@ export function usePablo(
     };
     // A frame that has just loaded (or reloaded) is empty: give it the state on screen.
     frame.onReady = () => {
-      // Only Pablo's own canvas loads empty. A project's page is drawn by its own dev server.
+      // Only Talkman's own canvas loads empty. A project's page is drawn by its own dev server.
       if (where.kind !== "scratch") return;
       const state = tl.current.states[tl.current.view];
       if (state) void frame.apply(state.id, state.code, false);
@@ -805,7 +805,7 @@ export function usePablo(
             const message = JSON.parse(await reader.readAll()) as AgentMessage;
             handlerRef.current(message, stopHello);
           } catch (error) {
-            console.warn("[pablo] bad agent message", error);
+            console.warn("[talkman] bad agent message", error);
           }
         });
         lk.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
@@ -857,7 +857,7 @@ export function usePablo(
   /**
    * Send typed words. What the pointer is on goes with them, so "this" needs no
    * click: the frame reports an element only while the pointer is showing over
-   * the design, and nothing once it is hidden or over Pablo's own controls.
+   * the design, and nothing once it is hidden or over Talkman's own controls.
    * `about` stands in for it when the words were first said somewhere else.
    */
   const sendText = useCallback(
@@ -945,7 +945,7 @@ export function usePablo(
     bridge.current?.setPointing({ picking: on, sticky: true });
   }, []);
 
-  /** Take up what Pablo offered when nothing came of a message: the option's id. */
+  /** Take up what Talkman offered when nothing came of a message: the option's id. */
   // An offer is taken once. The answer is sent from here and not from inside the state update,
   // which React may run twice: every offer taken was then sent twice over.
   const answered = useRef<number | null>(null);

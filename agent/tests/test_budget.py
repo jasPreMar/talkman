@@ -4,7 +4,7 @@ import logging
 
 import pytest
 
-from pablo.budget import Budget, Budgets, Level, QuotaLog, shared_path
+from talkman.budget import Budget, Budgets, Level, QuotaLog, shared_path
 
 # What the SDK raises when the service turns a request away, as logged on 2026-11-30.
 REFUSAL = (
@@ -189,7 +189,7 @@ def test_figures_the_service_left_out_change_nothing():
 
 def test_the_sdks_log_line_about_a_refusal_carries_the_limits():
     budget, _ = make(600_000)
-    logger = logging.getLogger("pablo.tests.quota")
+    logger = logging.getLogger("talkman.tests.quota")
     logger.addHandler(QuotaLog(budget))
     # The fields the SDK logs with a refusal, as it logged them on 2026-11-30.
     logger.warning(
@@ -209,15 +209,15 @@ def test_other_failures_teach_nothing():
 
 
 def test_the_limit_can_be_set_in_the_environment(monkeypatch):
-    monkeypatch.setenv("PABLO_TPM_LIMIT", "50000")
-    monkeypatch.setenv("PABLO_RPM_LIMIT", "40")
+    monkeypatch.setenv("TALKMAN_TPM_LIMIT", "50000")
+    monkeypatch.setenv("TALKMAN_RPM_LIMIT", "40")
     budget = Budget()
     assert (budget.limit, budget.request_limit) == (50_000, 40)
 
 
 def test_two_budgets_on_one_file_see_what_the_other_sent(tmp_path):
     clock = Clock()
-    path = tmp_path / "pablo" / "tokens.log"
+    path = tmp_path / "talkman" / "tokens.log"
     one = Budget(1_000, clock=clock, chars_per_token=1.0, path=path)
     two = Budget(1_000, clock=clock, chars_per_token=1.0, path=path)
     one.spend(300)
@@ -238,7 +238,7 @@ def test_a_file_that_cannot_be_written_still_counts_in_memory(tmp_path):
 
 
 def test_the_shared_file_drops_what_has_expired(tmp_path, monkeypatch):
-    monkeypatch.setattr("pablo.budget.PRUNE_BYTES", 200)
+    monkeypatch.setattr("talkman.budget.PRUNE_BYTES", 200)
     clock = Clock()
     path = tmp_path / "tokens.log"
     budget = Budget(1_000_000, clock=clock, chars_per_token=1.0, path=path)
@@ -249,11 +249,11 @@ def test_the_shared_file_drops_what_has_expired(tmp_path, monkeypatch):
     assert len(path.read_text().splitlines()) == 1
 
 
-def test_the_shared_count_lives_in_pablos_own_folder(tmp_path, monkeypatch):
-    monkeypatch.setenv("PABLO_HOME", str(tmp_path))
+def test_the_shared_count_lives_in_talkmans_own_folder(tmp_path, monkeypatch):
+    monkeypatch.setenv("TALKMAN_HOME", str(tmp_path))
     assert shared_path() == tmp_path / "tokens.log"
-    monkeypatch.delenv("PABLO_HOME")
-    assert shared_path().parent.name == ".pablo"
+    monkeypatch.delenv("TALKMAN_HOME")
+    assert shared_path().parent.name == ".talkman"
 
 
 # -- one count for each model ---------------------------------------------------
@@ -325,7 +325,7 @@ def test_anything_that_changes_the_count_is_announced(tmp_path):
 
 def test_the_sdks_log_line_is_put_down_to_the_model_it_names(tmp_path):
     budgets = Budgets(tmp_path, clock=Clock())
-    logger = logging.getLogger("pablo.tests.quota.models")
+    logger = logging.getLogger("talkman.tests.quota.models")
     logger.addHandler(QuotaLog(budgets.of))
     logger.warning(
         "LLM request rate limited by inference gateway",
@@ -350,8 +350,8 @@ def test_a_reply_that_came_with_the_services_count_adds_only_what_came_back():
 def test_with_no_setting_and_nothing_stated_the_limits_are_the_ones_livekit_documents(monkeypatch):
     # Its free plan's figures for each LLM, from its quotas page: the service's own
     # statement, a setting, or a kept statement comes before them.
-    monkeypatch.delenv("PABLO_TPM_LIMIT", raising=False)
-    monkeypatch.delenv("PABLO_RPM_LIMIT", raising=False)
+    monkeypatch.delenv("TALKMAN_TPM_LIMIT", raising=False)
+    monkeypatch.delenv("TALKMAN_RPM_LIMIT", raising=False)
     budget = Budget()
     assert (budget.limit, budget.request_limit, budget.confirmed) == (600_000, 100, False)
 
@@ -359,7 +359,7 @@ def test_with_no_setting_and_nothing_stated_the_limits_are_the_ones_livekit_docu
 def test_a_limit_the_service_stated_stands_in_for_the_default_for_a_day_then_must_be_stated_again(tmp_path, monkeypatch):
     # A lower limit is only ever learnt from a refusal, and a limit that has since been
     # raised brings no refusal to say so. So what was stated is not believed for ever.
-    monkeypatch.setenv("PABLO_TPM_LIMIT", "600000")
+    monkeypatch.setenv("TALKMAN_TPM_LIMIT", "600000")
     clock = Clock()
     Budgets(tmp_path, clock=clock).of("a/fast").told(token_limit=200_000)
     clock.tick(23 * 3600)

@@ -4,10 +4,10 @@ import asyncio
 
 import pytest
 
-from pablo.director import Director
-from pablo.ops import Done, Edit, Fine, OpParser, Rethink, Say
-from pablo.seen import NOTHING, Effect
-from pablo.turns import WAITING, Turns, render
+from talkman.director import Director
+from talkman.ops import Done, Edit, Fine, OpParser, Rethink, Say
+from talkman.seen import NOTHING, Effect
+from talkman.turns import WAITING, Turns, render
 from tests.test_brains import server  # noqa: F401
 from tests.test_director import STARTER, FakeBrain, swap
 from tests.test_seen import changed, look
@@ -97,9 +97,9 @@ def test_what_is_done_on_a_second_look_goes_with_the_turn_it_is_about():
     turns.changed("s3", "Card 800 wide", to=n)
     assert render(turns.recent()).startswith(
         "designer: make it wider\n"
-        'pablo: made s2 "Wider card". On screen: not measured.\n'
-        "pablo: looked again\n"
-        'pablo: made s3 "Card 800 wide". On screen: not measured.\n'
+        'talkman: made s2 "Wider card". On screen: not measured.\n'
+        "talkman: looked again\n"
+        'talkman: made s3 "Card 800 wide". On screen: not measured.\n'
         "designer: hmm"
     )
     assert turns.turn_of("s3") == n and turns.words(n) == "make it wider" and turns.latest() == n + 1
@@ -204,7 +204,7 @@ async def test_a_change_that_showed_nothing_is_looked_at_again_with_what_was_mea
     kind, ctx, trouble, tries = brain.calls[-1]
     assert (kind, ctx.new, ctx.code, tries) == ("rethink", "make it wide", WIDE, [])
     assert trouble == NOT_WIDE
-    assert 'pablo: made s2 "Wide". On screen: Nothing in view changed.' in render(ctx.turns)
+    assert 'talkman: made s2 "Wide". On screen: Nothing in view changed.' in render(ctx.turns)
 
 
 async def test_an_edit_on_a_second_look_is_tried_out_of_sight_and_shown_only_when_called_done(again):
@@ -224,7 +224,7 @@ async def test_an_edit_on_a_second_look_is_tried_out_of_sight_and_shown_only_whe
         "<button style='width:800px'>Go</button>\n",
         "make it wide",
     )
-    assert render(d.turns.recent()).endswith('pablo: looked again\npablo: made s3 "800 wide". On screen: not measured.')
+    assert render(d.turns.recent()).endswith('talkman: looked again\ntalkman: made s3 "800 wide". On screen: not measured.')
 
 
 async def test_a_second_try_starts_from_what_is_on_screen_and_not_from_the_first(again):
@@ -253,7 +253,7 @@ async def test_when_what_is_on_screen_is_already_right_nothing_is_changed(again)
     await a_change_that_shows_nothing(d, say)
     await d.wait_looked()
     assert len(of(sent, "state")) == 2 and not of(sent, "try") and not of(sent, "say")
-    assert render(d.turns.recent()).endswith("pablo: looked again, and what is on screen does what was asked")
+    assert render(d.turns.recent()).endswith("talkman: looked again, and what is on screen does what was asked")
 
 
 async def test_what_cannot_be_done_is_said(again):
@@ -292,7 +292,7 @@ async def test_after_a_few_tries_it_stops_and_says_so(again):
     assert brain.kinds().count("rethink") == 4 and len(of(sent, "try")) == 3
     assert len(of(sent, "state")) == 1
     assert of(sent, "drop")[-1]["label"] == "Make it wide"
-    assert "pablo: looked again and tried 3 edits out of sight; none did what was asked" in render(d.turns.recent())
+    assert "talkman: looked again and tried 3 edits out of sight; none did what was asked" in render(d.turns.recent())
 
 
 async def test_a_fix_is_not_shown_when_the_design_has_moved_on_meanwhile(again):
@@ -346,7 +346,7 @@ async def test_a_page_that_never_answers_a_try_ends_the_second_look(again):
     assert len(of(sent, "state")) == 2 and brain.kinds().count("rethink") == 1
 
 
-async def test_the_designer_is_shown_that_pablo_is_looking_again_and_when_it_stops(again):
+async def test_the_designer_is_shown_that_talkman_is_looking_again_and_when_it_stops(again):
     d, brain, sent, say, tried = again
     brain.rethink_script = [[Fine()]]
     await a_change_that_shows_nothing(d, say)
@@ -382,8 +382,8 @@ async def test_where_nothing_can_be_tried_out_of_sight_a_handed_over_change_goes
 
 
 def test_a_second_look_is_given_the_trouble_and_what_its_tries_measured():
-    from pablo.director import BrainContext, Try
-    from pablo.prompts import render_context, systems
+    from talkman.director import BrainContext, Try
+    from talkman.prompts import render_context, systems
 
     ctx = BrainContext("<button>Go</button>\n", "s2", [], "", "make it wide")
     first = render_context(ctx, trouble='"Wide" was made, and the page measured: Nothing in view changed.', tries=[])
@@ -397,12 +397,12 @@ def test_a_second_look_is_given_the_trouble_and_what_its_tries_measured():
 
 
 async def test_a_second_look_asks_the_slower_model_and_is_recorded(server, monkeypatch, tmp_path):  # noqa: F811
-    from pablo.brains import InferenceBrain
-    from pablo.director import BrainContext, Try
-    from pablo.trace import Trace, load
+    from talkman.brains import InferenceBrain
+    from talkman.director import BrainContext, Try
+    from talkman.trace import Trace, load
 
     url, seen_requests = server
-    monkeypatch.setenv("PABLO_LOCAL_URL", url)
+    monkeypatch.setenv("TALKMAN_LOCAL_URL", url)
     brain = InferenceBrain(fast_model="local:quick", slow_model="local:strong", trace=Trace(tmp_path / "t.jsonl"))
     ctx = BrainContext("<button>Go</button>\n", "s2", [], "", "make it wide")
     [_ async for _ in brain.rethink(ctx, "it showed nothing", [Try("800 wide", "Nothing in view changed.")])]
@@ -471,7 +471,7 @@ async def test_on_a_project_a_try_is_a_step_on_screen_measured_from_the_state_be
     assert [(t.label, t.text) for t in tries] == [("800 wide", '<button> "Send": width 84 → 800.')]
     # Called done, it stays: nothing more is sent.
     assert [s["id"] for s in of(sent, "state")] == ["s1", "s2", "s3"]
-    assert render(d.turns.recent()).endswith('pablo: looked again\npablo: made s3 "800 wide". On screen: <button> "Send": width 84 → 800.')
+    assert render(d.turns.recent()).endswith('talkman: looked again\ntalkman: made s3 "800 wide". On screen: <button> "Send": width 84 → 800.')
 
 
 async def test_on_a_project_a_second_try_takes_the_place_of_the_first_and_starts_from_the_same_file(project):
@@ -497,7 +497,7 @@ async def test_on_a_project_a_try_that_was_not_right_is_taken_back(project):
     back = of(sent, "state")[-1]
     assert (back["kind"], back["code"], back["parent"]) == ("jump", WIDE, "s2")
     assert of(sent, "say")[-1]["text"] == "It cannot be made wider here."
-    assert 'pablo: made s3 "First", which is gone: taken back, it did not do what was asked' in render(d.turns.recent())
+    assert 'talkman: made s3 "First", which is gone: taken back, it did not do what was asked' in render(d.turns.recent())
     # Taking it back is not news to the designer.
     await d.on_seen(look(SHOWS, id=back["id"], since="s3"))
     assert [m["id"] for m in of(sent, "effect")] == ["s2", "s3"]
@@ -592,7 +592,7 @@ async def test_an_edit_that_was_already_tried_is_not_tried_again(again):
 
 
 def test_a_second_look_is_told_how_to_read_a_try_that_changes_something_not_drawn():
-    from pablo.prompts import RETHINK_SYSTEM
+    from talkman.prompts import RETHINK_SYSTEM
 
     assert "Changed without showing" in RETHINK_SYSTEM
     assert "the try did not work either" not in RETHINK_SYSTEM
@@ -603,20 +603,20 @@ def test_a_second_look_is_told_how_to_read_a_try_that_changes_something_not_draw
 
 async def test_parts_of_a_change_that_left_the_file_as_it_was_are_kept_as_that(again):
     """The model wrote four changes and named the step for all of them. Three did nothing."""
-    from pablo.ops import Patch, Sub
+    from talkman.ops import Patch, Sub
 
     d, brain, sent, say, tried = again
     d.can_try = False
     await say("grey price, and put the label back", Patch("Grey price, label restored", [Sub(1, "Go", "Go!"), Sub(1, "<button>", "<button>")]))
     assert of(sent, "state")[-1]["code"] == "<button>Go!</button>\n"
     assert render(d.turns.recent()).endswith(
-        'pablo: made s2 "Grey price, label restored". On screen: not measured. '
+        'talkman: made s2 "Grey price, label restored". On screen: not measured. '
         "In doubt: 1 of its 2 changes changed nothing in the file"
     )
 
 
 async def test_a_change_that_did_only_part_is_looked_at_again_even_though_it_showed_something(again):
-    from pablo.ops import Patch, Sub
+    from talkman.ops import Patch, Sub
 
     d, brain, sent, say, tried = again
     brain.judge_script = [[Rethink("The label was not put back.")]]
@@ -641,8 +641,8 @@ async def test_a_search_and_replace_that_replaces_text_with_itself_is_counted_to
 def test_after_a_try_the_question_ends_by_saying_what_to_do_with_it():
     """The file a second look is shown never holds its tries. Left at that, a model that has
     just made the right edit sees a file without it and makes it again."""
-    from pablo.director import BrainContext, Try
-    from pablo.prompts import render_context
+    from talkman.director import BrainContext, Try
+    from talkman.prompts import render_context
 
     ctx = BrainContext("<button>Go</button>\n", "s2", [], "", "add a bell icon")
     first = render_context(ctx, trouble="x", tries=[])

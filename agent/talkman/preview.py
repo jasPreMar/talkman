@@ -1,6 +1,6 @@
 """A preview of one component.
 
-Pablo can pull a component out of the running app only while the app is
+Talkman can pull a component out of the running app only while the app is
 drawing it. For any other component it adds a page to the project that draws
 just that one, and the slow brain writes what the page draws: the component
 with example content, shaped like what the app really passes it.
@@ -17,7 +17,7 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
-log = logging.getLogger("pablo.preview")
+log = logging.getLogger("talkman.preview")
 
 PREVIEW_SYSTEM = """You write a preview of one component of a designer's project.
 

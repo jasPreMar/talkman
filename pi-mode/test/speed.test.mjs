@@ -12,18 +12,18 @@ const run = promisify(execFile);
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "speed", "run.mjs");
 
 test("against the stand-in it times every request, both ways, and says what changed", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pablo-pi-speed-"));
+  const dir = mkdtempSync(join(tmpdir(), "talkman-pi-speed-"));
   try {
     const out = join(dir, "times.json");
     const { stdout } = await run("node", [SCRIPT, "--standin", "--out", out], { timeout: 120_000 });
     const result = JSON.parse(readFileSync(out, "utf8"));
     assert.equal(result.model, "the scripted stand-in");
-    assert.deepEqual(result.ways.map((way) => way.name), ["plain", "pablo"]);
+    assert.deepEqual(result.ways.map((way) => way.name), ["plain", "talkman"]);
     for (const way of result.ways) {
       assert.equal(way.rows.length, 6);
       const [heading, , , question, both] = way.rows;
       assert.deepEqual(heading.changed, ["components/Header.jsx"]);
-      assert.equal(heading.calls, way.name === "pablo" ? 1 : 2, "plain pi asks the model again after an edit; in the mode the run ends at the edit");
+      assert.equal(heading.calls, way.name === "talkman" ? 1 : 2, "plain pi asks the model again after an edit; in the mode the run ends at the edit");
       assert.equal(heading.writes, 1);
       assert.ok(heading.firstWrite > 0 && heading.firstWrite <= heading.settled);
       assert.deepEqual(question.changed, []);
@@ -32,12 +32,12 @@ test("against the stand-in it times every request, both ways, and says what chan
       assert.ok(way.middle.firstWrite > 0);
       assert.equal(way.middle.of, 4, "the middle is of the requests that wrote a file");
     }
-    const [plain, pablo] = result.ways;
+    const [plain, talkman] = result.ways;
     assert.equal(plain.rows[0].said, null, "plain pi says nothing of its own");
-    assert.equal(pablo.rows[0].said, "Changed components/Header.jsx.", "the mode was on, and said what changed");
-    assert.equal(pablo.rows[3].said, null);
+    assert.equal(talkman.rows[0].said, "Changed components/Header.jsx.", "the mode was on, and said what changed");
+    assert.equal(talkman.rows[3].said, null);
     assert.match(stdout, /plain/);
-    assert.match(stdout, /pablo/);
+    assert.match(stdout, /talkman/);
     assert.match(stdout, /make the heading say Choose your plan/);
     assert.match(stdout, /stand-in/);
   } finally {
@@ -46,11 +46,11 @@ test("against the stand-in it times every request, both ways, and says what chan
 });
 
 test("--only runs one way", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pablo-pi-speed-"));
+  const dir = mkdtempSync(join(tmpdir(), "talkman-pi-speed-"));
   try {
     const out = join(dir, "times.json");
-    await run("node", [SCRIPT, "--standin", "--only", "pablo", "--out", out], { timeout: 120_000 });
-    assert.deepEqual(JSON.parse(readFileSync(out, "utf8")).ways.map((way) => way.name), ["pablo"]);
+    await run("node", [SCRIPT, "--standin", "--only", "talkman", "--out", out], { timeout: 120_000 });
+    assert.deepEqual(JSON.parse(readFileSync(out, "utf8")).ways.map((way) => way.name), ["talkman"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -65,11 +65,11 @@ test("without the stand-in or a model named, it asks nothing and says what it ne
 });
 
 test("a request that fails ends the run, and what was timed before it is still given", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pablo-pi-speed-"));
+  const dir = mkdtempSync(join(tmpdir(), "talkman-pi-speed-"));
   try {
     const out = join(dir, "times.json");
     // One request is given longer than the wait allows: the stand-in is told to take its time.
-    const { stdout } = await run("node", [SCRIPT, "--standin", "--only", "pablo", "--out", out, "--wait", "150", "--slow", "400"], { timeout: 120_000 });
+    const { stdout } = await run("node", [SCRIPT, "--standin", "--only", "talkman", "--out", out, "--wait", "150", "--slow", "400"], { timeout: 120_000 });
     const [way] = JSON.parse(readFileSync(out, "utf8")).ways;
     assert.equal(way.rows.length, 1);
     assert.match(way.rows[0].error, /did not answer/);

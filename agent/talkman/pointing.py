@@ -8,7 +8,7 @@ few lines of context the brains read.
 
 It supplies facts only. The page decides when the pointer counts: it reports
 an element only while the pointer is showing over the design, and nothing once
-the pointer has been hidden for not moving or is over Pablo's own controls.
+the pointer has been hidden for not moving or is over Talkman's own controls.
 Whether the words are about what was pointed at is for the model to judge.
 """
 
@@ -354,7 +354,7 @@ def _uses(owners: tuple[tuple[str, str], ...]) -> str:
 
 
 def _by_looks(target: Target, code: str, project: str = "") -> str:
-    """An element of a page Pablo did not build, known by how it appears and, when the
+    """An element of a page Talkman did not build, known by how it appears and, when the
     framework says, by which components write it: the one the element is written in,
     then the one that uses that, and so on outward."""
     owners = target.by

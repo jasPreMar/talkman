@@ -18,7 +18,7 @@ test("a run with an edit leaves its moments in the session, in order", async () 
   mkdirSync(join(cwd, "app"));
   writeFileSync(join(cwd, "app", "page.tsx"), "export default () => <p>one</p>;\n");
   const script = [{ says: "two", then: [{ edit: { path: "app/page.tsx", oldText: "one", newText: "two" } }] }];
-  const pi = await start({ cwd, home, script, session: true, delay: 40, args: ["--pablo", "-e", join(HERE, "timing.ts")] });
+  const pi = await start({ cwd, home, script, session: true, delay: 40, args: ["--talkman", "-e", join(HERE, "timing.ts")] });
   try {
     await pi.prompt("make it say two");
   } finally {

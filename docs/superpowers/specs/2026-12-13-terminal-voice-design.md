@@ -1,6 +1,6 @@
 # Voice in the terminal: design (SYM-11)
 
-Replace the Chrome listening page with a listener that lives inside pi. Start `pablo`, speak, and the words reach pi. No browser page, no cloud service.
+Replace the Chrome listening page with a listener that lives inside pi. Start `talkman`, speak, and the words reach pi. No browser page, no cloud service.
 
 ## What was tried (SYM-10)
 
@@ -21,7 +21,7 @@ Steps 1 to 3 run in a worker thread, so that pi's screen never stalls while the 
 
 ## What Jason sees
 
-- `pablo` starts listening, as now. `/voice` stops and starts it. It still follows Pablo mode.
+- `talkman` starts listening, as now. `/voice` stops and starts it. It still follows Talkman mode.
 - pi's footer shows `voice · listening`, and the words being heard, dimmed, until they are sent.
 - If the model is not on the machine, pi says so with the one command that fetches it (465 MB, once).
 - If no sound arrives, pi says the terminal needs the microphone allowed.
@@ -29,18 +29,18 @@ Steps 1 to 3 run in a worker thread, so that pi's screen never stalls while the 
 ## Where the code goes
 
 - A new folder `voice/` beside `pi-mode/`, with its own packages. (`pi-mode/` may not have `node_modules`.) `pi-mode/package.json` names its extension, as it names the trial's today.
-- The model is kept outside the repository, in `~/.pablo/models/`.
+- The model is kept outside the repository, in `~/.talkman/models/`.
 - `spikes/voice-in/` loses its page. Its take-back and queue move to `voice/` unchanged, with their tests. `spikes/voice-term/` (never committed) is deleted once this works.
 
 ## As built: one difference
 
-The page's local server is not gone altogether. The tests of take-back and the queue, and the test rig, say their words by posting them, each at an exact moment, which a recording cannot do. So a door for posted words stays, shut unless `PABLO_VOICE_PORT` names a port. In ordinary use nothing is opened. The microphone is opened only for a person at the terminal, so pi run by a script never listens.
+The page's local server is not gone altogether. The tests of take-back and the queue, and the test rig, say their words by posting them, each at an exact moment, which a recording cannot do. So a door for posted words stays, shut unless `TALKMAN_VOICE_PORT` names a port. In ordinary use nothing is opened. The microphone is opened only for a person at the terminal, so pi run by a script never listens.
 
 ## Settings
 
-- `PABLO_VOICE_QUIET_MS` (400): the quiet that ends a stretch.
-- `PABLO_VOICE_LEVEL` (0.015): how loud counts as voice.
-- `PABLO_VOICE_TAKE_BACK_MS`: as now.
+- `TALKMAN_VOICE_QUIET_MS` (400): the quiet that ends a stretch.
+- `TALKMAN_VOICE_LEVEL` (0.015): how loud counts as voice.
+- `TALKMAN_VOICE_TAKE_BACK_MS`: as now.
 
 ## Tests
 
@@ -53,7 +53,7 @@ Each stretch keeps its times in the session, as now, so the wait can be measured
 - Joining pieces of one thought. A 0.4 s rule sends short pieces; pi and the model read them together. (Jason, 2026-12-13.)
 - Any cloud speech service.
 - Telling voice from noise by anything better than loudness. A noisy room may need it later.
-- Hold-to-talk. The microphone is open while Pablo mode is on.
+- Hold-to-talk. The microphone is open while Talkman mode is on.
 
 ## First step
 

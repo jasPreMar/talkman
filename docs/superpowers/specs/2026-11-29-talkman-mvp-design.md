@@ -1,10 +1,10 @@
-# Pablo MVP design
+# Talkman MVP design
 
 Date: 2026-11-29. Status: awaiting approval.
 
 ## Intent
 
-Pablo is a design tool that keeps the designer in flow. The MVP has one goal, set by Jason: using it should feel like Pablo Stanley's video "Designing a composer" (https://youtu.be/8q0pwh98qmU). A designer thinks out loud about one component and the component changes as they speak. Everything beyond that is later work.
+Talkman is a design tool that keeps the designer in flow. The MVP has one goal, set by Jason: using it should feel like Talkman Stanley's video "Designing a composer" (https://youtu.be/8q0pwh98qmU). A designer thinks out loud about one component and the component changes as they speak. Everything beyond that is later work.
 
 ## What the video actually demands
 

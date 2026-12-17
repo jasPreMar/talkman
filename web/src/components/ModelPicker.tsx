@@ -83,9 +83,9 @@ function entriesFor(kind: KindModels, onChange: Props["onChange"]): MenuEntry[] 
 }
 
 /**
- * The button that names the model Pablo is using and opens the models of all
+ * The button that names the model Talkman is using and opens the models of all
  * four kinds of work. It names the lead kind's model, the one that most shapes
- * how Pablo feels. Each kind opens a menu of its models, with how hard a brain
+ * how Talkman feels. Each kind opens a menu of its models, with how hard a brain
  * thinks, more models, fast mode where it applies, and a way back to the default.
  */
 export function ModelPicker({ models, onChange }: Props) {
@@ -118,7 +118,7 @@ export function ModelPicker({ models, onChange }: Props) {
     };
   });
 
-  const label = lead ? `Models. ${lead.name}: ${lead.model_name}` : "Models. Waiting for Pablo to connect";
+  const label = lead ? `Models. ${lead.name}: ${lead.model_name}` : "Models. Waiting for Talkman to connect";
 
   return (
     <div ref={root} className="relative min-w-0">

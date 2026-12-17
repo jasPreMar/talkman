@@ -4,9 +4,9 @@ import logging
 import pytest
 from livekit.agents import APIStatusError
 
-from pablo.budget import Budget
-from pablo.director import MAX_REPAIRS, Director
-from pablo.ops import Edit, Escalate, Insert, Lines, Patch, Replay, Say, Show, Sub
+from talkman.budget import Budget
+from talkman.director import MAX_REPAIRS, Director
+from talkman.ops import Edit, Escalate, Insert, Lines, Patch, Replay, Say, Show, Sub
 
 STARTER = "<button>Go</button>\n"
 
@@ -653,7 +653,7 @@ async def test_tail_of_an_acted_sentence_takes_the_first_answer(rig):
 
 
 def _target(id, line, tag, text=""):
-    from pablo.pointing import Target
+    from talkman.pointing import Target
 
     return Target(id=id, line=line, tag=tag, text=text)
 
@@ -678,7 +678,7 @@ async def test_typed_words_carry_what_the_pointer_was_on_when_they_were_sent(rig
 
 
 async def test_typed_words_with_the_pointer_away_carry_no_pointer(rig):
-    """Hidden for not moving, or over Pablo's toolbar: the page sends nothing with the words."""
+    """Hidden for not moving, or over Talkman's toolbar: the page sends nothing with the words."""
     d, brain, sent, _ = rig
     d.on_point(_target(1, 1, "button", "Go"), _target(2, 1, "span"), 1)
     d.on_typed("make this bigger")
@@ -697,7 +697,7 @@ async def test_what_came_with_typed_words_does_not_stay_for_the_next_ones(rig):
 
 
 async def test_spoken_words_asked_late_keep_what_was_pointed_at_when_they_were_said():
-    """Pablo is busy building when the words come, and the pointer moves on before it can ask."""
+    """Talkman is busy building when the words come, and the pointer moves on before it can ask."""
     now = [100.0]
     brain = FakeBrain()
     sent: list[dict] = []
@@ -718,7 +718,7 @@ async def test_spoken_words_asked_late_keep_what_was_pointed_at_when_they_were_s
     now[0] += 2.0
     d.on_final("make this tighter")
     now[0] += 1.0
-    d.on_point(_target(2, 1, "header", "Pablo"), None, 2)  # on to something else
+    d.on_point(_target(2, 1, "header", "Talkman"), None, 2)  # on to something else
     now[0] += 4.0
     brain.slow_gate.set()
     await d.wait_idle()
@@ -751,7 +751,7 @@ async def test_the_pointer_goes_with_the_words_to_the_builder_and_to_a_retry(rig
 
 
 async def test_an_unreadable_operation_is_asked_for_again(rig):
-    from pablo.ops import Malformed
+    from talkman.ops import Malformed
 
     d, brain, sent, _ = rig
     brain.fast_script = [[Malformed("Send", 'a <sub> needs " ==> "')]]
@@ -949,7 +949,7 @@ async def test_a_refusal_after_part_of_the_work_landed_is_reported_and_not_repea
 
 async def test_the_log_says_when_the_level_changes(rig, caplog):
     d, brain, sent, _ = rig
-    caplog.set_level(logging.INFO, logger="pablo.director")
+    caplog.set_level(logging.INFO, logger="talkman.director")
     with_budget(d, 500)
     d.on_final("make it say send")
     await d.wait_idle()
@@ -962,7 +962,7 @@ USES_BUTTON = 'import { Button } from "@/components/ui/button";\n\nexport functi
 
 
 async def test_a_change_that_belongs_elsewhere_names_the_component_and_its_import(rig):
-    from pablo.ops import Elsewhere
+    from talkman.ops import Elsewhere
 
     d, brain, sent, spoken = rig
     d.doc.head.code = USES_BUTTON
@@ -981,8 +981,8 @@ async def test_a_change_that_belongs_elsewhere_names_the_component_and_its_impor
 
 
 async def test_elsewhere_uses_the_file_the_page_saw_the_component_come_from(rig):
-    from pablo.ops import Elsewhere
-    from pablo.pointing import Target
+    from talkman.ops import Elsewhere
+    from talkman.pointing import Target
 
     d, brain, sent, _ = rig
     brain.fast_script = [[Elsewhere("Footer", "That is the footer.")]]
@@ -998,8 +998,8 @@ async def test_elsewhere_uses_the_file_the_page_saw_the_component_come_from(rig)
 
 async def test_elsewhere_never_offers_what_is_drawn_around_the_file_being_worked_on(rig):
     """`Card` is defined here. What is inside it may be opened: what it sits in is not where the change belongs."""
-    from pablo.ops import Elsewhere
-    from pablo.pointing import Target
+    from talkman.ops import Elsewhere
+    from talkman.pointing import Target
 
     d, brain, sent, _ = rig
     d.doc.head.code = USES_BUTTON
@@ -1013,8 +1013,8 @@ async def test_elsewhere_never_offers_what_is_drawn_around_the_file_being_worked
 
 async def test_elsewhere_may_name_what_uses_the_component_being_worked_on(rig):
     """Swapping two things belongs to whoever writes them side by side, which may be further out."""
-    from pablo.ops import Elsewhere
-    from pablo.pointing import Target
+    from talkman.ops import Elsewhere
+    from talkman.pointing import Target
 
     d, brain, sent, _ = rig
     d.doc.head.code = USES_BUTTON
@@ -1053,8 +1053,8 @@ async def fetching(rig):
 
 
 async def test_a_change_that_belongs_elsewhere_is_made_there(fetching):
-    """Pablo does not stop at saying so: it asks the page for that file and changes it."""
-    from pablo.ops import Elsewhere
+    """Talkman does not stop at saying so: it asks the page for that file and changes it."""
+    from talkman.ops import Elsewhere
 
     d, brain, sent, spoken = fetching
     brain.fast_script = [
@@ -1080,7 +1080,7 @@ async def test_a_change_that_belongs_elsewhere_is_made_there(fetching):
 
 
 async def test_when_the_page_cannot_find_the_file_the_component_is_only_offered(fetching):
-    from pablo.ops import Elsewhere
+    from talkman.ops import Elsewhere
 
     d, brain, sent, spoken = fetching
     brain.fast_script = [[Elsewhere("Link", "That is drawn by Link.")]]
@@ -1094,7 +1094,7 @@ async def test_when_the_page_cannot_find_the_file_the_component_is_only_offered(
 
 
 async def test_a_page_that_never_answers_does_not_hold_the_change_up_for_ever(fetching):
-    from pablo.ops import Elsewhere
+    from talkman.ops import Elsewhere
 
     d, brain, sent, _ = fetching
     d.file_wait_s = 0.01
@@ -1105,7 +1105,7 @@ async def test_a_page_that_never_answers_does_not_hold_the_change_up_for_ever(fe
 
 
 async def test_a_page_that_cannot_hand_over_files_is_not_asked(rig):
-    from pablo.ops import Elsewhere
+    from talkman.ops import Elsewhere
 
     d, brain, sent, _ = rig
     brain.fast_script = [[Elsewhere("Panel", "Their order belongs to Panel.")]]
@@ -1116,7 +1116,7 @@ async def test_a_page_that_cannot_hand_over_files_is_not_asked(rig):
 
 
 async def test_an_edit_to_the_other_file_that_does_not_match_is_asked_for_again(fetching):
-    from pablo.ops import Elsewhere
+    from talkman.ops import Elsewhere
 
     d, brain, sent, _ = fetching
     brain.fast_script = [[Elsewhere("Panel", "x")], [swap("Not there", "y")]]
@@ -1132,7 +1132,7 @@ async def test_an_edit_to_the_other_file_that_does_not_match_is_asked_for_again(
 
 async def test_the_other_file_may_point_on_to_a_third(fetching):
     """Asked in the file it named, the model may find the change belongs one further on. Once."""
-    from pablo.ops import Elsewhere
+    from talkman.ops import Elsewhere
 
     d, brain, sent, _ = fetching
     brain.fast_script = [
@@ -1158,7 +1158,7 @@ async def test_the_other_file_may_point_on_to_a_third(fetching):
 
 async def test_a_change_to_the_other_file_that_breaks_the_page_is_dropped(fetching):
     """The page puts that file back itself. There is nothing of this file's to repair."""
-    from pablo.ops import Elsewhere
+    from talkman.ops import Elsewhere
 
     d, brain, sent, _ = fetching
     brain.fast_script = [[Elsewhere("Panel", "x")], [Edit("Swapped", [(PANEL, SWAPPED)])]]
@@ -1176,7 +1176,7 @@ async def test_a_change_to_the_other_file_that_breaks_the_page_is_dropped(fetchi
 
 async def test_one_instruction_to_the_other_file_is_one_step_however_many_parts_it_came_in(fetching):
     """The model may make a swap as two edits under one label. Undo should take it back in one."""
-    from pablo.ops import Elsewhere
+    from talkman.ops import Elsewhere
 
     d, brain, sent, _ = fetching
     half = PANEL.replace('"Google"', '"GitHub"', 1)

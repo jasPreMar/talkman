@@ -1,18 +1,18 @@
-// Pablo's keys, pressed while the keyboard focus is inside the page being designed.
+// Talkman's keys, pressed while the keyboard focus is inside the page being designed.
 //
-// A click on the design puts the focus in its frame, so the keys Pablo listens
-// for are passed up to Pablo's own page. They stay with the design when it is
+// A click on the design puts the focus in its frame, so the keys Talkman listens
+// for are passed up to Talkman's own page. They stay with the design when it is
 // using them: in a field, on a control, or when its own code handled the key.
 
 type Post = (message: Record<string, unknown>) => void;
 
 const FIELDS = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 const USING_KEYS = `${FIELDS}, button, a[href], summary, [tabindex]:not([tabindex="-1"])`;
-// Enter takes Pablo's offer to open another component, when one is standing.
+// Enter takes Talkman's offer to open another component, when one is standing.
 const SHORTCUTS = new Set(["t", "s", "m", "/", "Escape", "Enter"]);
 
 export function forwardKeys(post: Post) {
-  // Undo and redo belong to Pablo's history, wherever the keyboard focus is. The
+  // Undo and redo belong to Talkman's history, wherever the keyboard focus is. The
   // one exception is a field that is being typed in, which keeps its own undo.
   window.addEventListener("keydown", (event) => {
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
@@ -26,7 +26,7 @@ export function forwardKeys(post: Post) {
   for (const phase of ["keydown", "keyup"] as const) {
     window.addEventListener(phase, (event) => {
       // Command is the talk key, held by itself. Pressed with another key it is a shortcut of
-      // the browser's or the design's, and Pablo's page is told so it stops listening.
+      // the browser's or the design's, and Talkman's page is told so it stops listening.
       if (event.key === "Meta") {
         post({ type: "shortcut", phase, key: "Meta", repeat: event.repeat, shift: event.shiftKey });
         return;
@@ -37,7 +37,7 @@ export function forwardKeys(post: Post) {
         return;
       }
       if (event.metaKey && phase === "keydown") post({ type: "shortcut", phase, key: "MetaChord", repeat: false });
-      // Command and full stop hides Pablo's controls or brings them back, wherever the keyboard is.
+      // Command and full stop hides Talkman's controls or brings them back, wherever the keyboard is.
       if (event.metaKey && event.key === "." && phase === "keydown" && !event.repeat) {
         event.preventDefault();
         post({ type: "shortcut", phase, key: "Meta.", repeat: false });

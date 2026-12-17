@@ -3,7 +3,7 @@
 LiveKit Inference limits each model by itself, and differently by kind:
 
 - A language model has a limit on tokens a minute and one on requests a
-  minute. `budget.py` keeps Pablo's own count of both for each model, and
+  minute. `budget.py` keeps Talkman's own count of both for each model, and
   takes the service's figures whenever it gives them.
 - A speech model, heard or spoken, has a limit on connections open at once.
   The service says nothing about how many are open until it refuses one, so
@@ -29,17 +29,17 @@ from pathlib import Path
 from .budget import WINDOW_S, Budgets
 from .models import BRAINS, KIND_NAMES, Choices, is_local
 
-log = logging.getLogger("pablo.usage")
+log = logging.getLogger("talkman.usage")
 
 SPEECH = ("stt", "tts")
 DEFAULT_CONNECTIONS = 5
 """Connections a speech model allows at once on LiveKit's free plan. Set
-`PABLO_STT_LIMIT` and `PABLO_TTS_LIMIT` to the project's own figures."""
+`TALKMAN_STT_LIMIT` and `TALKMAN_TTS_LIMIT` to the project's own figures."""
 REFUSED_FOR_S = WINDOW_S
 """How long a refused connection keeps its model showing as full."""
 USAGE_URL = "https://cloud.livekit.io/projects/p_/settings/quotas"
 """LiveKit Cloud's Usage and limits page, which opens on the signed-in project.
-Set `PABLO_USAGE_URL` to point somewhere else."""
+Set `TALKMAN_USAGE_URL` to point somewhere else."""
 
 
 def _alive(pid: int) -> bool:
@@ -197,7 +197,7 @@ class Credits:
 
 def _limit(kind: str) -> int:
     try:
-        return max(1, int(os.getenv(f"PABLO_{kind.upper()}_LIMIT") or DEFAULT_CONNECTIONS))
+        return max(1, int(os.getenv(f"TALKMAN_{kind.upper()}_LIMIT") or DEFAULT_CONNECTIONS))
     except ValueError:
         return DEFAULT_CONNECTIONS
 
@@ -224,7 +224,7 @@ class Usage:
         self._refused[(kind, model)] = self.clock()
 
     def snapshot(self) -> dict:
-        """A gauge for every limit of the models in use, the ones that stop Pablo soonest first."""
+        """A gauge for every limit of the models in use, the ones that stop Talkman soonest first."""
         using = self.choices.all()
         shared = using["fast"] == using["slow"]
         brains: dict[str, list[dict]] = {}
@@ -260,7 +260,7 @@ class Usage:
         return {
             "gauges": [gauge for gauge in gauges if gauge],
             "credits": {"out": self.credits.out(), "used": credits},
-            "link": os.getenv("PABLO_USAGE_URL") or USAGE_URL,
+            "link": os.getenv("TALKMAN_USAGE_URL") or USAGE_URL,
         }
 
     @staticmethod

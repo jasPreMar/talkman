@@ -40,7 +40,7 @@ describe("the surface a component is shown on by itself", () => {
     expect(contrast(dark, [20, 20, 20, 1])).toBeGreaterThan(4.5);
   });
 
-  it("uses Pablo's own surface for that when the words show on it", () => {
+  it("uses Talkman's own surface for that when the words show on it", () => {
     const mid: Rgba = [120, 120, 120, 1];
     const surface = chooseSurface({ behind: [mid], canvas: WHITE, text: [128, 128, 128, 1], preferred: NEAR_BLACK });
     expect(hex(surface)).toBe("#0a0a0a");

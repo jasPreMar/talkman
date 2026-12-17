@@ -12,7 +12,7 @@ afterEach(() => {
   for (const close of made.splice(0)) close();
 });
 function folder() {
-  const dir = join(mkdtempSync(join(tmpdir(), "pablo-turn-")), "not-yet-made");
+  const dir = join(mkdtempSync(join(tmpdir(), "talkman-turn-")), "not-yet-made");
   made.push(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
