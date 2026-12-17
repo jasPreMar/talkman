@@ -24,6 +24,7 @@ pi install /path/to/talkman/pi-mode
 | --- | --- |
 | `/talkman` | Switch the mode on or off, and listening with it. `--talkman` starts with it on. |
 | `/voice` | Stop or start listening by itself, with the mode as it is. |
+| `/fast` | Switch fast mode on or off: the same model, typing faster, at a higher price (below). |
 | `/undo`, or Alt+Z | Take back the last change, whole, without asking the model. |
 | `/redo`, or Shift+Alt+Z | Put it back. |
 
@@ -308,6 +309,24 @@ What it is not yet:
 - **A run moved up costs the start of a fast one.** The fast model reads the conversation and is stopped. What it had read is thrown away.
 - **Size is not the same as hard.** What the judge is asked is how big the change will be. `spikes/route` has what was found about that from recorded sessions.
 
+## Fast mode (a trial)
+
+Some models can be asked to type their reply faster for a higher price: the same model, reasoning the same, so a change is as good as it was and only arrives sooner once it has begun. It is off unless asked for:
+
+```bash
+TALKMAN_FAST=1 /path/to/talkman/talkman --model claude-opus-5-5 --thinking medium
+```
+
+`/fast` switches it on and off while pi runs (`/fast on`, `/fast off`), between one thing asked and the next. It only applies while the mode is on, and nothing else of a request is different (`fast.ts`).
+
+- **Which models.** Only a model `fast.ts` lists is asked, because one that has no fast mode refuses a request that asks for it. Today that is what Anthropic's API takes `speed: "fast"` for with nothing more: Opus 5.5, Fable 5.2 and Mythos 5.2, reached at Anthropic itself. Any other model, and the same ones through another host, are asked as before, and the mode says so once. The switch is not tied to them: a model with a fast mode asked for some other way is a line in that file and a test.
+- **What it costs.** Twice the model's usual price, in and out, when this was written (Opus 5.5: $8 and $40 for a million tokens, not $4 and $20). The cost pi shows does not know of it and stays at the usual price, so the true figure is about double what is shown.
+- **What it speeds up.** The typing, by up to two and a half times as its maker has it. The wait for the first word is not shorter.
+- **Switching costs once.** What the model's maker remembers of the conversation is kept apart for each speed, so the first request after a switch reads everything afresh: slower and dearer, once.
+- **Its own limits.** Fast mode has limits of its own on how much may be asked in a minute. A request over them is refused for a moment, and pi asks again as it does for any such refusal.
+
+Measured once, on 14 December 2026, with Jason's say (`spikes/rig`, the first 16 things said in the card test, Opus 5.5 with `--thinking medium`, one run each way, so the numbers are a first look and not a finding). Every reply said it had run fast. From the words to the file written took 2.2 s in the middle with it and 3.4 s without; an edit's typing began at 1.4 s, not 2.5 s; the first word came at 1.1 s and 1.2 s, the same. One change was made 4 s or more after the words, where seven were. The 16 took 58 s, not 81 s. It cost about $0.60 where the usual speed cost $0.23 (the fast run also wrote more: 6,475 tokens to 4,974).
+
 ## Speed
 
 ```bash
@@ -330,7 +349,7 @@ from this folder, with Node 24 or later. `steps`, `outcome`, `standin`, `measure
 
 More than one Talkman at once is in `apps-mode` (two pis in two folders, each with a small program listening on a port as its development server) and `apps-page` (a real page among several channels). Each pi a test starts keeps its record in a folder of its own, so a test never meets a Talkman that is really running.
 
-What draws a change while it is typed has its parts tested by themselves (`scan`, `predict`, `gate`, `swap`, `record`, `speculate`, `quiet`) and through pi (`stream-mode`, `quiet-mode`). The tests of the page's channel (`page-mode`) switch it off, so that what they tell of is the mode without it. The parts that check with TypeScript borrow the one in `spikes/blank-app`, and are skipped where there is none (`test/typescript.mjs`). After a change to `stream/`, also run the recorded edits, which live outside this folder because they are of one app:
+What draws a change while it is typed has its parts tested by themselves (`scan`, `predict`, `gate`, `swap`, `record`, `speculate`, `quiet`) and through pi (`stream-mode`, `quiet-mode`). Fast mode has the same two (`fast`, `fast-mode`). The tests of the page's channel (`page-mode`) switch it off, so that what they tell of is the mode without it. The parts that check with TypeScript borrow the one in `spikes/blank-app`, and are skipped where there is none (`test/typescript.mjs`). After a change to `stream/`, also run the recorded edits, which live outside this folder because they are of one app:
 
 ```bash
 (cd ../spikes/stream && node --test)
