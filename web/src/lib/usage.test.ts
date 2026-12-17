@@ -41,7 +41,7 @@ describe("the limits the panel has room for", () => {
     expect(fullest(all, 3).map((g) => g.id)).toEqual(["requests", "tokens", "slow"]);
   });
 
-  it("keep the agent's order among equals, which puts first what stops Pablo soonest", () => {
+  it("keep the agent's order among equals, which puts first what stops Talkman soonest", () => {
     expect(fullest(usage({ requests: 0, tokens: 0, stt: 0, slow: 0 }), 3).map((g) => g.id)).toEqual(["requests", "tokens", "stt"]);
     expect(fullest(usage({ requests: 10, tokens: 40, stt: 40 }), 2).map((g) => g.id)).toEqual(["tokens", "stt"]);
   });

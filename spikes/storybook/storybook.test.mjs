@@ -98,7 +98,7 @@ async function drawn(tab) {
     if (!frame) await tab.waitForTimeout(100);
   }
   assert.ok(frame, `Storybook drew no frame for the story:\n${log.slice(-2000)}`);
-  await frame.waitForFunction(() => window.__pablo?.state && window.__pabloSource, null, { timeout: 30_000 });
+  await frame.waitForFunction(() => window.__talkman?.state && window.__talkmanSource, null, { timeout: 30_000 });
   await frame.waitForSelector('[data-t="title"]', { timeout: 30_000 });
   return frame;
 }
@@ -119,7 +119,7 @@ const said = (frame) =>
   frame.evaluate(async () => {
     const all = [];
     for (const element of document.querySelectorAll("[data-t]")) {
-      const source = await window.__pablo.sourceOf(element).catch(() => null);
+      const source = await window.__talkman.sourceOf(element).catch(() => null);
       all.push(`${element.dataset.t} at ${source ? `${String(source.filePath).replace(/^.*\/src\//, "src/")}:${source.lineNumber}` : "nowhere"}`);
     }
     return all;
@@ -150,12 +150,12 @@ test("the tag in preview-head.html puts the layer in the story's frame: it says 
   try {
     const hello = await heardOf((one) => one.type === "hello");
     assert.match(String(hello?.url), /iframe\.html/);
-    assert.equal(await tab.evaluate(() => typeof window.__pablo), "undefined", "Storybook's own page around the story is left alone");
+    assert.equal(await tab.evaluate(() => typeof window.__talkman), "undefined", "Storybook's own page around the story is left alone");
     // The toolbar is in the frame, where it can be seen, and its light says what pi is doing.
     channel.tell({ working: true });
-    await frame.waitForFunction(() => window.__pablo.state?.working === true);
+    await frame.waitForFunction(() => window.__talkman.state?.working === true);
     const toolbar = await frame.evaluate(() => {
-      const bar = document.querySelector("pablo-overlay").shadowRoot.querySelector(".toolbar");
+      const bar = document.querySelector("talkman-overlay").shadowRoot.querySelector(".toolbar");
       const box = bar.getBoundingClientRect();
       return { there: bar.classList.contains("there"), inside: box.width > 0 && box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight, light: bar.querySelector(".light")?.dataset.state };
     });
@@ -190,12 +190,12 @@ test("the lines being edited are outlined in the story", { skip, timeout: 120_00
     const line = Number(truth().card.split(":")[1]);
     channel.tell({ working: true, file: "src/Board.tsx", at: { path: boardPath, lines: [[line, line]], written: false } });
     await frame.waitForFunction(() => {
-      const mark = document.querySelector("pablo-overlay").shadowRoot.querySelector(".mark:not(.out)");
+      const mark = document.querySelector("talkman-overlay").shadowRoot.querySelector(".mark:not(.out)");
       if (!mark) return false;
       const round = (rect) => [rect.left, rect.top, rect.width, rect.height].map(Math.round).join();
       return round(mark.getBoundingClientRect()) === round(document.querySelector('[data-t="card"]').getBoundingClientRect());
     }, null, { timeout: 10_000 });
-    assert.equal(await frame.evaluate(() => document.querySelector("pablo-overlay").shadowRoot.querySelectorAll(".mark:not(.out)").length), 1);
+    assert.equal(await frame.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelectorAll(".mark:not(.out)").length), 1);
   } finally {
     await tab.close();
   }
@@ -210,7 +210,7 @@ test("the key held while the keyboard is with Storybook's own page points at wha
     const box = await frame.locator('[data-t="button"]').boundingBox();
     await tab.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await tab.keyboard.down("AltLeft");
-    await frame.waitForFunction(() => window.__pablo.state?.pointing === true, null, { timeout: 5000 });
+    await frame.waitForFunction(() => window.__talkman.state?.pointing === true, null, { timeout: 5000 });
     const over = await heardOf((one) => one.type === "pointed" && one.all?.[0]?.tag === "button");
     const { box: _box, ...record } = over?.all?.[0] ?? {};
     assert.deepEqual({ ...record, file: String(record.file).replace(/^.*\/src\//, "src/") }, { tag: "button", text: "Press", component: "Board", file: "src/Board.tsx", line: Number(truth().button.split(":")[1]), hover: true });
@@ -222,7 +222,7 @@ test("the key held while the keyboard is with Storybook's own page points at wha
     await tab.waitForTimeout(300);
     assert.equal(channel.pointing, true);
     await tab.keyboard.up("AltLeft");
-    await frame.waitForFunction(() => !window.__pablo.state?.pointing, null, { timeout: 5000 });
+    await frame.waitForFunction(() => !window.__talkman.state?.pointing, null, { timeout: 5000 });
     assert.equal(channel.pointing, false);
   } finally {
     await tab.keyboard.up("AltLeft").catch(() => {});
@@ -253,11 +253,11 @@ test("a change is drawn in the story while it is typed, a piece at a time, and t
   const pi = await start({
     cwd: here,
     script: [{ says: "more buttons", then: [{ edit: { path: "src/Board.tsx", oldText: OLD, newText: NEW } }, { text: "" }] }],
-    args: ["--pablo"],
+    args: ["--talkman"],
     typing: 30,
     delay: 300,
     wait: 60_000,
-    env: { PABLO_PAGE_PORT: "3418", PABLO_STREAM: undefined },
+    env: { TALKMAN_PAGE_PORT: "3418", TALKMAN_STREAM: undefined },
   });
   let tab;
   try {
@@ -276,11 +276,11 @@ test("a change is drawn in the story while it is typed, a piece at a time, and t
         return say(to, how);
       };
       setInterval(() => {
-        const state = window.__pablo.state;
+        const state = window.__talkman.state;
         const shown = document.querySelectorAll('[data-t^="more-"]').length;
         if (state?.at?.early) {
           if (!window.__seen.early.includes(shown)) window.__seen.early.push(shown);
-          window.__seen.outlined = Math.max(window.__seen.outlined, document.querySelector("pablo-overlay").shadowRoot.querySelectorAll(".mark:not(.out)").length);
+          window.__seen.outlined = Math.max(window.__seen.outlined, document.querySelector("talkman-overlay").shadowRoot.querySelectorAll(".mark:not(.out)").length);
         }
       }, 20);
     });

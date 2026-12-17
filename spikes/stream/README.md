@@ -1,6 +1,6 @@
 # The recorded edits, typed again
 
-A free test of the part of the mode that draws a change while the model types it (`pi-mode/stream`, on with the mode unless `PABLO_STREAM=0` is set). Every edit and write a real model made in nine saved runs of the rig is given to it again, a piece at a time, as pi would give it. No model is asked.
+A free test of the part of the mode that draws a change while the model types it (`pi-mode/stream`, on with the mode unless `TALKMAN_STREAM=0` is set). Every edit and write a real model made in nine saved runs of the rig is given to it again, a piece at a time, as pi would give it. No model is asked.
 
 ```bash
 (cd spikes/blank-app && pnpm install --frozen-lockfile)   # once: what is drawn early is checked with the app's TypeScript

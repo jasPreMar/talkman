@@ -1,6 +1,6 @@
 """Telling the designer when their voice is not being heard."""
 
-from pablo.speech import hearing, limit_hit, speech_problem
+from talkman.speech import hearing, limit_hit, speech_problem
 
 
 def test_used_up_credits_are_named_as_such():

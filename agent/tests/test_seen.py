@@ -2,9 +2,9 @@
 
 import pytest
 
-from pablo.director import Director
-from pablo.seen import NOTHING, effect, parse
-from pablo.trace import Trace, load
+from talkman.director import Director
+from talkman.seen import NOTHING, effect, parse
+from talkman.trace import Trace, load
 from tests.test_director import STARTER, FakeBrain, swap
 
 
@@ -220,7 +220,7 @@ async def test_going_on_from_a_state_the_designer_scrubbed_to_is_not_reported_as
 
 
 def on_screen(elements, **over) -> str:
-    from pablo.seen import screen
+    from talkman.seen import screen
 
     return screen(parse(look([], elements=elements, **over)))
 
@@ -252,7 +252,7 @@ def test_an_element_whose_line_is_not_known_is_given_without_one():
 
 def test_long_words_are_cut_and_what_does_not_fit_is_counted():
     elements = [{"line": n + 1, "tag": "p", "text": "word " * 40, "box": [0, n * 20, 300, 20]} for n in range(90)]
-    from pablo.seen import screen
+    from talkman.seen import screen
 
     text = screen(parse(look([], elements=elements)), max_elements=10)
     lines = text.splitlines()

@@ -8,7 +8,7 @@ import { describePreview, findUses, keepOutOfGit, slugFor, untilServed, writePre
 
 /** A throwaway project folder holding these files. */
 const project = (files) => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pablo-preview-")));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "talkman-preview-")));
   for (const [name, text] of Object.entries(files)) {
     const full = path.join(root, name);
     fs.mkdirSync(path.dirname(full), { recursive: true });
@@ -48,9 +48,9 @@ test("a preview is named after the whole path of its file", () => {
 test("a Next.js app gets the preview as a page of its own", () => {
   const preview = describe(project(NEXT_APP));
   assert.equal(preview.supported, true);
-  // The agent writes what is drawn. The page around it is Pablo's.
-  assert.equal(preview.file, "src/app/pablo-preview/src-components-gitbutton/preview.tsx");
-  assert.equal(preview.url, "/pablo-preview/src-components-gitbutton");
+  // The agent writes what is drawn. The page around it is Talkman's.
+  assert.equal(preview.file, "src/app/talkman-preview/src-components-gitbutton/preview.tsx");
+  assert.equal(preview.url, "/talkman-preview/src-components-gitbutton");
   assert.equal(preview.exists, false);
   // The preview file reaches the component by a path that needs no alias.
   assert.equal(preview.importPath, "../../../components/GitButton");
@@ -60,7 +60,7 @@ test("a Next.js app gets the preview as a page of its own", () => {
 test("the page around a Next.js preview is written with it, and holds the component at its own size", async () => {
   const root = project(NEXT_APP);
   await writePreview({ root, appDir: root, file: FILE, code: "export default () => null;\n" });
-  const page = fs.readFileSync(path.join(root, "src/app/pablo-preview/src-components-gitbutton/page.tsx"), "utf8");
+  const page = fs.readFileSync(path.join(root, "src/app/talkman-preview/src-components-gitbutton/page.tsx"), "utf8");
   assert.match(page, /^"use client";$/m);
   assert.match(page, /import Preview from "\.\/preview";/);
   // A component whose outer box would stretch across the page is held to the width of what is in it.
@@ -76,12 +76,12 @@ test("a Next.js app that routes by its pages folder gets one there, in plain Jav
   const file = "src/components/GitButton.jsx";
   const preview = describePreview({ root, appDir: root, file, names: ["GitButton"], files: [] });
   // Every file in the pages folder is a page, so what the agent writes is kept beside it.
-  assert.equal(preview.file, "pablo-preview/src-components-gitbutton.jsx");
-  assert.equal(preview.url, "/pablo-preview/src-components-gitbutton");
+  assert.equal(preview.file, "talkman-preview/src-components-gitbutton.jsx");
+  assert.equal(preview.url, "/talkman-preview/src-components-gitbutton");
   assert.equal(preview.importPath, "../src/components/GitButton");
   await writePreview({ root, appDir: root, file, code: "export default () => null;\n" });
-  const page = fs.readFileSync(path.join(root, "pages/pablo-preview/src-components-gitbutton.jsx"), "utf8");
-  assert.match(page, /import Preview from "\.\.\/\.\.\/pablo-preview\/src-components-gitbutton";/);
+  const page = fs.readFileSync(path.join(root, "pages/talkman-preview/src-components-gitbutton.jsx"), "utf8");
+  assert.match(page, /import Preview from "\.\.\/\.\.\/talkman-preview\/src-components-gitbutton";/);
 });
 
 test("an app in a subfolder of the project keeps its previews inside the app", () => {
@@ -94,11 +94,11 @@ test("an app in a subfolder of the project keeps its previews inside the app", (
     names: ["GitButton"],
     files: Object.keys(files),
   });
-  assert.equal(preview.file, "web/src/app/pablo-preview/web-src-components-gitbutton/preview.tsx");
-  assert.equal(preview.url, "/pablo-preview/web-src-components-gitbutton");
+  assert.equal(preview.file, "web/src/app/talkman-preview/web-src-components-gitbutton/preview.tsx");
+  assert.equal(preview.url, "/talkman-preview/web-src-components-gitbutton");
 });
 
-test("a kind of project Pablo cannot add a page to yet says so", () => {
+test("a kind of project Talkman cannot add a page to yet says so", () => {
   const root = project({ "package.json": JSON.stringify({ dependencies: { "some-framework": "1.0.0" } }), [FILE]: BUTTON });
   const preview = describePreview({ root, appDir: root, file: FILE, names: ["GitButton"], files: [FILE] });
   assert.equal(preview.supported, false);
@@ -120,7 +120,7 @@ test("a component with a longer name is not mistaken for a use", () => {
 test("writing a preview puts it in place, and it is then known to exist", async () => {
   const root = project(NEXT_APP);
   const written = await writePreview({ root, appDir: root, file: FILE, code: '"use client";\nexport default () => null;\n' });
-  assert.equal(written.url, "/pablo-preview/src-components-gitbutton");
+  assert.equal(written.url, "/talkman-preview/src-components-gitbutton");
   const preview = describe(root);
   assert.equal(preview.exists, true);
   assert.match(fs.readFileSync(path.join(root, preview.file), "utf8"), /use client/);
@@ -136,7 +136,7 @@ test("previews never show up as changes to commit", async () => {
   // Asked again, the rule is not added twice.
   await keepOutOfGit(root);
   const rules = fs.readFileSync(path.join(root, ".git", "info", "exclude"), "utf8");
-  assert.equal(rules.split("\n").filter((line) => line === "pablo-preview/").length, 1);
+  assert.equal(rules.split("\n").filter((line) => line === "talkman-preview/").length, 1);
 });
 
 test("a folder that is not a git repository still gets its preview", async () => {
@@ -149,7 +149,7 @@ test("a folder that is not a git repository still gets its preview", async () =>
 test("a new page is waited for until the project serves it", async () => {
   const answers = [404, 404, 200];
   const asked = [];
-  const served = await untilServed("http://127.0.0.1:1/pablo-preview/x", {
+  const served = await untilServed("http://127.0.0.1:1/talkman-preview/x", {
     pause: 0,
     get: async (url) => {
       asked.push(url);

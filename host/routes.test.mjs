@@ -7,7 +7,7 @@ import { routeFor } from "./routes.mjs";
 
 /** A throwaway app folder holding these files. Returns a function giving a file's route. */
 const app = (uses, files, kind = "dev") => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pablo-routes-")));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "talkman-routes-")));
   const all = { "package.json": JSON.stringify({ dependencies: Object.fromEntries(uses.map((name) => [name, "1.0.0"])) }) };
   for (const [file, content] of Array.isArray(files) ? files.map((name) => [name, ""]) : Object.entries(files)) all[file] = content;
   for (const [file, content] of Object.entries(all)) {

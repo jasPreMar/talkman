@@ -51,7 +51,7 @@ after(() => {
 });
 /** A new folder that is the empty app: its own files, and its packages by a link. */
 function app() {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "pablo-recorded-")));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "talkman-recorded-")));
   made_.push(dir);
   for (const name of ["package.json", "tsconfig.json"]) cpSync(join(blank, name), join(dir, name));
   cpSync(join(blank, "app"), join(dir, "app"), { recursive: true });

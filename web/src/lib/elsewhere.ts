@@ -1,6 +1,6 @@
 // A change that belongs to another component.
 //
-// Pablo works on one file. When the designer asks for a change to something
+// Talkman works on one file. When the designer asks for a change to something
 // that file only uses, the agent says so and names the component. This finds
 // that component's file among the project's files, so it can be offered, and
 // decides when the offer stands and when Enter takes it.
@@ -122,7 +122,7 @@ export function resolveComponent(
 type Entry = { id: number; kind: string };
 
 /**
- * The offer that stands: the last thing in the record, when it is Pablo saying a
+ * The offer that stands: the last thing in the record, when it is Talkman saying a
  * change belongs to another component. Anything said, typed or changed after it
  * means the designer has moved on, and the offer goes.
  */
@@ -142,7 +142,7 @@ export function changedElsewhere<T extends Entry>(log: T[]): string | null {
 }
 
 type Key = { key: string; shiftKey: boolean; altKey: boolean; metaKey: boolean; ctrlKey: boolean; defaultPrevented: boolean; repeat: boolean };
-/** What has the keyboard focus. `composer` is Pablo's own text box. */
+/** What has the keyboard focus. `composer` is Talkman's own text box. */
 export type Focus = { tag: string; value: string; composer: boolean; editable: boolean } | null;
 
 const USES_ENTER = new Set(["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A", "SUMMARY"]);
@@ -150,7 +150,7 @@ const USES_ENTER = new Set(["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A", "SUMMA
 /**
  * Whether this key press takes the offer. Enter does, unless Enter already
  * means something where the focus is: text waiting to be sent, a button, a
- * link, another field. From Pablo's text box it does only while the box is empty.
+ * link, another field. From Talkman's text box it does only while the box is empty.
  */
 export function enterOpens(event: Key, focus: Focus): boolean {
   if (event.key !== "Enter" || event.repeat || event.defaultPrevented) return false;

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createZen } from "./zen";
 
-describe("Pablo's controls getting out of the way", () => {
+describe("Talkman's controls getting out of the way", () => {
   let hidden: boolean[];
   let busy: boolean;
   const make = () => createZen((now) => hidden.push(now), { idleMs: 4000, settleMs: 500, busy: () => busy });

@@ -1,5 +1,5 @@
 // The read, edit and write tools the model has when edits are made by line (see lines.ts). They take the
-// place of pi's own while the mode is on and PABLO_EDIT=lines; pi's own are given back when it is off.
+// place of pi's own while the mode is on and TALKMAN_EDIT=lines; pi's own are given back when it is off.
 //
 //   read   pi's own, with each line's number put in front.
 //   edit   `{ path, edits: [{ from, to, text }] }`: replace lines by number. No old text is typed.

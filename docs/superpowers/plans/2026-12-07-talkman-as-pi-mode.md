@@ -1,17 +1,17 @@
-# Pablo as a mode of pi: stage one, implementation plan
+# Talkman as a mode of pi: stage one, implementation plan
 
-**Goal:** a pi package in this repo that adds a `/pablo` mode to the normal pi, and a script that times a change.
+**Goal:** a pi package in this repo that adds a `/talkman` mode to the normal pi, and a script that times a change.
 
 **Architecture:** the package is plain TypeScript that pi loads as it is. What can be decided without pi (the history of steps, the line that says what happened, the rules) lives in small modules with their own tests. `extension.ts` only wires those to pi's events. The whole thing is then run through pi's RPC mode against a scripted stand-in for the model.
 
 **Tech stack:** pi 1.8.0 (the copy in `agent/pi/node_modules`, never a second copy), Node 24 running `.ts` directly, `node:test`.
 
-**Spec:** `docs/superpowers/specs/2026-12-07-pablo-as-pi-mode-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-07-talkman-as-pi-mode-design.md`
 
 ## Global constraints
 
 - Nothing in the package names a project, a design or a test case.
-- No real model is asked. No pi is installed globally. Nothing of today's Pablo, the Python agent or Tangent is changed or deleted.
+- No real model is asked. No pi is installed globally. Nothing of today's Talkman, the Python agent or Tangent is changed or deleted.
 - The package has no `node_modules` of its own: a second copy of pi's packages can get in the way of the one pi supplies.
 - Tests first, each seen to fail.
 
@@ -19,7 +19,7 @@
 
 Tried with a throwaway extension and the stand-in, over RPC:
 
-- A command typed as a prompt (`/pablo`) is run by the extension and answered `handled`.
+- A command typed as a prompt (`/talkman`) is run by the extension and answered `handled`.
 - `event.systemPromptOptions.sections[name] = text` in `before_agent_start` adds `<name>…</name>` to the end of the prompt. The options are built afresh for each run.
 - `pi.setActiveTools(["read", "grep", "find", "edit", "write"])` is what the model is then given. pi's own are `read, bash, powershell, edit, write, grep, find, ls, codemode, tool_search`.
 - `tool_call` comes before a write with the path as the model gave it and `ctx.cwd`; `event.input` can be changed. `tool_result` has `isError`.
@@ -34,7 +34,7 @@ Tried with a throwaway extension and the stand-in, over RPC:
 | `pi-mode/package.json` | The package: `pi.extensions`, the test command. |
 | `pi-mode/steps.ts` | The history: what a run wrote, as one step; undo and redo; rebuilt from a record. |
 | `pi-mode/outcome.ts` | The words: the line when a run ends, the line for an undo or redo, the note to the model. |
-| `pi-mode/rules.ts` | Pablo's working rules, from `SYSTEM` in `agent/pablo/pi.py`. |
+| `pi-mode/rules.ts` | Talkman's working rules, from `SYSTEM` in `agent/talkman/pi.py`. |
 | `pi-mode/extension.ts` | The wiring to pi. |
 | `pi-mode/test/standin.mjs` | The scripted stand-in for a model service. |
 | `pi-mode/test/rpc.mjs` | Starts pi in RPC mode against the stand-in, for the tests and the speed script. |
@@ -92,27 +92,27 @@ Paths are said from `cwd`. Tests (`test/outcome.test.ts`) pin: one file changed;
 
 Each test starts pi on a temporary folder with the stand-in:
 - off: the model is given pi's own tools and no rules
-- `/pablo`: the model is given read, grep, find, edit, write (and undo, redo) and the rules; `/pablo` again gives pi's own back
+- `/talkman`: the model is given read, grep, find, edit, write (and undo, redo) and the rules; `/talkman` again gives pi's own back
 - a run that edits two files ends with one line naming both, and `/undo` puts both back, `/redo` both forward
 - after `/undo` the next thing asked carries a note to the model that the change was taken back
 - a run whose edit fails and that changes nothing ends with "Nothing changed" and the edit that could not be made, whatever the model said
 - `/undo` after the file was changed by something else leaves it alone and says so
 - the model can take the last change back with the undo tool, and that is one undo, not an edit
-- `--pablo` starts with the mode on
+- `--talkman` starts with the mode on
 
 Decisions:
 - `tool_call` rewrites the path of an edit or write to the full path it resolved, so pi writes exactly the file that was kept.
 - The model gets `undo` and `redo` tools while the mode is on. Today's rules say going back is not an edit; without a tool the model would retype the old code by hand, which is a new step and not an undo.
 - The line when a run ends is always put in pi's footer status. It is also shown as a notice, except when nothing was changed and nothing was tried: an answer to a question, or praise, gets no notice.
 - `/undo` while a run is under way stops the run first, then takes back what it had written.
-- The history is kept in the session with `pi.appendEntry("pablo", entry)` and rebuilt from the current branch on `session_start` and `session_tree`.
+- The history is kept in the session with `pi.appendEntry("talkman", entry)` and rebuilt from the current branch on `session_start` and `session_tree`.
 - Keys: `alt+z` undo, `alt+shift+z` redo.
 
 ## Task 5: the speed script
 
 `measure.mjs`: `timesOf(records)` where each record is `{ at, record }`, giving `{ firstWrite, settled, calls, writes }` in milliseconds from the prompt being sent; a write is a `tool_execution_end` of edit or write that is not an error; a call is an assistant `message_end`. Tested (`test/measure.test.mjs`).
 
-`run.mjs --standin | --provider P --model M [--app DIR] [--requests FILE] [--pi BIN] [--out FILE] [--only plain|pablo]`: copies the app to a temporary folder for each way, sends each request in turn in one session, checks by comparing files whether anything changed, prints a table and writes JSON. Without `--standin` it needs a provider and a model named, so it never asks a real model by accident. Tested end to end with `--standin` (`test/speed.test.mjs`).
+`run.mjs --standin | --provider P --model M [--app DIR] [--requests FILE] [--pi BIN] [--out FILE] [--only plain|talkman]`: copies the app to a temporary folder for each way, sends each request in turn in one session, checks by comparing files whether anything changed, prints a table and writes JSON. Without `--standin` it needs a provider and a model named, so it never asks a real model by accident. Tested end to end with `--standin` (`test/speed.test.mjs`).
 
 ## Review focus
 

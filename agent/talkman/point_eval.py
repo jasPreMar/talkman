@@ -1,7 +1,7 @@
 """Does the fast brain act on the right element when the designer points?
 
-    uv run python -m pablo.point_eval            # every case, 4 times each
-    uv run python -m pablo.point_eval loop -n 8  # cases whose name contains "loop"
+    uv run python -m talkman.point_eval            # every case, 4 times each
+    uv run python -m talkman.point_eval loop -n 8  # cases whose name contains "loop"
 
 Each case gives the fast brain some words together with what the pointer was
 on, then checks which lines of a fixed design it changed. The model is not
@@ -285,7 +285,7 @@ async def main() -> None:
     load_dotenv(".env.local")
     if args.replies:
         logging.basicConfig(level=logging.WARNING, format="       %(message)s")
-        logging.getLogger("pablo.brains").setLevel(logging.INFO)
+        logging.getLogger("talkman.brains").setLevel(logging.INFO)
 
     brain = InferenceBrain()
     cases = [c for c in CASES if args.only in c.name]

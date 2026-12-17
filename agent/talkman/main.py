@@ -35,12 +35,12 @@ from .usage import Credits, Reporter, Rooms, Usage
 
 load_dotenv(".env.local")
 
-log = logging.getLogger("pablo")
+log = logging.getLogger("talkman")
 
 # A second copy can run beside the designer's own under another name, for trying changes out.
-AGENT_NAME = os.getenv("PABLO_AGENT_NAME", "pablo")
-TOPIC_OUT = "pablo.agent"
-TOPIC_IN = "pablo.client"
+AGENT_NAME = os.getenv("TALKMAN_AGENT_NAME", "talkman")
+TOPIC_OUT = "talkman.agent"
+TOPIC_IN = "talkman.client"
 
 server = AgentServer()
 
@@ -115,14 +115,14 @@ async def entrypoint(ctx: JobContext) -> None:
     # Fast mode asks the fast brain twice over and takes whichever answers first.
     director.fanout = choices.fanout()
     # Every edit is drawn out of sight before it is shown, unless that is switched off.
-    director.check_first = (os.getenv("PABLO_CHECK_FIRST") or "1").strip().lower() not in ("0", "false", "no", "off")
+    director.check_first = (os.getenv("TALKMAN_CHECK_FIRST") or "1").strip().lower() not in ("0", "false", "no", "off")
     log.info(
         "models: %s, fast brain asked %d times over",
         " ".join(f"{kind}={model}{f':{effort[kind]}' if effort.get(kind) else ''}" for kind, model in using.items()),
         director.fanout,
     )
     trace.event("start", room=room.name, models=dict(using), effort=dict(effort), fanout=director.fanout)
-    warm_task = asyncio.create_task(brain.warm(), name="pablo-warm")
+    warm_task = asyncio.create_task(brain.warm(), name="talkman-warm")
 
     # The speech session stops for good when the service will not have it, and then holds nothing.
     speech = {"open": True}
@@ -151,7 +151,7 @@ async def entrypoint(ctx: JobContext) -> None:
                 # Back to the one that works, so the page does not show a model that is not in use.
                 choices.choose(kind, using[kind])
                 outbox.put_nowait(
-                    {"t": "problem", "text": f"Pablo could not switch to {model}: {str(err)[:120]}", "at": time.time()}
+                    {"t": "problem", "text": f"Talkman could not switch to {model}: {str(err)[:120]}", "at": time.time()}
                 )
                 continue
             if model == using[kind]:
@@ -203,7 +203,7 @@ async def entrypoint(ctx: JobContext) -> None:
     heard_problem = {"text": "", "at": 0.0}
 
     def on_speech_failure(ev) -> None:
-        # Speech-to-text failing looks, to the designer, like Pablo ignoring them.
+        # Speech-to-text failing looks, to the designer, like Talkman ignoring them.
         error = getattr(ev, "error", None)
         if error is None:
             return
@@ -321,8 +321,8 @@ async def entrypoint(ctx: JobContext) -> None:
         task.add_done_callback(tasks.discard)
 
     room.register_text_stream_handler(TOPIC_IN, on_stream)
-    pump_task = asyncio.create_task(pump(), name="pablo-outbox")
-    report_task = asyncio.create_task(reporter.run(), name="pablo-usage")
+    pump_task = asyncio.create_task(pump(), name="talkman-outbox")
+    report_task = asyncio.create_task(reporter.run(), name="talkman-usage")
     director.start()
 
     async def shutdown() -> None:

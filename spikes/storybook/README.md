@@ -1,13 +1,13 @@
 # A sample Storybook
 
-A small Storybook (React, built by Vite) with Pablo's tag in it, for trying the mode on a story and for
+A small Storybook (React, built by Vite) with Talkman's tag in it, for trying the mode on a story and for
 testing the page layer there. A story is drawn in a frame inside Storybook's own page, and the tag is in
 `.storybook/preview-head.html`, which Storybook puts in the head of that frame.
 
 ```bash
 pnpm install
 pnpm storybook        # http://localhost:6002
-../../pablo           # in another terminal, from this folder: pi in the mode
+../../talkman           # in another terminal, from this folder: pi in the mode
 ```
 
 pi's footer says `page · localhost:6002` once the story's frame has found it.

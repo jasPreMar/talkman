@@ -26,7 +26,9 @@ async function channel() {
 
 test("the page's script is served, to be put in a page with one tag", async () => {
   const { at } = await channel();
-  const script = await fetch(`${at}/pablo.js`);
+  const script = await fetch(`${at}/talkman.js`);
+  // An app that still has the tag of the old name is given the same script.
+  assert.equal(await (await fetch(`${at}/pablo.js`)).text(), await (await fetch(`${at}/talkman.js`)).text());
   assert.equal(script.status, 200);
   assert.match(script.headers.get("content-type") ?? "", /javascript/);
   assert.match(await script.text(), /EventSource/);
@@ -109,9 +111,9 @@ test("a closed channel no longer answers, and can be opened again", async () => 
   const page = await listen(`${at}/events`, PAGE);
   await page.next();
   made.close();
-  await assert.rejects(fetch(`${at}/pablo.js`));
+  await assert.rejects(fetch(`${at}/talkman.js`));
   const port = await made.open(0);
-  assert.equal((await fetch(`http://127.0.0.1:${port}/pablo.js`)).status, 200);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/talkman.js`)).status, 200);
 });
 
 test("a port something else has is said to be busy", async () => {
@@ -138,7 +140,7 @@ test("what finds an element's place in the code is served beside the page's scri
   const script = await fetch(`${at}/source.js`);
   assert.equal(script.status, 200);
   assert.match(script.headers.get("content-type") ?? "", /javascript/);
-  assert.match(await script.text(), /__pabloSource/);
+  assert.match(await script.text(), /__talkmanSource/);
 });
 
 const post = (url: string, body?: unknown, origin = PAGE) => fetch(url, { method: "POST", headers: { Origin: origin }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -233,7 +235,7 @@ test("the keys held to point are given to a page that asks, and are the left Opt
 });
 
 test("keys a page saves are kept in the settings file, and every page is told they changed", async () => {
-  const file = join(mkdtempSync(join(tmpdir(), "pablo-keys-")), "settings.json");
+  const file = join(mkdtempSync(join(tmpdir(), "talkman-keys-")), "settings.json");
   const heard: unknown[] = [];
   const made = new Channel({ heard: (said) => heard.push(said), pages: () => {} }, { keysFile: file });
   open.push(made);
@@ -289,7 +291,7 @@ test("a channel that is the only one says it is every page's own, and says so on
 test("a channel that finds the tag's port taken opens on its own, keeps a record of itself, and answers at the tag's port once it is free", async () => {
   const { made: first, at } = await channel();
   const door = Number(new URL(at).port);
-  const dir = join(mkdtempSync(join(tmpdir(), "pablo-running-")), "running");
+  const dir = join(mkdtempSync(join(tmpdir(), "talkman-running-")), "running");
   const second = new Channel({ heard: () => {}, pages: () => {} }, { running: { dir, cwd: "/work/app" } });
   open.push(second);
   const port = await second.join(door);
@@ -300,14 +302,14 @@ test("a channel that finds the tag's port taken opens on its own, keeps a record
   const until = Date.now() + 5000;
   let answered = false;
   while (!answered && Date.now() < until) {
-    answered = await fetch(`http://127.0.0.1:${door}/pablo.js`).then((response) => response.status === 200, () => false);
+    answered = await fetch(`http://127.0.0.1:${door}/talkman.js`).then((response) => response.status === 200, () => false);
     if (!answered) await new Promise((done) => setTimeout(done, 50));
   }
   assert.equal(answered, true);
   // Closed, it answers at neither port, and its record is gone.
   second.close();
-  await assert.rejects(fetch(`http://127.0.0.1:${door}/pablo.js`));
-  await assert.rejects(fetch(`http://127.0.0.1:${port}/pablo.js`));
+  await assert.rejects(fetch(`http://127.0.0.1:${door}/talkman.js`));
+  await assert.rejects(fetch(`http://127.0.0.1:${port}/talkman.js`));
   assert.throws(() => readFileSync(join(dir, `${process.pid}.json`)));
 });
 
@@ -580,7 +582,7 @@ test("a channel that rests still answers its pages, with no tool on and nothing 
   assert.equal(made.tool, "point");
   assert.equal(made.told(), null);
   assert.equal(made.isOpen, true);
-  assert.equal((await fetch(`${at}/pablo.js`)).status, 200);
+  assert.equal((await fetch(`${at}/talkman.js`)).status, 200);
   made.wake();
   assert.equal(made.state.resting, undefined);
 });

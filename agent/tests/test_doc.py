@@ -1,6 +1,6 @@
 import pytest
 
-from pablo.doc import Doc
+from talkman.doc import Doc
 
 
 def _doc(n: int) -> Doc:

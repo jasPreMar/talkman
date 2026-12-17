@@ -1,11 +1,11 @@
 """The conversation as it went.
 
 A model asked about the designer's newest words used to be given their
-earlier words run together and nothing else: not what Pablo did about them,
-not whether it worked, not what Pablo said back. Each question was the
+earlier words run together and nothing else: not what Talkman did about them,
+not whether it worked, not what Talkman said back. Each question was the
 first one. This keeps the conversation as turns: what the designer said,
-what Pablo did about it, what the page then measured on screen (see
-`seen.py`), and what Pablo said. Every question to a model carries the
+what Talkman did about it, what the page then measured on screen (see
+`seen.py`), and what Talkman said. Every question to a model carries the
 latest of them.
 
 What a change did is taken from the page's measurement and never from the
@@ -31,7 +31,7 @@ MAX_CHARS = 2400
 MAX_WORDS = 300
 """How much of one turn's words is given. The end of them is kept."""
 MAX_TEXT = 240
-"""How much is given of one measured effect, one reason, or one thing Pablo said."""
+"""How much is given of one measured effect, one reason, or one thing Talkman said."""
 
 WAITING = "waiting"
 """Said of a turn that cannot be judged yet: the page has not measured what it made."""
@@ -46,7 +46,7 @@ _NOTHING_DONE = {
 
 @dataclass
 class Deed:
-    """One thing Pablo did."""
+    """One thing Talkman did."""
 
     kind: str  # changed | showed | said | failed | nothing | note
     id: str = ""
@@ -97,7 +97,7 @@ class Turns:
         self._open: list[Deed] = []
         self._n = 0
 
-    # -- what Pablo did -----------------------------------------------------
+    # -- what Talkman did -----------------------------------------------------
 
     def _find(self, id: str) -> tuple[list[Deed], int] | None:
         for deeds in [self._open, *(turn.deeds for turn in reversed(self._turns))]:
@@ -307,7 +307,7 @@ class Turns:
 
         A state keeps the words that caused it and what it was measured to do,
         so the turns that changed something come back. Words nothing was done
-        about, and what Pablo said, were not saved and do not.
+        about, and what Talkman said, were not saved and do not.
         """
         self._turns.clear()
         self._open.clear()
@@ -367,10 +367,10 @@ def _turn(turn: Turn) -> str:
             cut = words[-MAX_WORDS:]
             words = "…" + (cut[cut.find(" ") + 1 :] if " " in cut else cut)
         lines.append(f"{'designer, going on' if turn.goes_on else 'designer'}: {words}")
-    who = "pablo, so far for the new words" if turn.open else "pablo"
+    who = "talkman, so far for the new words" if turn.open else "talkman"
     lines += [f"{who}: {_deed(deed)}" for deed in turn.deeds]
     if turn.words and not turn.deeds:
-        lines.append(f"pablo: {_NOTHING_DONE.get(turn.why, 'did nothing')}")
+        lines.append(f"talkman: {_NOTHING_DONE.get(turn.why, 'did nothing')}")
     return "\n".join(lines)
 
 

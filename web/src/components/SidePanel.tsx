@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { BranchPicker } from "@/components/BranchPicker";
 import { gitSummary, type Host, type Session, type Workspace } from "@/lib/host";
-import type { LogEntry } from "@/lib/usePablo";
+import type { LogEntry } from "@/lib/useTalkman";
 import type { Timeline } from "@/lib/timeline";
 
 type Props = {
@@ -288,7 +288,7 @@ function SessionList({ host, current, onSelect, onOpen }: Pick<Props, "host" | "
 
         {host.available === false && (
           <p className="px-2 text-xs leading-5 text-neutral-500 dark:text-neutral-400" role="status">
-            Projects need Pablo&apos;s local host, which is not running. Start everything with <code>./dev.sh</code>.
+            Projects need Talkman&apos;s local host, which is not running. Start everything with <code>./dev.sh</code>.
           </p>
         )}
         {error && (
@@ -697,7 +697,7 @@ export function SidePanel({ open, onClose, host, current, onSelect, file, onLeav
   return (
     <aside
       aria-label={level === "list" ? "Sessions" : "Session"}
-      className="pablo-chrome absolute bottom-3 left-3 top-3 z-30 flex w-[340px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-black/10 dark:border-white/15 bg-white/90 dark:bg-neutral-900/90 shadow-[0_8px_30px_rgba(0,0,0,0.12)] backdrop-blur-xl"
+      className="talkman-chrome absolute bottom-3 left-3 top-3 z-30 flex w-[340px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-black/10 dark:border-white/15 bg-white/90 dark:bg-neutral-900/90 shadow-[0_8px_30px_rgba(0,0,0,0.12)] backdrop-blur-xl"
     >
       {level === "list" ? (
         <>
@@ -747,7 +747,7 @@ export function SidePanel({ open, onClose, host, current, onSelect, file, onLeav
                   : ` works in ${workspace?.name ?? "the folder"} directly, because the folder is not a git repository.`}
               </p>
               <p>
-                To change something, select a component or create a new one. Pablo then works on that file: what you
+                To change something, select a component or create a new one. Talkman then works on that file: what you
                 say or type changes it, and it updates as the project rebuilds.
               </p>
             </div>

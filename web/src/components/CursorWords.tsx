@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { Caption } from "@/lib/usePablo";
+import type { Caption } from "@/lib/useTalkman";
 import { TALK_POINTER } from "../../frame/cursors";
 
 type Props = {
@@ -10,7 +10,7 @@ type Props = {
   canvas: () => DOMRect | undefined;
   /** Registers for the pointer's place inside the design's frame. */
   onFrameCursor: (handler: (at: { x: number; y: number } | null) => void) => void;
-  /** The microphone is open: Pablo draws the pointer itself, with the voice's glow. */
+  /** The microphone is open: Talkman draws the pointer itself, with the voice's glow. */
   talking: boolean;
   /** The pointer over the design was put away for not moving: it points at nothing, and is not drawn. */
   idle: boolean;

@@ -4,7 +4,7 @@
     uv run python tools/voice_probe.py --seed "a text box with a send button" \\
         "!should it say send |0.35| !submit |0.35| !create |0.9| !send I guess"
 
-Acts as a headless designer: it creates a room that dispatches the Pablo
+Acts as a headless designer: it creates a room that dispatches the Talkman
 agent, publishes the speech as a microphone track, accepts every state, and
 measures from the end of each phrase to the change it caused.
 
@@ -118,12 +118,12 @@ async def run_once(
     pcm, phrases = synthesize(script, speech_rate)
     result = RunResult(phrases=phrases)
 
-    room_name = f"pablo-probe-{uuid.uuid4().hex[:6]}"
+    room_name = f"talkman-probe-{uuid.uuid4().hex[:6]}"
     token = (
         api.AccessToken()
         .with_identity("probe")
         .with_grants(api.VideoGrants(room_join=True, room=room_name))
-        .with_room_config(api.RoomConfiguration(agents=[api.RoomAgentDispatch(agent_name="pablo")]))
+        .with_room_config(api.RoomConfiguration(agents=[api.RoomAgentDispatch(agent_name="talkman")]))
         .to_jwt()
     )
 
@@ -142,7 +142,7 @@ async def run_once(
             print(f"  {stamp}  {line}")
 
     async def send(msg: dict) -> None:
-        await room.local_participant.send_text(json.dumps(msg), topic="pablo.client")
+        await room.local_participant.send_text(json.dumps(msg), topic="talkman.client")
 
     async def handle(reader: rtc.TextStreamReader) -> None:
         nonlocal seed_states
@@ -205,7 +205,7 @@ async def run_once(
         tasks.add(task)
         task.add_done_callback(tasks.discard)
 
-    room.register_text_stream_handler("pablo.agent", on_stream)
+    room.register_text_stream_handler("talkman.agent", on_stream)
     await room.connect(os.environ["LIVEKIT_URL"], token)
 
     # A small queue and explicit pacing below keep the probe's clock equal to the

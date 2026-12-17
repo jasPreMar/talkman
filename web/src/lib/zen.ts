@@ -1,4 +1,4 @@
-// Pablo's controls getting out of the way.
+// Talkman's controls getting out of the way.
 //
 // With the hands off the mouse the design is all there is to look at: the
 // toolbar, the side panel and the view controls fade out once the pointer has
@@ -12,7 +12,7 @@ type Options = {
   idleMs: number;
   /** After they are hidden or shown on purpose, how long a movement of the pointer is taken for the hand settling. */
   settleMs: number;
-  /** The controls are in use (a field of Pablo's is being typed in), so they stay. */
+  /** The controls are in use (a field of Talkman's is being typed in), so they stay. */
   busy: () => boolean;
 };
 
@@ -37,7 +37,7 @@ export function createZen(onChange: (hidden: boolean) => void, { idleMs, settleM
   wait();
 
   return {
-    /** The pointer moved, anywhere: over the design or over Pablo's own controls. */
+    /** The pointer moved, anywhere: over the design or over Talkman's own controls. */
     moved() {
       if (Date.now() < settledAt) return;
       set(false);

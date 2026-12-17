@@ -1,16 +1,17 @@
 // The whole path, from sound to a change made: a recording is played in place of the microphone, through the
 // model on this machine, into pi with the scripted stand-in. The real microphone is not tested.
 //
-// It needs a model: `sh setup.sh` fetches Pablo's, and `sh setup.sh small` a small one too, which is used
+// It needs a model: `sh setup.sh` fetches Talkman's, and `sh setup.sh small` a small one too, which is used
 // here when it is there because it loads faster.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { notices, start, status } from "../../pi-mode/test/rpc.mjs";
+import { talkmanHome } from "../home.mjs";
 
-const MODELS = process.env.PABLO_VOICE_MODELS ?? join(homedir(), ".pablo", "models");
+const MODELS = process.env.TALKMAN_VOICE_MODELS ?? join(talkmanHome(), "models");
 const MODEL = ["zipformer-2023", "nemotron-560"].map((name) => join(MODELS, name)).find((folder) => existsSync(join(folder, "tokens.txt")));
 const PACKAGES = existsSync(join(import.meta.dirname, "..", "node_modules", "sherpa-onnx-node"));
 const skip = !PACKAGES ? "the packages are not here: run `sh setup.sh`" : !MODEL ? "no model is here: run `sh setup.sh`" : false;
@@ -27,11 +28,11 @@ afterEach(async () => {
 });
 
 async function project(script, env = {}) {
-  const cwd = mkdtempSync(join(tmpdir(), "pablo-hearing-app-"));
+  const cwd = mkdtempSync(join(tmpdir(), "talkman-hearing-app-"));
   mkdirSync(join(cwd, "src"));
   writeFileSync(join(cwd, "src/page.jsx"), PAGE);
   // No door for words here: everything pi hears, it hears as sound.
-  const pi = await start({ cwd, script, session: true, args: ["--session-dir", join(cwd, ".sessions")], env: { PABLO_VOICE_MODEL: MODEL, PABLO_VOICE_PORT: undefined, ...env } });
+  const pi = await start({ cwd, script, session: true, args: ["--session-dir", join(cwd, ".sessions")], env: { TALKMAN_VOICE_MODEL: MODEL, TALKMAN_VOICE_PORT: undefined, ...env } });
   open.push(async () => {
     await pi.stop();
     rmSync(cwd, { recursive: true, force: true });
@@ -50,9 +51,9 @@ const askedOf = (request) => request.messages.filter((message) => message.role =
 const statuses = (pi) => pi.records.map((entry) => entry.record).filter((record) => record.type === "extension_ui_request" && record.method === "setStatus" && record.statusKey === "voice").map((record) => record.statusText);
 
 test("what is said is shown as it is heard, given to pi when the voice goes quiet, and the change is made", { skip }, async () => {
-  const { pi, read, kept } = await project(said("yellow lamps", [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Lamps" } }, { text: "" }]), { PABLO_VOICE_FILE: RECORDING });
+  const { pi, read, kept } = await project(said("yellow lamps", [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Lamps" } }, { text: "" }]), { TALKMAN_VOICE_FILE: RECORDING });
   const settled = pi.until((record) => record.type === "agent_settled", 40_000);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await settled;
   // The model was asked once, with the whole sentence as one message.
   const asked = askedOf(pi.requests()[0]);
@@ -76,17 +77,17 @@ test("what is said is shown as it is heard, given to pi when the voice goes quie
 });
 
 test("the quiet that ends a stretch can be set", { skip }, async () => {
-  const { pi, kept } = await project(said("yellow lamps", [{ text: "" }]), { PABLO_VOICE_FILE: RECORDING, PABLO_VOICE_QUIET_MS: "900" });
+  const { pi, kept } = await project(said("yellow lamps", [{ text: "" }]), { TALKMAN_VOICE_FILE: RECORDING, TALKMAN_VOICE_QUIET_MS: "900" });
   const settled = pi.until((record) => record.type === "agent_settled", 40_000);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await settled;
   const heard = kept().filter((entry) => entry.customType === "voice-heard").map((entry) => entry.data);
   assert.ok(heard[0].settled - heard[0].quiet >= 900, `handed on ${heard[0].settled - heard[0].quiet} ms after the voice stopped`);
 });
 
 test("/voice stops the listening: nothing said after it reaches pi", { skip }, async () => {
-  const { pi } = await project([], { PABLO_VOICE_FILE: RECORDING });
-  await pi.prompt("/pablo");
+  const { pi } = await project([], { TALKMAN_VOICE_FILE: RECORDING });
+  await pi.prompt("/talkman");
   await pi.until((record) => record.type === "extension_ui_request" && record.method === "setStatus" && /after/i.test(record.statusText ?? ""), 20_000);
   const turned = await pi.prompt("/voice");
   assert.match(notices(turned.records).join("\n"), /no longer listening/i);
@@ -96,8 +97,8 @@ test("/voice stops the listening: nothing said after it reaches pi", { skip }, a
 });
 
 test("with no model on the machine, pi says so and names the one command that fetches it", async () => {
-  const { pi } = await project([], { PABLO_VOICE_FILE: "none.wav", PABLO_VOICE_MODEL: join(tmpdir(), "no-such-model") });
-  const turned = await pi.prompt("/pablo");
+  const { pi } = await project([], { TALKMAN_VOICE_FILE: "none.wav", TALKMAN_VOICE_MODEL: join(tmpdir(), "no-such-model") });
+  const turned = await pi.prompt("/talkman");
   const said = await (async () => {
     for (let tries = 0; tries < 100; tries++) {
       const found = notices(pi.records).find((message) => /setup\.sh/.test(message));

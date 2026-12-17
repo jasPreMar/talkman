@@ -2,7 +2,7 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "pablo-web",
+      "name": "talkman-web",
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["-C", "web", "dev"],
       "port": 3000
