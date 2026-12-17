@@ -2,7 +2,7 @@
 
 Pablo changes a running app while you talk to it. You say or type what you want, point at things on the page, and the page changes in front of you. This page gets it working on your Mac.
 
-If you use Claude Code, the `pablo` skill does all of this for you: say "start pablo".
+If you use a coding agent with a terminal and a browser, the `pablo` skill does all of this for you: say "start pablo". The skill is a page in Notion, in Design Home / Runbooks / Skill Files, and that page is the one copy of it. `skills/pablo/SKILL.md` here only points to it.
 
 ## What you need
 
@@ -78,7 +78,6 @@ Pablo's toolbar is at the bottom of the page: move the pointer to the bottom edg
 | Draw | P is a pencil, T types a note on the page, C leaves a comment. Enter sends them. |
 | Undo, redo | Command Z and Shift Command Z on the page, or `/undo` and `/redo` in the terminal. |
 | See what it is doing | Press L, or click the light on the toolbar. Grey is ready, blue is hearing you, amber is working, green is done. |
-| Dials | In the toolbar's More menu. After each change you get a small panel of sliders for it. What you dial is written into the code at your next request. Needs a React app. |
 | Mute | M, or the microphone on the toolbar. |
 | Stop | Escape stops what Pablo is doing. Escape again puts Pablo away. |
 
@@ -111,7 +110,6 @@ sh ~/code/pablo/install.sh check
 ## What it does not do yet
 
 - Outlining what is being changed, and saying where a pointed-at thing is written, need a React app in development.
-- The dials are tried on a Next.js app only. Solid, Svelte and Vue apps cannot have them yet.
 - An app whose dev server runs in a container or on another machine is not found.
 - Safari and Firefox are untried: use Chrome.
 
