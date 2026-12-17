@@ -42,6 +42,8 @@ before(async () => {
       return response.end(JSON.stringify(answer));
     }
     response.writeHead(200, { "Content-Type": "text/html" });
+    // A page that shows another in a frame, and has no tag of its own.
+    if (request.url === "/around") return response.end(`<!doctype html><html><body style="margin:0"><input id="outside" /><iframe src="/marks" style="display:block;width:700px;height:400px;border:0;margin:40px"></iframe></body></html>`);
     const body = request.url === "/marks" ? MARKS : request.url === "/card" ? CARD : "<h1>Welcome</h1>";
     response.end(`<!doctype html><html><head><script src="http://127.0.0.1:${port}/talkman.js" async></script></head><body>${body}</body></html>`);
   });
@@ -586,6 +588,19 @@ async function boxIs(page, expected) {
   assert.equal(now && now.over, expected);
 }
 /** What boxes of locked things lie over, by their first words, in the order they were locked. */
+test("so is what Storybook shows in place of a story that failed", { skip }, async () => {
+  const page = await plainPage();
+  channel.tell(drawing("src/page.jsx", [[4, 5]]));
+  await early(page);
+  await page.evaluate(() => document.body.classList.add("sb-show-errordisplay"));
+  assert.equal((await heardOf("error")).length, 1);
+  assert.equal((await heardOf("page")).at(-1).failing, true);
+  await page.evaluate(() => document.body.classList.remove("sb-show-errordisplay"));
+  await page.waitForTimeout(300);
+  assert.equal((await heardOf("page")).at(-1).failing, false);
+  await page.close();
+});
+
 const locked = (page) =>
   page.evaluate(() => {
     const root = document.querySelector("talkman-overlay").shadowRoot;
@@ -1100,6 +1115,61 @@ test("with the key held, the arrows and Escape steer pointing and do not end it"
   await page.waitForTimeout(150);
   assert.deepEqual(await locked(page), []);
   assert.equal(channel.pointing, true);
+  await page.keyboard.up("AltLeft");
+  await page.close();
+});
+
+// A page drawn in a frame of another page, as a tool that shows one component at a time has it.
+async function framedPage() {
+  const page = await browser.newPage();
+  await page.goto(`http://localhost:${app.address().port}/around`);
+  const frame = page.frames()[1];
+  await frame.waitForFunction(() => window.__talkman?.state);
+  await frame.evaluate(() => {
+    window.clicks = 0;
+    document.addEventListener("click", () => (window.clicks += 1));
+    window.__talkman.sourceOf = async (element) => {
+      const [filePath, line] = (element.getAttribute("data-at") ?? "").split(":");
+      return filePath ? { filePath, lineNumber: Number(line) } : null;
+    };
+  });
+  // The keyboard is with the page around, in a field of its own.
+  await page.focus("#outside");
+  const box = await frame.getByText("Welcome", { exact: true }).boundingBox();
+  return { page, frame, at: [box.x + box.width / 2, box.y + box.height / 2] };
+}
+
+test("in a frame of another page, the key held while the keyboard is with the page around points at what is under the pointer", { skip }, async () => {
+  const { page, frame, at } = await framedPage();
+  assert.equal(await frame.evaluate(() => document.hasFocus()), false);
+  await page.mouse.move(...at);
+  await page.keyboard.down("AltLeft");
+  await frame.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await boxIs(frame, "Welcome");
+  await saidPointed("~h1 Welcome");
+  // A click in the frame locks, does not reach the app, and does not end pointing though the key was pressed outside.
+  await page.mouse.click(...at);
+  await saidPointed("h1 Welcome");
+  assert.equal(await frame.evaluate(() => window.clicks), 0);
+  await page.waitForTimeout(200);
+  assert.equal(channel.pointing, true);
+  await page.keyboard.up("AltLeft");
+  await frame.waitForFunction(() => !window.__talkman.state?.pointing);
+  assert.equal(await boxed(frame), null);
+  await page.close();
+});
+
+test("a frame loaded afresh leaves nothing listening on the page around it for the page it was", { skip }, async () => {
+  const { page, frame, at } = await framedPage();
+  await frame.evaluate(() => location.reload());
+  await page.waitForFunction(() => { try { return frames[0].__talkman?.state && frames[0].document.readyState === "complete"; } catch { return false; } });
+  await page.focus("#outside");
+  await page.mouse.move(at[0] + 1, at[1]);
+  await page.keyboard.down("AltLeft");
+  await page.frames()[1].waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForTimeout(200);
+  // Asked once to switch pointing on: by the page that is there, not also by the one that went.
+  assert.equal(heard.filter((said) => said.type === "point" && said.on).length, 1);
   await page.keyboard.up("AltLeft");
   await page.close();
 });
