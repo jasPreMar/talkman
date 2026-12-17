@@ -9,6 +9,7 @@ Pablo is Jason's live design tool. He says what he wants and sees a good, simple
 - `voice/` is Pablo's hearing: the microphone is heard from the terminal, a model on the machine turns it into words, and they reach pi as if typed. The mode's package brings it along. Start with `voice/README.md`. It needs `sh voice/setup.sh` run once.
 - `spikes/voice-in/` is the record of the first voice trial, which listened through a page in Chrome: `runs/` holds its saved test runs, `runs/all-runs.html` ranks them, and `measure/` measures a session.
 - `docs/superpowers/specs/2026-12-13-terminal-voice-design.md`, `2026-12-11-current-file-after-edit-design.md` and `2026-12-11-voice-take-back-design.md` are the newest designs.
+- `docs/superpowers/specs/2026-12-16-dialkit-mode-design.md` is the design of the dials: after each change, a panel of DialKit dials for it, baked into plain code at the next request. The code is in `pi-mode/dials/`, and "Dials" in `pi-mode/README.md` says what it does.
 - `spikes/blank-app/` is an empty Next.js app on port 3400 for trying the mode on.
 
 ## Older directions: kept, not continued
@@ -45,7 +46,7 @@ Each stage gets a short design that Jason approves before it is built.
 cd pi-mode && node --test
 ```
 
-This needs Node 24 and pi installed (the tests drive pi in its RPC mode against the stand-in; `PI_BIN` names a different pi to use). All tests should pass before and after a change. The hearing has its own: `cd voice && node --test`. Where the page says each element is written has a test on a real development server, to run after any change to how `overlay.js` finds lines: `cd spikes/lines && node --test`. What draws a change while it is typed (`pi-mode/stream`) has a second test, the recorded edits of real models typed again, to run after any change to that folder: `cd spikes/stream && node --test`.
+This needs Node 24 and pi installed (the tests drive pi in its RPC mode against the stand-in; `PI_BIN` names a different pi to use). All tests should pass before and after a change. The hearing has its own: `cd voice && node --test`. Where the page says each element is written has a test on a real development server, to run after any change to how `overlay.js` finds lines: `cd spikes/lines && node --test`. What draws a change while it is typed (`pi-mode/stream`) has a second test, the recorded edits of real models typed again, to run after any change to that folder: `cd spikes/stream && node --test`. The dials have a test on the real DialKit and a real development server, on a copy of the blank app on port 3417, to run after any change to the dials code in `overlay.js`, to `pi-mode/dials/setup.ts` or `rules.ts`, or to the DialKit version: `cd spikes/dials && node --test`.
 
 After changing the mode's code, `/reload` in pi loads the new version. `/pablo` switches the mode on and off. While the mode is on pi has no shell, so switch it off, or use a pi started without `--pablo`, to run the tests.
 

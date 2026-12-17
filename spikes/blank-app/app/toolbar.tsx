@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 
-const BUTTONS = ["Point", "Hand", "Draw", "Text", "Comment", "More", "Mute"];
+const BUTTONS = ["Point", "Hand", "Draw", "Text", "Comment", "Dials", "More", "Mute"];
 
 const PINNABLE = ["Point", "Hand", "Draw", "Text", "Comment"];
 
@@ -28,6 +28,7 @@ const TIPS: Record<string, [string, string]> = {
   Hand: ["Inspect", "I"],
   Text: ["Text", "T"],
   Comment: ["Comment", "C"],
+  Dials: ["Dials", "⌥D"],
   More: ["More", "."],
   Mute: ["Microphone", "M"],
   Undo: ["Undo", "⌘Z"],
@@ -60,12 +61,14 @@ export function Toolbar({ position = "bottom-4", context = false, bar = false, v
   const [theme, setTheme] = useState<string>(variant);
   const [shade, setShade] = useState("system");
   const [themeOpen, setThemeOpen] = useState(false);
+  const [dialsOn, setDialsOn] = useState(false);
+  const [dialsPinned, setDialsPinned] = useState(false);
   const [undone, setUndone] = useState(0);
   const [saved, setSaved] = useState(false);
   const [status, setStatus] = useState(false);
   const [menu, setMenu] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  // Comment begins off the toolbar, in the More menu, as on the real one.
+  // Comment and Dials begin off the toolbar, in the More menu, as on the real one.
   const [pinned, setPinned] = useState<string[]>(PINNABLE.filter((name) => name !== "Comment"));
   const [draft, setDraft] = useState("");
   const [log, setLog] = useState<string[][]>([
@@ -85,7 +88,7 @@ export function Toolbar({ position = "bottom-4", context = false, bar = false, v
   const [notes, setNotes] = useState<{ id: number; x: number; y: number }[]>([]);
   const MICS = ["MacBook Mic", "USB Mic", "AirPods"];
   const [mic, setMic] = useState(MICS[0]);
-  const buttons = [...BUTTONS.filter((b) => !PINNABLE.includes(b) || pinned.includes(b)), "Close"];
+  const buttons = [...BUTTONS.filter((b) => (b === "Dials" ? dialsPinned : !PINNABLE.includes(b) || pinned.includes(b))), "Close"];
   // In Cyanic the pinned tools sit in one track with a drop that slides; in Humanist each is a button of its own.
   const track = PINNABLE.filter((g) => pinned.includes(g));
   const grp = theme === "pill" && track.length > 1 ? track : [];
@@ -102,6 +105,7 @@ export function Toolbar({ position = "bottom-4", context = false, bar = false, v
       setMenu(false);
       setStatus(false);
     }
+    if (name === "Dials") setDialsOn((v) => !v);
     if (PINNABLE.includes(name)) setTool(name as Tool);
     if (name === "Undo") setUndone((n) => n + 1);
     if (name === "Redo") setUndone((n) => Math.max(0, n - 1));
@@ -116,7 +120,7 @@ export function Toolbar({ position = "bottom-4", context = false, bar = false, v
         return;
       }
       if (!e.altKey || e.metaKey || e.ctrlKey) return;
-      const name = { KeyL: "Transcript", KeyV: "Point", KeyI: "Hand", KeyP: "Draw", KeyT: "Text", KeyC: "Comment", Period: "More", KeyM: "Mute" }[e.code];
+      const name = { KeyL: "Transcript", KeyV: "Point", KeyI: "Hand", KeyP: "Draw", KeyT: "Text", KeyC: "Comment", KeyD: "Dials", Period: "More", KeyM: "Mute" }[e.code];
       if (!name) return;
       e.preventDefault();
       if (name === "Transcript") {
@@ -281,7 +285,7 @@ export function Toolbar({ position = "bottom-4", context = false, bar = false, v
           {TIPS[name][0]}
           <kbd className="rounded bg-white/15 px-1 font-sans text-[10px] text-white/70 dark:bg-black/10 dark:text-neutral-900/60">{TIPS[name][1]}</kbd>
         </span>
-        <button type="button" disabled={name === "Undo" && undone >= HISTORY} onClick={() => click(name)} aria-pressed={name === "Mute" ? muted : PINNABLE.includes(name) ? tool === name : undefined} className={name === "Close" ? (theme === "pill" ? "cursor-pointer rounded-lg bg-red-500 px-2 py-1.5 text-white hover:bg-red-600 active:bg-red-700" : "cursor-pointer rounded-lg bg-black/[0.06] px-2 py-1.5 text-neutral-900/70 hover:bg-black/10 hover:text-neutral-900 active:bg-black/15 dark:bg-white/10 dark:text-white/80 dark:hover:bg-white/15 dark:hover:text-white dark:active:bg-white/25") : grp.includes(name) && tool === name ? "cursor-pointer rounded-lg px-2 py-1.5 text-white transition-colors duration-200" : tool === name || (name === "Mute" && !muted) ? "cursor-pointer rounded-lg bg-blue-500/15 px-2 py-1.5 text-blue-700 transition-colors duration-200 dark:text-blue-500" : "cursor-pointer rounded-lg px-2 py-1.5 text-neutral-900/70 hover:bg-black/10 hover:text-neutral-900 active:bg-black/15 dark:text-white/80 dark:hover:bg-white/15 dark:hover:text-white dark:active:bg-white/25 disabled:pointer-events-none disabled:opacity-35"}>
+        <button type="button" disabled={name === "Undo" && undone >= HISTORY} onClick={() => click(name)} aria-pressed={name === "Mute" ? muted : name === "Dials" ? dialsOn : PINNABLE.includes(name) ? tool === name : undefined} className={name === "Close" ? (theme === "pill" ? "cursor-pointer rounded-lg bg-red-500 px-2 py-1.5 text-white hover:bg-red-600 active:bg-red-700" : "cursor-pointer rounded-lg bg-black/[0.06] px-2 py-1.5 text-neutral-900/70 hover:bg-black/10 hover:text-neutral-900 active:bg-black/15 dark:bg-white/10 dark:text-white/80 dark:hover:bg-white/15 dark:hover:text-white dark:active:bg-white/25") : grp.includes(name) && tool === name ? "cursor-pointer rounded-lg px-2 py-1.5 text-white transition-colors duration-200" : tool === name || (name === "Dials" && dialsOn) || (name === "Mute" && !muted) ? "cursor-pointer rounded-lg bg-blue-500/15 px-2 py-1.5 text-blue-700 transition-colors duration-200 dark:text-blue-500" : "cursor-pointer rounded-lg px-2 py-1.5 text-neutral-900/70 hover:bg-black/10 hover:text-neutral-900 active:bg-black/15 dark:text-white/80 dark:hover:bg-white/15 dark:hover:text-white dark:active:bg-white/25 disabled:pointer-events-none disabled:opacity-35"}>
           {name === "Undo" || name === "Redo" ? (
             <svg aria-label={name} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`size-4 ${name === "Redo" ? "-scale-x-100" : ""}`}>
               <path d="M9 14 4 9l5-5" />
@@ -327,6 +331,11 @@ export function Toolbar({ position = "bottom-4", context = false, bar = false, v
               <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
               <path d="M12 18v4" />
             </svg>
+          ) : name === "Dials" ? (
+            <svg aria-label="Dials" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-4">
+              <path d="M4 6h3M11 6h9M4 12h9M17 12h3M4 18h1M9 18h11" />
+              {[[9, 6], [15, 12], [7, 18]].map(([cx, cy]) => <circle key={cy} cx={cx} cy={cy} r="2" fill={dialsOn ? "currentColor" : "none"} />)}
+            </svg>
           ) : (
             name
           )}
@@ -345,21 +354,30 @@ export function Toolbar({ position = "bottom-4", context = false, bar = false, v
               ))}
             </div>
             <div className="mx-2 my-1 h-px bg-black/10 dark:bg-white/10" />
-            {PINNABLE.map((t) => {
-              const on = pinned.includes(t);
-              const now = tool === t;
+            {[...PINNABLE, "Dials"].map((t) => {
+              const on = t === "Dials" ? dialsPinned : pinned.includes(t);
+              const now = t === "Dials" ? dialsOn : tool === t;
               return (
                 <div key={t} className="flex items-center rounded-[10px] hover:bg-black/5 dark:hover:bg-white/10">
-                  <button type="button" role="menuitemradio" aria-checked={now} onClick={() => { click(t); setMoreOpen(false); }} className="flex flex-1 cursor-pointer items-center justify-between gap-3 rounded-[10px] px-3 py-1 text-left">
+                  <button type="button" role={t === "Dials" ? "menuitemcheckbox" : "menuitemradio"} aria-checked={now} onClick={() => { click(t); setMoreOpen(false); }} className="flex flex-1 cursor-pointer items-center justify-between gap-3 rounded-[10px] px-3 py-1 text-left">
                     <span className="flex items-center gap-2">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-4 shrink-0 text-neutral-900/60 dark:text-white/60">
-                        {ICON_PATHS[t].map((d) => <path key={d} d={d} />)}
+                        {t === "Dials" ? (
+                          <>
+                            <path d="M4 6h3M11 6h9M4 12h9M17 12h3M4 18h1M9 18h11" />
+                            <circle cx="9" cy="6" r="2" />
+                            <circle cx="15" cy="12" r="2" />
+                            <circle cx="7" cy="18" r="2" />
+                          </>
+                        ) : (
+                          ICON_PATHS[t].map((d) => <path key={d} d={d} />)
+                        )}
                       </svg>
                       {TIPS[t][0]}
                     </span>
                     {now && TICK}
                   </button>
-                  <button type="button" aria-label={on ? `Unpin ${TIPS[t][0]}` : `Pin ${TIPS[t][0]}`} aria-pressed={on} onClick={() => setPinned((p) => (p.includes(t) ? p.filter((x) => x !== t) : [...p, t]))} className={`mr-1 cursor-pointer rounded-lg p-1 ${on ? "text-neutral-700 dark:text-neutral-300" : "text-neutral-900/30 hover:text-neutral-900/70 dark:text-white/30 dark:hover:text-white/70"}`}>
+                  <button type="button" aria-label={on ? `Unpin ${TIPS[t][0]}` : `Pin ${TIPS[t][0]}`} aria-pressed={on} onClick={() => (t === "Dials" ? setDialsPinned((v) => !v) : setPinned((p) => (p.includes(t) ? p.filter((x) => x !== t) : [...p, t])))} className={`mr-1 cursor-pointer rounded-lg p-1 ${on ? "text-neutral-700 dark:text-neutral-300" : "text-neutral-900/30 hover:text-neutral-900/70 dark:text-white/30 dark:hover:text-white/70"}`}>
                     <svg viewBox="0 0 24 24" fill={on ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-3.5">
                       <path d="M12 17v5" />
                       <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />

@@ -1,7 +1,21 @@
 {
   "name": "blank-app",
   "private": true,
-  "scripts": { "dev": "next dev -p 3400" },
-  "dependencies": { "next": "16.4.6", "react": "19.3.0", "react-dom": "19.3.0" },
-  "devDependencies": { "@tailwindcss/postcss": "4.3.3", "@types/node": "^20", "@types/react": "^19", "@types/react-dom": "^19", "tailwindcss": "4.3.3", "typescript": "^5" }
+  "scripts": {
+    "dev": "next dev -p 3400"
+  },
+  "dependencies": {
+    "dialkit": "^3",
+    "next": "16.4.6",
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.3",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5"
+  }
 }

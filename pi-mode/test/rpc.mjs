@@ -152,6 +152,8 @@ export async function start({ cwd, script, args = [], bin = piBin(), extension =
     stop,
     kill,
     pid: child.pid,
+    /** pi's settings folder, where it keeps its sessions. */
+    home: dir,
     records,
     errors: () => errors,
     /** What the stand-in was asked, one entry for each request. */
