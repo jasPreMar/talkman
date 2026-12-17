@@ -1,15 +1,15 @@
 ---
-name: pablo
-description: Starts Pablo (voice, pointing and a toolbar on a running app, so the page changes as the designer talks) on whatever app this session is working in, a Storybook, a Next.js or Vite app, or a bare HTML page, and installs it first if it is not on this machine. Works in any coding agent that has a terminal and a browser. Use when the user says "pablo", "start pablo", "set up pablo", "get pablo working here", or wants to talk to or point at a page and have it change.
+name: talkman
+description: Starts Talkman (voice, pointing and a toolbar on a running app, so the page changes as the designer talks) on whatever app this session is working in, a Storybook, a Next.js or Vite app, or a bare HTML page, and installs it first if it is not on this machine. Works in any coding agent that has a terminal and a browser. Use when the user says "talkman", "start talkman", "set up talkman", "get talkman working here", or wants to talk to or point at a page and have it change.
 ---
 
-# Pablo
+# Talkman
 
 The instructions for this skill are kept in one place, a page in Notion, so that everyone has the same ones. This file only says where. Load them, then follow them as this skill.
 
 ## Load the instructions
 
-The page is the skill named `pablo` in Notion, in Design Home / Runbooks / Skill Files:
+The page is the skill named `talkman` in Notion, in Design Home / Runbooks / Skill Files:
 
 - Page id: `4383c490-1a42-819d-9f08-ea57edca3e3f`
 - https://app.notion.com/p/4383c4901a42819d9f08ea57edca3e3f
@@ -22,7 +22,7 @@ Load it afresh each time the skill is used. Do not work from a copy remembered f
 
 Say so, and say that the instructions could not be loaded. Then, only if the user wants to go on without them:
 
-- With Pablo already on this machine, `PABLO_HOME/SETUP.md` says how to start it by hand, where `PABLO_HOME` is the folder of the launcher that `zsh -ic 'alias pablo'` names.
+- With Talkman already on this machine, `TALKMAN_HOME/SETUP.md` says how to start it by hand, where `TALKMAN_HOME` is the folder of the launcher that `zsh -ic 'alias talkman'` names.
 - Otherwise ask the user to connect Notion to this tool, or to open the page above and paste what it says.
 
 ## Changing the skill

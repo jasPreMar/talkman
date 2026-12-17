@@ -5,7 +5,7 @@ import { check } from "../dials/bake.ts";
 import { merge } from "../dials/carry.ts";
 
 const PLAIN = `export default function Page() {\n  return (\n    <main className="page">\n      <h1 style={{ fontSize: 40 }}>Hello</h1>\n      <p>One</p>\n    </main>\n  );\n}\n`;
-const DIALLED = `import { useDialKit } from "dialkit";\nexport default function Page() {\n  const d = useDialKit("Page", { size: [32, 8, 96] }, { id: "pablo:page" });\n  return (\n    <main className="page">\n      <h1 style={{ fontSize: d.size }}>Hello</h1>\n      <p>One</p>\n    </main>\n  );\n}\n`;
+const DIALLED = `import { useDialKit } from "dialkit";\nexport default function Page() {\n  const d = useDialKit("Page", { size: [32, 8, 96] }, { id: "talkman:page" });\n  return (\n    <main className="page">\n      <h1 style={{ fontSize: d.size }}>Hello</h1>\n      <p>One</p>\n    </main>\n  );\n}\n`;
 
 test("a file the run did not touch gets its dials back exactly", () => {
   assert.equal(merge(PLAIN, DIALLED, PLAIN), DIALLED);
@@ -16,7 +16,7 @@ test("a run that changed other lines: its change and the dials are both there, a
   const merged = merge(PLAIN, DIALLED, theirs);
   assert.equal(merged, DIALLED.replace("<p>One</p>", "<p>Two</p>\n      <p>Three</p>"));
   const checked = check(theirs, merged!);
-  assert.equal(checked.ok && checked.dials[0].id, "pablo:page");
+  assert.equal(checked.ok && checked.dials[0].id, "talkman:page");
 });
 
 test("a run that changed a line a dial is read on: nothing is carried", () => {

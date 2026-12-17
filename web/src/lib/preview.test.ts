@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { PreviewInfo } from "./host";
 import { MAX_ATTEMPTS, type PreviewAsk, type PreviewState, runPreview } from "./preview";
 
-const URL = "/pablo-preview/src-components-gitbutton";
+const URL = "/talkman-preview/src-components-gitbutton";
 const INFO: PreviewInfo = {
   supported: true,
   kind: "next-app",
-  file: "src/app/pablo-preview/src-components-gitbutton/page.tsx",
+  file: "src/app/talkman-preview/src-components-gitbutton/page.tsx",
   url: URL,
   exists: false,
   rules: "the rules",

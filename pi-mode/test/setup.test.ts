@@ -9,10 +9,10 @@ import { command, install, look, MOUNT, MOUNT_STORE_ONLY, mountPath, mountText, 
 const made: string[] = [];
 afterEach(() => {
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
-  delete process.env.PABLO_DIALS_INSTALL;
+  delete process.env.TALKMAN_DIALS_INSTALL;
 });
 function folder(): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "pablo-setup-")));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "talkman-setup-")));
   made.push(dir);
   return dir;
 }
@@ -99,11 +99,11 @@ test("the app is the nearest folder at or above with react", () => {
 
 test("the mount goes in src with tsx when the app has them, else in the app with jsx", () => {
   const plain = reactApp();
-  assert.equal(mountPath(ok(look(plain))), join(plain, "pablo-dials.jsx"));
+  assert.equal(mountPath(ok(look(plain))), join(plain, "talkman-dials.jsx"));
   const typed = reactApp();
   put(join(typed, "tsconfig.json"), "{}");
   mkdirSync(join(typed, "src"));
-  assert.equal(mountPath(ok(look(typed))), join(typed, "src", "pablo-dials.tsx"));
+  assert.equal(mountPath(ok(look(typed))), join(typed, "src", "talkman-dials.tsx"));
 });
 
 test("a mount that is there is found, and is rooted once a file of the app imports it", () => {
@@ -111,19 +111,19 @@ test("a mount that is there is found, and is rooted once a file of the app impor
   const path = mountPath(ok(look(dir)));
   put(path, MOUNT);
   assert.deepEqual(ok(look(dir)), { ok: true, dir, manager: "npm", missing: ["dialkit"], mount: path, rooted: false });
-  put(join(dir, "node_modules", "x", "index.js"), `import P from "../../pablo-dials";`);
-  put(join(dir, ".next", "page.js"), `import P from "../pablo-dials";`);
+  put(join(dir, "node_modules", "x", "index.js"), `import P from "../../talkman-dials";`);
+  put(join(dir, ".next", "page.js"), `import P from "../talkman-dials";`);
   assert.equal(ok(look(dir)).rooted, false);
-  put(join(dir, "app", "layout.jsx"), `import PabloDials from "../pablo-dials";\nexport default 1;`);
+  put(join(dir, "app", "layout.jsx"), `import TalkmanDials from "../talkman-dials";\nexport default 1;`);
   assert.equal(ok(look(dir)).rooted, true);
 });
 
 test("the mount hands the store over and renders DialRoot; an app with its own DialRoot gets the store only", () => {
   for (const text of [MOUNT, MOUNT_STORE_ONLY]) {
     assert.match(text, /^"use client";/);
-    assert.match(text, /export default function PabloDials/);
+    assert.match(text, /export default function TalkmanDials/);
     assert.match(text, /import \{ DialStore \} from "dialkit\/store";/);
-    assert.match(text, /__pabloDials/);
+    assert.match(text, /__talkmanDials/);
     assert.match(text, /useEffect/);
   }
   assert.match(MOUNT, /<DialRoot \/>/);
@@ -148,21 +148,21 @@ function pretend(dir: string, body: string): string {
 test("install runs the program in the app's folder with dialkit@3", async () => {
   const dir = reactApp();
   const log = join(folder(), "log");
-  process.env.PABLO_DIALS_INSTALL = pretend(folder(), `pwd > "${log}"; echo "$@" >> "${log}"`);
+  process.env.TALKMAN_DIALS_INSTALL = pretend(folder(), `pwd > "${log}"; echo "$@" >> "${log}"`);
   await install(ok(look(dir)));
   assert.equal(readFileSync(log, "utf8"), `${dir}\ndialkit@3\n`);
 });
 
 test("an install that fails rejects with the first line it printed", async () => {
   const dir = reactApp();
-  process.env.PABLO_DIALS_INSTALL = pretend(folder(), `echo; echo "no network"; sleep 0.2; echo "more" >&2; exit 1`);
+  process.env.TALKMAN_DIALS_INSTALL = pretend(folder(), `echo; echo "no network"; sleep 0.2; echo "more" >&2; exit 1`);
   await assert.rejects(install(ok(look(dir))), { message: "no network" });
 });
 
 test("aborting the signal kills the install and rejects", async () => {
   const dir = reactApp();
   const pidFile = join(folder(), "pid");
-  process.env.PABLO_DIALS_INSTALL = pretend(folder(), `echo $$ > "${pidFile}"; sleep 30`);
+  process.env.TALKMAN_DIALS_INSTALL = pretend(folder(), `echo $$ > "${pidFile}"; sleep 30`);
   const stop = new AbortController();
   const running = install(ok(look(dir)), stop.signal);
   const started = Date.now();
@@ -182,7 +182,7 @@ test("aborting the signal kills the install and rejects", async () => {
 test("an install whose signal is already aborted runs nothing", async () => {
   const dir = reactApp();
   const log = join(folder(), "log");
-  process.env.PABLO_DIALS_INSTALL = pretend(folder(), `echo ran > "${log}"`);
+  process.env.TALKMAN_DIALS_INSTALL = pretend(folder(), `echo ran > "${log}"`);
   const stop = new AbortController();
   stop.abort();
   await assert.rejects(install(ok(look(dir)), stop.signal));
@@ -196,7 +196,7 @@ test("the walk over the app's files does not follow a link back up, and does not
   mkdirSync(join(dir, "app"));
   symlinkSync(dir, join(dir, "app", "loop"));
   for (const built of ["dist", "build", "out", "coverage", "storybook-static"]) {
-    put(join(dir, built, "index.js"), `import { DialRoot } from "dialkit";\nimport P from "../pablo-dials";`);
+    put(join(dir, built, "index.js"), `import { DialRoot } from "dialkit";\nimport P from "../talkman-dials";`);
   }
   assert.equal(ok(look(dir)).rooted, false);
   assert.equal(mountText(ok(look(dir))), MOUNT);
@@ -206,10 +206,10 @@ test("the walk stops twelve folders down", () => {
   const dir = reactApp();
   put(mountPath(ok(look(dir))), MOUNT);
   const deep = (n: number) => join(dir, ...Array.from({ length: n }, (_, i) => `d${i}`), "x.js");
-  put(deep(12), `import P from "pablo-dials";`);
+  put(deep(12), `import P from "talkman-dials";`);
   assert.equal(ok(look(dir)).rooted, true);
   rmSync(join(dir, "d0"), { recursive: true });
-  put(deep(13), `import P from "pablo-dials";`);
+  put(deep(13), `import P from "talkman-dials";`);
   assert.equal(ok(look(dir)).rooted, false);
 });
 

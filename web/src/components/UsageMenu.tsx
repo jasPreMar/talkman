@@ -18,7 +18,7 @@ type Props = {
 const SHOWN = 3;
 
 /**
- * The ring at the end of the toolbar: how close Pablo is to the nearest of the
+ * The ring at the end of the toolbar: how close Talkman is to the nearest of the
  * model service's limits. It opens a panel with a bar for each of the fullest
  * limits and a link to the service's own page for everything else.
  */
@@ -34,7 +34,7 @@ export function UsageMenu({ usage, buttonClass }: Props) {
 
   const top = highest(usage);
   const label = !usage
-    ? "Usage. Waiting for Pablo to connect"
+    ? "Usage. Waiting for Talkman to connect"
     : usage.credits.out
       ? "Usage. LiveKit credits are used up"
       : top.percent === 0
@@ -118,7 +118,7 @@ export function UsageMenu({ usage, buttonClass }: Props) {
                 </span>
               </span>
             ) : (
-              "Pablo's own count of what it has sent. LiveKit's page has its figures, and the limits Pablo cannot see."
+              "Talkman's own count of what it has sent. LiveKit's page has its figures, and the limits Talkman cannot see."
             )}
           </p>
         </div>

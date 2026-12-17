@@ -17,14 +17,14 @@ function program(path, body) {
 
 /** A checkout, a home and a PATH. `has` says which of pi, the sign-in and the hearing are already there. */
 function world({ node = "24", has = [] } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "pablo-install-"));
-  const checkout = join(root, "pablo"), home = join(root, "home"), bin = join(root, "bin");
+  const root = mkdtempSync(join(tmpdir(), "talkman-install-"));
+  const checkout = join(root, "talkman"), home = join(root, "home"), bin = join(root, "bin");
   for (const dir of [join(checkout, "voice"), home, bin]) mkdirSync(dir, { recursive: true });
   cpSync(SCRIPT, join(checkout, "install.sh"));
-  program(join(checkout, "pablo"), "exit 0");
+  program(join(checkout, "talkman"), "exit 0");
   // The stand-in for voice/setup.sh leaves what the real one leaves, and says it ran.
   program(join(checkout, "voice", "setup.sh"),
-    `echo ran >> "${root}/setup.log"; mkdir -p "$(dirname "$0")/node_modules" "$HOME/.pablo/models/nemotron-560"; touch "$HOME/.pablo/models/nemotron-560/tokens.txt"`);
+    `echo ran >> "${root}/setup.log"; mkdir -p "$(dirname "$0")/node_modules" "$HOME/.talkman/models/nemotron-560"; touch "$HOME/.talkman/models/nemotron-560/tokens.txt"`);
   program(join(bin, "node"), `echo ${node}`);
   // npm's stand-in writes down what it was asked, and "installs" pi.
   program(join(bin, "npm"), `echo "$@" >> "${root}/npm.log"; printf '#!/bin/sh\\nexit 0\\n' > "${bin}/pi"; chmod +x "${bin}/pi"`);
@@ -47,7 +47,7 @@ test("check says what is missing and changes nothing", () => {
   const out = w.run("check");
   assert.match(out.stdout, /pi is not installed/);
   assert.match(out.stdout, /cannot hear yet/);
-  assert.match(out.stdout, /no `pablo` command/);
+  assert.match(out.stdout, /no `talkman` command/);
   assert.notEqual(out.status, 0, "something is missing, so it does not end as ready");
   assert.equal(w.read(join(w.root, "npm.log")), "");
   assert.equal(w.read(join(w.root, "setup.log")), "");
@@ -60,10 +60,10 @@ test("setting up installs pi, sets up hearing and makes the command", () => {
   assert.equal(out.status, 0, out.stdout + out.stderr);
   assert.match(w.read(join(w.root, "npm.log")), /install -g --ignore-scripts @earendil-works\/pi-coding-agent/);
   assert.equal(w.read(join(w.root, "setup.log")), "ran\n");
-  assert.ok(w.read(w.rc).includes(`alias pablo='${w.checkout}/pablo'`));
+  assert.ok(w.read(w.rc).includes(`alias talkman='${w.checkout}/talkman'`));
   // Signing in is the designer's own to do, and the page's tag is told last.
   assert.match(out.stdout, /\/login/);
-  assert.match(out.stdout, /pablo\.js/);
+  assert.match(out.stdout, /talkman\.js/);
 });
 
 test("run again, nothing is done twice", () => {
@@ -73,7 +73,7 @@ test("run again, nothing is done twice", () => {
   assert.equal(again.status, 0);
   assert.equal(w.read(join(w.root, "npm.log")).trim().split("\n").length, 1);
   assert.equal(w.read(join(w.root, "setup.log")), "ran\n");
-  assert.equal(w.read(w.rc).split("alias pablo=").length - 1, 1);
+  assert.equal(w.read(w.rc).split("alias talkman=").length - 1, 1);
 });
 
 test("with everything there, check ends as ready", () => {
@@ -84,12 +84,12 @@ test("with everything there, check ends as ready", () => {
   assert.doesNotMatch(out.stdout, /\/login/);
 });
 
-test("a pablo command that points somewhere else is left as it is, and said", () => {
+test("a talkman command that points somewhere else is left as it is, and said", () => {
   const w = world({ has: ["pi"] });
-  writeFileSync(w.rc, "alias pablo=/somewhere/else/pablo\n");
+  writeFileSync(w.rc, "alias talkman=/somewhere/else/talkman\n");
   const out = w.run();
-  assert.equal(w.read(w.rc), "alias pablo=/somewhere/else/pablo\n");
-  assert.match(out.stdout, /already.*\/somewhere\/else\/pablo/s);
+  assert.equal(w.read(w.rc), "alias talkman=/somewhere/else/talkman\n");
+  assert.match(out.stdout, /already.*\/somewhere\/else\/talkman/s);
 });
 
 test("an older Node stops it before anything is installed", () => {

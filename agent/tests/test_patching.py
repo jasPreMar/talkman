@@ -1,6 +1,6 @@
 import pytest
 
-from pablo.patching import PatchError, apply_edits
+from talkman.patching import PatchError, apply_edits
 
 CODE = """export default function App() {
   return (
@@ -67,7 +67,7 @@ def test_edits_apply_in_sequence():
 
 # -- line-addressed edits ---------------------------------------------------------
 
-from pablo.patching import Numbered, number_lines  # noqa: E402
+from talkman.patching import Numbered, number_lines  # noqa: E402
 
 FILE = "a\n  <b class=\"x y\">Send</b>\nc\nd\n"
 

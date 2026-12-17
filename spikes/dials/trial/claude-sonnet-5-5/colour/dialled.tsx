@@ -10,7 +10,7 @@ export function Buy({ label }: { label: string }) {
     paddingY: [10, 0, 40],
     paddingX: [18, 0, 60],
     radius: [10, 0, 40],
-  }, { id: "pablo:buy-button" });
+  }, { id: "talkman:buy-button" });
   const [busy, setBusy] = useState(false);
   return (
     <button

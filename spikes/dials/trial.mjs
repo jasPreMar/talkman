@@ -1,6 +1,6 @@
 // A trial of the dials' side agent on a real model. It costs money: run it only with Jason's say.
 //
-// Each case is one ordinary change to a React file, as a run of Pablo would leave it: the designer's words,
+// Each case is one ordinary change to a React file, as a run of Talkman would leave it: the designer's words,
 // the file before and the file after. The real side agent (pi-mode/dials/side.ts) is asked for dials, in a
 // folder of its own, and what it wrote is read by the real check (pi-mode/dials/bake.ts). Recorded for each:
 // whether the shape was kept, how long it took, which dials were chosen, and whether an unmoved panel bakes
@@ -125,7 +125,7 @@ mkdirSync(out, { recursive: true });
 const results = [];
 
 for (const one of CASES) {
-  const cwd = mkdtempSync(join(tmpdir(), "pablo-trial-"));
+  const cwd = mkdtempSync(join(tmpdir(), "talkman-trial-"));
   const file = join(cwd, one.path);
   const after = one.after(one.before);
   mkdirSync(dirname(file), { recursive: true });

@@ -1,7 +1,7 @@
 // A preview of one component: a page of its own in the project.
 //
-// Pablo pulls a picked component out of the running app when the app is
-// drawing it. When it is not, Pablo shows a small page that draws just that
+// Talkman pulls a picked component out of the running app when the app is
+// drawing it. When it is not, Talkman shows a small page that draws just that
 // component with example content. The host knows where such a page goes in
 // this kind of project, the agent writes it, and the project's own dev server
 // serves it. This is the order things happen in, with nothing about React or

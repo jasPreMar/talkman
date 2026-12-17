@@ -2,7 +2,7 @@
 //
 // It gives the child its rules in place of pi's whole prompt, lets it edit only the files it was allowed,
 // refuses every other tool, and ends the run when its edits are made, as the mode does. What it was asked
-// comes from side.ts in a file named by PABLO_DIALS_ASK. It ends itself at once if its parent is gone, so
+// comes from side.ts in a file named by TALKMAN_DIALS_ASK. It ends itself at once if its parent is gone, so
 // nothing is edited with no one there to check it, and takes the folder of copies it worked in with it.
 import { createEditToolDefinition, createReadToolDefinition, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
@@ -52,7 +52,7 @@ export function refusal(handed: Handed, file: string, edits: Edit[]): string | n
   const real = truePath(file);
   const named = relative(handed.cwd, file);
   if (!handed.root) return handed.allowed.some((path) => truePath(path) === real) ? null : `Refused: ${named} was not changed by this request. Only the files you were shown may be edited.`;
-  if (real === truePath(handed.root)) return "Refused: Pablo's file is not to be edited. Add its import and its element to the app's root.";
+  if (real === truePath(handed.root)) return "Refused: Talkman's file is not to be edited. Add its import and its element to the app's root.";
   const inside = relative(truePath(handed.cwd), real);
   const outside = !inside || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside);
   if (outside || inside.split(sep).some((part) => part === "node_modules" || part.startsWith(".")) || !SOURCE.has(extname(real).toLowerCase())) return `Refused: ${named} is not a source file of the app.`;
@@ -64,7 +64,7 @@ export function refusal(handed: Handed, file: string, edits: Edit[]): string | n
 }
 
 export default function (pi: ExtensionAPI) {
-  const named = process.env.PABLO_DIALS_ASK;
+  const named = process.env.TALKMAN_DIALS_ASK;
   if (!named) return;
   const handed = JSON.parse(readFileSync(named, "utf8")) as Handed;
   const tools = handed.root ? ROOT_TOOLS : TOOLS;

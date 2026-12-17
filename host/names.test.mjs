@@ -35,7 +35,7 @@ test("each kind of dev server is asked for its port its own way", () => {
 });
 
 const project = (files) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pablo-test-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "talkman-test-"));
   for (const [file, content] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), content);

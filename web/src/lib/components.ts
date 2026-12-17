@@ -1,7 +1,7 @@
 // Which components a source file defines, read from its text.
 //
 // React knows a component on the page by the name it was written with, so to
-// find what a file draws Pablo needs the names in it. The one named after the
+// find what a file draws Talkman needs the names in it. The one named after the
 // file comes first, since that is nearly always the one the file is for.
 
 const DECLARED = [

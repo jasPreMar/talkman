@@ -1,7 +1,7 @@
 // What the mode puts on the designer's own page. page.ts serves this file, and the app's page brings it in
 // with one tag:
 //
-//   <script src="http://127.0.0.1:3418/pablo.js" async></script>
+//   <script src="http://127.0.0.1:3418/talkman.js" async></script>
 //
 // It listens to pi, says hello back, and keeps how things stand where anything drawn on the page can read it.
 // It draws two things. While pi edits, a filled outline that says "Changing…" lies over whatever on the page
@@ -23,16 +23,16 @@
 //
 // More than one pi may be in the mode at once, each for a different app, and every app has this same tag. So
 // the address in the tag is only where the page asks which pi is its own app's (GET /mine). It then listens
-// and speaks to that one alone. While no Pablo is running for its app it draws nothing, though one may be
+// and speaks to that one alone. While no Talkman is running for its app it draws nothing, though one may be
 // running for another, and asks again every little while.
 //
 // It touches nothing of the page's own: what it draws is in a shadow root on one element of its own, what
 // goes wrong on the page it only listens for, and when pi is not there it draws nothing and quietly keeps trying.
 (() => {
-  if (window.__pablo) return;
+  if (window.__talkman) return;
   /** The address in the tag: where the scripts come from, and where the page asks which pi is its own. */
   const door = new URL(document.currentScript.src).origin;
-  /** Where this page's own pi answers, or null while no Pablo is found for this page's app. */
+  /** Where this page's own pi answers, or null while no Talkman is found for this page's app. */
   let base = null;
 
   const followers = new Set();
@@ -40,13 +40,13 @@
   const lineFollowers = new Set();
   /** What is told when pi asks for what is drawn on the page, to go with something asked. */
   const drawFollowers = new Set();
-  const pablo = {
+  const talkman = {
     /** How things stand in pi, or null while pi is not there: { working, file, line, at }. */
     state: null,
     /** Calls `fn(state)` now and each time the state changes. Gives a function that stops it. */
     follow(fn) {
       followers.add(fn);
-      fn(pablo.state);
+      fn(talkman.state);
       return () => followers.delete(fn);
     },
     /**
@@ -67,7 +67,7 @@
       // Where the component's code says what lines it writes elements on, an answer that is none of them is wrong.
       if (asked && read.lines && !read.lines.includes(asked.lineNumber)) return null;
       if (asked || (place && unanswered === false) || read.lines) return asked || null;
-      const library = window.__pabloSource;
+      const library = window.__talkmanSource;
       const source = library ? await library.getSource(fiber) : null;
       if (!source || !source.fileName || BUILT.test(source.fileName)) return null;
       return { filePath: library.normalizeFileName(source.fileName), lineNumber: source.lineNumber };
@@ -79,10 +79,10 @@
       return fetch(`${base}/say`, { method: "POST", body: JSON.stringify({ ...more, type }) }).then((response) => response.ok, () => false);
     },
   };
-  window.__pablo = pablo;
+  window.__talkman = talkman;
 
   function set(state) {
-    pablo.state = state;
+    talkman.state = state;
     for (const fn of followers) fn(state);
   }
 
@@ -119,10 +119,10 @@
     });
     source.onopen = () => {
       failing = dialog();
-      pablo.say("hello", { url: location.href, failing });
+      talkman.say("hello", { url: location.href, failing });
     };
     source.onmessage = (event) => {
-      const first = !pablo.state;
+      const first = !talkman.state;
       set(JSON.parse(event.data));
       // A page that is in front when it finds its pi is the one turned to.
       if (first && document.hasFocus()) front();
@@ -137,10 +137,10 @@
   }
   find();
 
-  // With more than one Pablo, the one that hears is the one last turned to. A page whose pi is not hearing
+  // With more than one Talkman, the one that hears is the one last turned to. A page whose pi is not hearing
   // says when it is turned to: brought to the front, or clicked. A pi that was muted stays muted for that.
   function front() {
-    if (pablo.state && pablo.state.hearing === "off" && document.visibilityState === "visible") pablo.say("front");
+    if (talkman.state && talkman.state.hearing === "off" && document.visibilityState === "visible") talkman.say("front");
   }
   addEventListener("focus", front);
   addEventListener("pointerdown", front, true);
@@ -151,15 +151,15 @@
   // then made when it is whole. What counts as failing: an error no one caught, a promise that failed with
   // no one to catch it, and the development server's own error dialog coming up, which Next.js shows for an
   // error and Vite for code it cannot build. At any other time these are the app's own, and no error is told.
-  const drawing = () => Boolean(pablo.state && pablo.state.at && pablo.state.at.early);
+  const drawing = () => Boolean(talkman.state && talkman.state.at && talkman.state.at.early);
   /** The piece being drawn, as pi numbers them. 0: none is. */
-  const piece = () => (drawing() && pablo.state.at.piece) || 0;
+  const piece = () => (drawing() && talkman.state.at.piece) || 0;
   /** The last piece the page failed on. */
   let failedOn = 0;
   const failed = (message) => {
     if (!drawing()) return;
     failedOn = piece();
-    pablo.say("error", { message: String(message).slice(0, 300) });
+    talkman.say("error", { message: String(message).slice(0, 300) });
   };
   addEventListener("error", (event) => failed(event.message));
   addEventListener("unhandledrejection", (event) => failed((event.reason && event.reason.message) || event.reason));
@@ -176,14 +176,14 @@
     if (now === failing) return;
     failing = now;
     if (now && mine) failed("The development server is showing an error.");
-    pablo.say("page", { failing });
+    talkman.say("page", { failing });
   }
   setInterval(() => {
-    if (pablo.state) lookForDialog(true);
+    if (talkman.state) lookForDialog(true);
   }, DIALOG_EVERY);
   // One already up when a change begins to be drawn is not that change's doing.
   let wasDrawing = false;
-  pablo.follow(() => {
+  talkman.follow(() => {
     if (drawing() && !wasDrawing) lookForDialog(false);
     wasDrawing = drawing();
   });
@@ -206,10 +206,10 @@
     setTimeout(() => {
       if (piece() !== now || failedOn === now) return;
       lookForDialog(true);
-      if (!failing && failedOn !== now) pablo.say("drawn", { piece: now });
+      if (!failing && failedOn !== now) talkman.say("drawn", { piece: now });
     }, DRAWN_AFTER);
   });
-  pablo.follow(() => {
+  talkman.follow(() => {
     if (drawing()) drew.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
     else drew.disconnect();
   });
@@ -494,13 +494,13 @@
   library.src = `${door}/source.js`;
   library.async = true;
   library.onload = () => {
-    for (const element of document.querySelectorAll("body *")) pablo.sourceOf(element).catch(() => {});
+    for (const element of document.querySelectorAll("body *")) talkman.sourceOf(element).catch(() => {});
     library.remove();
   };
   (document.head || document.documentElement).appendChild(library);
 
   // The toolbar, and the outlines, which lie wherever their elements are.
-  const host = document.createElement("pablo-overlay");
+  const host = document.createElement("talkman-overlay");
   host.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:2147483647;pointer-events:none;";
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `
@@ -835,7 +835,7 @@
       .toolbar .group:has(> button:hover) > .hint { opacity: 1; }
       .toolbar .group:has(> .menu:not([hidden])) > .hint { display: none; }
       .toolbar kbd { padding: 0 4px; border-radius: 4px; font: 10px/16px ui-sans-serif, system-ui, sans-serif; color: rgb(255 255 255 / 0.7); background: rgb(255 255 255 / 0.15); }
-      /* The last button puts Pablo away. It is an X, whose two lines turn to a T when the toolbar is folded to that one button. */
+      /* The last button puts Talkman away. It is an X, whose two lines turn to a T when the toolbar is folded to that one button. */
       .toolbar [data-tool="end"] { background: rgb(0 0 0 / 0.06); }
       .toolbar [data-tool="end"] path { transform-box: view-box; transform-origin: 12px 12px; transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1); }
       /* While pi works it is a stop button: a square, in place of the lines. */
@@ -934,11 +934,11 @@
     <button type="button" class="sendall" aria-label="Send all comments" hidden>Send all <b></b></button>
     <button type="button" class="clear" aria-label="Clear what is drawn" title="Clear (Esc)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg></button>
     <button type="button" class="send" aria-label="Send what is drawn" hidden>Send<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v7a4 4 0 0 1-4 4H4" /><path d="m9 10-5 5 5 5" /></svg></button>
-    <div class="toolbar" role="toolbar" aria-label="Pablo">
-      <div class="panel" role="log" aria-label="What Pablo is doing" hidden>
-        <div class="head"><span class="dot"></span>pi · pablo<button type="button" class="shut" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg></button></div>
+    <div class="toolbar" role="toolbar" aria-label="Talkman">
+      <div class="panel" role="log" aria-label="What Talkman is doing" hidden>
+        <div class="head"><span class="dot"></span>pi · talkman<button type="button" class="shut" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg></button></div>
         <div class="lines"><div class="now"></div></div>
-        <label class="asks"><span class="sign">&gt;</span><textarea class="ask" rows="1" aria-label="Ask Pablo" placeholder="Ask Pablo…" spellcheck="false"></textarea></label>
+        <label class="asks"><span class="sign">&gt;</span><textarea class="ask" rows="1" aria-label="Ask Talkman" placeholder="Ask Talkman…" spellcheck="false"></textarea></label>
         <div class="foot" role="radiogroup" aria-label="Model" hidden></div>
       </div>
       <span class="handle" aria-hidden="true"><svg viewBox="0 0 8 14"><circle cx="2" cy="2" r="1.1" /><circle cx="6" cy="2" r="1.1" /><circle cx="2" cy="7" r="1.1" /><circle cx="6" cy="7" r="1.1" /><circle cx="2" cy="12" r="1.1" /><circle cx="6" cy="12" r="1.1" /></svg></span>
@@ -1027,7 +1027,7 @@
     await Promise.all([...document.body.querySelectorAll("*")].slice(0, MOST_ELEMENTS).map(async (element) => {
       if (element === host) return;
       try {
-        const source = await pablo.sourceOf(element);
+        const source = await talkman.sourceOf(element);
         const sure = source && source.lineNumber ? sameFile(source.filePath, at) : 0;
         if (sure) found.push([element, source.lineNumber, sure]);
       } catch {
@@ -1114,7 +1114,7 @@
     for (const [element, mark] of marks) drop(element, mark);
   }
 
-  pablo.follow((state) => {
+  talkman.follow((state) => {
     const at = state && state.file && state.at ? { file: state.file, ...state.at } : null;
     if (at) {
       clearTimeout(leave);
@@ -1199,7 +1199,7 @@
   /** The switch on the toolbar has all of them, in this order: each changes what a click on the page does. */
   const SWITCH = TOOLS;
   /** The tool pi says is on. */
-  const toolNow = () => (pablo.state && pablo.state.pointing ? "inspect" : pablo.state && pablo.state.pencil ? "pencil" : pablo.state && pablo.state.text ? "text" : pablo.state && pablo.state.comment ? "comment" : "point");
+  const toolNow = () => (talkman.state && talkman.state.pointing ? "inspect" : talkman.state && talkman.state.pencil ? "pencil" : talkman.state && talkman.state.text ? "text" : talkman.state && talkman.state.comment ? "comment" : "point");
   /** The tool to go back to when the key is let go. */
   let before = "point";
   /** What the pointer is over. */
@@ -1405,7 +1405,7 @@
   // off the page meanwhile is a line of neither. So of what is written in that file only the file is said,
   // and its line again once the edit is made or the pieces are taken back.
   /** The file a change is being drawn into a piece at a time, as pi tells of it, or null when none is. */
-  const drawnInto = () => (drawing() ? { file: pablo.state.file, ...pablo.state.at } : null);
+  const drawnInto = () => (drawing() ? { file: talkman.state.file, ...talkman.state.at } : null);
 
   /** What is pointed at, as it is said to pi: what it is, its words, and where it is written when that is known. */
   async function recordOf(element) {
@@ -1417,7 +1417,7 @@
     if (name) record.component = name;
     // Where it is written takes a moment to find: a piece may come, or the last one go, meanwhile.
     const drawn = drawnInto();
-    const source = await pablo.sourceOf(element).catch(() => null);
+    const source = await talkman.sourceOf(element).catch(() => null);
     if (source && source.filePath) {
       record.file = source.filePath;
       const ahead = [drawn, drawnInto()].some((into) => into && sameFile(source.filePath, into));
@@ -1426,7 +1426,7 @@
         // Others drawn from the same line, the items of a list: which of them this is.
         const same = [];
         await Promise.all([...document.querySelectorAll(tag)].slice(0, MOST_ELEMENTS).map(async (other) => {
-          const theirs = other === element ? source : await pablo.sourceOf(other).catch(() => null);
+          const theirs = other === element ? source : await talkman.sourceOf(other).catch(() => null);
           if (theirs && theirs.filePath === source.filePath && theirs.lineNumber === source.lineNumber) same.push(other);
         }));
         if (same.length > 1) {
@@ -1457,7 +1457,7 @@
     // With pointing off and nothing kept there is nothing to say, unless something kept was said before.
     if (!live() && !locks.length && !/"all"/.test(lastSaid)) return;
     lastSaid = saying;
-    pablo.say("pointed", record);
+    talkman.say("pointed", record);
   }
   const tellSoon = (ms = REST) => {
     clearTimeout(resting);
@@ -1471,12 +1471,12 @@
   // When a change is no longer being drawn a piece at a time, the lines left out meanwhile are said. The page
   // may not change again to prompt it: the last piece is often the whole change already.
   let wasDrawn = false;
-  pablo.follow(() => {
+  talkman.follow(() => {
     const now = drawing();
     if (wasDrawn && !now && (locks.length || aimed)) tellSoon(250);
     wasDrawn = now;
   });
-  pablo.follow((state) => {
+  talkman.follow((state) => {
     const on = Boolean(state && state.pointing);
     if (on === pointing) return;
     pointing = on;
@@ -1580,7 +1580,7 @@
     flash();
   }
 
-  // The shortcuts. Each is a key by itself, known by the key's place on the keyboard. They are Pablo's only
+  // The shortcuts. Each is a key by itself, known by the key's place on the keyboard. They are Talkman's only
   // while pi is there, and never while something of the page's is typed into: there every key is the field's.
   // Undo and redo are the keys they are everywhere.
   const SHORTCUTS = { KeyV: "point", KeyI: "inspect", KeyP: "pencil", KeyT: "text", KeyC: "comment", Period: "more", KeyM: "voice", KeyH: "computer", KeyL: "panel" };
@@ -1591,7 +1591,7 @@
   }
   /** What a key pressed asks for, or null when it is no shortcut. */
   function shortcutOf(event) {
-    if (!pablo.state) return null;
+    if (!talkman.state) return null;
     const command = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
     if (command && !event.altKey && event.code === "KeyZ" && !typing(event)) return event.shiftKey ? "redo" : "undo";
     // A key with another held is something else, the page's or the browser's. But the key held to inspect
@@ -1601,7 +1601,7 @@
     if (event.metaKey || event.ctrlKey || event.shiftKey || (event.altKey && !aiming && !matched()) || typing(event)) return null;
     if (event.code === "Escape") {
       // Escape first rubs out the ink or lets go of what is kept, which is done where the key is taken; then
-      // it closes the status panel; and only with none of those does it end Pablo.
+      // it closes the status panel; and only with none of those does it end Talkman.
       if (inked() || locks.length) return null;
       return menuOpen ? "shut" : panelOpen ? "panel" : "end";
     }
@@ -1609,9 +1609,9 @@
   }
   /** Does what a shortcut asks. A tool the key held has already gone to is not asked for again. */
   function act(name, turned) {
-    const state = pablo.state;
-    // Escape stops what pi is doing while it works, as it does in pi; while pi waits it pauses Pablo.
-    if (name === "end") return void pablo.say(state && state.working ? "stop" : "end");
+    const state = talkman.state;
+    // Escape stops what pi is doing while it works, as it does in pi; while pi waits it pauses Talkman.
+    if (name === "end") return void talkman.say(state && state.working ? "stop" : "end");
     if (TOOLS.includes(name)) {
       if (!turned) turn(name);
       return flash();
@@ -1629,7 +1629,7 @@
     // With ink to send, undo takes back the last stroke: pi made no change to take back for it.
     if (name === "undo" && inked()) return unstroke();
     if (name === "redo" && unstroked()) return restroke();
-    pablo.say(name);
+    talkman.say(name);
   }
   /** A key that says it is held when it is not, since its letting go was not seen, is taken as let go. */
   function settle(event) {
@@ -1639,8 +1639,8 @@
   }
   addEventListener("keydown", (event) => {
     if (recording) return recordDown(event);
-    // Put away, Pablo takes no key: every one is the app's.
-    if (pablo.state && pablo.state.resting) return;
+    // Put away, Talkman takes no key: every one is the app's.
+    if (talkman.state && talkman.state.resting) return;
     settle(event);
     const short = shortcutOf(event);
     // With the pencil on and ink on the page, Enter sends it and Escape rubs it out. In a field they are the field's.
@@ -1680,7 +1680,7 @@
     }
     if (!event.repeat) down.add(event.code);
     // With no pi for this page's app there is nothing to point for, and the keys are the page's own.
-    const match = Boolean(pablo.state) && matched();
+    const match = Boolean(talkman.state) && matched();
     /** The key held has already gone to the tool a shortcut asks for. */
     let turned = false;
     // With Inspect chosen and no key held, the key changes nothing.
@@ -1794,7 +1794,7 @@
   /** What pi last said of the keys having been saved, and whether pi was there. */
   let keysSaved;
   let there = false;
-  pablo.follow((state) => {
+  talkman.follow((state) => {
     // Keys saved from another page, and pi come back, perhaps with other keys.
     if (state && (!there || state.keysSaved !== keysSaved)) askKeys();
     there = Boolean(state);
@@ -1837,7 +1837,7 @@
   let heldDown = false;
   // Where it rests is the page's own, kept for the app: the middle of a side, or a corner.
   const PLACES = ["b", "t", "l", "r", "bl", "br", "tl", "tr"];
-  const PLACE_KEPT = "__pablo_place";
+  const PLACE_KEPT = "__talkman_place";
   let spot = "b";
   try {
     const kept = localStorage.getItem(PLACE_KEPT);
@@ -1852,7 +1852,7 @@
   let foldSoon = 0;
   let dragged = false;
   /** One button: put away, or at rest in a corner with nothing of it in use. */
-  const folded = () => Boolean(pablo.state && pablo.state.resting) || (cornered() && !onBar && !dragged && !panelOpen && menuOpen === null);
+  const folded = () => Boolean(talkman.state && talkman.state.resting) || (cornered() && !onBar && !dragged && !panelOpen && menuOpen === null);
   function unfold() {
     clearTimeout(foldSoon);
     onBar = true;
@@ -1873,12 +1873,12 @@
   const showBar = () => {
     const fold = folded();
     bar.classList.toggle("folded", fold);
-    const state = pablo.state;
+    const state = talkman.state;
     const stops = Boolean(state && state.working && !state.resting);
     toolOf("end").classList.toggle("stops", stops);
-    toolOf("end").setAttribute("aria-label", state && state.resting ? "Start Pablo" : fold ? "Pablo" : stops ? "Stop" : "Pause");
+    toolOf("end").setAttribute("aria-label", state && state.resting ? "Start Talkman" : fold ? "Talkman" : stops ? "Stop" : "Pause");
     const endHint = toolOf("end").parentElement.querySelector(".hint");
-    if (endHint) endHint.firstChild.textContent = state && state.resting ? "Start Pablo" : stops ? "Stop" : "Pause";
+    if (endHint) endHint.firstChild.textContent = state && state.resting ? "Start Talkman" : stops ? "Stop" : "Pause";
     // Folded it is always there, to be found. Open, it shows near its side, for a moment when there is something to see, and while something of its own is open.
     bar.classList.toggle("near", fold || cornered() || dragged || (near && !heldDown) || flashing !== 0 || panelOpen || menuOpen !== null);
   };
@@ -1955,7 +1955,7 @@
   const ring = bar.querySelector(".status .ring");
   /** From this share used and up, little is left, and the ring is red. */
   const LITTLE_LEFT = 0.9;
-  pablo.follow((state) => {
+  talkman.follow((state) => {
     const used = state && typeof state.usage === "number" ? Math.min(1, Math.max(0, state.usage)) : null;
     ring.toggleAttribute("hidden", used === null);
     if (used === null) return;
@@ -1968,7 +1968,7 @@
   // and, for a little longer, pi is done, when the light says what came of it.
   let barThere = false;
   let barWorking = false;
-  pablo.follow((state) => {
+  talkman.follow((state) => {
     const there = Boolean(state);
     const working = Boolean(state && state.working);
     if (there && !barThere) flash(2000);
@@ -2009,7 +2009,7 @@
   const DONE_SHOWS = 2500;
   let lightDone = 0;
   let lightWorked = false;
-  pablo.follow((state) => {
+  talkman.follow((state) => {
     bar.classList.toggle("there", Boolean(state));
     if (!state) return;
     // Grey while pi is ready; blue while a voice is heard; amber while pi works; and green for a moment when it is done.
@@ -2026,8 +2026,8 @@
     }
     lightWorked = Boolean(state.working);
     light.dataset.state = state.speaking ? "hearing" : state.working ? "working" : lightDone ? "done" : "idle";
-    tip.textContent = state.speaking ? "Hearing you" : state.working ? "Working" : state.line || "Pablo";
-    toolOf("status").setAttribute("aria-label", `Pablo: ${tip.textContent}`);
+    tip.textContent = state.speaking ? "Hearing you" : state.working ? "Working" : state.line || "Talkman";
+    toolOf("status").setAttribute("aria-label", `Talkman: ${tip.textContent}`);
     drawTools();
     drawDials(state);
     showBar();
@@ -2063,7 +2063,7 @@
   }
   // The tools that may be taken off the toolbar. Which are off is the page's own, kept for the app: pi is not asked.
   const PINNABLE = ["point", "inspect", "pencil", "text", "comment"];
-  const PINS_KEPT = "__pablo_unpinned";
+  const PINS_KEPT = "__talkman_unpinned";
   // Off the toolbar until pinned, on a page that has kept nothing: the tools used least. They are in the More panel.
   const UNPINNED_AT_FIRST = ["comment"];
   const unpinned = new Set(UNPINNED_AT_FIRST);
@@ -2081,7 +2081,7 @@
   }
   // The switches that may be put on the toolbar: only the dials. They begin off it, so what is kept of them is which are on.
   const TOGGLES = ["dials"];
-  const TOGGLES_KEPT = "__pablo_pinned";
+  const TOGGLES_KEPT = "__talkman_pinned";
   {
     let kept = [];
     try {
@@ -2239,8 +2239,8 @@
       return otherwise;
     }
   };
-  let theme = keptChoice("__pablo_theme", THEMES, "humanist");
-  let shade = keptChoice("__pablo_shade", SHADES, "system");
+  let theme = keptChoice("__talkman_theme", THEMES, "humanist");
+  let shade = keptChoice("__talkman_shade", SHADES, "system");
   const sheet = root.querySelector("style");
   const SHEET = sheet.textContent;
   const themeRow = document.createElement("div");
@@ -2281,9 +2281,9 @@
       });
       return one;
     };
-    for (const [name, words] of THEMES) sub.append(choice(name, words, (to) => ((theme = to), "__pablo_theme")));
+    for (const [name, words] of THEMES) sub.append(choice(name, words, (to) => ((theme = to), "__talkman_theme")));
     sub.append(document.createElement("hr"));
-    for (const [name, words] of SHADES) sub.append(choice(name, words, (to) => ((shade = to), "__pablo_shade")));
+    for (const [name, words] of SHADES) sub.append(choice(name, words, (to) => ((shade = to), "__talkman_shade")));
     // It stands out to the right, or to the left where there is no room on the right.
     const side = () => {
       themeRow.classList.remove("flip");
@@ -2326,7 +2326,7 @@
       words.textContent = one.name;
       item.append(words);
       item.insertAdjacentHTML("beforeend", TICK_ICON);
-      item.addEventListener("click", () => pablo.say("mic", { id: one.id }));
+      item.addEventListener("click", () => talkman.say("mic", { id: one.id }));
       voiceMenu.append(item);
     }
     if (state.computer) {
@@ -2337,50 +2337,50 @@
       item.setAttribute("aria-checked", String(state.computer === "on"));
       item.dataset.item = "computer";
       item.insertAdjacentHTML("beforeend", '<span>Computer audio</span><span class="switch"><i></i></span>');
-      item.addEventListener("click", () => pablo.say("computer"));
+      item.addEventListener("click", () => talkman.say("computer"));
       voiceMenu.append(item);
     }
     // With nothing to offer there is no arrow.
     toolOf("voicemenu").parentElement.hidden = state.hearing === "none" || (!mics.length && !state.computer);
   }
   for (const name of TOOLS) toolOf(name).addEventListener("click", () => turn(name));
-  toolOf("voice").addEventListener("click", () => pablo.say("voice"));
+  toolOf("voice").addEventListener("click", () => talkman.say("voice"));
   toolOf("dials").addEventListener("click", () => act("dials"));
 
   // The dials. The app's dial layer gives the page DialKit's store. While the dials are on the page follows it:
   // it tells pi a panel's values as soon as the panel appears, which pi takes as where it starts, and again a
-  // little after each change; and it sets into it the values pi says a panel that came back had. Only Pablo's
+  // little after each change; and it sets into it the values pi says a panel that came back had. Only Talkman's
   // own panels are followed. The panel is DialKit's own, drawn by the app: nothing of it is drawn here.
   /**
-   * DialKit's store, by the calls the page makes of it: nothing else touches `window.__pabloDials`. These are
+   * DialKit's store, by the calls the page makes of it: nothing else touches `window.__talkmanDials`. These are
    * DialKit 3's own, tried on the real one in spikes/dials. Values are flat, by path ("folder.key").
    */
   const dialStore = {
-    there: () => Boolean(window.__pabloDials),
+    there: () => Boolean(window.__talkmanDials),
     /** The ids of the panels there are. DialKit gives a list of panels, each with its id. */
     panels() {
-      const listed = window.__pabloDials.getPanels();
+      const listed = window.__talkmanDials.getPanels();
       if (!listed || typeof listed !== "object") return [];
       // A list of panels or of ids, a Map by id, or an object keyed by id.
       const all = listed instanceof Map ? [...listed.keys()] : Symbol.iterator in listed ? Array.from(listed) : Object.keys(listed);
       return all.map((panel) => (typeof panel === "string" ? panel : panel && panel.id)).filter((id) => typeof id === "string");
     },
-    values: (id) => window.__pabloDials.getValues(id),
+    values: (id) => window.__talkmanDials.getValues(id),
     /** The values the panel's code starts it at. */
-    starts: (id) => window.__pabloDials.getDefaults(id),
-    set: (id, values) => window.__pabloDials.updateValues(id, values),
+    starts: (id) => window.__talkmanDials.getDefaults(id),
+    set: (id, values) => window.__talkmanDials.updateValues(id, values),
     /** Puts a panel back to the values its code starts it at. */
-    reset: (id) => window.__pabloDials.resetValues(id),
+    reset: (id) => window.__talkmanDials.resetValues(id),
     /** Calls `listener` when panels come and go; gives a function that stops it. DialKit does not call it when values change. */
-    follow: (listener) => window.__pabloDials.subscribeGlobal(listener),
+    follow: (listener) => window.__talkmanDials.subscribeGlobal(listener),
     /** Calls `listener` when one panel's values change; gives a function that stops it. */
-    followPanel: (id, listener) => window.__pabloDials.subscribe(id, listener),
+    followPanel: (id, listener) => window.__talkmanDials.subscribe(id, listener),
   };
   /** How long the dials are still before pi is told, and how often the store is looked for, in milliseconds. */
   const DIALS_QUIET = 150;
   const DIALS_LOOK = 500;
-  /** Pablo's own panels: those whose id begins so. */
-  const OUR_PANEL = /^pablo:/;
+  /** Talkman's own panels: those whose id begins so. */
+  const OUR_PANEL = /^talkman:/;
   let dialsFollowed = null;
   let dialsUnfollow = null;
   let dialsLooking = 0;
@@ -2402,7 +2402,7 @@
    */
   const dialsKept = new Map();
   let dialsWorked = false;
-  /** Each of Pablo's panels whose values are followed, with what stops it. */
+  /** Each of Talkman's panels whose values are followed, with what stops it. */
   const dialsWatched = new Map();
   /** Stops following the values of the panels not in `ids`; all of them without it. */
   function unwatchDials(ids) {
@@ -2416,7 +2416,7 @@
       }
     }
   }
-  const dialsOn = () => Boolean(pablo.state && (pablo.state.dials === "on" || pablo.state.dials === "making"));
+  const dialsOn = () => Boolean(talkman.state && (talkman.state.dials === "on" || talkman.state.dials === "making"));
   /** A panel's values as plain data, or null when the store gives none. */
   function dialsOf(id) {
     try {
@@ -2466,7 +2466,7 @@
   /**
    * Puts a panel that has just come back to the values its code starts it at. DialKit keeps a panel's values
    * under its id after the panel goes, and gives every value moved from the last start to the next panel with
-   * that id; Pablo uses an id again for a new request's panel, which must start as its code says.
+   * that id; Talkman uses an id again for a new request's panel, which must start as its code says.
    */
   function startDials(id) {
     let starts;
@@ -2569,7 +2569,7 @@
       return;
     }
     if (!dialsLooking) dialsLooking = setInterval(followDials, DIALS_LOOK);
-    const store = window.__pabloDials || null;
+    const store = window.__talkmanDials || null;
     if (store !== dialsFollowed) {
       if (dialsUnfollow) {
         try {
@@ -2593,7 +2593,7 @@
     }
     lookAtDials();
   }
-  pablo.follow((state) => {
+  talkman.follow((state) => {
     // What pi asks to be set is set once for each time it asks, when the panel is there.
     const asked = state && state.dialSet ? JSON.stringify(state.dialSet) : "";
     if (asked !== dialSetSeen) {
@@ -2610,11 +2610,11 @@
     dialsWorked = working;
     followDials();
   });
-  // The last button puts Pablo away, and starts it again when it is. In a corner, folded with Pablo on, it only opens the toolbar out.
+  // The last button puts Talkman away, and starts it again when it is. In a corner, folded with Talkman on, it only opens the toolbar out.
   toolOf("end").addEventListener("click", () => {
-    if (pablo.state && pablo.state.resting) return void pablo.say("start");
+    if (talkman.state && talkman.state.resting) return void talkman.say("start");
     if (folded()) return unfold();
-    pablo.say(pablo.state && pablo.state.working ? "stop" : "end");
+    talkman.say(talkman.state && talkman.state.working ? "stop" : "end");
   });
 
   // The status panel: a small terminal over the toolbar, opened with the light or Option L. It shows the
@@ -2626,7 +2626,7 @@
   /** The most lines shown. */
   const MOST_LINES = 200;
   /** Where the page keeps whether the panel is open, for when it is loaded afresh. */
-  const PANEL_KEPT = "__pablo_panel";
+  const PANEL_KEPT = "__talkman_panel";
   const logPanel = bar.querySelector(".panel");
   const linesBox = logPanel.querySelector(".lines");
   const nowLine = logPanel.querySelector(".now");
@@ -2650,7 +2650,7 @@
     if (!text) return;
     askArea.value = "";
     fitAsk();
-    pablo.say("ask", { text });
+    talkman.say("ask", { text });
   });
   for (const kind of ["keydown", "keyup", "keypress", "beforeinput", "input"]) askArea.addEventListener(kind, (event) => event.stopPropagation());
   /** The lines there are, by the pi they are of and their number: pi sends those it has again when it comes back. */
@@ -2723,12 +2723,12 @@
   let ticking = 0;
   /** The last line: the seconds pi has been working, or a cursor that waits. */
   function drawNow() {
-    const working = Boolean(pablo.state && pablo.state.working);
+    const working = Boolean(talkman.state && talkman.state.working);
     nowLine.dataset.state = working ? "working" : "idle";
     if (working) nowLine.textContent = `Working… ${Math.max(0, Math.floor((Date.now() - since) / 1000))}s`;
     else nowLine.textContent = "";
   }
-  pablo.follow((state) => {
+  talkman.follow((state) => {
     const working = Boolean(state && state.working);
     if (working && !wasWorking) {
       since = Date.now();
@@ -2745,7 +2745,7 @@
   // pi for another, and the filled one moves only when pi says the model changed.
   const foot = logPanel.querySelector(".foot");
   let offeredAs = "";
-  pablo.follow((state) => {
+  talkman.follow((state) => {
     const model = state && state.model && Array.isArray(state.model.choices) ? state.model : null;
     const now = JSON.stringify(model);
     if (now === offeredAs) return;
@@ -2760,7 +2760,7 @@
       button.setAttribute("aria-checked", String(choice.id === model.now));
       button.textContent = String(choice.label);
       button.addEventListener("click", () => {
-        if (button.getAttribute("aria-checked") !== "true") pablo.say("model", { id: choice.id });
+        if (button.getAttribute("aria-checked") !== "true") talkman.say("model", { id: choice.id });
       });
       foot.append(button);
     }
@@ -2816,7 +2816,7 @@
     const has = strokes.length > 0 || typed();
     if (has !== saidInk) {
       saidInk = has;
-      pablo.say("ink", { on: has });
+      talkman.say("ink", { on: has });
     }
     inkLayer.classList.toggle("open", markingOn());
     inkLayer.classList.toggle("typing", textOn());
@@ -2827,7 +2827,7 @@
     if (ready) clearButton.style.setProperty("--send-half", `${sendButton.offsetWidth / 2}px`);
     bar.classList.toggle("raised", ready);
     // Redo is there for a stroke to put back as it is for a change of pi's.
-    root.querySelector('.menu [data-item="redo"]').disabled = !(unstroked() || (pablo.state && pablo.state.redo));
+    root.querySelector('.menu [data-item="redo"]').disabled = !(unstroked() || (talkman.state && talkman.state.redo));
   }
   /** Takes back the last stroke drawn. */
   function unstroke() {
@@ -2937,7 +2937,7 @@
     undone = [];
     drawInk();
   }
-  pablo.follow((state) => {
+  talkman.follow((state) => {
     // With pi gone there is nobody to send the ink to.
     if (!state) wipe();
     if (state && (state.pencil || state.text)) getReady();
@@ -3194,7 +3194,7 @@
         twin.replaceWith(picture);
       }
     }
-    for (const gone of copy.querySelectorAll("script, noscript, link, style, template, iframe, object, embed, pablo-overlay, base, meta")) gone.remove();
+    for (const gone of copy.querySelectorAll("script, noscript, link, style, template, iframe, object, embed, talkman-overlay, base, meta")) gone.remove();
     const style = document.createElement("style");
     style.textContent = (await waited(sheets(), 2500)) || "";
     (copy.querySelector("head") || copy).append(style);
@@ -3299,7 +3299,7 @@
       one.pin.textContent = String(++number);
     }
     const ready = kept.filter((one) => one.notes.length).length;
-    sendAllButton.hidden = ready === 0 || !pablo.state;
+    sendAllButton.hidden = ready === 0 || !talkman.state;
     sendAllButton.querySelector("b").textContent = String(ready);
     sendAllButton.classList.toggle("over", !sendButton.hidden);
     if (kept.length) commentFrame = requestAnimationFrame(drawComments);
@@ -3414,7 +3414,7 @@
     if (!event.composedPath().includes(open.box)) shut(open);
   }, true);
   sendAllButton.addEventListener("click", () => sendComments(kept));
-  pablo.follow(() => drawComments());
+  talkman.follow(() => drawComments());
   drawFollowers.add((event) => {
     try {
       sendInk(JSON.parse(event.data).n);

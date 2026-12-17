@@ -1,6 +1,6 @@
 // Reading an app and setting it up for DialKit.
 //
-// The tool needs the app to have DialKit 3 or later, and one small file of Pablo's, the mount, that hands
+// The tool needs the app to have DialKit 3 or later, and one small file of Talkman's, the mount, that hands
 // DialKit's store to the page. This file says what an app has, what is missing, or why the tool cannot be
 // used there, and runs the install with the app's own package manager.
 //
@@ -19,7 +19,7 @@ const NOT_YET = "DialKit in Solid, Svelte and Vue apps is not built yet.";
 const OLD = "This app's DialKit is older than 3.0.0.";
 
 /** The mount's name, without its ending. */
-const NAME = "pablo-dials";
+const NAME = "talkman-dials";
 
 /** Each folder from `dir` up to the top. */
 function* upward(dir: string): Generator<string> {
@@ -180,15 +180,15 @@ export function mountPath(app: App & { ok: true }): string {
 
 /** The mount: renders DialKit's panel and hands its store to the page. It reads as TypeScript and as JavaScript. */
 export const MOUNT = `"use client";
-// Pablo's: draws DialKit's panel and hands its store to the page.
+// Talkman's: draws DialKit's panel and hands its store to the page.
 import { useEffect } from "react";
 import { DialRoot } from "dialkit";
 import { DialStore } from "dialkit/store";
 import "dialkit/styles.css";
 
-export default function PabloDials() {
+export default function TalkmanDials() {
   useEffect(() => {
-    Reflect.set(window, "__pabloDials", DialStore);
+    Reflect.set(window, "__talkmanDials", DialStore);
   }, []);
   return <DialRoot />;
 }
@@ -196,13 +196,13 @@ export default function PabloDials() {
 
 /** The mount for an app that draws its own DialRoot: it only hands the store to the page. */
 export const MOUNT_STORE_ONLY = `"use client";
-// Pablo's: hands DialKit's store to the page. The app draws its own panel.
+// Talkman's: hands DialKit's store to the page. The app draws its own panel.
 import { useEffect } from "react";
 import { DialStore } from "dialkit/store";
 
-export default function PabloDials() {
+export default function TalkmanDials() {
   useEffect(() => {
-    Reflect.set(window, "__pabloDials", DialStore);
+    Reflect.set(window, "__talkmanDials", DialStore);
   }, []);
   return null;
 }
@@ -225,11 +225,11 @@ export function command(app: App & { ok: true }): string[] {
   return [app.manager, ...ADD[app.manager], "dialkit@3"];
 }
 
-/** Runs the manager's add in `dir`. Rejects with the first line of what it printed. `PABLO_DIALS_INSTALL` names a program to run in its place. */
+/** Runs the manager's add in `dir`. Rejects with the first line of what it printed. `TALKMAN_DIALS_INSTALL` names a program to run in its place. */
 export function install(app: App & { ok: true }, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error("The install was stopped."));
-    const pretend = process.env.PABLO_DIALS_INSTALL;
+    const pretend = process.env.TALKMAN_DIALS_INSTALL;
     const [program, ...args] = pretend ? [pretend, "dialkit@3"] : command(app);
     // Its own group, so that stopping it stops what it starts too.
     const child = spawn(program, args, { cwd: app.dir, detached: true, stdio: ["ignore", "pipe", "pipe"] });

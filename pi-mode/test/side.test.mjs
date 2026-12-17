@@ -16,7 +16,7 @@ const CARD = 'export function Card() {\n  return <div className="card rounded-xl
 const CARD_BEFORE = 'export function Card() {\n  return <div className="card">Hi</div>;\n}\n';
 const OTHER = "export const other = 1;\n";
 const LAYOUT = 'export default function Layout({ children }) {\n  return <body>{children}</body>;\n}\n';
-const MOUNT = '"use client";\nexport default function PabloDials() {\n  return null;\n}\n';
+const MOUNT = '"use client";\nexport default function TalkmanDials() {\n  return null;\n}\n';
 
 const alive = (pid) => {
   try {
@@ -38,12 +38,12 @@ afterEach(async () => {
  * and arguments and then becomes pi, so the test can see what was started and that it is gone.
  */
 async function setup(script, { delay = 0, models = ["scripted"], settings, hold = false } = {}) {
-  const cwd = mkdtempSync(join(tmpdir(), "pablo-side-app-"));
+  const cwd = mkdtempSync(join(tmpdir(), "talkman-side-app-"));
   mkdirSync(join(cwd, "src"));
   writeFileSync(join(cwd, "src/card.jsx"), CARD);
   writeFileSync(join(cwd, "src/other.jsx"), OTHER);
   writeFileSync(join(cwd, "src/layout.jsx"), LAYOUT);
-  const home = mkdtempSync(join(tmpdir(), "pablo-side-home-"));
+  const home = mkdtempSync(join(tmpdir(), "talkman-side-home-"));
   const log = join(home, "requests.jsonl");
   const model = await serve(script, { log, delay });
   writeFileSync(join(home, "models.json"), JSON.stringify({ providers: { standin: { baseUrl: model.url, api: "openai-completions", apiKey: "none", models: models.map((id) => ({ id })) } } }));
@@ -51,7 +51,7 @@ async function setup(script, { delay = 0, models = ["scripted"], settings, hold 
   const pids = join(home, "pids");
   const bin = join(home, "pi.sh");
   // With hold, pi is kept alive when its parent goes: its stdin stays open and its output goes nowhere, as
-  // though pi did not end by itself when its pipes close. So only Pablo's own measures can end it.
+  // though pi did not end by itself when its pipes close. So only Talkman's own measures can end it.
   const cwds = join(home, "cwds");
   const plain = `#!/bin/sh\necho "$ $*" >> "${pids}"\npwd >> "${cwds}"\nexec "${piBin()}" "$@"\n`;
   const held = `#!/bin/sh\npwd >> "${cwds}"\n( cat; sleep 5 ) | "${piBin()}" "$@" > /dev/null 2>"${home}/held-err" &\necho "$! $*" >> "${pids}"\necho "$$" >> "${pids}.groups"\nwait\n`;
@@ -114,7 +114,7 @@ test("the child edits a copy of the step's files in a folder of its own: the rea
 });
 
 test("a file beside the app's folder is copied too, named as it is from the app: the copy is edited and the real file is not", async () => {
-  const beside = mkdtempSync(join(tmpdir(), "pablo-side-beside-"));
+  const beside = mkdtempSync(join(tmpdir(), "talkman-side-beside-"));
   open.push(async () => rmSync(beside, { recursive: true, force: true }));
   writeFileSync(join(beside, "card.jsx"), CARD);
   const name = `../${basename(beside)}/card.jsx`;
@@ -231,7 +231,7 @@ test("a pi that answers and ends at once is read to its end: it took the prompt"
 
 test("a child that takes longer than the limit is ended, and makeDials says so", async () => {
   const { cwd, started } = await setup([{ says: "rounder", then: [{ text: "" }] }], { delay: 3000 });
-  process.env.PABLO_DIALS_LONGEST = "800";
+  process.env.TALKMAN_DIALS_LONGEST = "800";
   try {
     const at = performance.now();
     const made = await makeDials(asked(cwd), new AbortController().signal);
@@ -239,7 +239,7 @@ test("a child that takes longer than the limit is ended, and makeDials says so",
     assert.equal(made.timedOut, true);
     assert.equal(alive(started()[0].pid), false);
   } finally {
-    delete process.env.PABLO_DIALS_LONGEST;
+    delete process.env.TALKMAN_DIALS_LONGEST;
   }
 });
 
@@ -369,7 +369,7 @@ test("the time limit covers the repairs: a slow repair is ended with the rest", 
     { says: "rounder", then: [{ calls: [edit("src/card.jsx", "<div", "<div data-broken")] }] },
     { says: COMPLAINT, then: [{ wait: 6000, text: "" }] },
   ]);
-  process.env.PABLO_DIALS_LONGEST = "2000";
+  process.env.TALKMAN_DIALS_LONGEST = "2000";
   try {
     const at = performance.now();
     const made = await makeDials(asked(cwd), new AbortController().signal, judgeOf(cwd).judge);
@@ -378,7 +378,7 @@ test("the time limit covers the repairs: a slow repair is ended with the rest", 
     assert.equal(made.repairs, 1);
     assert.equal(alive(started()[0].pid), false);
   } finally {
-    delete process.env.PABLO_DIALS_LONGEST;
+    delete process.env.TALKMAN_DIALS_LONGEST;
   }
 });
 
@@ -399,21 +399,21 @@ test("an abort before the start starts nothing", async () => {
 });
 
 test("with root, the child is told the root rules and may add a line to a file the run did not change", async () => {
-  const root = "src/pablo-dials.jsx";
-  const script = [{ says: "pablo-dials", then: [{ calls: [edit("src/layout.jsx", "{children}</body>", "{children}<PabloDials /></body>"), edit("src/layout.jsx", "export default", 'import PabloDials from "./pablo-dials";\nexport default')] }] }];
+  const root = "src/talkman-dials.jsx";
+  const script = [{ says: "talkman-dials", then: [{ calls: [edit("src/layout.jsx", "{children}</body>", "{children}<TalkmanDials /></body>"), edit("src/layout.jsx", "export default", 'import TalkmanDials from "./talkman-dials";\nexport default')] }] }];
   const { cwd, read, requests } = await setup(script);
   writeFileSync(join(cwd, root), MOUNT);
   await makeDials({ cwd, words: "", files: [{ path: join(cwd, root), before: null, after: MOUNT }], root: join(cwd, root) }, new AbortController().signal);
   const [first] = requests();
   assert.equal(systemOf(first), ROOT_RULES);
   assert.ok(userOf(first).includes(MOUNT), "the mount file is shown");
-  assert.match(read("src/layout.jsx"), /import PabloDials from "\.\/pablo-dials";/);
-  assert.match(read("src/layout.jsx"), /\{children\}<PabloDials \/><\/body>/);
+  assert.match(read("src/layout.jsx"), /import TalkmanDials from "\.\/talkman-dials";/);
+  assert.match(read("src/layout.jsx"), /\{children\}<TalkmanDials \/><\/body>/);
 });
 
 test("with root, an edit that takes anything away is refused", async () => {
-  const root = "src/pablo-dials.jsx";
-  const script = [{ says: "pablo-dials", then: [{ calls: [edit("src/layout.jsx", "<body>{children}</body>", "<PabloDials />")] }, { text: "" }] }];
+  const root = "src/talkman-dials.jsx";
+  const script = [{ says: "talkman-dials", then: [{ calls: [edit("src/layout.jsx", "<body>{children}</body>", "<TalkmanDials />")] }, { text: "" }] }];
   const { cwd, read, requests } = await setup(script);
   writeFileSync(join(cwd, root), MOUNT);
   await makeDials({ cwd, words: "", files: [{ path: join(cwd, root), before: null, after: MOUNT }], root: join(cwd, root) }, new AbortController().signal);
@@ -460,19 +460,19 @@ test("only --provider is passed when a provider is given with no model", async (
   assert.ok(!child.args.includes("--model"), child.args.join(" "));
 });
 
-test("with root, an edit outside the app's source is refused: above it, outside it, through a link, its package, or Pablo's file by another case", async () => {
-  const outside = mkdtempSync(join(tmpdir(), "pablo-side-outside-"));
+test("with root, an edit outside the app's source is refused: above it, outside it, through a link, its package, or Talkman's file by another case", async () => {
+  const outside = mkdtempSync(join(tmpdir(), "talkman-side-outside-"));
   open.push(async () => rmSync(outside, { recursive: true, force: true }));
   for (const name of ["x.jsx", "y.jsx", "z.jsx"]) writeFileSync(join(outside, name), OTHER);
-  const root = "src/pablo-dials.jsx";
+  const root = "src/talkman-dials.jsx";
   const calls = [
     edit(`../${basename(outside)}/x.jsx`, "1", "12"),
     edit(join(outside, "y.jsx"), "1", "12"),
     edit("src/link/z.jsx", "1", "12"),
     edit("package.json", "{", "{ "),
-    edit("SRC/PABLO-DIALS.JSX", "return null;", "return null; "),
+    edit("SRC/TALKMAN-DIALS.JSX", "return null;", "return null; "),
   ];
-  const { cwd, read, requests } = await setup([{ says: "pablo-dials", then: [{ calls }, { text: "" }] }]);
+  const { cwd, read, requests } = await setup([{ says: "talkman-dials", then: [{ calls }, { text: "" }] }]);
   writeFileSync(join(cwd, root), MOUNT);
   writeFileSync(join(cwd, "package.json"), "{}\n");
   symlinkSync(outside, join(cwd, "src/link"));
@@ -485,9 +485,9 @@ test("with root, an edit outside the app's source is refused: above it, outside 
 
 test("sweep removes the folders of side agents whose pi is gone, and leaves those of a pi still running", () => {
   const dead = spawnSync(process.execPath, ["-e", ""]).pid;
-  const gone = mkdtempSync(join(tmpdir(), `pablo-dials-${dead}-`));
+  const gone = mkdtempSync(join(tmpdir(), `talkman-dials-${dead}-`));
   mkdirSync(join(gone, "tree"));
-  const alive = mkdtempSync(join(tmpdir(), `pablo-dials-${process.ppid}-`));
+  const alive = mkdtempSync(join(tmpdir(), `talkman-dials-${process.ppid}-`));
   open.push(async () => rmSync(alive, { recursive: true, force: true }));
   sweep();
   assert.equal(existsSync(gone), false);

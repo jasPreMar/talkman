@@ -524,12 +524,12 @@ test("takeOff and undo take the dials out of a file changed beside them, with th
 
 test("a panel with a template in it, unmoved and untouched, bakes to the step's text byte for byte", () => {
   const plain = "export function Box() {\n  return <div style={{ padding: `10px 18px` }} />;\n}\n";
-  const dialled = 'import { useDialKit } from "dialkit";\nexport function Box() {\n  const b = useDialKit("Box", { y: [10, 0, 40] }, { id: "pablo:box" });\n  return <div style={{ padding: `${b.y}px 18px` }} />;\n}\n';
+  const dialled = 'import { useDialKit } from "dialkit";\nexport function Box() {\n  const b = useDialKit("Box", { y: [10, 0, 40] }, { id: "talkman:box" });\n  return <div style={{ padding: `${b.y}px 18px` }} />;\n}\n';
   const { held, files } = memory({ "/a": "a1" });
   const history = new History(files);
   run(history, held, { "/a": plain });
   held.set("/a", dialled);
-  history.setLayer({ files: [{ path: "/a", plain, dialled }], first: { "pablo:box": { y: 10 } }, latest: { "pablo:box": { y: 10 } } });
+  history.setLayer({ files: [{ path: "/a", plain, dialled }], first: { "talkman:box": { y: 10 } }, latest: { "talkman:box": { y: 10 } } });
   history.bakeLayer((p, now, values) => bake(p, now, values as never));
   assert.equal(held.get("/a"), plain);
 });

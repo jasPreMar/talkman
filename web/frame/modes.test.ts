@@ -13,7 +13,7 @@ function page(attributes: Record<string, string>) {
   };
 }
 
-describe("reading the design without Pablo's own modes on it", () => {
+describe("reading the design without Talkman's own modes on it", () => {
   it("takes the modes off while the page is read, and puts them back as they were", () => {
     const root = page({ [MODES.selecting]: "", [MODES.idle]: "yes", class: "dark" });
     const during = withoutModes(root, () => [...root.set.keys()]);

@@ -1,6 +1,6 @@
 "use client";
 
-// A starting point for Pablo's toolbar: it lies over the page, at the bottom, in the centre.
+// A starting point for Talkman's toolbar: it lies over the page, at the bottom, in the centre.
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 
@@ -206,7 +206,7 @@ export function Toolbar({ position = "bottom-4", context = false, bar = false, v
         <div data-menu className={`absolute ${termPos} overflow-hidden rounded-xl bg-[#0c0c0c] font-mono text-[11px] leading-relaxed text-neutral-300 shadow-lg ring-1 ring-white/10`}>
           <div className="flex items-center gap-1.5 border-b border-white/10 px-3 py-1.5 text-neutral-500">
             <span className="size-1.5 rounded-full bg-neutral-400" />
-            pi · pablo
+            pi · talkman
             <button type="button" onClick={() => setStatus(false)} aria-label="Close" className="-mr-1 ml-auto cursor-pointer rounded-md p-1 text-neutral-500 hover:bg-white/10 hover:text-white">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-3">
                 <path d="M6 6l12 12" />
@@ -234,7 +234,7 @@ export function Toolbar({ position = "bottom-4", context = false, bar = false, v
                     send();
                   }
                 }}
-                placeholder="Ask Pablo…"
+                placeholder="Ask Talkman…"
                 className="max-h-20 min-h-4 flex-1 resize-none bg-transparent font-mono text-[11px] leading-relaxed text-white caret-green-400 [caret-shape:block] outline-none placeholder:text-neutral-500"
               />
             </div>
@@ -249,12 +249,12 @@ export function Toolbar({ position = "bottom-4", context = false, bar = false, v
         </svg>
       </span>
       <span data-menu className="flex self-stretch">
-      <button type="button" onClick={() => { setStatus((s) => !s); setMenu(false); setMoreOpen(false); }} aria-expanded={status} aria-label="Pablo" className={`group relative flex cursor-pointer items-center self-stretch rounded-lg px-3 hover:bg-black/10 active:bg-black/15 dark:hover:bg-white/15 dark:active:bg-white/25 ${status ? "bg-black/10 dark:bg-white/15" : ""}`}>
+      <button type="button" onClick={() => { setStatus((s) => !s); setMenu(false); setMoreOpen(false); }} aria-expanded={status} aria-label="Talkman" className={`group relative flex cursor-pointer items-center self-stretch rounded-lg px-3 hover:bg-black/10 active:bg-black/15 dark:hover:bg-white/15 dark:active:bg-white/25 ${status ? "bg-black/10 dark:bg-white/15" : ""}`}>
         {/* Grey when ready. The real one goes blue while it hears a voice, amber while pi works, and green for a moment after. */}
         <span className="size-2 rounded-full bg-neutral-400" />
         {!status && (
           <span role="tooltip" className={`pointer-events-none absolute ${above} left-1/2 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-md bg-neutral-400 px-2 py-1 text-xs text-white opacity-0 shadow-sm transition-opacity group-hover:opacity-100`}>
-            Pablo
+            Talkman
             <kbd className="rounded bg-white/20 px-1 font-sans text-[10px] text-white/80">L</kbd>
           </span>
         )}

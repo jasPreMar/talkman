@@ -1,10 +1,10 @@
 # Hearing the computer's audio: design
 
-Pablo hears what the computer plays, as well as the microphone. A group of designers on a call can then all say what they want changed. A button on the page switches it on and off.
+Talkman hears what the computer plays, as well as the microphone. A group of designers on a call can then all say what they want changed. A button on the page switches it on and off.
 
 ## Why
 
-Today only the person at the keyboard can speak to Pablo. On a call, the others must ask that person to repeat what they said. Their voices are already playing on the machine, so Pablo can hear them there.
+Today only the person at the keyboard can speak to Talkman. On a call, the others must ask that person to repeat what they said. Their voices are already playing on the machine, so Talkman can hear them there.
 
 ## Goals
 
@@ -30,20 +30,20 @@ Today only the person at the keyboard can speak to Pablo. On a call, the others 
 
 1. **macOS's own audio tap. Picked.** A small helper taps what the Mac plays. Nothing to install; macOS asks once for permission. Works with any call app.
 2. **A loopback driver.** Almost no new code, but every person installs a driver and reroutes their sound. Too high a barrier.
-3. **Pablo joins the call.** Ties it to one call service, and is the older direction.
+3. **Talkman joins the call.** Ties it to one call service, and is the older direction.
 
 Jason picked the first on 2026-12-15.
 
 ## How it works
 
-1. **The tap.** A small Swift program, `voice/tap/`, asks Core Audio for a tap on everything the Mac plays (a process tap, in macOS since 14.4). It writes the sound to its output as 16 kHz, one channel, 16-bit, the form the listener already uses. It does nothing else. `setup.sh` builds it with `swiftc` into `~/.pablo/bin`, outside the repository.
+1. **The tap.** A small Swift program, `voice/tap/`, asks Core Audio for a tap on everything the Mac plays (a process tap, in macOS since 14.4). It writes the sound to its output as 16 kHz, one channel, 16-bit, the form the listener already uses. It does nothing else. `setup.sh` builds it with `swiftc` into `~/.talkman/bin`, outside the repository.
 2. **A second listener.** `listener.mjs` gains a third source beside the microphone and a recording: a program's output. The hearing starts a second thread of it for the computer, with its own copy of the model and its own stretches. Two people talking at once, one in the room and one on the call, are not blurred into one sentence.
 3. **Hand-off.** A stretch from the computer goes through the same `give()` as one from the microphone. Take-back, the queue and the undo steps stay exactly as they are. The session's record of each stretch says which source it came from.
 4. **Permission.** macOS asks once whether the terminal may record system audio. If only silence arrives, pi says where to allow it, as it does for the microphone.
 
 ## What Jason sees
 
-- Computer audio is **off each time Pablo starts**. With it on, anything played becomes an instruction, so it is asked for.
+- Computer audio is **off each time Talkman starts**. With it on, anything played becomes an instruction, so it is asked for.
 - The toolbar gains a button beside the microphone. It is lit while the computer is heard. It is not shown when this pi cannot hear the computer at all.
 - `/voice computer` switches it in the terminal. `/voice` alone switches all listening, as now, and computer audio goes off with it.
 - The footer says `voice · listening · computer` while it is on.
@@ -51,7 +51,7 @@ Jason picked the first on 2026-12-15.
 
 ## What pages are told
 
-One more thing in the state: `computer?: "on" | "off"`. Not there when this pi has no way to hear the computer, which is also so until the tap has been built. A page asks for a switch with `POST /say` and `{ type: "computer" }`, as it does for the microphone. The hearing says on `pablo:voice` whether the computer is heard, and the mode tells the pages.
+One more thing in the state: `computer?: "on" | "off"`. Not there when this pi has no way to hear the computer, which is also so until the tap has been built. A page asks for a switch with `POST /say` and `{ type: "computer" }`, as it does for the microphone. The hearing says on `talkman:voice` whether the computer is heard, and the mode tells the pages.
 
 ## Tests, first
 

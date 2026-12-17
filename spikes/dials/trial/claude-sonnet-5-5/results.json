@@ -6,7 +6,7 @@
     "edited": true,
     "shape": "kept",
     "dials": [
-      "pablo:card: radius, padding"
+      "talkman:card: radius, padding"
     ],
     "unmoved": "bakes back byte for byte"
   },
@@ -17,7 +17,7 @@
     "edited": true,
     "shape": "kept",
     "dials": [
-      "pablo:buy-button: background, color, paddingY, paddingX, radius"
+      "talkman:buy-button: background, color, paddingY, paddingX, radius"
     ],
     "unmoved": "bakes to different text"
   },
@@ -28,7 +28,7 @@
     "edited": true,
     "shape": "kept",
     "dials": [
-      "pablo:drawer: stiffness, damping, offset"
+      "talkman:drawer: stiffness, damping, offset"
     ],
     "unmoved": "bakes back byte for byte"
   },
@@ -39,7 +39,7 @@
     "edited": true,
     "shape": "kept",
     "dials": [
-      "pablo:list-spacing: gap"
+      "talkman:list-spacing: gap"
     ],
     "unmoved": "bakes to different text"
   },

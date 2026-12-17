@@ -1,13 +1,13 @@
 // A reverse proxy in front of a project's own dev server.
 //
-// Pablo does not build anyone's code: the project's own dev server does. This
-// sits in front of it, adds Pablo's layer to every page, lets the page be shown
-// in Pablo's canvas, and passes everything else through, hot reload included.
+// Talkman does not build anyone's code: the project's own dev server does. This
+// sits in front of it, adds Talkman's layer to every page, lets the page be shown
+// in Talkman's canvas, and passes everything else through, hot reload included.
 // It works the same for any framework, because it only sees HTTP.
 import http from "node:http";
 import net from "node:net";
 
-const LAYER_PATH = "/__pablo/layer.js";
+const LAYER_PATH = "/__talkman/layer.js";
 const TAG = `<script src="${LAYER_PATH}"></script>`;
 
 /**
@@ -41,7 +41,7 @@ export function createProxy(upstream, layer) {
       },
       (reply) => {
         const headers = { ...reply.headers };
-        // The page is shown inside Pablo's canvas, which is a frame.
+        // The page is shown inside Talkman's canvas, which is a frame.
         delete headers["x-frame-options"];
         delete headers["content-security-policy"];
         if (!(headers["content-type"] || "").includes("text/html")) {

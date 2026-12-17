@@ -22,7 +22,7 @@
 // and a page that joins late is sent those kept.
 //
 // Pointing is one of the tools a page has, of which one is on at a time (POST /tool): "point", with which
-// nothing of Pablo's is over the page, and "inspect", which is pointing switched on.
+// nothing of Talkman's is over the page, and "inspect", which is pointing switched on.
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
@@ -56,7 +56,7 @@ export type State = {
   keysSaved?: number;
   /** A change was taken back and can be put back. Not there when none can. */
   redo?: true;
-  /** Pablo rests: a page put it away, the mode is off, and the page may start it again. Not there otherwise. */
+  /** Talkman rests: a page put it away, the mode is off, and the page may start it again. Not there otherwise. */
   resting?: true;
   /** How much of the model's limit is used, from 0 to 1, as the service last said. Not there until it has said. */
   usage?: number;
@@ -123,7 +123,7 @@ const FOLDER_FOR = 2000;
 export const LINGER = 1500;
 const HERE_DIR = dirname(fileURLToPath(import.meta.url));
 /** The scripts a page may fetch: the mode's own, and the one it uses to find where an element was written. */
-const SCRIPTS: Record<string, string> = { "/pablo.js": join(HERE_DIR, "overlay.js"), "/source.js": join(HERE_DIR, "vendor", "bippy.js") };
+const SCRIPTS: Record<string, string> = { "/talkman.js": join(HERE_DIR, "overlay.js"), "/source.js": join(HERE_DIR, "vendor", "bippy.js") };
 /** The most lines of the status panel kept for a page that joins late, and the most letters in one. */
 const MOST_LINES = 200;
 const MOST_LINE = 400;
@@ -365,7 +365,7 @@ export class Channel {
     return found.folder ? (nearest(found.folder, all(this.running.dir))?.port ?? null) : null;
   }
 
-  /** Pablo is put away by a page: the pages are still answered and told, with no tool on and nothing pointed at. */
+  /** Talkman is put away by a page: the pages are still answered and told, with no tool on and nothing pointed at. */
   rest(): void {
     this.pointed = [];
     this.left = null;
@@ -374,7 +374,7 @@ export class Channel {
     this.tell({ pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined, working: false, file: null, at: null, resting: true });
   }
 
-  /** Pablo is started again. */
+  /** Talkman is started again. */
   wake(): void {
     this.tell({ resting: undefined });
   }

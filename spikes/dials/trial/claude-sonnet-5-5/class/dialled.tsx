@@ -2,7 +2,7 @@
 import { useDialKit } from "dialkit";
 
 export function List({ items }: { items: string[] }) {
-  const dial = useDialKit("List", { gap: [24, 0, 64, 1] }, { id: "pablo:list-spacing" });
+  const dial = useDialKit("List", { gap: [24, 0, 64, 1] }, { id: "talkman:list-spacing" });
   return (
     <ul className="flex flex-col p-4" style={{ gap: `${dial.gap}px` }}>
       {items.map((item) => (

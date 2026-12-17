@@ -40,8 +40,8 @@ function anthropic() {
 /** pi started in an empty folder, with a model that reasons as it sees fit, as pi asks Anthropic's API for one. */
 async function project({ env = {}, args = [] } = {}) {
   const model = await anthropic();
-  const cwd = mkdtempSync(join(tmpdir(), "pablo-pi-quiet-"));
-  const home = mkdtempSync(join(tmpdir(), "pablo-pi-home-"));
+  const cwd = mkdtempSync(join(tmpdir(), "talkman-pi-quiet-"));
+  const home = mkdtempSync(join(tmpdir(), "talkman-pi-home-"));
   mkdirSync(join(cwd, "src"));
   writeFileSync(join(cwd, "src/page.jsx"), "export default function Page() {\n  return <main />;\n}\n");
   writeFileSync(
@@ -49,7 +49,7 @@ async function project({ env = {}, args = [] } = {}) {
     JSON.stringify({ providers: { reasons: { baseUrl: model.url, api: "anthropic-messages", apiKey: "none", models: [{ id: "scripted", reasoning: true, compat: { forceAdaptiveThinking: true } }] } } }),
   );
   // pi's own settings are never touched: it is given a folder of its own, and nothing is fetched.
-  const pi = await start({ cwd, home, args: ["--provider", "reasons", "--model", "scripted", "--thinking", "medium", ...args], env: { PI_CODING_AGENT_DIR: home, PI_OFFLINE: "1", PABLO_QUIET: undefined, ...env } });
+  const pi = await start({ cwd, home, args: ["--provider", "reasons", "--model", "scripted", "--thinking", "medium", ...args], env: { PI_CODING_AGENT_DIR: home, PI_OFFLINE: "1", TALKMAN_QUIET: undefined, ...env } });
   open.push(async () => {
     await pi.stop();
     await model.close();
@@ -68,26 +68,26 @@ test("with the mode off the model is asked as pi asks: for a summary of its reas
 
 test("in the mode it is asked for no summary, and for the same reasoning", async () => {
   const { pi, asked } = await project();
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("hello");
   assert.deepEqual(asked[0].thinking, { type: "adaptive", display: "omitted" });
   assert.deepEqual(asked[0].output_config, { effort: "medium" }, "how hard it reasons is as it was");
   // Switched off again, pi asks as it does.
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("hello again");
   assert.deepEqual(asked[1].thinking, { type: "adaptive", display: "summarized" });
 });
 
 test("started in the mode, as the launcher starts it, the first request already asks for none", async () => {
-  const { pi, asked } = await project({ args: ["--pablo"] });
+  const { pi, asked } = await project({ args: ["--talkman"] });
   await pi.prompt("hello");
   assert.deepEqual(asked[0].thinking, { type: "adaptive", display: "omitted" });
 });
 
-test("PABLO_QUIET=0 has the summary asked for in the mode too, and nothing else of the request is different", async () => {
+test("TALKMAN_QUIET=0 has the summary asked for in the mode too, and nothing else of the request is different", async () => {
   const sent = [];
-  for (const env of [{ PABLO_QUIET: "0" }, {}]) {
-    const { pi, asked, cwd } = await project({ env, args: ["--pablo"] });
+  for (const env of [{ TALKMAN_QUIET: "0" }, {}]) {
+    const { pi, asked, cwd } = await project({ env, args: ["--talkman"] });
     await pi.prompt("hello");
     // Each pi was started in a folder of its own, which the request names.
     sent.push(JSON.parse(JSON.stringify(asked[0]).replaceAll(cwd, "/app")));

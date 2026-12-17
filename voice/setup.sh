@@ -1,13 +1,13 @@
 #!/bin/sh
-# Once, before Pablo can hear: fetches the two packages, and the model that turns sound into words
-# (a 465 MB download, 660 MB kept in ~/.pablo/models, outside the repository). On a Mac it also builds the
-# program that hears what the computer plays (tap/), into ~/.pablo/bin.
-#   sh setup.sh          the model Pablo uses
+# Once, before Talkman can hear: fetches the two packages, and the model that turns sound into words
+# (a 465 MB download, 660 MB kept in ~/.talkman/models, outside the repository). On a Mac it also builds the
+# program that hears what the computer plays (tap/), into ~/.talkman/bin.
+#   sh setup.sh          the model Talkman uses
 #   sh setup.sh small    also a small, poor model (70 MB), which the tests can use in its place
 set -e
 cd "$(dirname "$0")"
 npm install --no-audit --no-fund
-models="${PABLO_VOICE_MODELS:-$HOME/.pablo/models}"
+models="${TALKMAN_VOICE_MODELS:-$HOME/.talkman/models}"
 base=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models
 
 fetch() { # folder, archive name, then the files to keep
@@ -35,4 +35,4 @@ if [ "$(uname)" = "Darwin" ]; then
     echo "The computer's own sound will not be heard until Apple's command line tools are here: xcode-select --install, then sh setup.sh again."
   fi
 fi
-echo "Ready. Pablo can hear."
+echo "Ready. Talkman can hear."

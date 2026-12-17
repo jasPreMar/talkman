@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from pablo.models import KINDS, LEAD, Choices, describe, efforts, more, name_of, top
+from talkman.models import KINDS, LEAD, Choices, describe, efforts, more, name_of, top
 
 
 @pytest.fixture(autouse=True)
@@ -12,8 +12,8 @@ def clean(monkeypatch):
     """No settings of the person running the tests leak into them."""
     for kind in KINDS:
         for suffix in ("MODEL", "MODELS", "REASONING"):
-            monkeypatch.delenv(f"PABLO_{kind.upper()}_{suffix}", raising=False)
-    monkeypatch.delenv("PABLO_FANOUT", raising=False)
+            monkeypatch.delenv(f"TALKMAN_{kind.upper()}_{suffix}", raising=False)
+    monkeypatch.delenv("TALKMAN_FANOUT", raising=False)
 
 
 def ids(models) -> list[str]:
@@ -22,7 +22,7 @@ def ids(models) -> list[str]:
 
 def test_there_are_four_kinds_of_work_and_the_fast_brain_leads():
     assert KINDS == ("stt", "tts", "fast", "slow")
-    # The one whose model the toolbar names: asked on every few words, it sets how Pablo feels.
+    # The one whose model the toolbar names: asked on every few words, it sets how Talkman feels.
     assert LEAD == "fast"
 
 
@@ -32,12 +32,12 @@ def test_there_are_four_kinds_of_work_and_the_fast_brain_leads():
 def test_with_nothing_chosen_each_kind_uses_its_setting_then_its_default(tmp_path, monkeypatch):
     choices = Choices(tmp_path / "models.json")
     assert choices.of("stt") == top("stt")[0].id
-    monkeypatch.setenv("PABLO_FAST_MODEL", "local:inkling-2-mini")
+    monkeypatch.setenv("TALKMAN_FAST_MODEL", "local:inkling-2-mini")
     assert choices.of("fast") == "local:inkling-2-mini"
 
 
 def test_a_choice_is_kept_for_the_next_room_and_wins_over_the_setting(tmp_path, monkeypatch):
-    monkeypatch.setenv("PABLO_SLOW_MODEL", "x/from-settings")
+    monkeypatch.setenv("TALKMAN_SLOW_MODEL", "x/from-settings")
     Choices(tmp_path / "models.json").choose("slow", "y/picked")
     again = Choices(tmp_path / "models.json")
     assert again.of("slow") == "y/picked"
@@ -79,7 +79,7 @@ def test_a_few_models_are_shown_first_and_the_rest_are_under_more():
 
 
 def test_settings_add_models_under_more(monkeypatch):
-    monkeypatch.setenv("PABLO_FAST_MODELS", "local:inkling-2-mini, acme/quick-9")
+    monkeypatch.setenv("TALKMAN_FAST_MODELS", "local:inkling-2-mini, acme/quick-9")
     assert ids(more("fast"))[-2:] == ["local:inkling-2-mini", "acme/quick-9"]
 
 
@@ -123,7 +123,7 @@ def test_an_effort_is_kept_and_applies_while_the_model_takes_it(tmp_path, monkey
 
 
 def test_the_setting_gives_the_effort_until_one_is_chosen_and_default_turns_it_off(tmp_path, monkeypatch):
-    monkeypatch.setenv("PABLO_FAST_REASONING", "none")
+    monkeypatch.setenv("TALKMAN_FAST_REASONING", "none")
     choices = Choices(tmp_path / "models.json")
     choices.choose("fast", "openai/gpt-6-luna")
     assert choices.reasoning("fast") == "none"
@@ -140,11 +140,11 @@ def test_the_setting_gives_the_effort_until_one_is_chosen_and_default_turns_it_o
 def test_fast_mode_follows_the_setting_until_it_is_switched(tmp_path, monkeypatch):
     choices = Choices(tmp_path / "models.json")
     assert choices.fanout() == 2  # the default races two calls
-    monkeypatch.setenv("PABLO_FANOUT", "1")
+    monkeypatch.setenv("TALKMAN_FANOUT", "1")
     assert (choices.fast_mode(), choices.fanout()) == (False, 1)
     choices.set_fast_mode(True)
     assert (Choices(tmp_path / "models.json").fast_mode(), choices.fanout()) == (True, 2)
-    monkeypatch.setenv("PABLO_FANOUT", "3")
+    monkeypatch.setenv("TALKMAN_FANOUT", "3")
     assert choices.fanout() == 3
     choices.set_fast_mode(False)
     assert choices.fanout() == 1

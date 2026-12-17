@@ -9,7 +9,7 @@ import test from "node:test";
 import { git } from "./git.mjs";
 import { freePort } from "./runner.mjs";
 
-const folder = (name) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `pablo-${name}-`)));
+const folder = (name) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `talkman-${name}-`)));
 const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
 
 /** A tiny dev server that says which app it is and which address was asked for. */
@@ -66,7 +66,7 @@ async function startHost() {
   const home = folder("home");
   const port = await freePort();
   const child = spawn(process.execPath, [path.join(import.meta.dirname, "server.mjs")], {
-    env: { ...process.env, PABLO_HOME: home, PABLO_HOST_PORT: String(port) },
+    env: { ...process.env, TALKMAN_HOME: home, TALKMAN_HOST_PORT: String(port) },
     stdio: ["ignore", "pipe", "inherit"],
   });
   await new Promise((resolve) => child.stdout.once("data", resolve));
@@ -74,7 +74,7 @@ async function startHost() {
   const call = async (method, route, body) => {
     const response = await fetch(`http://127.0.0.1:${port}${route}`, {
       method,
-      headers: { "x-pablo-token": token, "content-type": "application/json" },
+      headers: { "x-talkman-token": token, "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     return { status: response.status, body: await response.json() };
@@ -106,7 +106,7 @@ test("a session starts from the branch that was chosen, and what it merges into 
   const session = (await host.call("POST", `/workspaces/${workspace.id}/sessions`, { base: "hero" })).body;
   assert.equal(session.base, "hero");
   assert.equal(session.target, "hero");
-  assert.match(session.branch, /^pablo\//);
+  assert.match(session.branch, /^talkman\//);
   // The session's copy holds what the chosen branch holds, though main is what is checked out.
   assert.ok(fs.existsSync(path.join(session.worktree, "apps/dashboard/app/Hero.tsx")));
   assert.equal(await git(repo, "branch", "--show-current"), "main");
@@ -168,7 +168,7 @@ test("in a workspace the app that owns the picked file is the one that runs", as
   // The previews of a file go into the app that owns it, which is what knows how to serve them.
   const info = (await host.call("GET", `/sessions/${session.id}/preview?path=${encodeURIComponent("packages/ui/src/Button.tsx")}&names=Button`)).body;
   assert.equal(info.supported, true);
-  assert.match(info.file, /^apps\/dashboard\/app\/pablo-preview\//);
+  assert.match(info.file, /^apps\/dashboard\/app\/talkman-preview\//);
 
   // A file of the other app stops this one and starts that one.
   await start("apps/emails/welcome.tsx");

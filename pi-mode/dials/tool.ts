@@ -19,13 +19,13 @@ import { type App, install, look, mountPath, mountText, sources } from "./setup.
 import { type Asked, filesOf, longest, type Made, makeDials, sweep, type Tried } from "./side.ts";
 
 /** The session entry: whether the tool is on, and the model the side agent uses when not the session's. */
-export const DIALS = "pablo-dials";
+export const DIALS = "talkman-dials";
 export type Kept = { on: boolean; provider?: string; model?: string };
 
 /** The session entry kept for each side agent: what it was for, with which model, how long it took, and how it ended. */
-export const MADE = "pablo-dials-made";
+export const MADE = "talkman-dials-made";
 /**
- * How a side agent ended. `new change` and `stopped` were stopped by Pablo: a new step was made, or the
+ * How a side agent ended. `new change` and `stopped` were stopped by Talkman: a new step was made, or the
  * step was moved from, or the tool, the mode or the session was left (`by`). `edits failed` tried edits and
  * none was made; `no edit` tried none. With no panel, what it did is kept to see why afterwards: `tried`, each
  * tool call, and `wrote`, each copy it changed, cut to `WROTE` characters.
@@ -86,7 +86,7 @@ export type Needs = {
 export const NOT_KEPT = "The dialled values were not kept.";
 /** Said when a panel was begun and none is up, and why is not known. */
 export const NO_PANEL = "No panel was made for this change.";
-/** What the designer is told when a side agent ended with no panel. Nothing when Pablo stopped it. */
+/** What the designer is told when a side agent ended with no panel. Nothing when Talkman stopped it. */
 export function lineOf(ended: Outcome): string | null {
   const line = lineFor(ended);
   if (!line || !ended.up) return line;
@@ -148,7 +148,7 @@ export function complaintOf(cwd: string, files: Asked["files"], texts: Map<strin
     const checked = check(file.after, text);
     // The step's own text cannot be read: nothing the side agent does can put that right.
     if (!checked.ok && checked.why.startsWith("the step's file")) return null;
-    const why = checked.ok ? (checked.dials.length ? null : "no useDialKit with a pablo: id was added") : (checked.where ?? checked.why);
+    const why = checked.ok ? (checked.dials.length ? null : "no useDialKit with a talkman: id was added") : (checked.where ?? checked.why);
     if (!why) continue;
     const name = relative(cwd, file.path);
     const line = checked.ok ? undefined : checked.line;
@@ -173,7 +173,7 @@ const ASKED_MEANWHILE = "No panel: something was asked while the app was being s
  * run was under way, to be judged once the run has settled. `at` is when it was started; `model` the one asked.
  */
 type Side = { control: AbortController; turn: number; files: Asked["files"]; model: string | null; at: number; done: Promise<void>; made: Made | null; about?: string };
-/** Setting an app up: the install, then Pablo's file rendered from the root. */
+/** Setting an app up: the install, then Talkman's file rendered from the root. */
 type Setting = { install: AbortController; root: AbortController | null; rooting: Promise<unknown> | null };
 
 export class DialTool {
@@ -183,7 +183,7 @@ export class DialTool {
   private setting: Setting | null = null;
   /** A run is under way: from before it starts until it has settled. */
   private running = false;
-  /** Where Pablo's file is in this app, once known. */
+  /** Where Talkman's file is in this app, once known. */
   private mount: string | null = null;
   /** The side agent, from the end of the request it is for until its panel goes up or is given up. */
   private side: Side | null = null;
@@ -314,7 +314,7 @@ export class DialTool {
   }
 
   /**
-   * Installs DialKit where it is missing, writes Pablo's file, and has the side agent render it from the
+   * Installs DialKit where it is missing, writes Talkman's file, and has the side agent render it from the
    * app's root. The file and the root's line are one step. A run asked for meanwhile is never held up: the
    * root's part gives way to it, and the tool stays off.
    */
@@ -352,7 +352,7 @@ export class DialTool {
         const changed = [...before].filter(([file, text]) => disk.read(file) !== text);
         const now = look(this.needs.cwd);
         if (setting.root.signal.aborted || !now.ok || !now.rooted) {
-          // Nothing of it stays: the root as it was, and no file of Pablo's that was not there before.
+          // Nothing of it stays: the root as it was, and no file of Talkman's that was not there before.
           for (const [file, text] of changed) if (text !== null) disk.write(file, text);
           if (wrote) disk.remove(path);
           if (setting.root.signal.aborted) return off(this.running ? ASKED_MEANWHILE : undefined);
@@ -361,7 +361,7 @@ export class DialTool {
         before.clear();
         for (const [file, text] of changed) before.set(file, text);
       }
-      // Pablo's file and the root's line are one step, as if one run had made them.
+      // Talkman's file and the root's line are one step, as if one run had made them.
       const history = this.needs.history();
       if (wrote) history.touch(path, null);
       for (const [file, text] of before) history.touch(file, text);
@@ -463,7 +463,7 @@ export class DialTool {
 
   /**
    * Values a page tells for its panels. Those of a panel heard of for the first time are where it starts:
-   * nothing is moved until they change. Only Pablo's own panels are kept.
+   * nothing is moved until they change. Only Talkman's own panels are kept.
    */
   values(told: Values): void {
     const history = this.needs.history();
@@ -487,8 +487,8 @@ export class DialTool {
     if (!history.layerOn) return null;
     const layer = history.current?.layer;
     const was = new Map((layer?.files ?? []).map((file) => [file.path, disk.read(file.path)]));
-    // A file with no call of Pablo's left in it has no dials to take out.
-    const baked = history.bakeLayer((plain, now, values) => (/["'`]pablo:/.test(now) ? bake(plain, now, values as Dialled) : now));
+    // A file with no call of Talkman's left in it has no dials to take out.
+    const baked = history.bakeLayer((plain, now, values) => (/["'`]talkman:/.test(now) ? bake(plain, now, values as Dialled) : now));
     this.moves.clear();
     for (const [path, before] of was) {
       const after = disk.read(path);
@@ -714,7 +714,7 @@ export class DialTool {
     for (const file of changed) {
       const checked = check(file.plain, file.dialled);
       if (!checked.ok) return none({ outcome: "refused", why: checked.where ?? checked.why, ...(checked.where ? { brief: checked.why } : {}) });
-      if (!checked.dials.length) return none({ outcome: "refused", why: "no useDialKit with a pablo: id was added" });
+      if (!checked.dials.length) return none({ outcome: "refused", why: "no useDialKit with a talkman: id was added" });
     }
     const held = (path: string) => up?.files.find((file) => file.path === path);
     if (side.files.some((file) => disk.read(file.path) !== (held(file.path)?.dialled ?? file.after))) return none({ outcome: "file changed" });
@@ -794,7 +794,7 @@ export class DialTool {
 
   /**
    * After an undo or a redo. The step now current has its panel put back, with the values last told, when
-   * the tool is on. The tool goes off with Pablo's file, when that was what was taken back.
+   * the tool is on. The tool goes off with Talkman's file, when that was what was taken back.
    */
   afterMove(lost: boolean): void {
     if (lost) this.needs.notice(NOT_KEPT, "warning");

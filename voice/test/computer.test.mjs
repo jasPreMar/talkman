@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { notices, start, status } from "../../pi-mode/test/rpc.mjs";
 
-const MODELS = process.env.PABLO_VOICE_MODELS ?? join(homedir(), ".pablo", "models");
+const MODELS = process.env.TALKMAN_VOICE_MODELS ?? join(homedir(), ".talkman", "models");
 const MODEL = ["zipformer-2023", "nemotron-560"].map((name) => join(MODELS, name)).find((folder) => existsSync(join(folder, "tokens.txt")));
 const PACKAGES = existsSync(join(import.meta.dirname, "..", "node_modules", "sherpa-onnx-node"));
 // "After early nightfall the yellow lamps would light up here and there the squalid quarter of the brothels."
@@ -24,11 +24,11 @@ afterEach(async () => {
 
 /** A pi with the door for words open, so that it listens with no microphone, and a pretend tap. */
 async function project(script, env = {}) {
-  const cwd = mkdtempSync(join(tmpdir(), "pablo-computer-app-"));
+  const cwd = mkdtempSync(join(tmpdir(), "talkman-computer-app-"));
   mkdirSync(join(cwd, "src"));
   writeFileSync(join(cwd, "src/page.jsx"), PAGE);
   const started = join(cwd, "started");
-  const pi = await start({ cwd, script, session: true, args: ["--session-dir", join(cwd, ".sessions")], env: { PABLO_VOICE_MODEL: MODEL, PABLO_VOICE_TAP: TAP, PLAYS: RECORDING, STARTED: started, ...env } });
+  const pi = await start({ cwd, script, session: true, args: ["--session-dir", join(cwd, ".sessions")], env: { TALKMAN_VOICE_MODEL: MODEL, TALKMAN_VOICE_TAP: TAP, PLAYS: RECORDING, STARTED: started, ...env } });
   open.push(async () => {
     await pi.stop();
     rmSync(cwd, { recursive: true, force: true });
@@ -45,17 +45,17 @@ const wordsOf = (message) => (typeof message.content === "string" ? message.cont
 const askedOf = (request) => request.messages.filter((message) => message.role === "user").map(wordsOf);
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
-test("the computer is not heard until it is asked for: starting Pablo starts no tap", async () => {
+test("the computer is not heard until it is asked for: starting Talkman starts no tap", async () => {
   const { pi, started } = await project([]);
-  const turned = await pi.prompt("/pablo");
+  const turned = await pi.prompt("/talkman");
   assert.equal(status(turned.records, "voice"), "voice · listening");
   await pause(500);
   assert.equal(existsSync(started), false);
 });
 
 test("with no tap built, /voice computer says so, names the one command that builds it, and the computer stays unheard", async () => {
-  const { pi } = await project([], { PABLO_VOICE_TAP: join(tmpdir(), "no-such-tap") });
-  await pi.prompt("/pablo");
+  const { pi } = await project([], { TALKMAN_VOICE_TAP: join(tmpdir(), "no-such-tap") });
+  await pi.prompt("/talkman");
   const turned = await pi.prompt("/voice computer");
   assert.match(notices(turned.records).join("\n"), /computer.*sh .*voice\/setup\.sh/is);
   assert.equal(status(pi.records, "voice"), "voice · listening");
@@ -63,7 +63,7 @@ test("with no tap built, /voice computer says so, names the one command that bui
 
 test("what the computer plays is heard, given to pi when it goes quiet, and the change is made", { skip }, async () => {
   const { pi, read, kept } = await project(said("yellow lamps", [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Lamps" } }, { text: "" }]));
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const settled = pi.until((record) => record.type === "agent_settled", 40_000);
   const turned = await pi.prompt("/voice computer");
   assert.equal(status(turned.records, "voice"), "voice · listening · computer");
@@ -81,7 +81,7 @@ test("what the computer plays is heard, given to pi when it goes quiet, and the 
 
 test("/voice computer again stops hearing the computer and leaves the listening on", { skip }, async () => {
   const { pi } = await project([]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("/voice computer");
   await pi.until((record) => record.type === "extension_ui_request" && record.method === "setStatus" && /after/i.test(record.statusText ?? ""), 20_000);
   const turned = await pi.prompt("/voice computer");
@@ -93,7 +93,7 @@ test("/voice computer again stops hearing the computer and leaves the listening 
 
 test("whether the computer is heard is kept while listening is off: /voice off stops both, and both start again with /voice on", { skip }, async () => {
   const { pi } = await project([]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("/voice computer");
   await pi.until((record) => record.type === "extension_ui_request" && record.method === "setStatus" && /after/i.test(record.statusText ?? ""), 20_000);
   const off = await pi.prompt("/voice off");
@@ -109,8 +109,8 @@ test("whether the computer is heard is kept while listening is off: /voice off s
 
 test("/voice mic says the microphones there are and the one in use, and /voice mic with a name listens with that one", { skip }, async () => {
   const mics = [{ id: "coreaudio:a", name: "Built-in Microphone", isDefault: true }, { id: "coreaudio:b", name: "Desk Mic", isDefault: false }, { id: "", name: "Nameless", isDefault: false }];
-  const { pi } = await project([], { PABLO_VOICE_FILE: RECORDING, PABLO_VOICE_MICS: JSON.stringify(mics) });
-  await pi.prompt("/pablo");
+  const { pi } = await project([], { TALKMAN_VOICE_FILE: RECORDING, TALKMAN_VOICE_MICS: JSON.stringify(mics) });
+  await pi.prompt("/talkman");
   let said;
   for (let tries = 0; tries < 40; tries++) {
     said = notices((await pi.prompt("/voice mic")).records).join("\n");
@@ -136,7 +136,7 @@ test("/voice mic says the microphones there are and the one in use, and /voice m
 
 test("a listener told to stop ends by itself, and the program it heard ends with it", { skip: !PACKAGES || !MODEL ? "the hearing is not set up: run `sh setup.sh`" : false }, async () => {
   const { Worker } = await import("node:worker_threads");
-  const folder = mkdtempSync(join(tmpdir(), "pablo-stop-"));
+  const folder = mkdtempSync(join(tmpdir(), "talkman-stop-"));
   const started = join(folder, "started");
   const before = process.env.STARTED;
   process.env.STARTED = started;

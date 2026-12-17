@@ -1,6 +1,6 @@
-// The dials on the real DialKit, on a real development server: Pablo's mount, a panel in the shape the side
+// The dials on the real DialKit, on a real development server: Talkman's mount, a panel in the shape the side
 // agent is told to write, the page layer following it and setting it, the bake, and what DialKit keeps of a
-// panel once it is gone. Everything is Pablo's own code and DialKit's own; nothing is pretended.
+// panel once it is gone. Everything is Talkman's own code and DialKit's own; nothing is pretended.
 //
 // It works on a copy of the blank app made in a folder of its own beside this file, with the blank app's
 // packages linked in, and a development server of its own on port 3417. The blank app itself, and anything
@@ -56,7 +56,7 @@ const dialled = ({ radius, tint, align, gap, words = "Words" }) => `"use client"
 import { useDialKit } from "dialkit";
 
 export function Card() {
-  const card = useDialKit("Card", { radius: [${radius}, 0, 40], solid: true, tint: "${tint}", align: { type: "select", options: ["left", "center", "right"], default: "${align}" }, inner: { gap: [${gap}, 0, 32] }, pop: { type: "spring", visualDuration: 0.3, bounce: 0.2 } }, { id: "pablo:card" });
+  const card = useDialKit("Card", { radius: [${radius}, 0, 40], solid: true, tint: "${tint}", align: { type: "select", options: ["left", "center", "right"], default: "${align}" }, inner: { gap: [${gap}, 0, 32] }, pop: { type: "spring", visualDuration: 0.3, bounce: 0.2 } }, { id: "talkman:card" });
   return (
     <section data-t="card" style={{ borderRadius: card.radius, background: card.tint, opacity: card.solid ? 1 : 0.5, textAlign: card.align, display: "grid", gap: card.inner.gap, padding: 16 }} data-pop={JSON.stringify(card.pop)}>
       <p data-t="title">Card</p>
@@ -72,13 +72,13 @@ const SPRING = { type: "spring", visualDuration: 0.3, bounce: 0.2 };
 /** What the store holds for a card dialled from these starting values: flat, by path. */
 const starting = ({ radius, tint, align, gap }) => ({ radius, solid: true, tint, align, "inner.gap": gap, pop: SPRING });
 
-/** The root layout as the app has it before it is set up: Pablo's page layer in its head, and nothing of DialKit. */
+/** The root layout as the app has it before it is set up: Talkman's page layer in its head, and nothing of DialKit. */
 const LAYOUT = (port) => `import "./globals.css";
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <head>{process.env.NODE_ENV === "development" && <script src="http://127.0.0.1:${port}/pablo.js" async />}</head>
+      <head>{process.env.NODE_ENV === "development" && <script src="http://127.0.0.1:${port}/talkman.js" async />}</head>
       <body>{children}</body>
     </html>
   );
@@ -172,9 +172,9 @@ const drawn = () =>
     return { radius: style.borderTopLeftRadius, background: style.backgroundColor, opacity: style.opacity, align: style.textAlign, gap: style.rowGap, pop: card.dataset.pop ?? null };
   });
 /** What the store holds for the card, or null when it has no such panel. */
-const stored = () => tab.evaluate(() => (window.__pabloDials?.getPanel("pablo:card") ? window.__pabloDials.getValues("pablo:card") : null));
+const stored = () => tab.evaluate(() => (window.__talkmanDials?.getPanel("talkman:card") ? window.__talkmanDials.getValues("talkman:card") : null));
 /** The values pi was told for the card, in order. */
-const toldCard = () => said.filter((one) => one.type === "dialValues" && one.values["pablo:card"]).map((one) => one.values["pablo:card"]);
+const toldCard = () => said.filter((one) => one.type === "dialValues" && one.values["talkman:card"]).map((one) => one.values["talkman:card"]);
 const rgb = (hex) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(", ")})`;
 /** The radius slider of the real panel. */
 const slider = () => tab.locator('.dialkit-slider[aria-label="Radius"]');
@@ -196,18 +196,18 @@ test("a. look says the app can have dials; the mount, rendered from the root, pu
   assert.equal(app.ok, true, JSON.stringify(app));
   assert.deepEqual([app.dir, app.manager, app.missing, app.mount, app.rooted], [dir, "pnpm", [], null, false]);
   const path = mountPath(app);
-  assert.equal(path, join(dir, "pablo-dials.tsx"));
+  assert.equal(path, join(dir, "talkman-dials.tsx"));
   assert.equal(mountText(app), MOUNT);
   writeFileSync(path, mountText(app));
   assert.deepEqual([look(dir).mount, look(dir).rooted], [path, false]);
   // The one line the root rules ask for: the mount imported and rendered once, inside the body.
-  writeFileSync(layoutPath, readFileSync(layoutPath, "utf8").replace(`import "./globals.css";`, `import "./globals.css";\nimport PabloDials from "../pablo-dials";`).replace("<body>{children}</body>", "<body>{children}<PabloDials /></body>"));
+  writeFileSync(layoutPath, readFileSync(layoutPath, "utf8").replace(`import "./globals.css";`, `import "./globals.css";\nimport TalkmanDials from "../talkman-dials";`).replace("<body>{children}</body>", "<body>{children}<TalkmanDials /></body>"));
   assert.equal(look(dir).rooted, true);
 
   await tab.goto(`http://localhost:${PORT}/`, { waitUntil: "load" });
-  await tab.waitForFunction(() => window.__pablo && window.__pabloDials, null, { timeout: 30_000 });
+  await tab.waitForFunction(() => window.__talkman && window.__talkmanDials, null, { timeout: 30_000 });
   const store = await tab.evaluate(() => {
-    const store = window.__pabloDials;
+    const store = window.__talkmanDials;
     return { calls: ["getPanels", "getPanel", "getValues", "getDefaults", "updateValues", "resetValues", "subscribe", "subscribeGlobal"].filter((name) => typeof store[name] === "function"), panels: store.getPanels() };
   });
   assert.deepEqual(store, { calls: ["getPanels", "getPanel", "getValues", "getDefaults", "updateValues", "resetValues", "subscribe", "subscribeGlobal"], panels: [] });
@@ -218,9 +218,9 @@ test("a. look says the app can have dials; the mount, rendered from the root, pu
 
 test("b. a panel written as the rules say passes the check, renders, and is told to pi soon after it appears, with every dial's starting value", { skip, timeout: 120_000 }, async () => {
   const checked = check(plain(FIRST), dialled(FIRST));
-  assert.deepEqual(checked, { ok: true, dials: [{ id: "pablo:card", name: "card", paths: ["radius", "solid", "tint", "align", "inner.gap", "pop"] }], client: true });
+  assert.deepEqual(checked, { ok: true, dials: [{ id: "talkman:card", name: "card", paths: ["radius", "solid", "tint", "align", "inner.gap", "pop"] }], client: true });
   channel.tell({ dials: "on" });
-  await tab.waitForFunction(() => window.__pablo.state?.dials === "on");
+  await tab.waitForFunction(() => window.__talkman.state?.dials === "on");
   said.length = 0;
   writeFileSync(cardPath, dialled(FIRST));
   await tab.locator('.dialkit-panel [aria-label="Card"]').waitFor({ timeout: 20_000 });
@@ -230,7 +230,7 @@ test("b. a panel written as the rules say passes the check, renders, and is told
   const told = await until("pi is told the panel", () => toldCard()[0]);
   assert.ok(Date.now() - appeared < 1500, `told ${Date.now() - appeared} ms after it appeared`);
   assert.deepEqual(told, starting(FIRST));
-  assert.deepEqual(heardFor({ "pablo:card": told }, checked.dials), { "pablo:card": starting(FIRST) });
+  assert.deepEqual(heardFor({ "talkman:card": told }, checked.dials), { "talkman:card": starting(FIRST) });
   assert.deepEqual(troubles, []);
 });
 
@@ -247,7 +247,7 @@ test("c. a dial dragged on the real panel changes what is drawn, and pi is told 
 });
 
 test("d. values pi sets go into the store: the card is drawn with them and the panel shows them", { skip, timeout: 60_000 }, async () => {
-  channel.tell({ dialSet: { "pablo:card": { radius: 6, tint: "#3366ff", "inner.gap": 20 } } });
+  channel.tell({ dialSet: { "talkman:card": { radius: 6, tint: "#3366ff", "inner.gap": 20 } } });
   await until("the card is drawn with the values set", async () => {
     const now = await drawn();
     return now.radius === "6px" && now.background === rgb("#3366ff") && now.gap === "20px";
@@ -262,7 +262,7 @@ test("d. values pi sets go into the store: the card is drawn with them and the p
 test("e. what was dialled is baked into plain code that draws the dialled look; with nothing moved, the step's own text comes back", { skip, timeout: 60_000 }, async () => {
   // What pi holds as the latest: what it was told, with what it set over it.
   const told = toldCard().at(-1);
-  const latest = heardFor({ "pablo:card": { ...told, radius: 6, tint: "#3366ff", "inner.gap": 20 } }, check(plain(FIRST), dialled(FIRST)).dials);
+  const latest = heardFor({ "talkman:card": { ...told, radius: 6, tint: "#3366ff", "inner.gap": 20 } }, check(plain(FIRST), dialled(FIRST)).dials);
   const baked = bake(plain(FIRST), dialled(FIRST), latest);
   assert.ok(baked, "the file bakes");
   assert.doesNotMatch(baked, /dialkit|useDialKit|use client/);
@@ -272,16 +272,16 @@ test("e. what was dialled is baked into plain code that draws the dialled look; 
     return now.radius === "6px" && now.background === rgb("#3366ff") && now.gap === "20px" && !(await tab.locator('.dialkit-panel [aria-label="Card"]').count());
   }, 20_000);
   assert.deepEqual(await drawn(), { radius: "6px", background: rgb("#3366ff"), opacity: "1", align: "left", gap: "20px", pop: JSON.stringify(SPRING) });
-  assert.equal(await tab.evaluate(() => window.__pabloDials.getPanels().length), 0);
+  assert.equal(await tab.evaluate(() => window.__talkmanDials.getPanels().length), 0);
 
-  // Nothing moved: Pablo's history, here over the file held in memory, puts the step's text back byte for byte, the class and all.
+  // Nothing moved: Talkman's history, here over the file held in memory, puts the step's text back byte for byte, the class and all.
   const files = new Map([["card", dialled(FIRST)]]);
   const history = new History({ read: (path) => files.get(path) ?? null, write: (path, text) => files.set(path, text), remove: (path) => files.delete(path) });
   history.touch("card", "");
   files.set("card", plain(FIRST));
   history.end();
   files.set("card", dialled(FIRST));
-  history.setLayer({ files: [{ path: "card", plain: plain(FIRST), dialled: dialled(FIRST) }], first: { "pablo:card": starting(FIRST) }, latest: { "pablo:card": starting(FIRST) } });
+  history.setLayer({ files: [{ path: "card", plain: plain(FIRST), dialled: dialled(FIRST) }], first: { "talkman:card": starting(FIRST) }, latest: { "talkman:card": starting(FIRST) } });
   history.bakeLayer((plainText, now, values) => bake(plainText, now, values));
   assert.equal(files.get("card"), plain(FIRST));
   assert.deepEqual(troubles, []);
@@ -290,9 +290,9 @@ test("e. what was dialled is baked into plain code that draws the dialled look; 
 test("f. a new panel with the same id and other starting values starts at its own values, not what was dialled on the last one; and after a reload", { skip, timeout: 120_000 }, async () => {
   // As between two requests: a run starts and ends, and the side agent writes a new panel under the same id.
   channel.tell({ working: true });
-  await tab.waitForFunction(() => window.__pablo.state?.working === true);
+  await tab.waitForFunction(() => window.__talkman.state?.working === true);
   channel.tell({ working: false });
-  await tab.waitForFunction(() => window.__pablo.state?.working === false);
+  await tab.waitForFunction(() => window.__talkman.state?.working === false);
   assert.equal(check(plain(SECOND), dialled(SECOND)).ok, true);
   said.length = 0;
   writeFileSync(cardPath, dialled(SECOND));
@@ -309,8 +309,8 @@ test("f. a new panel with the same id and other starting values starts at its ow
   // A full reload: the store starts again, and nothing kept by DialKit comes back.
   said.length = 0;
   await tab.reload({ waitUntil: "load" });
-  await tab.waitForFunction(() => window.__pablo && window.__pabloDials?.getPanel("pablo:card"), null, { timeout: 30_000 });
-  await tab.waitForFunction(() => window.__pablo.state?.dials === "on");
+  await tab.waitForFunction(() => window.__talkman && window.__talkmanDials?.getPanel("talkman:card"), null, { timeout: 30_000 });
+  await tab.waitForFunction(() => window.__talkman.state?.dials === "on");
   assert.deepEqual(await until("pi is told the panel again", () => toldCard()[0], 3000), starting(SECOND));
   assert.deepEqual(await stored(), starting(SECOND));
   assert.deepEqual(await until("the card is drawn", drawn), want);

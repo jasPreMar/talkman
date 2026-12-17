@@ -12,9 +12,9 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-/** Where the turn is kept: `PABLO_RUNNING` names another folder. The mode keeps its own records in the same one. */
+/** Where the turn is kept: `TALKMAN_RUNNING` names another folder. The mode keeps its own records in the same one. */
 export function turnDir() {
-  return process.env.PABLO_RUNNING || join(homedir(), ".pablo", "running");
+  return process.env.TALKMAN_RUNNING || join(homedir(), ".talkman", "running");
 }
 
 /** The file that names the one that hears. */

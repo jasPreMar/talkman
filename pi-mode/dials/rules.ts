@@ -1,8 +1,8 @@
 // What the side agent is told: the whole of its system prompt, in place of pi's own.
 //
 // DIAL_RULES is for adding a panel of dials after a change. It states the one shape that dials/bake.ts
-// accepts, so that Pablo can take the dials out again by reading the code. ROOT_RULES is for setting an app
-// up: the one line that renders Pablo's mount file from the app's root.
+// accepts, so that Talkman can take the dials out again by reading the code. ROOT_RULES is for setting an app
+// up: the one line that renders Talkman's mount file from the app's root.
 //
 // Both are written for any React app: nothing in them may name a project, a design or a case.
 
@@ -15,10 +15,10 @@ Choosing the dials:
 
 The shape, exactly:
 - In a component (a function whose name starts with a capital letter and that returns elements), add one call at the top of its body, before anything else in it and never inside a condition or a loop:
-  const NAME = useDialKit("Title", { ...config }, { id: "pablo:some-name" });
+  const NAME = useDialKit("Title", { ...config }, { id: "talkman:some-name" });
   NAME is a short name of your choice. "Title" is a few words a designer would recognise. One call per component, at most.
 - The call is a statement on its own lines: nothing before it on its first line but the indent, nothing after its closing ); and no comment on any of its lines.
-- The id is written out as a string and starts with pablo: followed by a short name for the panel. Each call has its own id.
+- The id is written out as a string and starts with talkman: followed by a short name for the panel. Each call has its own id.
 - Import it at the top of the file as: import { useDialKit } from "dialkit"; under its own name, never renamed. If the file already imports from "dialkit", add useDialKit to that import.
 - Every value in the config is written out in place: numbers, strings, true or false, arrays of numbers, and objects of those. Never a variable, a call or a computed value.
 - Each value is read where it is used as NAME.key, or NAME.folder.key for a key inside a folder, and only as that. Never destructure the call, never pass NAME or NAME.folder whole to anything, never spread it, and never read a key the config does not have.
@@ -55,7 +55,7 @@ What you may change:
 - You may read any file to understand the code.
 - Make every edit in one reply, with the edit tool. The work is over when those edits are made. Write no words before or after them.`;
 
-export const ROOT_RULES = `You set a React app up so that a small file of Pablo's is rendered on every page. You are shown that file. Its default export is a component that renders nothing visible of its own.
+export const ROOT_RULES = `You set a React app up so that a small file of Talkman's is rendered on every page. You are shown that file. Its default export is a component that renders nothing visible of its own.
 
 Find the app's root: the one file that every page of the app is rendered inside (for example the root layout, the custom app component, or the entry that renders the app into the page). Look for it with the tools that find and read files.
 
@@ -63,4 +63,4 @@ Then, in that file, make one change and only this:
 - add one import of the file's default export, by a relative path from the root to it, without its ending;
 - render it once as an element, where it is rendered on every page (for example just inside the body, or beside the app's top component).
 
-Take nothing away and change nothing else: every edit only adds. Do not edit Pablo's file. Make every edit in one reply, with the edit tool. The work is over when those edits are made. Write no words before or after them.`;
+Take nothing away and change nothing else: every edit only adds. Do not edit Talkman's file. Make every edit in one reply, with the edit tool. The work is over when those edits are made. Write no words before or after them.`;

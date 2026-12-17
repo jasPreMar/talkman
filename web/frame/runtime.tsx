@@ -70,7 +70,7 @@ const stage = setupStage(document.getElementById("root")!, post);
 const seen = setupLook(
   document.getElementById("root")!,
   post,
-  () => document.documentElement.getAttribute("data-pablo-stage") ?? "fill",
+  () => document.documentElement.getAttribute("data-talkman-stage") ?? "fill",
 );
 
 const pointer = setupPointer({
@@ -202,7 +202,7 @@ window.addEventListener("message", (event) => {
   }
   else if (message?.type === "pointing") pointer.configure(message);
   else if (message?.type === "stage") {
-    const before = document.documentElement.getAttribute("data-pablo-stage");
+    const before = document.documentElement.getAttribute("data-talkman-stage");
     stage.set(message.layout, message.surface);
     // How the design sits in the frame changed under it: what was read a moment ago is no longer
     // what is drawn. It is read again, and none of what moved is called a change the state made.

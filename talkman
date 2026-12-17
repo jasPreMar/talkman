@@ -1,0 +1,4 @@
+#!/bin/bash
+# Starts Talkman: pi in Talkman mode, listening, in the folder you are in (an app whose dev server is running).
+# Anything after it is passed on to pi, such as --model ID or --continue.
+exec pi -e "$(cd "$(dirname "$0")" && pwd)/pi-mode" --talkman "$@"

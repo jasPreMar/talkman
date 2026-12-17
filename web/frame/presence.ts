@@ -4,7 +4,7 @@
 // so there has to be a way to say something about nothing in particular. A
 // pointer counts as pointing while it is showing over the design. Left still
 // for a while it is hidden, and then it points at nothing until it moves
-// again. Over Pablo's own toolbar it is off the design and points at nothing.
+// again. Over Talkman's own toolbar it is off the design and points at nothing.
 
 /** A pointer that has not moved for this long is put away. */
 export const IDLE_MS = 4000;
@@ -50,7 +50,7 @@ export function createPresence(onChange: (state: Presence) => void, idleMs = IDL
       wait();
       tell();
     },
-    /** The pointer left the design: for Pablo's own controls, or the window. */
+    /** The pointer left the design: for Talkman's own controls, or the window. */
     left() {
       over = false;
       idle = false;

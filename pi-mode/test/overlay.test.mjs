@@ -43,7 +43,7 @@ before(async () => {
     }
     response.writeHead(200, { "Content-Type": "text/html" });
     const body = request.url === "/marks" ? MARKS : request.url === "/card" ? CARD : "<h1>Welcome</h1>";
-    response.end(`<!doctype html><html><head><script src="http://127.0.0.1:${port}/pablo.js" async></script></head><body>${body}</body></html>`);
+    response.end(`<!doctype html><html><head><script src="http://127.0.0.1:${port}/talkman.js" async></script></head><body>${body}</body></html>`);
   });
   await new Promise((done) => app.listen(0, "127.0.0.1", done));
   browser = await chromium.launch();
@@ -86,9 +86,9 @@ const CARD = `
 async function marksPage() {
   const page = await browser.newPage();
   await page.goto(`http://localhost:${app.address().port}/marks`);
-  await page.waitForFunction(() => window.__pablo?.state);
+  await page.waitForFunction(() => window.__talkman?.state);
   await page.evaluate(() => {
-    window.__pablo.sourceOf = async (element) => {
+    window.__talkman.sourceOf = async (element) => {
       const [filePath, line] = (element.getAttribute("data-at") ?? "").split(":");
       return filePath ? { filePath, lineNumber: Number(line) } : null;
     };
@@ -99,7 +99,7 @@ async function marksPage() {
 /** What is outlined: for each outline, the text of the element it lies exactly over. */
 const outlined = (page) =>
   page.evaluate(() => {
-    const marks = [...document.querySelector("pablo-overlay").shadowRoot.querySelectorAll(".mark:not(.out)")];
+    const marks = [...document.querySelector("talkman-overlay").shadowRoot.querySelectorAll(".mark:not(.out)")];
     const round = (rect) => [rect.left, rect.top, rect.width, rect.height].map(Math.round).join();
     return marks.map((mark) => [...document.querySelectorAll("[data-at]")].find((element) => round(element.getBoundingClientRect()) === round(mark.getBoundingClientRect()))?.firstChild.textContent.trim() ?? "?").sort();
   });
@@ -126,7 +126,7 @@ test("the element on the lines being edited is outlined, and the outline goes wh
   channel.tell({ working: false, file: null, at: null, line: "Changed src/page.jsx." });
   await outlines(page, []);
   // Nothing of the page's own was touched.
-  assert.equal(await page.evaluate(() => document.querySelectorAll("body *:not(pablo-overlay)").length), 7);
+  assert.equal(await page.evaluate(() => document.querySelectorAll("body *:not(talkman-overlay)").length), 7);
   await page.close();
 });
 
@@ -153,10 +153,10 @@ test("an element that fills the page, or runs past its edge, is outlined just in
   await page.setViewportSize({ width: 800, height: 600 });
   await page.evaluate(() => Object.assign(document.querySelector("main").style, { position: "absolute", left: "0", top: "0", width: "100vw", height: "300vh", padding: "0" }));
   channel.tell(at("src/page.jsx", [[3, 3]]));
-  await page.waitForFunction(() => document.querySelector("pablo-overlay").shadowRoot.querySelector(".mark:not(.out)"));
+  await page.waitForFunction(() => document.querySelector("talkman-overlay").shadowRoot.querySelector(".mark:not(.out)"));
   await page.waitForTimeout(100);
   const box = await page.evaluate(() => {
-    const rect = document.querySelector("pablo-overlay").shadowRoot.querySelector(".mark:not(.out)").getBoundingClientRect();
+    const rect = document.querySelector("talkman-overlay").shadowRoot.querySelector(".mark:not(.out)").getBoundingClientRect();
     return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
   });
   assert.ok(box.left >= 4 && box.top >= 4 && box.right <= 796 && box.bottom <= 596, JSON.stringify(box));
@@ -194,7 +194,7 @@ test("elements React drew are found by where React says they were written, asked
   const page = await browser.newPage();
   const origin = `http://localhost:${app.address().port}`;
   await page.goto(`${origin}/marks`);
-  await page.waitForFunction(() => window.__pablo?.state);
+  await page.waitForFunction(() => window.__talkman?.state);
   // What React keeps on an element while developing: the stack of where it was written, in built code.
   // The outermost element was drawn by the server, the heading by code sent to the browser, the paragraph
   // by code swapped in after an edit.
@@ -224,9 +224,9 @@ test("while a change is drawn a piece at a time the outlines stay on what they a
   const page = await marksPage();
   // How often the page is asked where an element was written: each going over asks of every element.
   await page.evaluate(() => {
-    const ask = window.__pablo.sourceOf;
+    const ask = window.__talkman.sourceOf;
     window.asks = 0;
-    window.__pablo.sourceOf = (element) => {
+    window.__talkman.sourceOf = (element) => {
       window.asks += 1;
       return ask(element);
     };
@@ -236,7 +236,7 @@ test("while a change is drawn a piece at a time the outlines stay on what they a
   const asks = await page.evaluate(() => window.asks);
   // A piece is written, and then drawn: a new element on line 5, and what was on line 6 is now on line 7.
   channel.tell(drawing("src/page.jsx", [[4, 5]]));
-  await page.waitForFunction(() => window.__pablo.state.at.early);
+  await page.waitForFunction(() => window.__talkman.state.at.early);
   await page.evaluate(() => {
     document.querySelector("h1").insertAdjacentHTML("afterend", '<h2 data-at="/work/app/src/page.jsx:5" style="width:250px">New</h2>');
     document.querySelector("section").setAttribute("data-at", "/work/app/src/page.jsx:7");
@@ -254,8 +254,8 @@ test("a going over begun before the first piece is drawn still counts: its outli
   const page = await marksPage();
   // The app's server is slow to say where the elements are from.
   await page.evaluate(() => {
-    const ask = window.__pablo.sourceOf;
-    window.__pablo.sourceOf = async (element) => {
+    const ask = window.__talkman.sourceOf;
+    window.__talkman.sourceOf = async (element) => {
       await new Promise((done) => setTimeout(done, 250));
       return ask(element);
     };
@@ -270,8 +270,8 @@ test("a going over begun before the first piece is drawn still counts: its outli
 test("a going over begun before the edit was made no longer counts once it is made", { skip }, async () => {
   const page = await marksPage();
   await page.evaluate(() => {
-    const ask = window.__pablo.sourceOf;
-    window.__pablo.sourceOf = async (element) => {
+    const ask = window.__talkman.sourceOf;
+    window.__talkman.sourceOf = async (element) => {
       await new Promise((done) => setTimeout(done, 250));
       return ask(element);
     };
@@ -297,10 +297,10 @@ async function heardOf(type, ms = 500) {
 async function plainPage() {
   const page = await browser.newPage();
   await page.goto(`http://localhost:${app.address().port}/`);
-  await page.waitForFunction(() => window.__pablo?.state);
+  await page.waitForFunction(() => window.__talkman?.state);
   return page;
 }
-const early = (page) => page.waitForFunction(() => window.__pablo.state.at?.early);
+const early = (page) => page.waitForFunction(() => window.__talkman.state.at?.early);
 
 test("an error on the page while a change is drawn a piece at a time is told to pi", { skip }, async () => {
   const page = await plainPage();
@@ -332,10 +332,10 @@ test("an error when no change is being drawn a piece at a time is the app's own,
   await fail();
   // Nor while pi only says where an edit will be, or where one was made.
   channel.tell(at("src/page.jsx", [[4, 4]]));
-  await page.waitForFunction(() => window.__pablo.state.at);
+  await page.waitForFunction(() => window.__talkman.state.at);
   await fail();
   channel.tell(at("src/page.jsx", [[4, 5]], true));
-  await page.waitForFunction(() => window.__pablo.state.at.written);
+  await page.waitForFunction(() => window.__talkman.state.at.written);
   await fail();
   assert.deepEqual(await heardOf("error", 300), []);
   await page.close();
@@ -377,7 +377,7 @@ test("a dialog that was already up when the change began to be drawn is not this
 
 /** A piece of a change being drawn, as pi numbers them. */
 const piece = (number) => ({ working: true, file: "src/page.jsx", at: { path: "/work/app/src/page.jsx", lines: [[4, 5]], written: false, early: true, piece: number } });
-const pieceShown = (page, number) => page.waitForFunction((n) => window.__pablo.state.at?.piece === n, number);
+const pieceShown = (page, number) => page.waitForFunction((n) => window.__talkman.state.at?.piece === n, number);
 /** The page draws something, as a development server has it do when a file changes. */
 const draws = (page, words = "New") => page.evaluate((text) => void document.body.appendChild(document.createElement("p")).append(text), words);
 
@@ -459,7 +459,7 @@ test("what changes outside the page's body is not the page drawing, nor is anyth
   assert.deepEqual(await heardOf("drawn", 0), []);
   // An edit that is only pointed at, or made, is no piece.
   channel.tell(at("src/page.jsx", [[4, 4]]));
-  await page.waitForFunction(() => window.__pablo.state.at && !window.__pablo.state.at.early);
+  await page.waitForFunction(() => window.__talkman.state.at && !window.__talkman.state.at.early);
   await draws(page);
   await page.waitForTimeout(300);
   assert.deepEqual(await heardOf("drawn", 0), []);
@@ -484,7 +484,7 @@ test("a page loaded while the development server shows an error says so with its
   // The dialog is there before the script is.
   await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => document.body.appendChild(document.createElement("vite-error-overlay"))));
   await page.goto(`http://localhost:${app.address().port}/`);
-  await page.waitForFunction(() => window.__pablo?.state);
+  await page.waitForFunction(() => window.__talkman?.state);
   await eventually(() => heard.some((said) => said.type === "hello"));
   assert.equal(heard.find((said) => said.type === "hello").failing, true);
   await page.close();
@@ -503,7 +503,7 @@ async function eventually(test, ms = 2000) {
  */
 const badge = (page) =>
   page.evaluate(() => {
-    const root = document.querySelector("pablo-overlay")?.shadowRoot;
+    const root = document.querySelector("talkman-overlay")?.shadowRoot;
     const bar = root?.querySelector(".toolbar");
     if (!bar || getComputedStyle(bar).display === "none") return null;
     return { state: bar.querySelector(".light").dataset.state, words: bar.querySelector(".tip").textContent.trim() };
@@ -513,36 +513,36 @@ test("a page with the tag says hello, shows what pi is doing as it changes, and 
   const page = await browser.newPage();
   const address = `http://localhost:${app.address().port}/`;
   await page.goto(address);
-  await page.waitForFunction(() => window.__pablo?.state);
-  assert.deepEqual(await badge(page), { state: "idle", words: "Pablo" });
+  await page.waitForFunction(() => window.__talkman?.state);
+  assert.deepEqual(await badge(page), { state: "idle", words: "Talkman" });
   // No badge in a corner: the toolbar's light is where it is shown.
-  assert.equal(await page.evaluate(() => document.querySelector("pablo-overlay").shadowRoot.querySelector(".badge")), null);
+  assert.equal(await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector(".badge")), null);
   await page.waitForTimeout(100);
   assert.deepEqual(heard, [{ type: "hello", url: address, failing: false }]);
 
   channel.tell({ working: true });
-  await page.waitForFunction(() => window.__pablo.state.working);
+  await page.waitForFunction(() => window.__talkman.state.working);
   assert.deepEqual(await badge(page), { state: "working", words: "Working" });
 
   channel.tell({ working: false, line: "Changed src/page.jsx." });
-  await page.waitForFunction(() => !window.__pablo.state.working);
+  await page.waitForFunction(() => !window.__talkman.state.working);
   assert.deepEqual(await badge(page), { state: "done", words: "Changed src/page.jsx." });
 
   // Anything else on the page can follow the same state, and speak.
-  assert.equal(await page.evaluate(() => new Promise((done) => window.__pablo.follow((state) => done(state.line)))), "Changed src/page.jsx.");
-  assert.equal(await page.evaluate(() => window.__pablo.say("pointed", { at: "h1" })), true);
+  assert.equal(await page.evaluate(() => new Promise((done) => window.__talkman.follow((state) => done(state.line)))), "Changed src/page.jsx.");
+  assert.equal(await page.evaluate(() => window.__talkman.say("pointed", { at: "h1" })), true);
   assert.deepEqual(heard.at(-1), { type: "pointed", at: "h1" });
 
   // The page's own content is as it was.
   assert.equal(await page.textContent("body"), "Welcome");
 
   channel.close();
-  await page.waitForFunction(() => window.__pablo.state === null);
+  await page.waitForFunction(() => window.__talkman.state === null);
   assert.equal(await badge(page), null);
 
   // pi comes back, as after a reload: the page finds it again by itself.
   await channel.open(port);
-  await page.waitForFunction(() => window.__pablo.state, null, { timeout: 15_000 });
+  await page.waitForFunction(() => window.__talkman.state, null, { timeout: 15_000 });
   assert.deepEqual(await badge(page), { state: "done", words: "Changed src/page.jsx." });
   await page.close();
 });
@@ -557,7 +557,7 @@ async function pointingPage(on = true) {
     document.addEventListener("click", () => (window.clicks += 1));
   });
   channel.point(on);
-  await page.waitForFunction((on) => Boolean(window.__pablo.state?.pointing) === on, on);
+  await page.waitForFunction((on) => Boolean(window.__talkman.state?.pointing) === on, on);
   return page;
 }
 /** The middle of the element with these words. */
@@ -568,7 +568,7 @@ async function middle(page, words) {
 /** What the box of pointing lies exactly over, by its first words, with the label's words; null when no box shows. */
 const boxed = (page) =>
   page.evaluate(() => {
-    const root = document.querySelector("pablo-overlay").shadowRoot;
+    const root = document.querySelector("talkman-overlay").shadowRoot;
     const box = root.querySelector(".point");
     if (!box || getComputedStyle(box).display === "none") return null;
     const round = (rect) => [rect.left, rect.top, rect.width, rect.height].map(Math.round).join();
@@ -588,7 +588,7 @@ async function boxIs(page, expected) {
 /** What boxes of locked things lie over, by their first words, in the order they were locked. */
 const locked = (page) =>
   page.evaluate(() => {
-    const root = document.querySelector("pablo-overlay").shadowRoot;
+    const root = document.querySelector("talkman-overlay").shadowRoot;
     const round = (rect) => [rect.left, rect.top, rect.width, rect.height].map(Math.round).join();
     return [...root.querySelectorAll(".lock")].filter((box) => getComputedStyle(box).display !== "none").map((box) => {
       const over = [...document.querySelectorAll("[data-at]")].find((element) => round(element.getBoundingClientRect()) === round(box.getBoundingClientRect()));
@@ -612,7 +612,7 @@ async function saidPointed(...expected) {
 /** What pointing shows of the measures of what is pointed at: for each part, its words when it shows, and null when it does not. */
 const measured = (page) =>
   page.evaluate(() => {
-    const root = document.querySelector("pablo-overlay").shadowRoot;
+    const root = document.querySelector("talkman-overlay").shadowRoot;
     const shown = {};
     for (const name of ["margin", "edge", "padding", "point", "num", "edgenum", "radius", "arc", "wide", "tall", "label"]) {
       const part = root.querySelector(`.${name}`);
@@ -639,15 +639,15 @@ async function measuredIs(page, test, what) {
 async function cardPage() {
   const page = await browser.newPage();
   await page.goto(`http://localhost:${app.address().port}/card`);
-  await page.waitForFunction(() => window.__pablo?.state);
+  await page.waitForFunction(() => window.__talkman?.state);
   await page.evaluate(() => {
-    window.__pablo.sourceOf = async (element) => {
+    window.__talkman.sourceOf = async (element) => {
       const [filePath, line] = (element.getAttribute("data-at") ?? "").split(":");
       return filePath ? { filePath, lineNumber: Number(line) } : null;
     };
   });
   channel.point(true);
-  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
   return page;
 }
 
@@ -709,9 +709,9 @@ test("gone from a thing into its margin it is still what is pointed at: the marg
 test("what is locked has a filled box and a label that says it is locked", { skip }, async () => {
   const page = await pointingPage();
   await page.mouse.click(...(await middle(page, "Welcome")));
-  await page.waitForFunction(() => document.querySelector("pablo-overlay").shadowRoot.querySelector(".lock"));
+  await page.waitForFunction(() => document.querySelector("talkman-overlay").shadowRoot.querySelector(".lock"));
   const lock = await page.evaluate(() => {
-    const box = document.querySelector("pablo-overlay").shadowRoot.querySelector(".lock");
+    const box = document.querySelector("talkman-overlay").shadowRoot.querySelector(".lock");
     return { label: box.dataset.label, fill: getComputedStyle(box, "::before").backgroundColor, says: getComputedStyle(box, "::after").content };
   });
   assert.equal(lock.label, "<h1> · locked");
@@ -723,7 +723,7 @@ test("what is locked has a filled box and a label that says it is locked", { ski
 test("the outline of what is being changed says so, and says it is changed once it is", { skip }, async () => {
   const page = await marksPage();
   const says = () => page.evaluate(() => {
-    const mark = document.querySelector("pablo-overlay").shadowRoot.querySelector(".mark:not(.out)");
+    const mark = document.querySelector("talkman-overlay").shadowRoot.querySelector(".mark:not(.out)");
     return mark ? { says: getComputedStyle(mark, "::after").content, fill: getComputedStyle(mark, "::before").backgroundColor } : null;
   });
   channel.tell(at("src/page.jsx", [[4, 4]]));
@@ -732,7 +732,7 @@ test("the outline of what is being changed says so, and says it is changed once 
   assert.equal(changing.says, '"Changing…"');
   assert.notEqual(changing.fill, "rgba(0, 0, 0, 0)");
   channel.tell(at("src/page.jsx", [[4, 4]], true));
-  await page.waitForFunction(() => document.querySelector("pablo-overlay").shadowRoot.querySelector(".mark.written:not(.out)"));
+  await page.waitForFunction(() => document.querySelector("talkman-overlay").shadowRoot.querySelector(".mark.written:not(.out)"));
   assert.equal((await says()).says, '"✓ Changed"');
   await page.close();
 });
@@ -836,7 +836,7 @@ test("pointing switched off: the box under the pointer goes, what was locked sta
   await saidPointed("button Two");
   await page.mouse.move(...(await middle(page, "Welcome")));
   channel.point(false);
-  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  await page.waitForFunction(() => !window.__talkman.state?.pointing);
   assert.equal(await boxed(page), null);
   assert.deepEqual(await locked(page), ["Two"]);
   await page.mouse.click(...(await middle(page, "Two")));
@@ -844,7 +844,7 @@ test("pointing switched off: the box under the pointer goes, what was locked sta
   assert.deepEqual(await locked(page), ["Two"]);
   // Switched on again, what was locked still is.
   channel.point(true);
-  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
   await page.mouse.move(...(await middle(page, "Welcome")));
   await saidPointed("button Two", "~h1 Welcome");
   assert.deepEqual(await locked(page), ["Two"]);
@@ -910,7 +910,7 @@ test("while a change is drawn a piece at a time, what is pointed at in that file
   assert.deepEqual([before.all[0].file, before.all[0].line, before.all[1].line], ["/work/app/src/page.jsx", 7, 2]);
   // A piece is written, and then drawn: a new element on line 5, and what was on line 7 is on line 8 of the piece.
   channel.tell(drawing("src/page.jsx", [[4, 5]]));
-  await page.waitForFunction(() => window.__pablo.state.at?.early);
+  await page.waitForFunction(() => window.__talkman.state.at?.early);
   await page.evaluate(() => {
     document.querySelector("p").setAttribute("data-at", "/work/app/src/page.jsx:8");
     document.querySelector("h1").insertAdjacentHTML("afterend", '<h2 data-at="/work/app/src/page.jsx:5" style="width:250px">New</h2>');
@@ -935,7 +935,7 @@ test("when what was drawn of a change is taken back, what is pointed at is said 
   await page.mouse.click(...(await middle(page, "Words")));
   await saidPointed("p Words");
   channel.tell(drawing("src/page.jsx", [[4, 5]]));
-  await page.waitForFunction(() => window.__pablo.state.at?.early);
+  await page.waitForFunction(() => window.__talkman.state.at?.early);
   await page.evaluate(() => {
     document.querySelector("p").setAttribute("data-at", "/work/app/src/page.jsx:8");
     document.querySelector("h1").insertAdjacentHTML("afterend", '<h2 data-at="/work/app/src/page.jsx:5">New</h2>');
@@ -955,10 +955,10 @@ test("when what was drawn of a change is taken back, what is pointed at is said 
 /** Has the page wait, when it is next asked where elements are written, until `window.answer()` is called. `window.asking` counts the asks held. */
 const holdAnswers = (page) =>
   page.evaluate(() => {
-    const ask = window.__pablo.sourceOf;
+    const ask = window.__talkman.sourceOf;
     const held = new Promise((done) => (window.answer = done));
     window.asking = 0;
-    window.__pablo.sourceOf = async (element) => {
+    window.__talkman.sourceOf = async (element) => {
       window.asking += 1;
       await held;
       return ask(element);
@@ -970,7 +970,7 @@ test("a line that was being found when the last piece went is not said: it may b
   await page.mouse.click(...(await middle(page, "Words")));
   await saidPointed("p Words");
   channel.tell(drawing("src/page.jsx", [[4, 5]]));
-  await page.waitForFunction(() => window.__pablo.state.at?.early);
+  await page.waitForFunction(() => window.__talkman.state.at?.early);
   await holdAnswers(page);
   const from = heard.length;
   // A piece is drawn, and where the locked thing is written is asked anew. The answer is slow.
@@ -981,7 +981,7 @@ test("a line that was being found when the last piece went is not said: it may b
   await page.waitForFunction(() => window.asking > 0);
   // Meanwhile the edit is made. Then the answer comes, read while the piece was on the page.
   channel.tell(at("src/page.jsx", [[5, 5]], true));
-  await page.waitForFunction(() => window.__pablo.state.at?.written);
+  await page.waitForFunction(() => window.__talkman.state.at?.written);
   await page.evaluate(() => window.answer());
   await pointedSo((all) => all[0]?.line === 8, "the line was not said in the end");
   const lines = heard.slice(from).filter((said) => said.type === "pointed").map((said) => said.all[0].line ?? null);
@@ -995,7 +995,7 @@ test("nor is a line that was being found when the first piece came", { skip }, a
   await page.mouse.move(...(await middle(page, "Welcome")));
   await page.waitForFunction(() => window.asking > 0);
   channel.tell(drawing("src/page.jsx", [[4, 5]]));
-  await page.waitForFunction(() => window.__pablo.state.at?.early);
+  await page.waitForFunction(() => window.__talkman.state.at?.early);
   await page.evaluate(() => window.answer());
   const said = await saidPointed("~h1 Welcome");
   assert.deepEqual({ ...said.all[0], box: undefined }, { tag: "h1", text: "Welcome", file: "/work/app/src/page.jsx", hover: true, box: undefined });
@@ -1007,17 +1007,17 @@ test("only the end of such drawing has what is pointed at found anew: pi startin
   await page.mouse.click(...(await middle(page, "Words")));
   await saidPointed("p Words");
   await page.evaluate(() => {
-    const ask = window.__pablo.sourceOf;
+    const ask = window.__talkman.sourceOf;
     window.asks = 0;
-    window.__pablo.sourceOf = (element) => {
+    window.__talkman.sourceOf = (element) => {
       window.asks += 1;
       return ask(element);
     };
   });
   channel.tell({ working: true });
-  await page.waitForFunction(() => window.__pablo.state.working);
+  await page.waitForFunction(() => window.__talkman.state.working);
   channel.tell({ working: false, line: "Nothing changed." });
-  await page.waitForFunction(() => window.__pablo.state.line);
+  await page.waitForFunction(() => window.__talkman.state.line);
   await page.waitForTimeout(400);
   assert.equal(await page.evaluate(() => window.asks), 0, "where what is pointed at is written was asked anew");
   await page.close();
@@ -1036,7 +1036,7 @@ test("while the key is held, pointing is on and the box follows the pointer", { 
   const page = await keyPage();
   await page.keyboard.down("AltLeft");
   assert.equal((await boxIs(page, "Welcome")).held, false);
-  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
   assert.equal(channel.pointing, true);
   await page.mouse.move(...(await middle(page, "Words")));
   await boxIs(page, "Words");
@@ -1051,7 +1051,7 @@ test("when the key is let go, pointing is off: nothing stays pointed at, no box 
   await boxIs(page, "Two");
   await saidPointed("~button Two");
   await page.keyboard.up("AltLeft");
-  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  await page.waitForFunction(() => !window.__talkman.state?.pointing);
   assert.equal(channel.pointing, false);
   assert.deepEqual(channel.pointed, []);
   assert.equal(await boxed(page), null);
@@ -1074,7 +1074,7 @@ test("with the key held, clicks lock several things, and letting the key go lets
   assert.deepEqual(await locked(page), ["Two", "Welcome"]);
   assert.equal(await page.evaluate(() => window.clicks), 0);
   await page.keyboard.up("AltLeft");
-  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  await page.waitForFunction(() => !window.__talkman.state?.pointing);
   assert.deepEqual(await locked(page), []);
   assert.equal(await boxed(page), null);
   assert.deepEqual(channel.pointed, []);
@@ -1111,7 +1111,7 @@ test("the key pressed with another key is not pointing: nothing is pointed at", 
   await page.keyboard.down("KeyB");
   await page.keyboard.up("KeyB");
   await page.keyboard.up("AltLeft");
-  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  await page.waitForFunction(() => !window.__talkman.state?.pointing);
   assert.equal(await boxed(page), null);
   assert.deepEqual(channel.pointed, []);
   await page.close();
@@ -1138,7 +1138,7 @@ test("several keys held together point when they were recorded as one, and no on
   await saidPointed("~h1 Welcome");
   await page.keyboard.up("KeyD");
   await page.keyboard.up("ControlLeft");
-  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  await page.waitForFunction(() => !window.__talkman.state?.pointing);
   await page.close();
 });
 
@@ -1147,16 +1147,16 @@ test("several keys held together point when they were recorded as one, and no on
 /** The recorder as the page shows it: the keys listed, and what is being pressed; null when it is closed. */
 const recorder = (page) =>
   page.evaluate(() => {
-    const panel = document.querySelector("pablo-overlay").shadowRoot.querySelector(".recorder");
+    const panel = document.querySelector("talkman-overlay").shadowRoot.querySelector(".recorder");
     if (!panel || getComputedStyle(panel).display === "none") return null;
     return { keys: [...panel.querySelectorAll(".key")].map((key) => key.firstChild.textContent.trim()), pressing: panel.querySelector(".pressing").textContent.trim() };
   });
-const inRecorder = (page, selector) => page.locator("pablo-overlay").locator(selector);
+const inRecorder = (page, selector) => page.locator("talkman-overlay").locator(selector);
 async function recorderPage() {
   const page = await marksPage();
   channel.record(true);
-  await page.waitForFunction(() => window.__pablo.state?.recording === true);
-  await page.waitForFunction(() => document.querySelector("pablo-overlay").shadowRoot.querySelectorAll(".recorder .key").length > 0);
+  await page.waitForFunction(() => window.__talkman.state?.recording === true);
+  await page.waitForFunction(() => document.querySelector("talkman-overlay").shadowRoot.querySelectorAll(".recorder .key").length > 0);
   return page;
 }
 
@@ -1176,7 +1176,7 @@ test("the recorder shows the keys there are, takes a key pressed and several pre
   // Nothing is kept until it is saved.
   assert.deepEqual(channel.keys, [["AltLeft"]]);
   await inRecorder(page, ".save").click();
-  await page.waitForFunction(() => !window.__pablo.state?.recording);
+  await page.waitForFunction(() => !window.__talkman.state?.recording);
   assert.deepEqual(channel.keys, [["AltLeft"], ["F8"], ["ControlLeft", "KeyD"]]);
   assert.equal(await recorder(page), null);
   // And a key just recorded points.
@@ -1193,7 +1193,7 @@ test("a key listed in the recorder can be taken out, and Enter saves", { skip },
   await inRecorder(page, ".key >> nth=0").locator("button").click();
   assert.deepEqual((await recorder(page)).keys, ["F8"]);
   await page.keyboard.press("Enter");
-  await page.waitForFunction(() => !window.__pablo.state?.recording);
+  await page.waitForFunction(() => !window.__talkman.state?.recording);
   assert.deepEqual(channel.keys, [["F8"]]);
   await page.close();
 });
@@ -1206,7 +1206,7 @@ test("Escape closes the recorder and keeps the keys as they were; the keys do no
   assert.equal(channel.pointing, false);
   await page.keyboard.up("AltLeft");
   await page.keyboard.press("Escape");
-  await page.waitForFunction(() => !window.__pablo.state?.recording);
+  await page.waitForFunction(() => !window.__talkman.state?.recording);
   assert.equal(await recorder(page), null);
   assert.deepEqual(channel.keys, [["AltLeft"]]);
   await page.close();
@@ -1231,7 +1231,7 @@ const nearBottom = (page) => page.evaluate(() => [innerWidth / 4, innerHeight - 
 /** The toolbar as the page shows it: whether it shows, where it is, its tools, which are pressed, and what its light says. Null when it is not there at all. */
 const toolbar = (page) =>
   page.evaluate(() => {
-    const bar = document.querySelector("pablo-overlay").shadowRoot.querySelector(".toolbar");
+    const bar = document.querySelector("talkman-overlay").shadowRoot.querySelector(".toolbar");
     if (!bar || getComputedStyle(bar).display === "none") return null;
     const box = bar.getBoundingClientRect();
     const seen = (element) => element.getClientRects().length > 0 && !element.closest("[hidden]");
@@ -1272,19 +1272,19 @@ async function toolbarIs(page, test, what, ms = 3000) {
   } while (Date.now() < until);
   assert.fail(`${what}: ${JSON.stringify(now)}`);
 }
-const tool = (page, name) => page.locator("pablo-overlay").locator(`[data-tool="${name}"]`);
+const tool = (page, name) => page.locator("talkman-overlay").locator(`[data-tool="${name}"]`);
 /** Clicks something in the More panel, which is opened for it if it is closed: undo and redo are there. */
 async function fromMore(page, name) {
-  if (await page.evaluate(() => document.querySelector("pablo-overlay").shadowRoot.querySelector('.menu[data-menu="more"]').hidden)) await tool(page, "more").click();
-  await page.locator("pablo-overlay").locator(`.menu[data-menu="more"] [data-item="${name}"]`).click();
+  if (await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('.menu[data-menu="more"]').hidden)) await tool(page, "more").click();
+  await page.locator("talkman-overlay").locator(`.menu[data-menu="more"] [data-item="${name}"]`).click();
 }
 /** Whether the More panel's Redo can be pressed. */
-const canRedo = (page) => page.evaluate(() => !document.querySelector("pablo-overlay").shadowRoot.querySelector('.menu [data-item="redo"]').disabled);
+const canRedo = (page) => page.evaluate(() => !document.querySelector("talkman-overlay").shadowRoot.querySelector('.menu [data-item="redo"]').disabled);
 /** A page with the pointer near the bottom, so that the toolbar shows. */
 /** Puts a tool that begins off the toolbar on it, with its pin in the More panel, as a designer would. */
 async function pinned(page, name) {
   await tool(page, "more").click();
-  await page.locator("pablo-overlay").locator(`.menu[data-menu="more"] [data-pin="${name}"]`).click();
+  await page.locator("talkman-overlay").locator(`.menu[data-menu="more"] [data-pin="${name}"]`).click();
   await toolbarIs(page, (now) => now.tools.includes(name), `${name} is on the toolbar`);
   await page.keyboard.press("Period");
 }
@@ -1311,7 +1311,7 @@ test("the toolbar shows only while the pointer is near the bottom of the page, i
   await page.mouse.move(200, 100);
   await toolbarIs(page, (now) => now && !now.shown, "it goes when the pointer leaves the bottom");
   // Nothing of the page's own was touched.
-  assert.equal(await page.evaluate(() => document.querySelectorAll("body *:not(pablo-overlay)").length), 7);
+  assert.equal(await page.evaluate(() => document.querySelectorAll("body *:not(talkman-overlay)").length), 7);
   await page.mouse.move(...(await nearBottom(page)));
   await toolbarIs(page, (now) => now?.shown, "it shows again");
   // Out of the page altogether by its bottom edge, the pointer is near nothing.
@@ -1320,7 +1320,7 @@ test("the toolbar shows only while the pointer is near the bottom of the page, i
   await page.mouse.move(...(await nearBottom(page)).map((n) => n - 1));
   await toolbarIs(page, (now) => now?.shown, "and shows when it is back");
   channel.close();
-  await page.waitForFunction(() => window.__pablo.state === null);
+  await page.waitForFunction(() => window.__talkman.state === null);
   assert.equal(await toolbar(page), null);
   await channel.open(port);
   await page.close();
@@ -1333,12 +1333,12 @@ test("one tool is on at a time, and is lit, wherever it was switched", { skip },
   assert.equal(first.on, "point");
   assert.equal(first.lit, true);
   await tool(page, "inspect").click();
-  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
   assert.equal(channel.tool, "inspect");
   await toolbarIs(page, (bar) => bar.on === "inspect" && bar.lit, "Inspect is on, and it is lit");
   // With Inspect on a click on the page keeps what is under it, but a click on the toolbar is the toolbar's.
   await tool(page, "point").click();
-  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  await page.waitForFunction(() => !window.__talkman.state?.pointing);
   assert.equal(channel.tool, "point");
   await toolbarIs(page, (bar) => bar.on === "point" && bar.lit, "Point is on again");
   channel.point(true);
@@ -1349,7 +1349,7 @@ test("one tool is on at a time, and is lit, wherever it was switched", { skip },
 test("what is clicked with Inspect on stays kept when another tool is chosen: its box stays, pi is still told of it, and Escape lets go of it", { skip }, async () => {
   const page = await toolbarPage();
   await tool(page, "inspect").click();
-  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
   await page.mouse.click(...(await middle(page, "Welcome")));
   await page.mouse.click(...(await middle(page, "Two")));
   await saidPointed("h1 Welcome", "button Two");
@@ -1357,7 +1357,7 @@ test("what is clicked with Inspect on stays kept when another tool is chosen: it
   assert.equal(await page.evaluate(() => window.clicks ?? 0), 0);
   await page.mouse.move(...(await nearBottom(page)));
   await tool(page, "point").click();
-  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  await page.waitForFunction(() => !window.__talkman.state?.pointing);
   assert.deepEqual(await locked(page), ["Welcome", "Two"]);
   assert.equal(await eventually(() => channel.pointed.length === 2), true);
   assert.match(channel.told(), /^Pointed at: <h1> "Welcome".*\nPointed at: <button> "Two"/);
@@ -1368,16 +1368,16 @@ test("what is clicked with Inspect on stays kept when another tool is chosen: it
   assert.equal(channel.pointed.length, 2);
   // The pencil keeps them too, and Inspect again has them still.
   channel.setTool("pencil");
-  await page.waitForFunction(() => window.__pablo.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
   assert.deepEqual(await locked(page), ["Welcome", "Two"]);
   assert.equal(await eventually(() => channel.pointed.length === 2), true);
   channel.setTool("inspect");
-  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
   assert.deepEqual(await locked(page), ["Welcome", "Two"]);
   channel.setTool("point");
-  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  await page.waitForFunction(() => !window.__talkman.state?.pointing);
   assert.equal(await eventually(() => channel.pointed.length === 2), true);
-  // Escape lets go of them, and does not end Pablo.
+  // Escape lets go of them, and does not end Talkman.
   await page.keyboard.press("Escape");
   assert.equal(await eventually(() => channel.pointed.length === 0), true);
   assert.deepEqual(await locked(page), []);
@@ -1388,18 +1388,18 @@ test("what is clicked with Inspect on stays kept when another tool is chosen: it
 test("what is locked while the key is held goes when it is let go, and what was kept before stays", { skip }, async () => {
   const page = await toolbarPage();
   await tool(page, "inspect").click();
-  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
   await page.mouse.click(...(await middle(page, "Welcome")));
   await saidPointed("h1 Welcome");
   await page.mouse.move(...(await nearBottom(page)));
   await tool(page, "point").click();
-  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  await page.waitForFunction(() => !window.__talkman.state?.pointing);
   await page.keyboard.down("AltLeft");
-  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
   await page.mouse.click(...(await middle(page, "Two")));
   await saidPointed("h1 Welcome", "button Two");
   await page.keyboard.up("AltLeft");
-  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  await page.waitForFunction(() => !window.__talkman.state?.pointing);
   assert.equal(await eventually(() => channel.pointed.length === 1), true);
   assert.deepEqual(await locked(page), ["Welcome"]);
   await page.close();
@@ -1453,14 +1453,14 @@ test("a letter by itself chooses a tool, and the page's own code is not given it
     document.body.insertAdjacentHTML("beforeend", '<input id="field"><div id="rich" contenteditable="true">words</div>');
   });
   await page.keyboard.press("KeyI");
-  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
   assert.equal(channel.tool, "inspect");
   assert.equal((await toolbar(page)).on, "inspect");
   await page.keyboard.press("KeyP");
-  await page.waitForFunction(() => window.__pablo.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
   assert.equal(channel.tool, "pencil");
   await page.keyboard.press("KeyV");
-  await page.waitForFunction(() => !window.__pablo.state?.pointing && !window.__pablo.state?.pencil);
+  await page.waitForFunction(() => !window.__talkman.state?.pointing && !window.__talkman.state?.pencil);
   assert.equal(channel.tool, "point");
   assert.equal((await page.evaluate(() => window.keys)).some((code) => ["KeyI", "KeyP", "KeyV"].includes(code)), false);
   // With Shift, Command or Control it is the page's own.
@@ -1499,7 +1499,7 @@ test("the key held and then V pressed: Point is on, and stays so when the key is
   const page = await pointingPage(true);
   await page.keyboard.down("AltLeft");
   await page.keyboard.press("KeyV");
-  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  await page.waitForFunction(() => !window.__talkman.state?.pointing);
   await page.keyboard.up("AltLeft");
   await page.waitForTimeout(250);
   assert.equal(channel.tool, "point");
@@ -1510,7 +1510,7 @@ test("the key held and then V pressed: Point is on, and stays so when the key is
 test("M, H and Escape by themselves ask pi for the microphone, the computer and the end, where this pi has them", { skip }, async () => {
   const page = await shortcutPage();
   channel.tell({ computer: "off" });
-  await page.waitForFunction(() => window.__pablo.state?.computer === "off");
+  await page.waitForFunction(() => window.__talkman.state?.computer === "off");
   await page.keyboard.press("KeyM");
   await page.keyboard.press("KeyH");
   await heldToTheEnd(page);
@@ -1519,7 +1519,7 @@ test("M, H and Escape by themselves ask pi for the microphone, the computer and 
   // A pi with no hearing has neither to switch: the keys do nothing.
   heard.length = 0;
   channel.tell({ hearing: "none", computer: undefined });
-  await page.waitForFunction(() => window.__pablo.state?.hearing === "none");
+  await page.waitForFunction(() => window.__talkman.state?.hearing === "none");
   await page.keyboard.press("KeyM");
   await page.keyboard.press("KeyH");
   await page.waitForTimeout(200);
@@ -1527,7 +1527,7 @@ test("M, H and Escape by themselves ask pi for the microphone, the computer and 
   await page.close();
 });
 
-test("Escape ends Pablo only when there is nothing else for it: it closes the status panel first, and in a field it is the field's", { skip }, async () => {
+test("Escape ends Talkman only when there is nothing else for it: it closes the status panel first, and in a field it is the field's", { skip }, async () => {
   const page = await shortcutPage();
   await page.evaluate(() => {
     document.body.insertAdjacentHTML("beforeend", '<input id="field">');
@@ -1555,7 +1555,7 @@ async function heldToTheEnd(page) {
   while (Date.now() < until && !heard.some((said) => said.type === "end")) await page.waitForTimeout(25);
 }
 
-test("Escape with nothing else for it puts Pablo away at once, and once however long it is held", { skip }, async () => {
+test("Escape with nothing else for it puts Talkman away at once, and once however long it is held", { skip }, async () => {
   const page = await shortcutPage();
   await page.keyboard.down("Escape");
   await page.waitForTimeout(300);
@@ -1567,7 +1567,7 @@ test("Escape with nothing else for it puts Pablo away at once, and once however 
   await page.close();
 });
 
-test("with the key held and something kept, Escape lets go of it and does not end Pablo; with nothing kept it ends", { skip }, async () => {
+test("with the key held and something kept, Escape lets go of it and does not end Talkman; with nothing kept it ends", { skip }, async () => {
   const page = await keyPage("Welcome");
   await page.keyboard.down("AltLeft");
   await boxIs(page, "Welcome");
@@ -1615,7 +1615,7 @@ test("the toolbar shows for a moment when a key changes the tool, so the pill is
   await page.keyboard.up("AltLeft");
   await toolbarIs(page, (bar) => !bar.shown, "gone");
   await page.keyboard.press("Alt+KeyV");
-  await page.waitForFunction(() => !window.__pablo.state?.pointing);
+  await page.waitForFunction(() => !window.__talkman.state?.pointing);
   await page.keyboard.down("AltLeft");
   await toolbarIs(page, (bar) => bar.shown && bar.on === "inspect", "it shows while the key is held from Point");
   await page.keyboard.up("AltLeft");
@@ -1626,7 +1626,7 @@ test("each tool has a tip with its name and its keys", { skip }, async () => {
   const page = await toolbarPage();
   channel.tell({ computer: "off", redo: true });
   const tips = await page.evaluate(() => {
-    const bar = document.querySelector("pablo-overlay").shadowRoot.querySelector(".toolbar");
+    const bar = document.querySelector("talkman-overlay").shadowRoot.querySelector(".toolbar");
     return Object.fromEntries([...bar.querySelectorAll("button[data-tool]:not(.status)")].map((button) => {
       const hint = button.parentElement.querySelector(".hint");
       return [button.dataset.tool, hint ? [hint.firstChild.textContent.trim(), hint.querySelector("kbd")?.textContent.replace(/Alt\+|⌥/, "Opt ").replace(/Ctrl\+|⌘/, "Cmd ").replace(/Shift\+|⇧/, "Shift ")] : null];
@@ -1664,13 +1664,13 @@ test("undo and redo are in the More panel, not on the toolbar: undo asks pi to t
   // The panel stays open, to take back more than one.
   assert.equal((await menu(page, "more")).open, true);
   channel.tell({ redo: true });
-  await page.waitForFunction(() => window.__pablo.state?.redo === true);
+  await page.waitForFunction(() => window.__talkman.state?.redo === true);
   assert.equal(await canRedo(page), true);
   await fromMore(page, "redo");
   await page.waitForTimeout(150);
   assert.deepEqual(heard.at(-1), { type: "redo" });
   channel.tell({ redo: undefined });
-  await page.waitForFunction(() => !window.__pablo.state?.redo);
+  await page.waitForFunction(() => !window.__talkman.state?.redo);
   assert.equal(await canRedo(page), false);
   await page.close();
 });
@@ -1701,7 +1701,7 @@ test("the toolbar keeps out of the way of work on the page, and shows by itself 
 });
 
 /** Something of the toolbar's, read in the page: `read` is given the toolbar. */
-const ofBar = (page, read) => page.evaluate(`(${read})(document.querySelector("pablo-overlay").shadowRoot.querySelector(".toolbar"))`);
+const ofBar = (page, read) => page.evaluate(`(${read})(document.querySelector("talkman-overlay").shadowRoot.querySelector(".toolbar"))`);
 /** A menu over the toolbar: whether it is open, and its items' words. */
 const menu = (page, name) =>
   ofBar(page, `(bar) => {
@@ -1725,7 +1725,7 @@ test("the toolbar's look: corners of 12 and 8, a hairline of shadow in place of 
   assert.match(look.shadow, /0px 0px 0px 1px/);
   assert.deepEqual([look.point, look.inspect, look.pencil], [true, false, false]);
   await tool(page, "pencil").click();
-  await page.waitForFunction(() => window.__pablo.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
   assert.deepEqual(await ofBar(page, (bar) => ["point", "pencil"].map((name) => getComputedStyle(bar.querySelector(`[data-tool="${name}"] .fills`)).fill !== "none")), [false, true]);
   await page.close();
 });
@@ -1752,7 +1752,7 @@ test("Comment is the fifth tool of the switch, with C, and its icon is filled wh
 /** The comments on a page: each pin's number, whether it is fading, and the card that is open with its notes and what is typed. */
 const comments = (page) =>
   page.evaluate(() => {
-    const root = document.querySelector("pablo-overlay").shadowRoot;
+    const root = document.querySelector("talkman-overlay").shadowRoot;
     const card = root.querySelector(".comment .card:not([hidden])");
     const all = root.querySelector("button.sendall");
     return {
@@ -1777,7 +1777,7 @@ async function commentPage() {
   const page = await toolbarPage();
   await pinned(page, "comment");
   await tool(page, "comment").click();
-  await page.waitForFunction(() => window.__pablo.state?.comment === true);
+  await page.waitForFunction(() => window.__talkman.state?.comment === true);
   await page.mouse.move(200, 100);
   await page.evaluate(() => {
     window.clicks = 0;
@@ -1806,16 +1806,16 @@ test("with Comment on a click leaves a comment to type at once; Enter leaves it 
   await page.keyboard.type("too loud");
   await page.keyboard.press("Enter");
   channel.setTool("point");
-  await page.waitForFunction(() => !window.__pablo.state?.comment);
+  await page.waitForFunction(() => !window.__talkman.state?.comment);
   now = await commentsAre(page, (now) => !now.card, "closed");
   assert.deepEqual([now.pins, now.all], [["1", "2"], "Send all 2"]);
   // A pin opens its thread, and what is typed there is added to it.
-  await page.locator("pablo-overlay").locator(".comment .pin").first().click();
+  await page.locator("talkman-overlay").locator(".comment .pin").first().click();
   now = await commentsAre(page, (now) => now.card?.focused, "the thread is open");
   assert.deepEqual(now.card.notes, ["make it bigger vip"]);
   await page.keyboard.type("and bolder");
   await page.keyboard.press("Enter");
-  await page.locator("pablo-overlay").locator(".comment .pin").first().click();
+  await page.locator("talkman-overlay").locator(".comment .pin").first().click();
   now = await commentsAre(page, (now) => now.card, "open again");
   assert.deepEqual(now.card.notes, ["make it bigger vip", "and bolder"]);
   // Escape closes it, and ends nothing.
@@ -1835,7 +1835,7 @@ test("a comment is sent by itself with Command Enter or its Send button, and fad
     await commentsAre(page, (now) => !now.card, "left");
   }
   // Command Enter sends the one that is open, with what is typed.
-  await page.locator("pablo-overlay").locator(".comment .pin").nth(1).click();
+  await page.locator("talkman-overlay").locator(".comment .pin").nth(1).click();
   await commentsAre(page, (now) => now.card?.focused, "the second is open");
   await page.keyboard.type("more");
   await page.keyboard.press("ControlOrMeta+Enter");
@@ -1844,9 +1844,9 @@ test("a comment is sent by itself with Command Enter or its Send button, and fad
   let now = await commentsAre(page, (now) => now.pins.length === 2 && now.fading === 1, "it fades");
   assert.equal(now.all, "Send all 2");
   // The Send button of a comment sends that one.
-  await page.locator("pablo-overlay").locator(".comment .pin").first().click();
+  await page.locator("talkman-overlay").locator(".comment .pin").first().click();
   await commentsAre(page, (now) => now.card, "the first is open");
-  await page.locator("pablo-overlay").locator(".comment .card:not([hidden]) button.go").click();
+  await page.locator("talkman-overlay").locator(".comment .card:not([hidden]) button.go").click();
   await eventually(() => sentComments().length === 2);
   assert.deepEqual(sentComments()[1], ["h1 Welcome: one"]);
   // What is sent another way leaves the comments where they are.
@@ -1856,11 +1856,11 @@ test("a comment is sent by itself with Command Enter or its Send button, and fad
   await commentsAre(page, (now) => now.card?.focused, "a card");
   await page.keyboard.type("four");
   await page.keyboard.press("Enter");
-  await page.locator("pablo-overlay").locator("button.sendall").click();
+  await page.locator("talkman-overlay").locator("button.sendall").click();
   await eventually(() => sentComments().length === 3);
   assert.deepEqual(sentComments()[2].sort(), ["h1 Welcome: four", "p Words: three"].sort());
   now = await commentsAre(page, (now) => now.pins.length === 0 && now.all === null, "none is left");
-  await page.waitForFunction(() => !document.querySelector("pablo-overlay").shadowRoot.querySelector(".comment"), null, { timeout: 5000 });
+  await page.waitForFunction(() => !document.querySelector("talkman-overlay").shadowRoot.querySelector(".comment"), null, { timeout: 5000 });
   await page.close();
 });
 
@@ -1878,13 +1878,13 @@ test("a comment with nothing typed is not left, one can be deleted, and pi not t
   await commentsAre(page, (now) => now.card?.focused, "a card");
   await page.keyboard.type("drop");
   await page.keyboard.press("Enter");
-  await page.locator("pablo-overlay").locator(".comment .pin").nth(1).click();
+  await page.locator("talkman-overlay").locator(".comment .pin").nth(1).click();
   await commentsAre(page, (now) => now.card, "open");
-  await page.locator("pablo-overlay").locator(".comment .card:not([hidden]) button.bin").click();
+  await page.locator("talkman-overlay").locator(".comment .card:not([hidden]) button.bin").click();
   await commentsAre(page, (now) => now.pins.length === 1 && now.all === "Send all 1", "deleted");
   // pi gone from the page's reach: Send all is refused, and the comment stays.
   await page.route("**/comment", (route) => route.fulfill({ status: 503, body: "no" }));
-  await page.locator("pablo-overlay").locator("button.sendall").click();
+  await page.locator("talkman-overlay").locator("button.sendall").click();
   await page.waitForTimeout(400);
   const now = await comments(page);
   assert.deepEqual([now.pins.length, now.fading], [1, 0]);
@@ -1905,12 +1905,12 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
     return { keys: tip.textContent, shows: getComputedStyle(tip).opacity === "1", left: tip.getBoundingClientRect().right <= bar.querySelector('.menu[data-menu="more"]').getBoundingClientRect().left };
   }`);
   assert.deepEqual(await side("pencil"), { keys: "P", shows: false, left: true });
-  await page.locator("pablo-overlay").locator('.menu[data-menu="more"] [data-item="pencil"]').hover();
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="pencil"]').hover();
   await page.waitForTimeout(250);
   assert.deepEqual(await side("pencil"), { keys: "P", shows: true, left: true });
   assert.match((await side("undo")).keys, /Z$/);
-  await page.locator("pablo-overlay").locator('.menu[data-menu="more"] [data-item="pencil"]').click();
-  await page.waitForFunction(() => window.__pablo.state?.pencil === true);
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="pencil"]').click();
+  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
   assert.equal((await menu(page, "more")).open, false);
   // The tool that is on is lit in the panel as the microphone is: light blue, with its icon filled. Chosen again there, it is off, and the tool is Point.
   await tool(page, "more").click();
@@ -1919,14 +1919,14 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
     const row = bar.querySelector('.menu [data-item="pencil"]').closest(".row");
     return [getComputedStyle(row).backgroundColor, getComputedStyle(row.querySelector(".fills")).fill !== "none", getComputedStyle(bar.querySelector('.menu [data-item="text"]').closest(".row")).backgroundColor];
   }), ["rgba(59, 130, 246, 0.15)", true, "rgba(0, 0, 0, 0)"]);
-  await page.locator("pablo-overlay").locator('.menu[data-menu="more"] [data-item="pencil"]').click();
-  await page.waitForFunction(() => !window.__pablo.state?.pencil);
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="pencil"]').click();
+  await page.waitForFunction(() => !window.__talkman.state?.pencil);
   assert.equal(channel.tool, "point");
   await fromMore(page, "pencil");
-  await page.waitForFunction(() => window.__pablo.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
   // Unpinned, the pencil is no longer on the toolbar, and the pill is behind nothing while it is the tool.
   await tool(page, "more").click();
-  await page.locator("pablo-overlay").locator('.menu[data-menu="more"] [data-pin="pencil"]').click();
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="pencil"]').click();
   await toolbarIs(page, (now) => !now.tools.includes("pencil"), "the pencil has left the toolbar");
   // More is lit in its place, so that it is seen where the tool that is on is.
   assert.deepEqual(await ofBar(page, (bar) => [getComputedStyle(bar.querySelector('[data-tool="more"]')).backgroundColor, getComputedStyle(bar.querySelector('[data-tool="more"]')).color]), ["rgba(59, 130, 246, 0.15)", "rgb(29, 78, 216)"]);
@@ -1939,7 +1939,7 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
   await page.mouse.move(...(await nearBottom(page)));
   await toolbarIs(page, (now) => now?.shown && !now.tools.includes("pencil") && now.tools.includes("point"), "still unpinned after a reload");
   await tool(page, "more").click();
-  await page.locator("pablo-overlay").locator('.menu[data-menu="more"] [data-pin="pencil"]').click();
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="pencil"]').click();
   await toolbarIs(page, (now) => now.tools.includes("pencil"), "pinned again");
   await page.keyboard.press("Period");
   assert.equal((await menu(page, "more")).open, false);
@@ -1948,16 +1948,16 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
 
 test("on a page that has kept nothing, Comment and Dials are off the toolbar and the other tools are on it", { skip }, async () => {
   const page = await toolbarPage();
-  await page.evaluate(() => { localStorage.removeItem("__pablo_unpinned"); localStorage.removeItem("__pablo_pinned"); });
+  await page.evaluate(() => { localStorage.removeItem("__talkman_unpinned"); localStorage.removeItem("__talkman_pinned"); });
   await page.reload();
   await page.mouse.move(...(await nearBottom(page)));
   const bar = await toolbarIs(page, (now) => now?.shown, "the toolbar shows");
   assert.deepEqual(bar.tools.filter((name) => name !== "voicemenu" && name !== "voice"), ["status", "point", "inspect", "pencil", "text", "more", "end"]);
   // Both are still in the More panel, with a pin that puts them on the toolbar, and that is kept.
   await tool(page, "more").click();
-  await page.locator("pablo-overlay").locator('.menu[data-menu="more"] [data-pin="comment"]').click();
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="comment"]').click();
   await toolbarIs(page, (now) => now.tools.includes("comment") && !now.tools.includes("dials"), "Comment pinned, Dials not");
-  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("__pablo_unpinned"))), []);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("__talkman_unpinned"))), []);
   await page.reload();
   await page.mouse.move(...(await nearBottom(page)));
   await toolbarIs(page, (now) => now?.shown && now.tools.includes("comment"), "kept through a reload");
@@ -1967,7 +1967,7 @@ test("on a page that has kept nothing, Comment and Dials are off the toolbar and
 test("the arrow beside the microphone is as tall as the microphone, in both looks, and as wide where the toolbar stands upright", { skip }, async () => {
   const page = await toolbarPage();
   channel.tell({ hearing: undefined, computer: "off", mics: [{ id: "a", name: "Built-in" }], mic: "a" });
-  await page.waitForFunction(() => window.__pablo.state?.mics?.length === 1);
+  await page.waitForFunction(() => window.__talkman.state?.mics?.length === 1);
   const sizes = () => ofBar(page, (bar) => {
     const box = (name) => bar.querySelector(`[data-tool="${name}"]`).getBoundingClientRect();
     const [arrow, mic] = [box("voicemenu"), box("voice")];
@@ -1992,7 +1992,7 @@ test("the arrow beside the microphone is as tall as the microphone, in both look
 test("the microphone is filled and blue while pi listens and a plain outline while it does not; its arrow opens the microphones there are and whether the computer is heard", { skip }, async () => {
   const page = await toolbarPage();
   channel.tell({ hearing: undefined, computer: "off", mics: [{ id: "a", name: "Built-in" }, { id: "b", name: "Desk" }], mic: "a" });
-  await page.waitForFunction(() => window.__pablo.state?.mics?.length === 2);
+  await page.waitForFunction(() => window.__talkman.state?.mics?.length === 2);
   const look = () => ofBar(page, (bar) => {
     const button = bar.querySelector('[data-tool="voice"]');
     return { back: getComputedStyle(button).backgroundColor, filled: getComputedStyle(button.querySelector(".fills")).fill !== "none", struck: Boolean(button.querySelector(".struck")), pressed: button.getAttribute("aria-pressed"), pulses: getComputedStyle(button.querySelector("svg")).animationName !== "none" };
@@ -2005,22 +2005,22 @@ test("the microphone is filled and blue while pi listens and a plain outline whi
   await tool(page, "voicemenu").click();
   assert.deepEqual(await menu(page, "voice"), { open: true, items: ["a*", "b", "computer"] });
   heard.length = 0;
-  await page.locator("pablo-overlay").locator('.menu[data-menu="voice"] [data-item="b"]').click();
+  await page.locator("talkman-overlay").locator('.menu[data-menu="voice"] [data-item="b"]').click();
   assert.equal(await eventually(() => heard.some((said) => said.type === "mic" && said.id === "b")), true);
-  await page.locator("pablo-overlay").locator('.menu[data-menu="voice"] [data-item="computer"]').click();
+  await page.locator("talkman-overlay").locator('.menu[data-menu="voice"] [data-item="computer"]').click();
   assert.equal(await eventually(() => heard.some((said) => said.type === "computer")), true);
   channel.tell({ computer: "on", mic: "b" });
-  await page.waitForFunction(() => window.__pablo.state?.computer === "on");
+  await page.waitForFunction(() => window.__talkman.state?.computer === "on");
   assert.deepEqual(await menu(page, "voice"), { open: true, items: ["a", "b*", "computer*"] });
   // Not listening: an outline, in grey, with no line through it.
   channel.tell({ hearing: "off" });
-  await page.waitForFunction(() => window.__pablo.state?.hearing === "off");
+  await page.waitForFunction(() => window.__talkman.state?.hearing === "off");
   now = await look();
   assert.deepEqual([now.filled, now.struck, now.pressed, now.pulses], [false, false, "true", false]);
   assert.equal(now.back, "rgba(0, 0, 0, 0)");
   // Where the computer cannot be heard the panel has no switch for it, and a pi with no hearing has no arrow.
   channel.tell({ computer: undefined });
-  await page.waitForFunction(() => !window.__pablo.state?.computer);
+  await page.waitForFunction(() => !window.__talkman.state?.computer);
   assert.deepEqual((await menu(page, "voice")).items, ["a", "b*"]);
   channel.tell({ hearing: "none" });
   await toolbarIs(page, (bar) => !bar.tools.includes("voice") && !bar.tools.includes("voicemenu"), "no microphone and no arrow");
@@ -2036,7 +2036,7 @@ test("the status panel's last line is typed on: Enter asks pi what was typed, Sh
     return { there: Boolean(area), typed: area?.value, focused: bar.getRootNode().activeElement === area, hint: area?.placeholder };
   });
   let now = await asked();
-  assert.deepEqual(now, { there: true, typed: "", focused: true, hint: "Ask Pablo…" });
+  assert.deepEqual(now, { there: true, typed: "", focused: true, hint: "Ask Talkman…" });
   heard.length = 0;
   await page.keyboard.type("make the title vip");
   await page.keyboard.press("Shift+Enter");
@@ -2074,7 +2074,7 @@ test("a ring close around the light says how much of the model's limit is used: 
   });
   const told = async (usage) => {
     channel.tell({ usage });
-    await page.waitForFunction((to) => window.__pablo.state?.usage === to, usage);
+    await page.waitForFunction((to) => window.__talkman.state?.usage === to, usage);
     return ring();
   };
   assert.equal((await ring()).shown, false);
@@ -2089,7 +2089,7 @@ test("a ring close around the light says how much of the model's limit is used: 
   assert.deepEqual(await told(0.92), { shown: true, dash: "92 100", colour: "rgb(239, 68, 68)", close: true, says: "92% of the limit used" });
   assert.deepEqual(await told(1), { shown: true, dash: "100 100", colour: "rgb(239, 68, 68)", close: true, says: "100% of the limit used" });
   channel.tell({ usage: undefined });
-  await page.waitForFunction(() => window.__pablo.state?.usage === undefined);
+  await page.waitForFunction(() => window.__talkman.state?.usage === undefined);
   assert.equal((await ring()).shown, false);
   await page.close();
 });
@@ -2111,13 +2111,13 @@ test("Theme, last in the More panel, opens a menu beside it: the look of the too
       beside: box.getBoundingClientRect().left >= row.closest(".menu").getBoundingClientRect().right - 4 || box.getBoundingClientRect().right <= row.closest(".menu").getBoundingClientRect().left + 4,
     };
   });
-  const pick = (item) => page.locator("pablo-overlay").locator(`.menu .sub [data-item="${item}"]`).click();
+  const pick = (item) => page.locator("talkman-overlay").locator(`.menu .sub [data-item="${item}"]`).click();
   const plain = await look();
   assert.deepEqual([plain.theme, plain.shade, plain.radius, plain.gel, plain.back], ["humanist", "system", "12px", false, "rgba(255, 255, 255, 0.9)"]);
   await tool(page, "more").click();
   let now = await sub();
   assert.deepEqual([now.last, now.icon, now.says, now.open], [true, true, "ThemeHumanist", false]);
-  await page.locator("pablo-overlay").locator('.menu [data-item="theme"]').hover();
+  await page.locator("talkman-overlay").locator('.menu [data-item="theme"]').hover();
   now = await sub();
   assert.deepEqual([now.open, now.inside, now.beside, now.items], [true, true, true, ["humanist*", "cyanic", "system*", "light", "dark"]]);
   await pick("cyanic");
@@ -2149,8 +2149,8 @@ test("Theme, last in the More panel, opens a menu beside it: the look of the too
   await toolbarIs(page, (bar) => bar?.shown, "there again");
   assert.deepEqual([(await look()).theme, (await look()).shade], ["cyanic", "light"]);
   await page.evaluate(() => {
-    localStorage.removeItem("__pablo_theme");
-    localStorage.removeItem("__pablo_shade");
+    localStorage.removeItem("__talkman_theme");
+    localStorage.removeItem("__talkman_shade");
   });
   await page.close();
 });
@@ -2167,10 +2167,10 @@ test("the status panel is light where the page is, and dark where it is dark", {
   await page.close();
 });
 
-/** The end button's two lines, as they are turned: an X while Pablo is open, a T while it is folded to one button. */
+/** The end button's two lines, as they are turned: an X while Talkman is open, a T while it is folded to one button. */
 const endLines = (page) => ofBar(page, (bar) => [...bar.querySelectorAll('[data-tool="end"] svg path')].map((line) => getComputedStyle(line).transform));
 
-test("the toolbar ends with a grey button that puts Pablo away: pi is asked to end, and nothing changes until pi says", { skip }, async () => {
+test("the toolbar ends with a grey button that puts Talkman away: pi is asked to end, and nothing changes until pi says", { skip }, async () => {
   const page = await toolbarPage();
   const bar = await toolbar(page);
   // The microphone's arrow is there only where pi has said what there is to choose.
@@ -2197,7 +2197,7 @@ test("while pi works the last button is a stop button, and Escape stops too: pi 
   });
   assert.deepEqual(await last(), { label: "Pause", tip: "PauseEsc", square: false, lines: true });
   channel.tell({ working: true });
-  await page.waitForFunction(() => window.__pablo.state?.working === true);
+  await page.waitForFunction(() => window.__talkman.state?.working === true);
   await page.waitForTimeout(400);
   assert.deepEqual(await last(), { label: "Stop", tip: "StopEsc", square: true, lines: false });
   heard.length = 0;
@@ -2207,13 +2207,13 @@ test("while pi works the last button is a stop button, and Escape stops too: pi 
   await page.waitForTimeout(150);
   assert.deepEqual(kinds(), ["stop", "stop"]);
   channel.tell({ working: false });
-  await page.waitForFunction(() => window.__pablo.state?.working === false);
+  await page.waitForFunction(() => window.__talkman.state?.working === false);
   await page.waitForTimeout(400);
   assert.deepEqual(await last(), { label: "Pause", tip: "PauseEsc", square: false, lines: true });
   await page.close();
 });
 
-test("put away, Pablo is one button that is always there: its X has turned to a T, no key is taken from the app, and a click asks pi to start again", { skip }, async () => {
+test("put away, Talkman is one button that is always there: its X has turned to a T, no key is taken from the app, and a click asks pi to start again", { skip }, async () => {
   const page = await shortcutPage();
   await page.mouse.move(...(await nearBottom(page)));
   await toolbarIs(page, (bar) => bar.shown, "open");
@@ -2224,7 +2224,7 @@ test("put away, Pablo is one button that is always there: its X has turned to a 
   const away = await toolbarIs(page, (bar) => bar.folded && bar.shown, "folded, and shown with the pointer up the page");
   assert.deepEqual(away.tools, ["end"]);
   assert.equal(away.box[2] <= 40 && away.box[3] <= 40, true, `a small square: ${away.box}`);
-  assert.equal(await tool(page, "end").getAttribute("aria-label"), "Start Pablo");
+  assert.equal(await tool(page, "end").getAttribute("aria-label"), "Start Talkman");
   await page.waitForTimeout(500);
   const folded = await endLines(page);
   assert.equal(folded.length, 2);
@@ -2318,7 +2318,7 @@ test("in a corner the toolbar is one small button, always there, that opens out 
   const corner = await toolbarIs(page, (bar) => bar.place === "br" && bar.folded && bar.shown, "folded in the corner, and shown with the pointer away");
   assert.deepEqual(corner.tools, ["end"]);
   assert.equal(await page.evaluate(([left, top, width, height]) => [innerWidth - left - width, innerHeight - top - height], corner.box).then((gaps) => gaps.join()), "16,16");
-  // Pablo is on: nothing was asked of pi.
+  // Talkman is on: nothing was asked of pi.
   assert.deepEqual(kinds(), []);
   await page.mouse.move(corner.box[0] + corner.box[2] / 2, corner.box[1] + corner.box[3] / 2);
   const open = await toolbarIs(page, (bar) => !bar.folded && bar.tools.length > 5, "it opens out under the pointer");
@@ -2343,7 +2343,7 @@ test("the toolbar's light is grey while pi is ready, blue while a voice is heard
   const GREY = "rgb(156, 163, 175)";
   const BLUE = "rgb(59, 130, 246)";
   const AMBER = "rgb(245, 158, 11)";
-  assert.deepEqual(await badge(page), { state: "idle", words: "Pablo" });
+  assert.deepEqual(await badge(page), { state: "idle", words: "Talkman" });
   assert.equal(await colour(), GREY);
   // Whether pi listens is the microphone's to say, not the light's: listening or not, it is grey.
   channel.tell({ hearing: "off" });
@@ -2357,7 +2357,7 @@ test("the toolbar's light is grey while pi is ready, blue while a voice is heard
   assert.deepEqual([(await badge(page)).state, await colour()], ["working", AMBER]);
   // A voice heard while pi works is still seen to be heard.
   channel.tell({ speaking: true });
-  await page.waitForFunction(() => window.__pablo.state?.speaking === true);
+  await page.waitForFunction(() => window.__talkman.state?.speaking === true);
   assert.equal((await badge(page)).state, "hearing");
   channel.tell({ speaking: undefined });
   channel.tell({ working: false, line: "Changed src/page.jsx." });
@@ -2367,12 +2367,12 @@ test("the toolbar's light is grey while pi is ready, blue while a voice is heard
   assert.equal(done.tipMatches, true);
   assert.equal(done.tipCentred, true);
   // Green only for a moment: then grey again, with what changed still in its tip.
-  await page.waitForFunction(() => document.querySelector("pablo-overlay").shadowRoot.querySelector(".light").dataset.state === "idle", null, { timeout: 6000 });
+  await page.waitForFunction(() => document.querySelector("talkman-overlay").shadowRoot.querySelector(".light").dataset.state === "idle", null, { timeout: 6000 });
   assert.equal(await colour(), GREY);
   assert.equal((await toolbar(page)).light, "Changed src/page.jsx.");
   // A page that joins with a line already said is not green for it.
   await page.reload();
-  await page.waitForFunction(() => window.__pablo?.state?.line);
+  await page.waitForFunction(() => window.__talkman?.state?.line);
   assert.equal((await badge(page)).state, "idle");
   await page.close();
 });
@@ -2418,7 +2418,7 @@ const pretendDials = (page) =>
     const live = (id) => (records.get(id)?.there ? records.get(id) : null);
     window.dialCalls = [];
     window.dialResets = [];
-    window.__pabloDials = {
+    window.__talkmanDials = {
       getPanels: () => [...records.values()].filter((record) => record.there).map((record) => ({ id: record.id, name: record.id, controls: [], values: record.values, shortcuts: {} })),
       getPanel: (id) => (live(id) ? { id, name: id, controls: [], values: live(id).values, shortcuts: {} } : undefined),
       getValues: (id) => ({ ...(records.get(id)?.values ?? {}) }),
@@ -2513,12 +2513,12 @@ test("the dials: a row in the More panel after the tools and before Theme; pinne
   }), ["⌥D", true, "Dials"]);
   // A click on the row says dials, and changes nothing until pi says.
   heard.length = 0;
-  await page.locator("pablo-overlay").locator('.menu[data-menu="more"] [data-item="dials"]').click();
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="dials"]').click();
   assert.equal(await eventually(() => kinds().includes("dials")), true);
   assert.deepEqual(kinds(), ["dials"]);
   // Pinned, it is on the toolbar to the left of More, as the tools are.
   await tool(page, "more").click();
-  await page.locator("pablo-overlay").locator('.menu[data-menu="more"] [data-pin="dials"]').click();
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="dials"]').click();
   const bar = await toolbarIs(page, (now) => now.tools.includes("dials"), "the dials are on the toolbar");
   const onBar = bar.tools.filter(Boolean);
   assert.deepEqual(onBar.slice(onBar.indexOf("dials"), onBar.indexOf("voice") + 1), ["dials", "more", "voice"]);
@@ -2545,7 +2545,7 @@ test("the dials: a row in the More panel after the tools and before Theme; pinne
   await page.mouse.move(...(await nearBottom(page)));
   await toolbarIs(page, (now) => now?.shown && now.tools.includes("dials"), "still pinned after a reload");
   await tool(page, "more").click();
-  await page.locator("pablo-overlay").locator('.menu[data-menu="more"] [data-pin="dials"]').click();
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="dials"]').click();
   await toolbarIs(page, (now) => !now.tools.includes("dials"), "unpinned again");
   await page.close();
 });
@@ -2553,7 +2553,7 @@ test("the dials: a row in the More panel after the tools and before Theme; pinne
 test("the dials button is pressed and lit as the microphone is while the dials are on, pulses while a panel is made, and is disabled with the reason where the app cannot have them", { skip }, async () => {
   const page = await toolbarPage();
   await tool(page, "more").click();
-  await page.locator("pablo-overlay").locator('.menu[data-menu="more"] [data-pin="dials"]').click();
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="dials"]').click();
   await page.mouse.click(...(await nearBottom(page)));
   await toolbarIs(page, (now) => now.tools.includes("dials"), "the dials are on the toolbar");
   const look = () => ofBar(page, (bar) => {
@@ -2568,74 +2568,74 @@ test("the dials button is pressed and lit as the microphone is while the dials a
   assert.notEqual(now.dials, now.voice);
   // On: pressed, and lit exactly as the listening microphone, in both themes, light and dark.
   channel.tell({ dials: "on" });
-  await page.waitForFunction(() => window.__pablo.state?.dials === "on");
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
   now = await look();
   assert.deepEqual([now.pressed, now.pulses, now.row], ["true", false, "true"]);
   assert.match(now.dials, /^rgb\(29, 78, 216\) \| rgba\(59, 130, 246, 0\.15\)/);
   for (const [theme, shade] of [["humanist", "dark"], ["cyanic", "light"], ["cyanic", "dark"]]) {
     await page.evaluate(([theme, shade]) => {
-      localStorage.setItem("__pablo_theme", theme);
-      localStorage.setItem("__pablo_shade", shade);
+      localStorage.setItem("__talkman_theme", theme);
+      localStorage.setItem("__talkman_shade", shade);
     }, [theme, shade]);
     await page.reload();
-    await page.waitForFunction(() => window.__pablo.state?.dials === "on");
+    await page.waitForFunction(() => window.__talkman.state?.dials === "on");
     await page.mouse.move(...(await nearBottom(page)));
     await toolbarIs(page, (bar) => bar?.shown, "there again");
     now = await look();
     assert.equal(now.dials, now.voice, `${theme} ${shade}`);
   }
   await page.evaluate(() => {
-    localStorage.removeItem("__pablo_theme");
-    localStorage.removeItem("__pablo_shade");
+    localStorage.removeItem("__talkman_theme");
+    localStorage.removeItem("__talkman_shade");
   });
   // Making: still pressed, and a slow pulse.
   channel.tell({ dials: "making" });
-  await page.waitForFunction(() => window.__pablo.state?.dials === "making");
+  await page.waitForFunction(() => window.__talkman.state?.dials === "making");
   now = await look();
   assert.deepEqual([now.pressed, now.pulses], ["true", true]);
   // Where the app cannot have them: disabled, and its tip says why.
   channel.tell({ dials: "none", dialsWhy: "DialKit needs React, Solid, Svelte or Vue." });
-  await page.waitForFunction(() => window.__pablo.state?.dials === "none");
+  await page.waitForFunction(() => window.__talkman.state?.dials === "none");
   now = await look();
   assert.deepEqual([now.pressed, now.disabled, now.pulses], ["false", true, false]);
   assert.match(now.tip, /DialKit needs React, Solid, Svelte or Vue\./);
   // Off again: back as it was.
   channel.tell({ dials: undefined, dialsWhy: undefined });
-  await page.waitForFunction(() => !window.__pablo.state?.dials);
+  await page.waitForFunction(() => !window.__talkman.state?.dials);
   now = await look();
   assert.deepEqual([now.pressed, now.disabled, now.tip], ["false", false, "Dials⌥D"]);
   await tool(page, "more").click();
-  await page.locator("pablo-overlay").locator('.menu[data-menu="more"] [data-pin="dials"]').click();
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="dials"]').click();
   await page.close();
 });
 
-test("the dials: a panel's values are told to pi as soon as it appears, and once after a change settles; a panel not of pablo is never told", { skip }, async () => {
+test("the dials: a panel's values are told to pi as soon as it appears, and once after a change settles; a panel not of talkman is never told", { skip }, async () => {
   const page = await toolbarPage();
   await pretendDials(page);
   channel.tell({ dials: "on" });
-  await page.waitForFunction(() => window.__pablo.state?.dials === "on");
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
   heard.length = 0;
   await page.evaluate(() => {
-    window.dialPanels.add("pablo:card", { radius: 12, shadow: true });
+    window.dialPanels.add("talkman:card", { radius: 12, shadow: true });
     window.dialPanels.add("other", { size: 3 });
   });
   await page.waitForTimeout(300);
-  assert.deepEqual(dialsTold(), [{ "pablo:card": { radius: 12, shadow: true } }]);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 12, shadow: true } }]);
   // Moved twice within 50 ms: told once, with the last.
   heard.length = 0;
   await page.evaluate(async () => {
-    window.dialPanels.move("pablo:card", { radius: 14 });
+    window.dialPanels.move("talkman:card", { radius: 14 });
     await new Promise((done) => setTimeout(done, 40));
-    window.dialPanels.move("pablo:card", { radius: 18 });
+    window.dialPanels.move("talkman:card", { radius: 18 });
     window.dialPanels.move("other", { size: 9 });
   });
   await page.waitForTimeout(500);
-  assert.deepEqual(dialsTold(), [{ "pablo:card": { radius: 18, shadow: true } }]);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 18, shadow: true } }]);
   // Off, nothing is told.
   channel.tell({ dials: undefined });
-  await page.waitForFunction(() => !window.__pablo.state?.dials);
+  await page.waitForFunction(() => !window.__talkman.state?.dials);
   heard.length = 0;
-  await page.evaluate(() => window.dialPanels.move("pablo:card", { radius: 30 }));
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30 }));
   await page.waitForTimeout(400);
   assert.deepEqual(dialsTold(), []);
   await page.close();
@@ -2645,28 +2645,28 @@ test("the dials: values pi sets are put into the store once, when their panel is
   const page = await toolbarPage();
   await pretendDials(page);
   channel.tell({ dials: "on" });
-  await page.waitForFunction(() => window.__pablo.state?.dials === "on");
-  await page.evaluate(() => window.dialPanels.add("pablo:card", { radius: 12 }));
-  channel.tell({ dialSet: { "pablo:card": { radius: 20 } } });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  channel.tell({ dialSet: { "talkman:card": { radius: 20 } } });
   await page.waitForFunction(() => window.dialCalls.length > 0);
   // Told again, as every state is, the same values are not set a second time.
   channel.tell({ line: "Changed src/card.jsx." });
   await page.waitForTimeout(700);
-  assert.deepEqual(await page.evaluate(() => window.dialCalls), [["pablo:card", { radius: 20 }]]);
+  assert.deepEqual(await page.evaluate(() => window.dialCalls), [["talkman:card", { radius: 20 }]]);
   await page.close();
   // Told before the panel is there, they are set when it appears, and what pi is first told of it is them.
   channel.tell({ dialSet: undefined });
   const later = await toolbarPage();
   await pretendDials(later);
-  channel.tell({ dialSet: { "pablo:card": { radius: 24 } } });
-  await later.waitForFunction(() => window.__pablo.state?.dialSet);
+  channel.tell({ dialSet: { "talkman:card": { radius: 24 } } });
+  await later.waitForFunction(() => window.__talkman.state?.dialSet);
   await later.waitForTimeout(600);
   assert.deepEqual(await later.evaluate(() => window.dialCalls), []);
   heard.length = 0;
-  await later.evaluate(() => window.dialPanels.add("pablo:card", { radius: 12, shadow: true }));
+  await later.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12, shadow: true }));
   await later.waitForTimeout(300);
-  assert.deepEqual(await later.evaluate(() => window.dialCalls), [["pablo:card", { radius: 24 }]]);
-  assert.deepEqual(dialsTold()[0], { "pablo:card": { radius: 24, shadow: true } });
+  assert.deepEqual(await later.evaluate(() => window.dialCalls), [["talkman:card", { radius: 24 }]]);
+  assert.deepEqual(dialsTold()[0], { "talkman:card": { radius: 24, shadow: true } });
   channel.tell({ line: "Nothing changed." });
   await later.waitForTimeout(600);
   assert.equal(await later.evaluate(() => window.dialCalls.length), 1);
@@ -2678,143 +2678,143 @@ async function dialsPage() {
   const page = await toolbarPage();
   await pretendDials(page);
   channel.tell({ dials: "on" });
-  await page.waitForFunction(() => window.__pablo.state?.dials === "on");
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
   return page;
 }
 
 test("the dials: a panel that goes and comes back, as a fresh render does, gets back the values pi set, and pi is not told the file's", { skip }, async () => {
   const page = await dialsPage();
-  channel.tell({ dialSet: { "pablo:card": { radius: 20 } } });
-  await page.waitForFunction(() => window.__pablo.state?.dialSet);
-  await page.evaluate(() => window.dialPanels.add("pablo:card", { radius: 12 }));
+  channel.tell({ dialSet: { "talkman:card": { radius: 20 } } });
+  await page.waitForFunction(() => window.__talkman.state?.dialSet);
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
   await page.waitForFunction(() => window.dialCalls.length === 1);
   await page.waitForTimeout(300);
   heard.length = 0;
   await page.evaluate(async () => {
-    window.dialPanels.remove("pablo:card");
+    window.dialPanels.remove("talkman:card");
     await new Promise((done) => setTimeout(done, 50));
-    window.dialPanels.add("pablo:card", { radius: 12 });
+    window.dialPanels.add("talkman:card", { radius: 12 });
   });
   await page.waitForTimeout(500);
   const calls = await page.evaluate(() => window.dialCalls);
   assert.equal(calls.length, 2);
-  assert.deepEqual([calls[1][0], calls[1][1].radius], ["pablo:card", 20]);
-  assert.equal(await page.evaluate(() => window.__pabloDials.getValues("pablo:card").radius), 20);
-  assert.equal(dialsTold().some((told) => told["pablo:card"]?.radius === 12), false);
+  assert.deepEqual([calls[1][0], calls[1][1].radius], ["talkman:card", 20]);
+  assert.equal(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card").radius), 20);
+  assert.equal(dialsTold().some((told) => told["talkman:card"]?.radius === 12), false);
   await page.close();
 });
 
 test("the dials: a panel that goes and comes back gets back where the designer moved it, and pi is not told the file's", { skip }, async () => {
   const page = await dialsPage();
-  await page.evaluate(() => window.dialPanels.add("pablo:card", { radius: 12 }));
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
   await page.waitForTimeout(300);
-  await page.evaluate(() => window.dialPanels.move("pablo:card", { radius: 30 }));
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30 }));
   await page.waitForTimeout(400);
   heard.length = 0;
   await page.evaluate(async () => {
-    window.dialPanels.remove("pablo:card");
+    window.dialPanels.remove("talkman:card");
     await new Promise((done) => setTimeout(done, 50));
-    window.dialPanels.add("pablo:card", { radius: 12 });
+    window.dialPanels.add("talkman:card", { radius: 12 });
   });
   await page.waitForTimeout(500);
   const calls = await page.evaluate(() => window.dialCalls);
-  assert.deepEqual(calls.map(([id, values]) => [id, values.radius]), [["pablo:card", 30]]);
-  assert.equal(await page.evaluate(() => window.__pabloDials.getValues("pablo:card").radius), 30);
-  assert.equal(dialsTold().some((told) => told["pablo:card"]?.radius === 12), false);
+  assert.deepEqual(calls.map(([id, values]) => [id, values.radius]), [["talkman:card", 30]]);
+  assert.equal(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card").radius), 30);
+  assert.equal(dialsTold().some((told) => told["talkman:card"]?.radius === 12), false);
   await page.close();
 });
 
 test("the dials: once a run has started, a panel that comes back starts as its code starts it, though the store kept what was moved on the last, and nothing is set", { skip }, async () => {
   const page = await dialsPage();
-  await page.evaluate(() => window.dialPanels.add("pablo:card", { radius: 12 }));
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
   await page.waitForTimeout(300);
-  await page.evaluate(() => window.dialPanels.move("pablo:card", { radius: 30 }));
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30 }));
   await page.waitForTimeout(400);
   channel.tell({ working: true });
-  await page.waitForFunction(() => window.__pablo.state?.working);
+  await page.waitForFunction(() => window.__talkman.state?.working);
   channel.tell({ working: false, line: "Changed src/card.jsx." });
-  await page.waitForFunction(() => !window.__pablo.state?.working);
+  await page.waitForFunction(() => !window.__talkman.state?.working);
   await page.waitForTimeout(600);
   heard.length = 0;
   await page.evaluate(async () => {
-    window.dialPanels.remove("pablo:card");
+    window.dialPanels.remove("talkman:card");
     await new Promise((done) => setTimeout(done, 50));
-    window.dialPanels.add("pablo:card", { radius: 16 });
+    window.dialPanels.add("talkman:card", { radius: 16 });
   });
   await page.waitForTimeout(500);
   assert.deepEqual(await page.evaluate(() => window.dialCalls), []);
-  assert.equal(await page.evaluate(() => window.__pabloDials.getValues("pablo:card").radius), 16);
-  assert.deepEqual(dialsTold(), [{ "pablo:card": { radius: 16 } }]);
+  assert.equal(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card").radius), 16);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 16 } }]);
   await page.close();
 });
 
 test("the dials: a panel the dials were switched off and on again around starts as its code starts it, not as the store kept it", { skip }, async () => {
   const page = await dialsPage();
-  await page.evaluate(() => window.dialPanels.add("pablo:card", { radius: 12, shadow: true }));
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12, shadow: true }));
   await page.waitForTimeout(300);
-  await page.evaluate(() => window.dialPanels.move("pablo:card", { radius: 30, shadow: false }));
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30, shadow: false }));
   await page.waitForTimeout(400);
   channel.tell({ dials: undefined });
-  await page.waitForFunction(() => !window.__pablo.state?.dials);
-  await page.evaluate(() => window.dialPanels.remove("pablo:card"));
+  await page.waitForFunction(() => !window.__talkman.state?.dials);
+  await page.evaluate(() => window.dialPanels.remove("talkman:card"));
   channel.tell({ dials: "on" });
-  await page.waitForFunction(() => window.__pablo.state?.dials === "on");
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
   heard.length = 0;
-  await page.evaluate(() => window.dialPanels.add("pablo:card", { radius: 20, shadow: true }));
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 20, shadow: true }));
   await page.waitForTimeout(400);
-  assert.deepEqual(await page.evaluate(() => window.__pabloDials.getValues("pablo:card")), { radius: 20, shadow: true });
-  assert.deepEqual(dialsTold(), [{ "pablo:card": { radius: 20, shadow: true } }]);
+  assert.deepEqual(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card")), { radius: 20, shadow: true });
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 20, shadow: true } }]);
   await page.close();
 });
 
 test("the dials: a panel that goes and comes back at once, as a hot update does just after a dial was moved, keeps the move", { skip }, async () => {
   const page = await dialsPage();
-  await page.evaluate(() => window.dialPanels.add("pablo:card", { radius: 12 }));
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
   await page.waitForTimeout(300);
   heard.length = 0;
   await page.evaluate(() => {
-    window.dialPanels.move("pablo:card", { radius: 30 });
-    window.dialPanels.remove("pablo:card");
-    window.dialPanels.add("pablo:card", { radius: 12 });
+    window.dialPanels.move("talkman:card", { radius: 30 });
+    window.dialPanels.remove("talkman:card");
+    window.dialPanels.add("talkman:card", { radius: 12 });
   });
   await page.waitForTimeout(500);
-  assert.equal(await page.evaluate(() => window.__pabloDials.getValues("pablo:card").radius), 30);
-  assert.equal(dialsTold().some((told) => told["pablo:card"]?.radius === 12), false);
-  assert.equal(dialsTold().at(-1)?.["pablo:card"]?.radius, 30);
+  assert.equal(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card").radius), 30);
+  assert.equal(dialsTold().some((told) => told["talkman:card"]?.radius === 12), false);
+  assert.equal(dialsTold().at(-1)?.["talkman:card"]?.radius, 30);
   await page.close();
 });
 
 test("the dials: a dial moved while a run is under way is not put back on the panel the run leaves", { skip }, async () => {
   const page = await dialsPage();
-  await page.evaluate(() => window.dialPanels.add("pablo:card", { radius: 12 }));
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
   await page.waitForTimeout(300);
   channel.tell({ working: true });
-  await page.waitForFunction(() => window.__pablo.state?.working);
-  await page.evaluate(() => window.dialPanels.move("pablo:card", { radius: 30 }));
+  await page.waitForFunction(() => window.__talkman.state?.working);
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30 }));
   await page.waitForTimeout(400);
   channel.tell({ working: false, line: "Changed src/card.jsx." });
-  await page.waitForFunction(() => !window.__pablo.state?.working);
+  await page.waitForFunction(() => !window.__talkman.state?.working);
   await page.waitForTimeout(300);
   heard.length = 0;
   await page.evaluate(async () => {
-    window.dialPanels.remove("pablo:card");
+    window.dialPanels.remove("talkman:card");
     await new Promise((done) => setTimeout(done, 50));
-    window.dialPanels.add("pablo:card", { radius: 16 });
+    window.dialPanels.add("talkman:card", { radius: 16 });
   });
   await page.waitForTimeout(500);
   assert.deepEqual(await page.evaluate(() => window.dialCalls), []);
-  assert.equal(await page.evaluate(() => window.__pabloDials.getValues("pablo:card").radius), 16);
-  assert.deepEqual(dialsTold(), [{ "pablo:card": { radius: 16 } }]);
+  assert.equal(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card").radius), 16);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 16 } }]);
   await page.close();
 });
 
 test("the dials: values pi sets are not told back to it, even with a move waiting to be told", { skip }, async () => {
   const page = await dialsPage();
-  await page.evaluate(() => window.dialPanels.add("pablo:card", { radius: 12 }));
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
   await page.waitForTimeout(300);
   heard.length = 0;
-  await page.evaluate(() => window.dialPanels.move("pablo:card", { radius: 15 }));
-  channel.tell({ dialSet: { "pablo:card": { radius: 20 } } });
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 15 }));
+  channel.tell({ dialSet: { "talkman:card": { radius: 20 } } });
   await page.waitForFunction(() => window.dialCalls.length === 1);
   await page.waitForTimeout(500);
   assert.deepEqual(dialsTold(), []);
@@ -2831,24 +2831,24 @@ test("the dials: a store that throws and gives odd things throws nothing out of 
   await page.evaluate(() => {
     const cyclic = { radius: 1 };
     cyclic.self = cyclic;
-    const good = { "pablo:good": {}, "pablo:throws": {}, "pablo:function": {}, "pablo:cyclic": {}, other: {} };
+    const good = { "talkman:good": {}, "talkman:throws": {}, "talkman:function": {}, "talkman:cyclic": {}, other: {} };
     // Each look gives something odder, and then the panels keyed by id for good: only there is the good panel.
     const answers = [
       () => {
         throw new Error("no panels");
       },
       () => null,
-      () => "pablo:good",
-      () => [{}, { id: 5 }, null, { id: "pablo:throws" }, { id: "pablo:function" }, { id: "pablo:cyclic" }],
+      () => "talkman:good",
+      () => [{}, { id: 5 }, null, { id: "talkman:throws" }, { id: "talkman:function" }, { id: "talkman:cyclic" }],
       () => good,
     ];
     let asked = 0;
-    window.__pabloDials = {
+    window.__talkmanDials = {
       getPanels: () => answers[Math.min(asked++, answers.length - 1)](),
       getValues: (id) => {
-        if (id === "pablo:throws") throw new Error("no values");
-        if (id === "pablo:function") return () => 1;
-        if (id === "pablo:cyclic") return cyclic;
+        if (id === "talkman:throws") throw new Error("no values");
+        if (id === "talkman:function") return () => 1;
+        if (id === "talkman:cyclic") return cyclic;
         return { radius: 4 };
       },
       updateValues: () => {
@@ -2859,14 +2859,14 @@ test("the dials: a store that throws and gives odd things throws nothing out of 
       },
     };
   });
-  channel.tell({ dials: "on", dialSet: { "pablo:good": { radius: 9 }, "pablo:throws": { radius: 9 } } });
-  await page.waitForFunction(() => window.__pablo.state?.dials === "on");
+  channel.tell({ dials: "on", dialSet: { "talkman:good": { radius: 9 }, "talkman:throws": { radius: 9 } } });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
   await page.waitForTimeout(3200);
   assert.deepEqual(errors, []);
   const told = dialsTold();
   assert.ok(told.length >= 1);
-  assert.deepEqual(told[0], { "pablo:good": { radius: 4 } });
-  assert.equal(told.every((values) => Object.keys(values).every((id) => id === "pablo:good")), true);
+  assert.deepEqual(told[0], { "talkman:good": { radius: 4 } });
+  assert.equal(told.every((values) => Object.keys(values).every((id) => id === "talkman:good")), true);
   await page.close();
 });
 
@@ -2878,8 +2878,8 @@ test("the dials: with no store on the page, nothing throws and nothing is posted
   page.on("request", (request) => {
     if (request.url().endsWith("/dials")) posted.push(request.url());
   });
-  channel.tell({ dials: "on", dialSet: { "pablo:card": { radius: 20 } } });
-  await page.waitForFunction(() => window.__pablo.state?.dials === "on");
+  channel.tell({ dials: "on", dialSet: { "talkman:card": { radius: 20 } } });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
   await page.waitForTimeout(1200);
   assert.deepEqual([errors, posted, dialsTold()], [[], [], []]);
   await page.close();
@@ -2890,7 +2890,7 @@ test("the dials: with no store on the page, nothing throws and nothing is posted
 /** The panel as the page shows it: whether it is open, where it is, its heading and its lines, each as [kind, words]. */
 const panelOf = (page) =>
   page.evaluate(() => {
-    const bar = document.querySelector("pablo-overlay").shadowRoot.querySelector(".toolbar");
+    const bar = document.querySelector("talkman-overlay").shadowRoot.querySelector(".toolbar");
     const panel = bar.querySelector(".panel");
     const light = bar.querySelector('[data-tool="status"]');
     const open = Boolean(panel) && getComputedStyle(panel).display !== "none";
@@ -2930,7 +2930,7 @@ test("the light is a button that opens the status panel over the toolbar; a clic
   assert.equal(open.expanded, "true");
   assert.equal(open.above, true);
   assert.equal(open.centred, true);
-  assert.equal(open.head, "pi · pablo");
+  assert.equal(open.head, "pi · talkman");
   // The light's tip is not over the panel while it is open.
   assert.equal(open.tip, false);
   // With the panel open the toolbar stays, wherever the pointer is.
@@ -2946,8 +2946,8 @@ test("the light is a button that opens the status panel over the toolbar; a clic
   await page.waitForTimeout(1700);
   assert.equal((await toolbar(page)).shown, true);
   // The light's tip says its keys.
-  assert.match(await page.evaluate(() => document.querySelector("pablo-overlay").shadowRoot.querySelector(".tip").dataset.keys), /^L$/);
-  await page.locator("pablo-overlay").locator(".panel .shut").click();
+  assert.match(await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector(".tip").dataset.keys), /^L$/);
+  await page.locator("talkman-overlay").locator(".panel .shut").click();
   await panelIs(page, (panel) => !panel.open, "its close button closes it");
   await page.keyboard.press("Alt+KeyL");
   await panelIs(page, (panel) => panel.open, "L with the key held opens it");
@@ -2982,21 +2982,21 @@ test("the panel shows the lines pi sends, those from before the page joined too,
     ["trouble", "The model could not be asked: no credit"],
   ]);
   // A change made is green, one not made is not, and trouble is red.
-  const colours = await page.evaluate(() => [...document.querySelector("pablo-overlay").shadowRoot.querySelectorAll(".panel .line")].slice(-6).map((line) => getComputedStyle(line).color));
+  const colours = await page.evaluate(() => [...document.querySelector("talkman-overlay").shadowRoot.querySelectorAll(".panel .line")].slice(-6).map((line) => getComputedStyle(line).color));
   assert.notEqual(colours[1], colours[3]);
   assert.notEqual(colours[5], colours[0]);
   assert.notEqual(colours[5], colours[1]);
   // The newest line is in sight.
   assert.equal(await page.evaluate(() => {
-    const lines = document.querySelector("pablo-overlay").shadowRoot.querySelector(".panel .lines");
+    const lines = document.querySelector("talkman-overlay").shadowRoot.querySelector(".panel .lines");
     return lines.scrollTop + lines.clientHeight >= lines.scrollHeight - 2;
   }), true);
   // pi goes and comes back, and sends what it has again: no line is shown twice.
   const count = all.lines.length;
   channel.close();
-  await page.waitForFunction(() => window.__pablo.state === null);
+  await page.waitForFunction(() => window.__talkman.state === null);
   await channel.open(port);
-  await page.waitForFunction(() => window.__pablo.state, null, { timeout: 15_000 });
+  await page.waitForFunction(() => window.__talkman.state, null, { timeout: 15_000 });
   channel.log("doing", "Reading src/page.jsx");
   const back = await panelIs(page, (panel) => panel.lines.at(-1)?.[1] === "Reading src/page.jsx", "the new line is there");
   assert.equal(back.lines.length, count + 1);
@@ -3035,12 +3035,12 @@ test("the panel stays open through a reload of the page", { skip }, async () => 
   await tool(page, "status").click();
   await panelIs(page, (panel) => panel.open, "open");
   await page.reload();
-  await page.waitForFunction(() => window.__pablo?.state);
+  await page.waitForFunction(() => window.__talkman?.state);
   await panelIs(page, (panel) => panel.open && panel.expanded === "true", "still open");
   assert.equal((await toolbar(page)).shown, true);
-  await page.locator("pablo-overlay").locator(".panel .shut").click();
+  await page.locator("talkman-overlay").locator(".panel .shut").click();
   await page.reload();
-  await page.waitForFunction(() => window.__pablo?.state);
+  await page.waitForFunction(() => window.__talkman?.state);
   await page.waitForTimeout(150);
   assert.equal((await panelOf(page)).open, false);
   await page.close();
@@ -3051,7 +3051,7 @@ test("the panel stays open through a reload of the page", { skip }, async () => 
 /** The models the panel offers: each as [id, label, whether it is the one in use]; null when the footer does not show. */
 const pickerOf = (page) =>
   page.evaluate(() => {
-    const foot = document.querySelector("pablo-overlay").shadowRoot.querySelector(".panel .foot");
+    const foot = document.querySelector("talkman-overlay").shadowRoot.querySelector(".panel .foot");
     if (!foot || getComputedStyle(foot).display === "none") return null;
     return [...foot.querySelectorAll("[data-model]")].map((button) => [button.dataset.model, button.textContent.trim(), button.getAttribute("aria-checked") === "true"]);
   });
@@ -3076,10 +3076,10 @@ test("the panel's footer offers the models pi offers, with the one in use filled
   channel.tell({ model: { now: "p/middle", choices: CHOICES } });
   const first = await pickerIs(page, (picker) => picker?.length === 3, "the three are offered");
   assert.deepEqual(first, [["p/middle", "Middle", true], ["p/large", "Large", false], ["p/small", "Small", false]]);
-  const filled = (id) => page.evaluate((id) => getComputedStyle(document.querySelector("pablo-overlay").shadowRoot.querySelector(`.panel [data-model="${id}"]`)).backgroundColor, id);
+  const filled = (id) => page.evaluate((id) => getComputedStyle(document.querySelector("talkman-overlay").shadowRoot.querySelector(`.panel [data-model="${id}"]`)).backgroundColor, id);
   assert.notEqual(await filled("p/middle"), await filled("p/large"));
   heard.length = 0;
-  await page.locator("pablo-overlay").locator('.panel [data-model="p/large"]').click();
+  await page.locator("talkman-overlay").locator('.panel [data-model="p/large"]').click();
   await eventually(() => kinds().length > 0);
   assert.deepEqual(heard.filter((said) => said.type === "model"), [{ type: "model", id: "p/large" }]);
   await page.waitForTimeout(150);
@@ -3088,7 +3088,7 @@ test("the panel's footer offers the models pi offers, with the one in use filled
   await pickerIs(page, (picker) => picker[1][2] && !picker[0][2], "pi says it changed");
   // A click on the one in use asks nothing.
   heard.length = 0;
-  await page.locator("pablo-overlay").locator('.panel [data-model="p/large"]').click();
+  await page.locator("talkman-overlay").locator('.panel [data-model="p/large"]').click();
   await page.waitForTimeout(150);
   assert.deepEqual(kinds(), []);
   // One in use that is not of the three is offered as one more.
@@ -3105,7 +3105,7 @@ const PINK = [236, 72, 153];
 /** The ink there is: how many strokes, whether it can be drawn on, and the Send button. */
 const ink = (page) =>
   page.evaluate(() => {
-    const root = document.querySelector("pablo-overlay").shadowRoot;
+    const root = document.querySelector("talkman-overlay").shadowRoot;
     const layer = root.querySelector(".ink");
     const send = root.querySelector(".send");
     const bar = root.querySelector(".toolbar").getBoundingClientRect();
@@ -3156,7 +3156,7 @@ async function pencilPage(open = marksPage) {
     for (const kind of ["click", "pointerdown", "mousedown"]) document.addEventListener(kind, () => (window.clicks += 1));
   });
   channel.setTool("pencil");
-  await page.waitForFunction(() => window.__pablo.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
   return page;
 }
 /** The drawing pi was last sent, once there are this many. */
@@ -3189,26 +3189,26 @@ const near = (colour, other, by = 45) => colour.every((part, i) => Math.abs(part
 test("the pencil is the third tool of the switch, with Option P, and the toolbar does not stay for it", { skip }, async () => {
   const page = await toolbarPage();
   assert.deepEqual((await toolbar(page)).tools.slice(0, 4), ["status", "point", "inspect", "pencil"]);
-  assert.match(await page.evaluate(() => document.querySelector("pablo-overlay").shadowRoot.querySelector('[data-tool="pencil"]').previousElementSibling.textContent), /^Pencil.*P$/);
+  assert.match(await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('[data-tool="pencil"]').previousElementSibling.textContent), /^Pencil.*P$/);
   await tool(page, "pencil").click();
-  await page.waitForFunction(() => window.__pablo.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
   assert.equal(channel.tool, "pencil");
   await toolbarIs(page, (bar) => bar.on === "pencil" && bar.lit, "the pencil is on, and it is lit");
   // With the pointer up the page the toolbar goes, as with any tool: it is not in the way of what is drawn.
   await page.mouse.move(200, 100);
   await toolbarIs(page, (bar) => !bar.shown, "it goes with the pointer up the page");
   await page.keyboard.press("Alt+KeyV");
-  await page.waitForFunction(() => !window.__pablo.state?.pencil);
+  await page.waitForFunction(() => !window.__talkman.state?.pencil);
   await page.waitForTimeout(1800);
   await toolbarIs(page, (bar) => bar.on === "point" && !bar.shown, "with Point it goes again");
   await page.keyboard.press("Alt+KeyP");
-  await page.waitForFunction(() => window.__pablo.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
   assert.equal(channel.tool, "pencil");
   // The key held slides to Inspect, and back to the pencil.
   await page.keyboard.down("AltLeft");
-  await page.waitForFunction(() => window.__pablo.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
   await page.keyboard.up("AltLeft");
-  await page.waitForFunction(() => window.__pablo.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
   await page.close();
 });
 
@@ -3248,7 +3248,7 @@ test("with the pencil a drag draws a pink stroke that stays, and the app is give
 /** The Clear button beside Send: what it says, and how far its right edge is from Send's left. */
 const clearIs = (page) =>
   page.evaluate(() => {
-    const root = document.querySelector("pablo-overlay").shadowRoot;
+    const root = document.querySelector("talkman-overlay").shadowRoot;
     const clear = root.querySelector("button.clear");
     const send = root.querySelector("button.send");
     if (!clear || clear.hidden) return null;
@@ -3268,7 +3268,7 @@ test("beside Send a Clear button rubs out all the ink, and is there only while t
   assert.equal(clear.gap >= 4 && clear.gap <= 12, true, `Clear is ${clear.gap}px from Send`);
   // Send stays in the middle with Clear beside it.
   assert.equal((await ink(page)).sendMiddle, true);
-  await page.evaluate(() => document.querySelector("pablo-overlay").shadowRoot.querySelector("button.clear").click());
+  await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector("button.clear").click());
   await inkIs(page, (now) => now.strokes === 0 && now.send === null, "Clear rubs out the ink");
   assert.equal(await clearIs(page), null);
   assert.equal(heard.some((said) => said.type === "drawing"), false);
@@ -3327,7 +3327,7 @@ test("a stroke taken back is put back by redo, by the key and by the toolbar, un
   await page.keyboard.press("ControlOrMeta+KeyZ");
   assert.equal(await redoShown(page), true);
   channel.setTool("point");
-  await page.waitForFunction(() => !window.__pablo.state?.pencil);
+  await page.waitForFunction(() => !window.__talkman.state?.pencil);
   assert.equal(await redoShown(page), false);
   await page.close();
 });
@@ -3358,7 +3358,7 @@ test("a page says when it has ink and when it has none; asked for its drawing, i
 /** The notes written on the page, the one being typed, and the pointer over the ink. */
 const notes = (page) =>
   page.evaluate(() => {
-    const root = document.querySelector("pablo-overlay").shadowRoot;
+    const root = document.querySelector("talkman-overlay").shadowRoot;
     const layer = root.querySelector(".ink");
     const entry = root.querySelector("input.note");
     const look = (element) => {
@@ -3376,7 +3376,7 @@ const HAND = /Bradley Hand|Segoe Print|cursive/;
 /** The middle of a note already written, by its words. */
 const noteAt = (page, words) =>
   page.evaluate((said) => {
-    const text = [...document.querySelector("pablo-overlay").shadowRoot.querySelectorAll(".ink text")].find((one) => one.textContent === said);
+    const text = [...document.querySelector("talkman-overlay").shadowRoot.querySelectorAll(".ink text")].find((one) => one.textContent === said);
     const box = text.getBoundingClientRect();
     return [box.left + box.width / 2, box.top + box.height / 2];
   }, words);
@@ -3385,9 +3385,9 @@ const written = async (page) => (await notes(page)).texts.map((text) => text.wor
 test("a note can be sent as soon as it has a letter, and undo in a note with no letters takes back the note before it", { skip }, async () => {
   const page = await pencilPage();
   await page.keyboard.press("KeyT");
-  await page.waitForFunction(() => window.__pablo.state?.text === true);
+  await page.waitForFunction(() => window.__talkman.state?.text === true);
   await page.mouse.click(300, 300);
-  await page.waitForFunction(() => document.querySelector("pablo-overlay").shadowRoot.querySelector("input.note"));
+  await page.waitForFunction(() => document.querySelector("talkman-overlay").shadowRoot.querySelector("input.note"));
   assert.equal((await ink(page)).send, null);
   await page.keyboard.type("a");
   await inkIs(page, (now) => now.send === "Send", "Send is there with the first letter");
@@ -3412,7 +3412,7 @@ test("a note can be sent as soon as it has a letter, and undo in a note with no 
   // Sent while one is still being typed, that one goes too.
   await page.mouse.click(300, 560);
   await page.keyboard.type("three");
-  await page.locator("pablo-overlay").locator("button.send").click();
+  await page.locator("talkman-overlay").locator("button.send").click();
   const sent = await drawn();
   assert.deepEqual(sent.marks.map((mark) => mark.note).sort(), ["one", "three", "two"]);
   await page.close();
@@ -3421,7 +3421,7 @@ test("a note can be sent as soon as it has a letter, and undo in a note with no 
 test("a click on a note already written edits it where it is: Enter keeps what it now says, and Escape leaves it as it was", { skip }, async () => {
   const page = await pencilPage();
   await page.keyboard.press("KeyT");
-  await page.waitForFunction(() => window.__pablo.state?.text === true);
+  await page.waitForFunction(() => window.__talkman.state?.text === true);
   for (const [y, words] of [[300, "one"], [400, "two"]]) {
     await page.mouse.click(300, y);
     await page.keyboard.type(words);
@@ -3452,14 +3452,14 @@ test("text is a tool of the switch, with T: a click starts a note, what is typed
   const page = await pencilPage();
   assert.deepEqual((await toolbar(page)).tools.slice(0, 5), ["status", "point", "inspect", "pencil", "text"]);
   await page.keyboard.press("KeyT");
-  await page.waitForFunction(() => window.__pablo.state?.text === true);
+  await page.waitForFunction(() => window.__talkman.state?.text === true);
   assert.equal(channel.tool, "text");
   // It is the fourth tool of the switch, with the pill behind it.
   await toolbarIs(page, (bar) => bar.on === "text" && bar.lit, "text is on, and it is lit");
   assert.equal((await notes(page)).cursor, "text");
   const [x, y] = await middle(page, "Welcome");
   await page.mouse.click(x - 40, y);
-  await page.waitForFunction(() => document.querySelector("pablo-overlay").shadowRoot.querySelector("input.note"));
+  await page.waitForFunction(() => document.querySelector("talkman-overlay").shadowRoot.querySelector("input.note"));
   let now = await notes(page);
   assert.equal(now.entry.focused, true);
   assert.equal(now.entry.colour, `rgb(${PINK.join(", ")})`);
@@ -3500,14 +3500,14 @@ test("text is a tool of the switch, with T: a click starts a note, what is typed
   const sent = await drawn();
   assert.deepEqual(sent.marks.map((mark) => `${mark.note} | ${mark.all.map((one) => `${one.tag} ${one.text}`).join(", ")}`), ["vip make bigger | h1 Welcome", "two | "]);
   assert.equal(sent.picture.mimeType, "image/jpeg");
-  await page.waitForFunction(() => !document.querySelector("pablo-overlay").shadowRoot.querySelector(".ink text:not(.gone)"));
+  await page.waitForFunction(() => !document.querySelector("talkman-overlay").shadowRoot.querySelector(".ink text:not(.gone)"));
   await page.close();
 });
 
 test("a note being typed is kept when another tool is chosen, and goes with what is asked", { skip }, async () => {
   const page = await pencilPage();
   channel.setTool("text");
-  await page.waitForFunction(() => window.__pablo.state?.text === true);
+  await page.waitForFunction(() => window.__talkman.state?.text === true);
   await page.mouse.click(...(await middle(page, "Welcome")));
   await page.keyboard.type("bigger");
   // Not yet kept, it is already ink to ask for.
@@ -3516,11 +3516,11 @@ test("a note being typed is kept when another tool is chosen, and goes with what
   assert.deepEqual(got.marks.map((mark) => mark.note), ["bigger"]);
   assert.equal(await eventually(() => channel.inked === false), true);
   // Sent, it fades and is gone.
-  await page.waitForFunction(() => !document.querySelector("pablo-overlay").shadowRoot.querySelector(".ink text:not(.gone)"));
+  await page.waitForFunction(() => !document.querySelector("talkman-overlay").shadowRoot.querySelector(".ink text:not(.gone)"));
   await page.mouse.click(...(await middle(page, "Welcome")));
   await page.keyboard.type("smaller");
   channel.setTool("point");
-  await page.waitForFunction(() => !window.__pablo.state?.text);
+  await page.waitForFunction(() => !window.__talkman.state?.text);
   const now = await notes(page);
   assert.equal(now.entry, null);
   assert.deepEqual(now.texts.map((text) => text.words), ["smaller"]);
@@ -3534,7 +3534,7 @@ test("ink that was sent fades away slowly, and what is drawn meanwhile does not 
   await drawn();
   const fading = () =>
     page.evaluate(() => {
-      const layer = document.querySelector("pablo-overlay").shadowRoot.querySelector(".ink");
+      const layer = document.querySelector("talkman-overlay").shadowRoot.querySelector(".ink");
       const look = (path) => ({ seconds: parseFloat(getComputedStyle(path).transitionDuration), to: path.classList.contains("gone") ? 0 : 1, opacity: Number(getComputedStyle(path).opacity) });
       return { layer: Number(getComputedStyle(layer).opacity), gone: [...layer.querySelectorAll(".gone")].map(look), kept: [...layer.querySelectorAll("path:not(.gone)")].map(look) };
     });
@@ -3550,7 +3550,7 @@ test("ink that was sent fades away slowly, and what is drawn meanwhile does not 
   assert.equal(now.gone.length, 1);
   assert.equal(now.gone[0].opacity < 1, true);
   // Faded, it is taken away, and the new stroke is still there.
-  await page.waitForFunction(() => !document.querySelector("pablo-overlay").shadowRoot.querySelector(".ink .gone"), null, { timeout: 5000 });
+  await page.waitForFunction(() => !document.querySelector("talkman-overlay").shadowRoot.querySelector(".ink .gone"), null, { timeout: 5000 });
   assert.equal((await ink(page)).strokes, 1);
   await page.close();
 });
@@ -3568,7 +3568,7 @@ test("Enter sends what is drawn: what each stroke was drawn round or on, as insp
   assert.equal(channel.tool, "pencil");
   // A click on Send does the same.
   await stroke(page, ring(await boxOf(page, "Part Words"), 6).map(([x, y]) => [x, y]));
-  await page.locator("pablo-overlay").locator(".send").click();
+  await page.locator("talkman-overlay").locator(".send").click();
   assert.deepEqual(shortMarks(await drawn(2)), ["around: section Part Words"]);
   await inkIs(page, (now) => now.strokes === 0, "gone again");
   // Enter with no ink is the page's own, and so is Enter in a field.
@@ -3595,11 +3595,11 @@ test("a ring round several things gives each, the outermost that lies inside it;
   await page.close();
 });
 
-test("the drawing goes with a picture of the page as the window shows it, with the ink on it and nothing of Pablo's own", { skip }, async () => {
+test("the drawing goes with a picture of the page as the window shows it, with the ink on it and nothing of Talkman's own", { skip }, async () => {
   const page = await pencilPage(async () => {
     const page = await browser.newPage();
     await page.goto(`http://localhost:${app.address().port}/card`);
-    await page.waitForFunction(() => window.__pablo?.state);
+    await page.waitForFunction(() => window.__talkman?.state);
     return page;
   });
   const card = await page.locator("#card").boundingBox();
@@ -3620,14 +3620,14 @@ test("the drawing goes with a picture of the page as the window shows it, with t
 test("a window larger than a model takes is sent smaller, and one scrolled is drawn where it is scrolled to", { skip }, async () => {
   const page = await browser.newPage({ viewport: { width: 2000, height: 900 } });
   await page.goto(`http://localhost:${app.address().port}/card`);
-  await page.waitForFunction(() => window.__pablo?.state);
+  await page.waitForFunction(() => window.__talkman?.state);
   await page.evaluate(() => {
     document.body.style.cssText = "margin:0;height:3000px";
     document.body.insertAdjacentHTML("beforeend", '<div id="far" style="position:absolute;left:0;top:1500px;width:400px;height:300px;background:rgb(0,128,0)"></div><div id="stuck" style="position:fixed;right:0;top:0;width:100px;height:100px;background:rgb(0,0,200)"></div>');
     scrollTo(0, 1400);
   });
   channel.setTool("pencil");
-  await page.waitForFunction(() => window.__pablo.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
   await stroke(page, line([900, 500], [1100, 500]));
   await page.keyboard.press("Enter");
   const sent = await drawn();

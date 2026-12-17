@@ -1,6 +1,6 @@
 """Taking back one change and keeping what was done after it."""
 
-from pablo.undo import take_back
+from talkman.undo import take_back
 
 BEFORE = """export default function App() {
   return (
@@ -66,9 +66,9 @@ def test_a_change_that_changed_nothing_leaves_the_file_as_it_is():
 
 import pytest  # noqa: E402
 
-from pablo.director import Director  # noqa: E402
-from pablo.ops import Edit, OpParser, Undo  # noqa: E402
-from pablo.turns import render  # noqa: E402
+from talkman.director import Director  # noqa: E402
+from talkman.ops import Edit, OpParser, Undo  # noqa: E402
+from talkman.turns import render  # noqa: E402
 from tests.test_director import FakeBrain  # noqa: E402
 
 CARD = "<div>\n  <h2>Pro</h2>\n  <p>$29</p>\n  <button>Buy</button>\n</div>\n"
@@ -116,7 +116,7 @@ async def test_one_change_is_taken_back_and_the_ones_after_it_stay(made):
     state = states(sent)[-1]
     assert state["code"] == "<div>\n  <h2>Pro</h2>\n  <p>$39</p>\n  <button>Purchase</button>\n</div>\n"
     assert (state["kind"], state["label"], state["parent"], state["cause"]) == ("edit", "Undid: Shadow", "s4", "lose the shadow")
-    assert render(d.turns.recent()).endswith('designer: lose the shadow\npablo: made s5 "Undid: Shadow". On screen: not measured.')
+    assert render(d.turns.recent()).endswith('designer: lose the shadow\ntalkman: made s5 "Undid: Shadow". On screen: not measured.')
 
 
 async def test_taking_back_the_latest_change_can_be_asked_for_without_its_name(made):
@@ -143,8 +143,8 @@ async def test_a_state_that_is_not_there_or_is_not_a_change_is_not_taken_back(ma
     await say("undo the start", Undo("s1"))
     assert len(states(sent)) == before
     text = render(d.turns.recent())
-    assert "pablo: went to take back state s99, and there is no such state" in text
-    assert "pablo: went to take back state s1, which is not a change" in text
+    assert "talkman: went to take back state s99, and there is no such state" in text
+    assert "talkman: went to take back state s1, which is not a change" in text
 
 
 async def test_a_change_that_is_no_longer_in_the_file_is_not_taken_back_twice(made):
@@ -153,7 +153,7 @@ async def test_a_change_that_is_no_longer_in_the_file_is_not_taken_back_twice(ma
     before = len(states(sent))
     await say("lose the shadow", Undo("s2"))
     assert len(states(sent)) == before
-    assert render(d.turns.recent()).endswith('pablo: went to take back state s2 "Shadow", and what it changed is no longer in the file')
+    assert render(d.turns.recent()).endswith('talkman: went to take back state s2 "Shadow", and what it changed is no longer in the file')
 
 
 async def test_taking_back_starts_from_what_the_designer_is_looking_at(made):
@@ -164,7 +164,7 @@ async def test_taking_back_starts_from_what_the_designer_is_looking_at(made):
 
 
 def test_the_fast_brain_is_told_when_to_take_back_and_when_to_go_back():
-    from pablo.prompts import FAST_PROJECT, FAST_SYSTEM
+    from talkman.prompts import FAST_PROJECT, FAST_SYSTEM
 
     for system in (FAST_SYSTEM, FAST_PROJECT):
         assert '<undo id="s12"/>' in system and '<show id="s12"/>' in system
@@ -174,7 +174,7 @@ def test_the_fast_brain_is_told_when_to_take_back_and_when_to_go_back():
 
 
 def test_what_changed_in_a_file_is_said_as_lines_taken_out_and_put_in():
-    from pablo.undo import changed_lines
+    from talkman.undo import changed_lines
 
     after = BEFORE.replace('      <button className="buy">Buy</button>', '      <button className="buy" onClick={open}>Buy</button>')
     assert changed_lines(BEFORE, after) == 'took out `<button className="buy">Buy</button>`; put in `<button className="buy" onClick={open}>Buy</button>`'
@@ -182,7 +182,7 @@ def test_what_changed_in_a_file_is_said_as_lines_taken_out_and_put_in():
 
 
 def test_a_long_change_is_cut_and_the_rest_counted():
-    from pablo.undo import changed_lines
+    from talkman.undo import changed_lines
 
     after = BEFORE + "".join(f"// note {n}\n" for n in range(30))
     text = changed_lines(BEFORE, after, max_lines=4)
@@ -190,7 +190,7 @@ def test_a_long_change_is_cut_and_the_rest_counted():
 
 
 def test_the_lines_an_edit_left_changed_are_given_by_their_numbers_in_the_new_file():
-    from pablo.undo import changed_at
+    from talkman.undo import changed_at
 
     after = BEFORE.replace('className="card"', 'className="card shadow"').replace("      <p className=\"price\">$29</p>\n", "      <p className=\"price\">$29</p>\n      <small>per month</small>\n")
     assert changed_at(BEFORE, after) == {3, 6}

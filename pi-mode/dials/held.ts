@@ -43,15 +43,15 @@ export type Out = { write: string } | { keep: true } | { stuck: true };
 
 /**
  * The dials taken out of a file as it is now, `now`, whose step left `plain`. Exactly `own` (the panel's own
- * dialled text) goes back to `plain`. Anything else has Pablo's dials baked
+ * dialled text) goes back to `plain`. Anything else has Talkman's dials baked
  * out of it with `values`, or the starts in its own configs: what else was changed in it stays. A file with no
  * dials is kept as it is; one whose dials cannot be taken out is stuck.
  */
 export function takeOut(plain: string, now: string | null, values: Values, own?: string | null): Out {
   if (now === null || now === plain) return { keep: true };
   if (own != null && now === own) return { write: plain };
-  // No call of Pablo's is left (one written by hand may be): there are no dials to take out.
-  if (!/["'`]pablo:/.test(now) || !now.includes("useDialKit")) return { keep: true };
+  // No call of Talkman's is left (one written by hand may be): there are no dials to take out.
+  if (!/["'`]talkman:/.test(now) || !now.includes("useDialKit")) return { keep: true };
   const text = bake(plain, now, values as Dialled) ?? bake(plain, now, {});
   return text === null ? { stuck: true } : { write: text };
 }

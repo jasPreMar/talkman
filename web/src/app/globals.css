@@ -5,7 +5,7 @@
   --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
 }
 
-/* Pablo's own interface follows the system's light or dark setting. The design
+/* Talkman's own interface follows the system's light or dark setting. The design
    in the canvas is separate and keeps whatever colours it was given. */
 :root {
   color-scheme: light dark;
@@ -17,19 +17,19 @@ body {
   font-family: var(--font-sans);
 }
 
-/* Pablo's own pointer, over everything of Pablo's except where text is typed. Buttons and
+/* Talkman's own pointer, over everything of Talkman's except where text is typed. Buttons and
    links would otherwise ask for the system's arrow or hand. */
-.pablo-pointer,
-.pablo-pointer :is(button, a, summary, label, [role="button"]) {
-  cursor: var(--pablo-cursor, default);
+.talkman-pointer,
+.talkman-pointer :is(button, a, summary, label, [role="button"]) {
+  cursor: var(--talkman-cursor, default);
 }
 
-/* With the pointer at rest, Pablo's own controls fade away and the design is all there is to
-   look at. What Pablo has to say (what was heard, what changed, what it could not do) stays. */
-.pablo-chrome {
+/* With the pointer at rest, Talkman's own controls fade away and the design is all there is to
+   look at. What Talkman has to say (what was heard, what changed, what it could not do) stays. */
+.talkman-chrome {
   transition: opacity 300ms ease;
 }
-[data-zen="true"] .pablo-chrome {
+[data-zen="true"] .talkman-chrome {
   opacity: 0;
   pointer-events: none;
 }

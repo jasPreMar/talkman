@@ -19,9 +19,9 @@ const MOST_KEYS = 4;
 /** The keys that save and close the recorder: neither can be a shortcut by itself. */
 const KEPT = new Set(["Enter", "Escape"]);
 
-/** Where the settings are kept: `PABLO_SETTINGS` names another file. */
+/** Where the settings are kept: `TALKMAN_SETTINGS` names another file. */
 export function settingsFile(): string {
-  return process.env.PABLO_SETTINGS || join(homedir(), ".pablo", "settings.json");
+  return process.env.TALKMAN_SETTINGS || join(homedir(), ".talkman", "settings.json");
 }
 
 /** What is given as shortcuts, taken only where it is shortcuts: each a few keys, none twice. */

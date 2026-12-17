@@ -1,6 +1,6 @@
 // Dials in one strict shape, checked and baked by reading the text, never by asking a model.
 //
-// The side agent may add one `const NAME = useDialKit("Title", { ... }, { id: "pablo:..." })` to a component,
+// The side agent may add one `const NAME = useDialKit("Title", { ... }, { id: "talkman:..." })` to a component,
 // read each value as `NAME.key` or `NAME.folder.key`, import `useDialKit` from dialkit, and give the file
 // "use client" as its first line. `check` says whether a file kept to that. `bake` puts the dialled values in
 // place of the reads and takes the rest away again, so nothing of DialKit is left.
@@ -540,7 +540,7 @@ function shape(plain: string, dialled: string, stop: Stop = {}): Shape | string 
     if (left > 0) handwritten.set(text, left - 1);
     else ours.push(call);
   }
-  if (!ours.length) return no("no useDialKit with a pablo: id was added");
+  if (!ours.length) return no("no useDialKit with a talkman: id was added");
 
   for (const { k, close } of ours) {
     if (is(ts[k - 2], "}") || is(ts[k - 2], "]")) return no("the values of useDialKit are destructured", ts[k]);
@@ -574,7 +574,7 @@ function shape(plain: string, dialled: string, stop: Stop = {}): Shape | string 
     const idLit = options.find(([key]) => key === "id")?.[1];
     if (!idLit) return no(`useDialKit("${title.v}") has no id`, ts[k]);
     if (idLit.k !== "str") return no(`the id of useDialKit("${title.v}") is not written out`, ts[k]);
-    if (!idLit.v.startsWith("pablo:")) return no(`the id "${idLit.v}" does not start with pablo:`, ts[k]);
+    if (!idLit.v.startsWith("talkman:")) return no(`the id "${idLit.v}" does not start with talkman:`, ts[k]);
     if (options.length > 1) return no(`useDialKit("${title.v}") has options other than its id`, ts[k]);
     const id = idLit.v;
     if (ids.has(id)) return no(`the id "${id}" is used twice`, ts[k]);
@@ -704,7 +704,7 @@ function clean(out: string, panels: Panel[], edits: Edit[]): boolean {
   const ts = tokenize(out);
   if (!ts) return false;
   const calls = callsOf(ts);
-  if (calls.some(({ k, close }) => ts.slice(k, close).some((tok) => tok.t === "str" && tok.v.startsWith("pablo:")))) return false;
+  if (calls.some(({ k, close }) => ts.slice(k, close).some((tok) => tok.t === "str" && tok.v.startsWith("talkman:")))) return false;
   const imported = imports(ts).some((imp) => fromDialkit(imp) && imp.specs.some((spec) => spec.local === "useDialKit" && !spec.typed));
   if (!imported && ts.some((tok) => word(tok, "useDialKit"))) return false;
   const moved = (pos: number) => pos + edits.filter((edit) => edit.e <= pos).reduce((sum, edit) => sum + edit.text.length - (edit.e - edit.s), 0);
@@ -737,8 +737,8 @@ export function check(plain: string, dialled: string): Checked {
 }
 
 /**
- * The file as it is now, `dialled`, with Pablo's dials taken out and each read written as its value. `plain`
- * is the step's text, used only to tell Pablo's calls from ones written by hand: a change made beside the
+ * The file as it is now, `dialled`, with Talkman's dials taken out and each read written as its value. `plain`
+ * is the step's text, used only to tell Talkman's calls from ones written by hand: a change made beside the
  * dials is kept. A dial with no value told is written as its config starts it. Null when a value is of the
  * wrong kind, a start cannot be read, or the file is not in shape.
  */
@@ -830,7 +830,7 @@ function folds(dialled: string, templates: Template[], reads: Read[], chosen: Ma
 }
 
 /**
- * Values a page tells, read for these panels. A panel may be named with or without `pablo:`, and its values
+ * Values a page tells, read for these panels. A panel may be named with or without `talkman:`, and its values
  * given with folder paths flat ("shadow.blur") or as nested objects; nested ones are laid flat down to each
  * dial's own path, so a spring stays whole. What is not a panel or a dial here is left out.
  */
@@ -838,7 +838,7 @@ export function heard(told: unknown, dials: Dial[]): Values {
   const out: Values = {};
   if (!told || typeof told !== "object") return out;
   for (const [key, given] of Object.entries(told as Record<string, unknown>)) {
-    const id = key.startsWith("pablo:") ? key : `pablo:${key}`;
+    const id = key.startsWith("talkman:") ? key : `talkman:${key}`;
     const dial = dials.find((one) => one.id === id);
     if (!dial || !given || typeof given !== "object" || Array.isArray(given)) continue;
     const paths = new Set(dial.paths);

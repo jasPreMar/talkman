@@ -12,41 +12,41 @@ import { notices, start } from "./rpc.mjs";
 const ORIGIN = "http://localhost:3400";
 const NOT_KEPT_LINE = "The dialled values were not kept.";
 const PAGE = 'export default function Page() {\n  return <main className="page"><h1>Welcome</h1></main>;\n}\n';
-const LAYOUT = 'import PabloDials from "./pablo-dials";\n\nexport default function Layout({ children }) {\n  return <body>{children}<PabloDials /></body>;\n}\n';
+const LAYOUT = 'import TalkmanDials from "./talkman-dials";\n\nexport default function Layout({ children }) {\n  return <body>{children}<TalkmanDials /></body>;\n}\n';
 const BARE_LAYOUT = "export default function Layout({ children }) {\n  return <body>{children}</body>;\n}\n";
-const MOUNTED = '"use client";\nexport default function PabloDials() {\n  return null;\n}\n';
+const MOUNTED = '"use client";\nexport default function TalkmanDials() {\n  return null;\n}\n';
 const edit = (path, oldText, newText) => ({ name: "edit", arguments: { path, edits: [{ oldText, newText }] } });
 
 const open = [];
 afterEach(async () => {
   for (const close of open.splice(0).reverse()) await close();
-  delete process.env.PABLO_PAGE_PORT;
-  delete process.env.PABLO_SETTINGS;
+  delete process.env.TALKMAN_PAGE_PORT;
+  delete process.env.TALKMAN_SETTINGS;
 });
 
 /**
- * A React app with DialKit 3 and Pablo's mount rendered from its root, unless `bare` (no mount, no
+ * A React app with DialKit 3 and Talkman's mount rendered from its root, unless `bare` (no mount, no
  * DialKit) or `react: false`. pi is started in it in the mode, with the page's channel on a port of the
  * test's own. Drawing a change while it is typed is off, so the files hold only what was made.
  */
 async function project(script, { bare = false, react = true, cwd: given, fresh = false, ...options } = {}) {
   const port = options.port ?? (await freePort());
-  process.env.PABLO_PAGE_PORT = String(port);
-  const cwd = given ?? mkdtempSync(join(tmpdir(), "pablo-dials-app-"));
+  process.env.TALKMAN_PAGE_PORT = String(port);
+  const cwd = given ?? mkdtempSync(join(tmpdir(), "talkman-dials-app-"));
   // `fresh`: a folder the test made, empty, to be made an app here.
   if (!given || fresh) {
-    process.env.PABLO_SETTINGS = join(cwd, "pablo-settings.json");
+    process.env.TALKMAN_SETTINGS = join(cwd, "talkman-settings.json");
     mkdirSync(join(cwd, "src"));
     writeFileSync(join(cwd, "package.json"), JSON.stringify({ name: "app", dependencies: react ? { react: "19.0.0" } : { lodash: "4.0.0" } }));
     writeFileSync(join(cwd, "src/page.jsx"), PAGE);
     if (react && !bare) {
       mkdirSync(join(cwd, "node_modules/dialkit"), { recursive: true });
       writeFileSync(join(cwd, "node_modules/dialkit/package.json"), JSON.stringify({ name: "dialkit", version: "3.0.0" }));
-      writeFileSync(join(cwd, "src/pablo-dials.jsx"), MOUNTED);
+      writeFileSync(join(cwd, "src/talkman-dials.jsx"), MOUNTED);
       writeFileSync(join(cwd, "src/layout.jsx"), LAYOUT);
     } else writeFileSync(join(cwd, "src/layout.jsx"), BARE_LAYOUT);
   }
-  const pi = await start({ cwd, script, args: ["--pablo"], ...options, env: { PABLO_STREAM: "0", ...options.env } });
+  const pi = await start({ cwd, script, args: ["--talkman"], ...options, env: { TALKMAN_STREAM: "0", ...options.env } });
   open.push(async () => {
     await pi.stop();
     if (!given || fresh) rmSync(cwd, { recursive: true, force: true });
@@ -166,7 +166,7 @@ test("in an app without React the tool is none, says why, and stays off", async 
 });
 
 test("on or off is kept with the session", async () => {
-  const home = mkdtempSync(join(tmpdir(), "pablo-dials-home-"));
+  const home = mkdtempSync(join(tmpdir(), "talkman-dials-home-"));
   open.push(async () => rmSync(home, { recursive: true, force: true }));
   const first = await project([{ says: "hello", then: [{ text: "hi" }] }], { home, session: true });
   await first.pi.prompt("/dials");
@@ -182,7 +182,7 @@ test("on or off is kept with the session", async () => {
 
 /** A pretend install program, run in the app's folder: it does what `body` says. */
 function installer(body) {
-  const dir = mkdtempSync(join(tmpdir(), "pablo-dials-install-"));
+  const dir = mkdtempSync(join(tmpdir(), "talkman-dials-install-"));
   open.push(async () => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "install.sh");
   writeFileSync(path, `#!/bin/sh\n${body}\n`);
@@ -190,7 +190,7 @@ function installer(body) {
   return path;
 }
 const INSTALLS = `mkdir -p node_modules/dialkit && echo '{"name":"dialkit","version":"3.0.0"}' > node_modules/dialkit/package.json`;
-/** The side agent's reply when it is asked to render Pablo's file from the app's root. */
+/** The side agent's reply when it is asked to render Talkman's file from the app's root. */
 const ROOTS = {
   says: "Render it from the app's root",
   then: [
@@ -201,8 +201,8 @@ const ROOTS = {
           arguments: {
             path: "src/layout.jsx",
             edits: [
-              { oldText: "export default function Layout", newText: 'import PabloDials from "./pablo-dials";\n\nexport default function Layout' },
-              { oldText: "{children}</body>", newText: "{children}<PabloDials /></body>" },
+              { oldText: "export default function Layout", newText: 'import TalkmanDials from "./talkman-dials";\n\nexport default function Layout' },
+              { oldText: "{children}</body>", newText: "{children}<TalkmanDials /></body>" },
             ],
           },
         },
@@ -211,25 +211,25 @@ const ROOTS = {
   ],
 };
 
-test("setting an app up: dialkit installed, Pablo's file written and rendered from the root as one step, which undo takes back with the tool", async () => {
-  const { pi, at, read, cwd } = await project([ROOTS], { bare: true, env: { PABLO_DIALS_INSTALL: installer(INSTALLS) } });
+test("setting an app up: dialkit installed, Talkman's file written and rendered from the root as one step, which undo takes back with the tool", async () => {
+  const { pi, at, read, cwd } = await project([ROOTS], { bare: true, env: { TALKMAN_DIALS_INSTALL: installer(INSTALLS) } });
   const seen = await page(at);
   await seen.until((state) => state.working === false);
   await pi.prompt("/dials");
   await seen.until((state) => state.dials === "on");
   await seen.line("Installed dialkit.");
   assert.ok(existsSync(join(cwd, "node_modules/dialkit/package.json")));
-  assert.match(read("src/pablo-dials.jsx"), /DialRoot/);
-  assert.match(read("src/layout.jsx"), /import PabloDials from "\.\/pablo-dials";/);
+  assert.match(read("src/talkman-dials.jsx"), /DialRoot/);
+  assert.match(read("src/layout.jsx"), /import TalkmanDials from "\.\/talkman-dials";/);
   await pi.prompt("/undo");
   await seen.until((state) => !("dials" in state));
   await seen.line("Dials are off.");
-  assert.equal(existsSync(join(cwd, "src/pablo-dials.jsx")), false);
+  assert.equal(existsSync(join(cwd, "src/talkman-dials.jsx")), false);
   assert.equal(read("src/layout.jsx"), BARE_LAYOUT);
 });
 
 test("an install that fails leaves the tool off and says why, and does not hold up what is asked next", async () => {
-  const { pi, at } = await project([{ says: "hello", then: [{ text: "hi" }] }], { bare: true, env: { PABLO_DIALS_INSTALL: installer("sleep 1\necho no network\nexit 1") } });
+  const { pi, at } = await project([{ says: "hello", then: [{ text: "hi" }] }], { bare: true, env: { TALKMAN_DIALS_INSTALL: installer("sleep 1\necho no network\nexit 1") } });
   const seen = await page(at);
   await seen.until((state) => state.working === false);
   await pi.prompt("/dials");
@@ -240,13 +240,13 @@ test("an install that fails leaves the tool off and says why, and does not hold 
   assert.ok(!seen.told.some((state) => state.dials === "on"));
 });
 
-test("a side agent that adds no line to the root: Pablo's file is taken away again and the tool is off", async () => {
-  const { pi, at, cwd, read } = await project([{ says: "Render it from the app's root", then: [{ text: "" }] }], { bare: true, env: { PABLO_DIALS_INSTALL: installer(INSTALLS) } });
+test("a side agent that adds no line to the root: Talkman's file is taken away again and the tool is off", async () => {
+  const { pi, at, cwd, read } = await project([{ says: "Render it from the app's root", then: [{ text: "" }] }], { bare: true, env: { TALKMAN_DIALS_INSTALL: installer(INSTALLS) } });
   const seen = await page(at);
   await seen.until((state) => state.working === false);
   await pi.prompt("/dials");
   await seen.line("No panel: the app's root was not found.");
-  assert.equal(existsSync(join(cwd, "src/pablo-dials.jsx")), false);
+  assert.equal(existsSync(join(cwd, "src/talkman-dials.jsx")), false);
   assert.equal(read("src/layout.jsx"), BARE_LAYOUT);
   assert.ok(!seen.told.some((state) => state.dials === "on"));
 });
@@ -254,9 +254,9 @@ test("a side agent that adds no line to the root: Pablo's file is taken away aga
 // A run that changes the page, and what the side agent may make of it.
 const GREETED = PAGE.replace("Welcome", "Hello");
 const LINE = '  return <main className="page"><h1>Hello</h1></main>;';
-const DIALLED = `import { useDialKit } from "dialkit";\nexport default function Page() {\n  const d = useDialKit("Page", { size: [32, 8, 96] }, { id: "pablo:page" });\n  return <main className="page"><h1 style={{ fontSize: d.size }}>Hello</h1></main>;\n}\n`;
+const DIALLED = `import { useDialKit } from "dialkit";\nexport default function Page() {\n  const d = useDialKit("Page", { size: [32, 8, 96] }, { id: "talkman:page" });\n  return <main className="page"><h1 style={{ fontSize: d.size }}>Hello</h1></main>;\n}\n`;
 const BAKED_40 = GREETED.replace("<h1>", "<h1 style={{ fontSize: 40 }}>");
-/** The step's text with the dials taken out as their config starts them, where the file was not exactly Pablo's. */
+/** The step's text with the dials taken out as their config starts them, where the file was not exactly Talkman's. */
 const OUT_32 = GREETED.replace("<h1>", "<h1 style={{ fontSize: 32 }}>");
 /** The main model's reply to `words`: the page's heading changed from `from` to `to`. */
 const run = (words, from = "Welcome", to = "Hello") => ({ says: words, then: [{ calls: [edit("src/page.jsx", from, to)] }] });
@@ -282,7 +282,7 @@ const NO_EDIT = "No panel: no dials were added for this change.";
 /** The record of each side agent the session has, once there is one. */
 async function outcomes(entries) {
   let found = [];
-  await eventually(() => (found = entries().filter((entry) => entry.customType === "pablo-dials-made").map((entry) => entry.data)).length > 0);
+  await eventually(() => (found = entries().filter((entry) => entry.customType === "talkman-dials-made").map((entry) => entry.data)).length > 0);
   return found;
 }
 
@@ -488,7 +488,7 @@ test("a side agent stopped by a new request while it puts its work right leaves 
   const [made] = await outcomes(entries);
   assert.equal(made.outcome, "new change");
   assert.equal(read("src/page.jsx"), GREETED.replace("Hello", "Hi"));
-  assert.ok(await eventually(() => !readdirSync(tmpdir()).some((name) => name.startsWith(`pablo-dials-${pi.pid}-`))), "the folder is removed");
+  assert.ok(await eventually(() => !readdirSync(tmpdir()).some((name) => name.startsWith(`talkman-dials-${pi.pid}-`))), "the folder is removed");
   await seen.until((state) => state.dials === "on");
 });
 
@@ -503,7 +503,7 @@ test("a side agent that makes no edit: that is said and recorded", async () => {
 });
 
 test("a side agent that takes longer than the limit: it is ended, and that is said and recorded", async () => {
-  const { pi, seen, entries } = await dialling([side("greet", [{ wait: 6000, calls: [edit("src/page.jsx", GREETED, DIALLED)] }]), run("greet")], { session: true, env: { PABLO_DIALS_LONGEST: "1500" } });
+  const { pi, seen, entries } = await dialling([side("greet", [{ wait: 6000, calls: [edit("src/page.jsx", GREETED, DIALLED)] }]), run("greet")], { session: true, env: { TALKMAN_DIALS_LONGEST: "1500" } });
   await pi.prompt("greet");
   await seen.until((state) => state.dials === "making");
   await seen.line("No panel: making it took longer than 1.5 seconds.");
@@ -639,7 +639,7 @@ test("a request that joins a run and changes a file: only the last step gets a p
 });
 
 test("a step that changed a file beside the app's folder gets a panel in that file, and the real file is untouched while it is made", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "pablo-dials-app-"));
+  const cwd = mkdtempSync(join(tmpdir(), "talkman-dials-app-"));
   const beside = `${cwd}-beside`;
   open.push(async () => rmSync(beside, { recursive: true, force: true }));
   mkdirSync(beside);
@@ -699,8 +699,8 @@ async function panelUp(more = [], options = {}) {
 
 test("values dialled in are baked into plain code when the next request starts, and become what the step left", async () => {
   const { pi, dials, read } = await panelUp([run("smaller", "fontSize: 40 }}>Hello", "fontSize: 40 }}>Hi")]);
-  assert.equal((await dials({ "pablo:page": { size: 32 } })).status, 200);
-  await dials({ "pablo:page": { size: 40 } });
+  assert.equal((await dials({ "talkman:page": { size: 32 } })).status, 200);
+  await dials({ "talkman:page": { size: 40 } });
   await pi.prompt("smaller");
   assert.equal(read("src/page.jsx"), BAKED_40.replace(">Hello<", ">Hi<"), "the new run's edit was made on the baked file");
   // With the tool off, undo puts no panel back, so the files show what each step left.
@@ -711,7 +711,7 @@ test("values dialled in are baked into plain code when the next request starts, 
   assert.equal(read("src/page.jsx"), PAGE);
 });
 
-test("values told nested, with the panel named without pablo:, bake as the same values told flat", async () => {
+test("values told nested, with the panel named without talkman:, bake as the same values told flat", async () => {
   const made = await panelUp([anything()]);
   await made.dials({ page: { size: 32 } });
   await made.dials({ page: { size: 40 } });
@@ -720,7 +720,7 @@ test("values told nested, with the panel named without pablo:, bake as the same 
 
 // A run that gives the heading a size class, and a side agent that rewrites the class into a style read from a dial.
 const CLASSED = PAGE.replace("<h1>Welcome", '<h1 className="text-2xl">Hello');
-const REWRITTEN = `import { useDialKit } from "dialkit";\nexport default function Page() {\n  const d = useDialKit("Page", { size: [24, 8, 96] }, { id: "pablo:page" });\n  return <main className="page"><h1 style={{ fontSize: d.size }}>Hello</h1></main>;\n}\n`;
+const REWRITTEN = `import { useDialKit } from "dialkit";\nexport default function Page() {\n  const d = useDialKit("Page", { size: [24, 8, 96] }, { id: "talkman:page" });\n  return <main className="page"><h1 style={{ fontSize: d.size }}>Hello</h1></main>;\n}\n`;
 async function classPanel() {
   const made = await dialling([
     side("classed", [{ calls: [edit("src/page.jsx", CLASSED, REWRITTEN)] }]),
@@ -736,20 +736,20 @@ async function classPanel() {
 
 test("a panel made by rewriting a class, unmoved: the next request finds the file byte for byte as the step left it", async () => {
   const made = await classPanel();
-  await made.dials({ "pablo:page": { size: 24 } });
+  await made.dials({ "talkman:page": { size: 24 } });
   assert.equal(await during(made, "anything"), CLASSED);
 });
 
 test("a panel made by rewriting a class, moved: the baked file has the value inline and no dial code", async () => {
   const made = await classPanel();
-  await made.dials({ "pablo:page": { size: 24 } });
-  await made.dials({ "pablo:page": { size: 40 } });
+  await made.dials({ "talkman:page": { size: 24 } });
+  await made.dials({ "talkman:page": { size: 40 } });
   assert.equal(await during(made, "anything"), REWRITTEN.split("\n").slice(1).join("\n").replace(/  const d = .*\n/, "").replace("d.size", "40"));
 });
 
 test("a panel made by rewriting a class, unmoved but reformatted by something else: the dials are taken out and the reformatting kept", async () => {
   const { pi, dials, read, cwd } = await classPanel();
-  await dials({ "pablo:page": { size: 24 } });
+  await dials({ "talkman:page": { size: 24 } });
   writeFileSync(join(cwd, "src/page.jsx"), REWRITTEN.replace("\n  return <main", "\n    return <main"));
   await pi.prompt("anything");
   assert.equal(read("src/page.jsx"), 'export default function Page() {\n    return <main className="page"><h1 style={{ fontSize: 24 }}>Hello</h1></main>;\n}\n');
@@ -758,8 +758,8 @@ test("a panel made by rewriting a class, unmoved but reformatted by something el
 test("what is pointed at below the dials is told to the model at its line in the baked file", async () => {
   const made = await panelUp([anything()]);
   const { pi, dials, say } = made;
-  await dials({ "pablo:page": { size: 32 } });
-  await dials({ "pablo:page": { size: 40 } });
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
   // The page shows the dialled file: the heading is on its fourth line.
   await say({ type: "pointed", kept: true, all: [{ tag: "h1", text: "Hello", file: "src/page.jsx", line: 4 }] });
   assert.equal(await during(made, "anything"), BAKED_40);
@@ -770,7 +770,7 @@ test("what is pointed at below the dials is told to the model at its line in the
 
 test("with nothing moved, the next request finds the file as the step left it, byte for byte", async () => {
   const { pi, dials, read } = await panelUp([run("smaller", "<h1>Hello</h1>", "<h1>Hi</h1>")]);
-  await dials({ "pablo:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 32 } });
   await pi.prompt("smaller");
   assert.equal(read("src/page.jsx"), GREETED.replace(">Hello<", ">Hi<"), "the new run's edit was made on the plain file");
   await pi.prompt("/dials");
@@ -780,8 +780,8 @@ test("with nothing moved, the next request finds the file as the step left it, b
 
 test("switching the tool off bakes what was dialled", async () => {
   const { pi, dials, read, seen } = await panelUp();
-  await dials({ "pablo:page": { size: 32 } });
-  await dials({ "pablo:page": { size: 40 } });
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
   await pi.prompt("/dials");
   await seen.until((state) => !("dials" in state));
   assert.equal(read("src/page.jsx"), BAKED_40);
@@ -789,16 +789,16 @@ test("switching the tool off bakes what was dialled", async () => {
 
 test("switching the mode off bakes what was dialled", async () => {
   const { pi, dials, read } = await panelUp();
-  await dials({ "pablo:page": { size: 32 } });
-  await dials({ "pablo:page": { size: 40 } });
-  await pi.prompt("/pablo");
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
+  await pi.prompt("/talkman");
   assert.equal(read("src/page.jsx"), BAKED_40);
 });
 
 test("closing pi bakes what was dialled", async () => {
   const { pi, dials, read } = await panelUp();
-  await dials({ "pablo:page": { size: 32 } });
-  await dials({ "pablo:page": { size: 40 } });
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
   await pi.stop();
   assert.equal(read("src/page.jsx"), BAKED_40);
 });
@@ -808,8 +808,8 @@ const DIALLED_HI = DIALLED.replace("[32, 8, 96]", "[40, 8, 96]").replace(">Hello
 
 test("undo brings back the panel the step before had, with its values; a redo after a dial moved there says the values were not kept", async () => {
   const { pi, dials, read, seen } = await panelUp([dialsIn("smaller", BAKED_40_HI, DIALLED_HI), run("smaller", "fontSize: 40 }}>Hello", "fontSize: 40 }}>Hi")]);
-  await dials({ "pablo:page": { size: 32 } });
-  await dials({ "pablo:page": { size: 40 } });
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
   await pi.prompt("smaller");
   await seen.until((state) => state.dials === "making");
   await seen.until((state) => state.dials === "on");
@@ -817,16 +817,16 @@ test("undo brings back the panel the step before had, with its values; a redo af
   await pi.prompt("/undo");
   assert.equal(read("src/page.jsx"), DIALLED, "the first request's dials are back");
   const set = await seen.until((state) => state.dialSet);
-  assert.deepEqual(set.dialSet, { "pablo:page": { size: 40 } });
-  await dials({ "pablo:page": { size: 40 } });
-  await dials({ "pablo:page": { size: 50 } });
+  assert.deepEqual(set.dialSet, { "talkman:page": { size: 40 } });
+  await dials({ "talkman:page": { size: 40 } });
+  await dials({ "talkman:page": { size: 50 } });
   await pi.prompt("/redo");
   assert.equal(read("src/page.jsx"), DIALLED_HI, "the second request's dials are back");
   await seen.line(NOT_KEPT_LINE);
   // What was said not kept is not kept: the panel undo brings back again has the values it started with.
   await pi.prompt("/undo");
-  const again = await seen.until((state) => state.line === "Took back the last change: src/page.jsx." && state.dialSet?.["pablo:page"] !== undefined);
-  assert.deepEqual(again.dialSet, { "pablo:page": { size: 40 } });
+  const again = await seen.until((state) => state.line === "Took back the last change: src/page.jsx." && state.dialSet?.["talkman:page"] !== undefined);
+  assert.deepEqual(again.dialSet, { "talkman:page": { size: 40 } });
 });
 
 test("with the tool off, undo puts no panel back", async () => {
@@ -850,8 +850,8 @@ test("switching the tool on again puts back the panel the current step has", asy
 
 test("a file changed by hand while its panel is up: the next request takes the dials out of it as it is, with the values dialled, and keeps the change", async () => {
   const { pi, dials, read, seen, cwd } = await panelUp([{ says: "anything", then: [{ text: "ok" }] }]);
-  await dials({ "pablo:page": { size: 32 } });
-  await dials({ "pablo:page": { size: 40 } });
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
   writeFileSync(join(cwd, "src/page.jsx"), DIALLED.replace(">Hello<", ">Howdy<"));
   await pi.prompt("anything");
   assert.equal(read("src/page.jsx"), BAKED_40.replace(">Hello<", ">Howdy<"));
@@ -860,8 +860,8 @@ test("a file changed by hand while its panel is up: the next request takes the d
 
 test("a file reformatted while its panel is up: the next request bakes the moved value into it, keeps the reformatting, and leaves no dial code", async () => {
   const { pi, dials, read, cwd } = await panelUp([{ says: "anything", then: [{ text: "ok" }] }]);
-  await dials({ "pablo:page": { size: 32 } });
-  await dials({ "pablo:page": { size: 40 } });
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
   const reformatted = DIALLED.replace("\n  return <main", "\n\n    return <main").replace("\n}\n", "\n}\n\nexport const kept = 1;\n");
   writeFileSync(join(cwd, "src/page.jsx"), reformatted);
   await pi.prompt("anything");
@@ -878,11 +878,11 @@ test("a line added by hand while a panel is up, then undo: the dials are taken o
 });
 
 test("pi killed with a panel up: the next pi in the app puts the file back as the step left it, and says the values were not kept", async () => {
-  const home = mkdtempSync(join(tmpdir(), "pablo-dials-home-"));
+  const home = mkdtempSync(join(tmpdir(), "talkman-dials-home-"));
   open.push(async () => rmSync(home, { recursive: true, force: true }));
   const { pi, cwd, read, dials } = await panelUp([], { home });
-  await dials({ "pablo:page": { size: 32 } });
-  await dials({ "pablo:page": { size: 40 } });
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
   await pi.kill();
   assert.equal(read("src/page.jsx"), DIALLED, "a killed pi could not bake");
   const again = await project([], { home, cwd });
@@ -895,7 +895,7 @@ test("pi killed with a panel up: the next pi in the app puts the file back as th
 });
 
 test("pi killed with a panel up and a line added by hand since: the next pi takes the dials out and keeps the line", async () => {
-  const home = mkdtempSync(join(tmpdir(), "pablo-dials-home-"));
+  const home = mkdtempSync(join(tmpdir(), "talkman-dials-home-"));
   open.push(async () => rmSync(home, { recursive: true, force: true }));
   const { pi, cwd, read } = await panelUp([], { home });
   await pi.kill();
@@ -913,14 +913,14 @@ async function twoUp(more = [], options = {}) {
   const made = await dialling([dialsIn("greet", GREETED, TWO), run("greet"), ...more], options);
   await made.pi.prompt("greet");
   await made.seen.until((state) => state.dials === "on" && made.read("src/page.jsx") === TWO);
-  await made.dials({ "pablo:page": { size: 32, weight: 400 } });
-  await made.dials({ "pablo:page": { size: 40, weight: 400 } });
+  await made.dials({ "talkman:page": { size: 32, weight: 400 } });
+  await made.dials({ "talkman:page": { size: 40, weight: 400 } });
   return made;
 }
 
 test("a dial's start changed by hand in its config, nothing moved: the next request bakes what the file says now", async () => {
   const { pi, dials, read, cwd } = await panelUp([{ says: "anything", then: [{ text: "ok" }] }]);
-  await dials({ "pablo:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 32 } });
   writeFileSync(join(cwd, "src/page.jsx"), DIALLED.replace("[32, 8, 96]", "[48, 8, 96]"));
   await pi.prompt("anything");
   assert.equal(read("src/page.jsx"), GREETED.replace("<h1>", "<h1 style={{ fontSize: 48 }}>"));
@@ -941,7 +941,7 @@ test("two dials, one moved and the other's start changed by hand: undo gives eac
 });
 
 test("two dials, one moved and the other's start changed by hand, then pi killed: the next pi gives each its own value", async () => {
-  const home = mkdtempSync(join(tmpdir(), "pablo-dials-home-"));
+  const home = mkdtempSync(join(tmpdir(), "talkman-dials-home-"));
   open.push(async () => rmSync(home, { recursive: true, force: true }));
   const { pi, cwd, read } = await twoUp([], { home });
   await new Promise((done) => setTimeout(done, 300));
@@ -952,7 +952,7 @@ test("two dials, one moved and the other's start changed by hand, then pi killed
   assert.ok(!notices(again.pi.records).includes(NOT_KEPT_LINE));
 });
 
-test("Pablo's call taken out by hand while its panel is up: the next request leaves the file, and nothing is said stuck", async () => {
+test("Talkman's call taken out by hand while its panel is up: the next request leaves the file, and nothing is said stuck", async () => {
   const { pi, read, cwd, seen } = await panelUp([{ says: "anything", then: [{ text: "ok" }] }]);
   const mine = DIALLED.replace(/  const d = .*\n/, "").replace("d.size", "50");
   writeFileSync(join(cwd, "src/page.jsx"), mine);
@@ -979,7 +979,7 @@ test("the side agent uses the session's model, or the one /dials model names, un
 });
 
 test("pi killed while a panel is being made: the file is as the step left it, and the next pi says nothing", async () => {
-  const home = mkdtempSync(join(tmpdir(), "pablo-dials-home-"));
+  const home = mkdtempSync(join(tmpdir(), "talkman-dials-home-"));
   open.push(async () => rmSync(home, { recursive: true, force: true }));
   const { pi, cwd, read, seen } = await dialling([slowSide("greet", 1500), run("greet")], { home });
   await pi.prompt("greet");
@@ -989,7 +989,7 @@ test("pi killed while a panel is being made: the file is as the step left it, an
   const again = await project([], { home, cwd });
   await new Promise((done) => setTimeout(done, 1500));
   // Whatever the killed pi left of the side agent's folder is gone once the next pi has started.
-  assert.deepEqual(readdirSync(tmpdir()).filter((name) => name.startsWith(`pablo-dials-${pi.pid}-`)), []);
+  assert.deepEqual(readdirSync(tmpdir()).filter((name) => name.startsWith(`talkman-dials-${pi.pid}-`)), []);
   const said = notices(again.pi.records);
   assert.ok(!said.some((line) => line === NOT_KEPT_LINE || line.startsWith("Some dial code") || line.startsWith("No panel")), JSON.stringify(said));
   assert.equal(read("src/page.jsx"), GREETED);
@@ -1013,8 +1013,8 @@ test("two quick switches while a panel is being made end with the tool on, and n
 
 test("a panel up, a dial moved, a request that changes nothing: during it the file holds the baked value; after it the panel is back with the moved value, and a later change bakes it", async () => {
   const { pi, dials, read, seen } = await panelUp([anything(), run("smaller", "fontSize: 40 }}>Hello", "fontSize: 40 }}>Hi")]);
-  await dials({ "pablo:page": { size: 32 } });
-  await dials({ "pablo:page": { size: 40 } });
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
   const texts = [];
   const asked = pi.prompt("anything");
   await seen.until((state) => state.working === true);
@@ -1030,7 +1030,7 @@ test("a panel up, a dial moved, a request that changes nothing: during it the fi
   // The panel may be back before pi says the run is over: its text can only come last.
   assert.deepEqual(texts.at(-1) === DIALLED ? texts.slice(0, -1) : texts, [BAKED_40], "the baked value, and no dial code, while the request ran");
   const back = await seen.until((state) => state.dialSet);
-  assert.deepEqual(back.dialSet, { "pablo:page": { size: 40 } });
+  assert.deepEqual(back.dialSet, { "talkman:page": { size: 40 } });
   assert.equal(read("src/page.jsx"), DIALLED, "the panel is back");
   await pi.prompt("smaller");
   assert.equal(read("src/page.jsx"), BAKED_40_HI, "a later change bakes the moved value");
@@ -1040,8 +1040,8 @@ test("a panel up, a dial moved, a request that changes nothing: during it the fi
 test("a request that changes nothing, stopped midway, gives the panel back too", async () => {
   // "smaller" is matched first: what was stopped is still in what pi asks next.
   const { pi, dials, read, seen, say } = await panelUp([run("smaller", "fontSize: 40 }}>Hello", "fontSize: 40 }}>Hi"), anything(5000)]);
-  await dials({ "pablo:page": { size: 32 } });
-  await dials({ "pablo:page": { size: 40 } });
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
   const asked = pi.prompt("anything");
   await seen.until((state) => state.working === true);
   assert.equal(read("src/page.jsx"), BAKED_40);
@@ -1049,7 +1049,7 @@ test("a request that changes nothing, stopped midway, gives the panel back too",
   const { records } = await asked;
   assert.equal(records.find((entry) => entry.record.type === "agent_settled").record.aborted, true);
   const back = await seen.until((state) => state.dialSet);
-  assert.deepEqual(back.dialSet, { "pablo:page": { size: 40 } });
+  assert.deepEqual(back.dialSet, { "talkman:page": { size: 40 } });
   assert.equal(read("src/page.jsx"), DIALLED);
   await pi.prompt("smaller");
   assert.equal(read("src/page.jsx"), BAKED_40_HI);
@@ -1057,8 +1057,8 @@ test("a request that changes nothing, stopped midway, gives the panel back too",
 
 test("undo during a request that changes nothing stops it, takes back nothing, and the panel is back with its moved value", async () => {
   const { pi, dials, read, seen, say } = await panelUp([anything(5000)]);
-  await dials({ "pablo:page": { size: 32 } });
-  await dials({ "pablo:page": { size: 40 } });
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
   const asked = pi.prompt("anything");
   await seen.until((state) => state.working === true);
   assert.equal(read("src/page.jsx"), BAKED_40);
@@ -1066,7 +1066,7 @@ test("undo during a request that changes nothing stops it, takes back nothing, a
   await asked;
   await seen.line("Stopped before it changed anything.");
   const back = await seen.until((state) => state.dialSet);
-  assert.deepEqual(back.dialSet, { "pablo:page": { size: 40 } });
+  assert.deepEqual(back.dialSet, { "talkman:page": { size: 40 } });
   assert.equal(read("src/page.jsx"), DIALLED);
   await pi.prompt("/dials");
   assert.equal(read("src/page.jsx"), BAKED_40);
@@ -1077,8 +1077,8 @@ const MINE = (text) => text.replace("\n}\n", "\n}\n// mine\n");
 /** A panel up, a dial moved to 40, and given back by a request that changes nothing. */
 async function givenBack(more = [], options = {}) {
   const made = await panelUp([anything(), ...more], options);
-  await made.dials({ "pablo:page": { size: 32 } });
-  await made.dials({ "pablo:page": { size: 40 } });
+  await made.dials({ "talkman:page": { size: 32 } });
+  await made.dials({ "talkman:page": { size: 40 } });
   await made.pi.prompt("anything");
   await made.seen.until((state) => state.dialSet);
   assert.equal(made.read("src/page.jsx"), DIALLED);
@@ -1096,8 +1096,8 @@ test("a panel given back, then a line added by hand: the next request bakes the 
 test("a panel undo put back on after its values were baked, then a line added by hand: the next request bakes the dialled value", async () => {
   // The side agent's reply is first: its request holds "smaller" too, and must not be given the run's edit.
   const { pi, read, cwd, dials, seen } = await panelUp([side("smaller", [{ text: "" }]), run("smaller", "fontSize: 40 }}>Hello", "fontSize: 40 }}>Hi"), anything()]);
-  await dials({ "pablo:page": { size: 32 } });
-  await dials({ "pablo:page": { size: 40 } });
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
   await pi.prompt("smaller");
   assert.equal(read("src/page.jsx"), BAKED_40_HI);
   await seen.line(NO_EDIT);
@@ -1109,7 +1109,7 @@ test("a panel undo put back on after its values were baked, then a line added by
 });
 
 test("pi killed with a given-back panel up and a line added by hand: the next pi bakes the dialled value and keeps the line", async () => {
-  const home = mkdtempSync(join(tmpdir(), "pablo-dials-home-"));
+  const home = mkdtempSync(join(tmpdir(), "talkman-dials-home-"));
   open.push(async () => rmSync(home, { recursive: true, force: true }));
   const { pi, read, cwd } = await givenBack([], { home });
   // The record of the panel given back is on disk before the line is added.
@@ -1122,11 +1122,11 @@ test("pi killed with a given-back panel up and a line added by hand: the next pi
 });
 
 test("pi killed while a panel is given back: a session carried on finds plain code with the dialled value, says nothing wrong, and can undo and redo it", async () => {
-  const home = mkdtempSync(join(tmpdir(), "pablo-dials-home-"));
+  const home = mkdtempSync(join(tmpdir(), "talkman-dials-home-"));
   open.push(async () => rmSync(home, { recursive: true, force: true }));
   const { pi, dials, read, seen, cwd } = await panelUp([anything(5000)], { home, session: true });
-  await dials({ "pablo:page": { size: 32 } });
-  await dials({ "pablo:page": { size: 40 } });
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
   void pi.prompt("anything").catch(() => {});
   await seen.until((state) => state.working === true);
   assert.equal(read("src/page.jsx"), BAKED_40);
@@ -1156,12 +1156,12 @@ const sideAsk = (pi, words) => JSON.stringify(pi.requests().filter((request) => 
 
 test("a change to another file: the panel that was up is back with its values before any side agent answers, and undo and redo move between the two panels", async () => {
   const { pi, dials, read, seen } = await panelUp([side("restyle", [{ wait: 1500, text: "" }]), restyle("restyle")]);
-  await dials({ "pablo:page": { size: 32 } });
-  await dials({ "pablo:page": { size: 40 } });
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
   const before = seen.told.length;
   await pi.prompt("restyle");
   const back = await seen.until((state) => state.dialSet);
-  assert.deepEqual(back.dialSet, { "pablo:page": { size: 40 } });
+  assert.deepEqual(back.dialSet, { "talkman:page": { size: 40 } });
   assert.equal(read("src/page.jsx"), DIALLED, "the dials are in the file again");
   assert.equal(read("src/layout.jsx"), RESTYLED);
   assert.equal(seen.told.slice(before).some((state) => state.dials === undefined && "dials" in state), false);
@@ -1184,7 +1184,7 @@ test("a change to another file: the panel that was up is back with its values be
 
 // A page of several lines, so that a later change can be made beside the dials.
 const TALL = 'export default function Page() {\n  return (\n    <main className="page">\n      <h1>Hello</h1>\n      <p>One</p>\n    </main>\n  );\n}\n';
-const TALL_DIALLED = `import { useDialKit } from "dialkit";\nexport default function Page() {\n  const d = useDialKit("Page", { size: [32, 8, 96] }, { id: "pablo:page" });\n  return (\n    <main className="page">\n      <h1 style={{ fontSize: d.size }}>Hello</h1>\n      <p>One</p>\n    </main>\n  );\n}\n`;
+const TALL_DIALLED = `import { useDialKit } from "dialkit";\nexport default function Page() {\n  const d = useDialKit("Page", { size: [32, 8, 96] }, { id: "talkman:page" });\n  return (\n    <main className="page">\n      <h1 style={{ fontSize: d.size }}>Hello</h1>\n      <p>One</p>\n    </main>\n  );\n}\n`;
 const TALL_40 = TALL.replace("<h1>", "<h1 style={{ fontSize: 40 }}>");
 const TALL_BOTH = TALL_DIALLED.replace("{ size: [32, 8, 96] }", "{ size: [40, 8, 96], gap: [8, 0, 40] }").replace("<p>One</p>", "<p style={{ marginTop: d.gap }}>Two</p>");
 /** The tool on, a page of several lines made, its panel up, and its dial moved to 40. */
@@ -1194,8 +1194,8 @@ async function tallUp(more = [], options = {}) {
   await made.seen.until((state) => state.dials === "making");
   await made.seen.until((state) => state.dials === "on");
   assert.equal(made.read("src/page.jsx"), TALL_DIALLED);
-  await made.dials({ "pablo:page": { size: 32 } });
-  await made.dials({ "pablo:page": { size: 40 } });
+  await made.dials({ "talkman:page": { size: 32 } });
+  await made.dials({ "talkman:page": { size: 40 } });
   return made;
 }
 const retext = (words) => ({ says: words, then: [{ calls: [edit("src/page.jsx", "<p>One</p>", "<p>Two</p>")] }] });
@@ -1213,8 +1213,8 @@ test("a change beside the dials in their own file: the dials are laid over it, a
   assert.ok(ask.includes("fontSize: d.size"), "the dials that are up are shown");
   assert.ok(ask.includes("fontSize: 40"), "the file it edits is plain, with the value dialled");
   // The earlier dial starts where it was left; a move of the new one is baked with it.
-  await dials({ "pablo:page": { size: 40, gap: 8 } });
-  await dials({ "pablo:page": { size: 40, gap: 16 } });
+  await dials({ "talkman:page": { size: 40, gap: 8 } });
+  await dials({ "talkman:page": { size: 40, gap: 16 } });
   await pi.prompt("/dials");
   assert.equal(read("src/page.jsx"), TALL_40.replace("<p>One</p>", "<p style={{ marginTop: 16 }}>Two</p>"));
   await pi.prompt("/undo");
@@ -1222,13 +1222,13 @@ test("a change beside the dials in their own file: the dials are laid over it, a
 });
 
 test("a side agent that leaves the earlier panel out of the new one is told so once", async () => {
-  const only = `import { useDialKit } from "dialkit";\n${TALL_40.replace("{\n  return (", '{\n  const g = useDialKit("Text", { gap: [8, 0, 40] }, { id: "pablo:text" });\n  return (').replace("<p>One</p>", "<p style={{ marginTop: g.gap }}>Two</p>")}`;
+  const only = `import { useDialKit } from "dialkit";\n${TALL_40.replace("{\n  return (", '{\n  const g = useDialKit("Text", { gap: [8, 0, 40] }, { id: "talkman:text" });\n  return (').replace("<p>One</p>", "<p style={{ marginTop: g.gap }}>Two</p>")}`;
   const { pi, read, seen } = await tallUp([{ says: "your edit leaves it out", then: [{ calls: [edit("src/page.jsx", only, TALL_BOTH)] }] }, side("retext", [{ calls: [edit("src/page.jsx", TALL_40.replace("One", "Two"), only)] }]), retext("retext")]);
   await pi.prompt("retext");
   await seen.until((state) => state.dials === "making");
   await seen.until((state) => state.dials === "on");
   assert.equal(read("src/page.jsx"), TALL_BOTH);
-  assert.equal(pi.requests().filter((request) => JSON.stringify(request.messages).includes("already has the panel pablo:page, and your edit leaves it out")).length, 1);
+  assert.equal(pi.requests().filter((request) => JSON.stringify(request.messages).includes("already has the panel talkman:page, and your edit leaves it out")).length, 1);
 });
 
 test("a change on the very line a dial is read on: nothing is laid over it, and the side agent is still shown the dial to write again", async () => {
@@ -1248,7 +1248,7 @@ test("a dial moved while the new panel is made: the dials that are up stay, with
   const { pi, dials, read, seen } = await tallUp([side("retext", [{ wait: 1200, calls: [edit("src/page.jsx", TALL_40.replace("One", "Two"), TALL_BOTH)] }]), retext("retext")]);
   await pi.prompt("retext");
   await seen.until((state) => state.dials === "making");
-  await dials({ "pablo:page": { size: 48 } });
+  await dials({ "talkman:page": { size: 48 } });
   await seen.line("The dials are as they were: a dial was moved while the new ones were being made.");
   assert.equal(read("src/page.jsx"), TALL_DIALLED.replace("One", "Two"));
   await pi.prompt("/dials");

@@ -9,7 +9,7 @@
 //
 // How it is started, from pi's own documentation (docs/cli.md, rpc.md, extensions.md) and tried here:
 // - `--no-extensions` turns off every extension pi would find or that its settings name (so the
-//   pablo-pi-mode package, which opens the page's channel and the microphone, and its voice), and the
+//   talkman-pi-mode package, which opens the page's channel and the microphone, and its voice), and the
 //   built-in ones. An extension given with `-e` still loads: only agent.ts is. test/side.test.mjs shows an
 //   extension in pi's extensions folder and one named in its settings both load in a plain pi and not here.
 // - The tools are set by agent.ts alone (read and edit), not by `--tools`, so the refusal is all in one
@@ -45,7 +45,7 @@ export type Asked = { cwd: string; words: string; files: { path: string; before:
  * What happened. `started` is whether pi answered the prompt; `exit` its exit code, null when it was ended by
  * a signal or never ran. `timedOut` is whether it was ended for taking too long. `edits` counts the edits it
  * made, and `texts` is each copy as it was left, by the path it was given (empty when setting an app up).
- * `why` is why Pablo could not start it (its folder could not be made); `refused` what pi's own process said
+ * `why` is why Talkman could not start it (its folder could not be made); `refused` what pi's own process said
  * when it refused the prompt. `tried` is each tool call it made, in order and no more than `TRIED`: the file
  * named as it is from the app, and for a call that failed or was refused, the error pi or the child's own
  * extension gave. `repairs` is how many times it was asked to put its work right, and `complaints` what it
@@ -65,9 +65,9 @@ export const REPAIRS = 2;
 
 /** The extension the child loads, and nothing else. */
 const AGENT = join(dirname(fileURLToPath(import.meta.url)), "agent.ts");
-/** The longest a side agent may take before it is ended, in ms. PABLO_DIALS_LONGEST may say otherwise. */
+/** The longest a side agent may take before it is ended, in ms. TALKMAN_DIALS_LONGEST may say otherwise. */
 export function longest(): number {
-  return Number(process.env.PABLO_DIALS_LONGEST) || 180_000;
+  return Number(process.env.TALKMAN_DIALS_LONGEST) || 180_000;
 }
 /** How long pi is given to end in order once it is done. */
 const ENDING = 3_000;
@@ -83,7 +83,7 @@ const fenced = (text: string) => {
   return `${fence}\n${text}${text.endsWith("\n") ? "" : "\n"}${fence}`;
 };
 
-/** What the child is asked: the designer's words and each file before and after, or Pablo's file to render. */
+/** What the child is asked: the designer's words and each file before and after, or Talkman's file to render. */
 export function askOf(asked: Asked): string {
   const name = (path: string) => relative(asked.cwd, resolve(asked.cwd, path));
   if (asked.root) {
@@ -97,7 +97,7 @@ export function askOf(asked: Asked): string {
         text = "";
       }
     }
-    return `Pablo's file is ${name(root)}:\n\n${fenced(text)}\n\nRender it from the app's root.`;
+    return `Talkman's file is ${name(root)}:\n\n${fenced(text)}\n\nRender it from the app's root.`;
   }
   const changed = asked.files.filter((file) => file.before !== file.after);
   const kept = asked.files.filter((file) => file.before === file.after);
@@ -182,7 +182,7 @@ const remove = (dir: string) => {
 };
 
 /** The start of the name of a side agent's folder: the pid of the pi that made it is after it. */
-const FOLDER = "pablo-dials-";
+const FOLDER = "talkman-dials-";
 
 /**
  * Removes the folders of side agents whose pi is gone. A pi killed outright cannot remove its own, and its
@@ -262,7 +262,7 @@ export function makeDials(asked: Asked, signal: AbortSignal, judge?: Judge): Pro
   return new Promise<Made>((done) => {
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(process.env.PI_BIN ?? "pi", argsOf(asked), { cwd: work, env: { ...process.env, PABLO_DIALS_ASK: join(dir, "ask.json") }, detached: true, stdio: ["pipe", "pipe", "ignore"] });
+      child = spawn(process.env.PI_BIN ?? "pi", argsOf(asked), { cwd: work, env: { ...process.env, TALKMAN_DIALS_ASK: join(dir, "ask.json") }, detached: true, stdio: ["pipe", "pipe", "ignore"] });
     } catch {
       remove(dir);
       return done(made);

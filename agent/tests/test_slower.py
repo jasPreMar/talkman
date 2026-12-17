@@ -3,10 +3,10 @@ the slower model tries its edit out of sight, is shown what the page measured, a
 
 import asyncio
 
-from pablo.director import ON_PURPOSE
-from pablo.ops import Done, Edit, Say
-from pablo.pointing import Target
-from pablo.turns import render
+from talkman.director import ON_PURPOSE
+from talkman.ops import Done, Edit, Say
+from talkman.pointing import Target
+from talkman.turns import render
 from tests.test_check_first import SEND, edits, first, of  # noqa: F401
 from tests.test_director import STARTER, swap
 from tests.test_seen import changed, look
@@ -110,7 +110,7 @@ async def test_thinking_harder_about_a_message_keeps_what_was_pointed_at_with_it
 
 
 def test_an_offer_is_read_as_why_and_up_to_two_things_to_choose_from():
-    from pablo.ops import Ask, OpParser
+    from talkman.ops import Ask, OpParser
 
     read = OpParser().feed("<ask>\nThe button fills its row already.\n- Make the row wider\n- Shrink the label\n- A third\n</ask>")
     assert read == [Ask("The button fills its row already.", ("Make the row wider", "Shrink the label"))]
@@ -118,7 +118,7 @@ def test_an_offer_is_read_as_why_and_up_to_two_things_to_choose_from():
 
 
 async def test_what_the_slower_model_offers_is_put_on_the_card(first):  # noqa: F811
-    from pablo.ops import Ask
+    from talkman.ops import Ask
 
     d, brain, sent, canvas, say = first
     brain.rethink_script = [[Ask("The button fills its row already.", ("Make the row wider", "Shrink the label"))]]
@@ -128,11 +128,11 @@ async def test_what_the_slower_model_offers_is_put_on_the_card(first):  # noqa: 
     assert card["text"] == "The button fills its row already."
     assert [(o["id"], o["label"]) for o in card["options"]] == [("offer0", "Make the row wider"), ("offer1", "Shrink the label")]
     assert edits(sent) == []
-    assert 'pablo: said "The button fills its row already."' in render(d.turns.recent())
+    assert 'talkman: said "The button fills its row already."' in render(d.turns.recent())
 
 
 async def test_taking_an_offer_sends_it_to_the_slower_model_with_what_was_pointed_at(first):  # noqa: F811
-    from pablo.ops import Ask
+    from talkman.ops import Ask
 
     d, brain, sent, canvas, say = first
     brain.rethink_script = [
@@ -151,7 +151,7 @@ async def test_taking_an_offer_sends_it_to_the_slower_model_with_what_was_pointe
 
 
 async def test_with_nothing_offered_the_card_has_its_usual_two(first):  # noqa: F811
-    from pablo.ops import Ask
+    from talkman.ops import Ask
 
     d, brain, sent, canvas, say = first
     brain.rethink_script = [[Ask("Which one do you mean?", ())]]
@@ -197,7 +197,7 @@ async def sent_a(sent, kind):
 
 
 def test_looking_something_up_is_read():
-    from pablo.ops import Measure, OpParser, Read
+    from talkman.ops import Measure, OpParser, Read
 
     assert OpParser().feed('<measure line="6"/>') == [Measure(6)]
     assert OpParser().feed('<read file="components/Button.jsx"/>') == [Read("components/Button.jsx")]
@@ -205,8 +205,8 @@ def test_looking_something_up_is_read():
 
 
 async def test_it_can_ask_the_page_to_measure_the_element_on_a_line(first):  # noqa: F811
-    from pablo.ops import Measure
-    from pablo.prompts import render_context
+    from talkman.ops import Measure
+    from talkman.prompts import render_context
 
     d, brain, sent, canvas, say = first
     brain.rethink_script = [[Measure(1)], [Say("It is 84 wide.")]]
@@ -229,7 +229,7 @@ async def test_it_can_ask_the_page_to_measure_the_element_on_a_line(first):  # n
 
 
 async def test_looking_things_up_does_not_use_up_its_tries_and_has_a_limit_of_its_own(first):  # noqa: F811
-    from pablo.ops import Measure
+    from talkman.ops import Measure
 
     d, brain, sent, canvas, say = first
     brain.rethink_script = [[Measure(1)], [Measure(1)], [Measure(1)], [Measure(1)], [Edit("Send", [("Go", "Send")])], [Done()]]
@@ -245,7 +245,7 @@ async def test_looking_things_up_does_not_use_up_its_tries_and_has_a_limit_of_it
 
 
 async def test_a_page_that_does_not_answer_is_told_to_the_model_and_does_not_stop_it(first):  # noqa: F811
-    from pablo.ops import Measure
+    from talkman.ops import Measure
 
     d, brain, sent, canvas, say = first
     d.file_wait_s = 0.05
@@ -257,7 +257,7 @@ async def test_a_page_that_does_not_answer_is_told_to_the_model_and_does_not_sto
 
 
 async def test_on_a_project_it_can_read_another_file(first):  # noqa: F811
-    from pablo.ops import Read
+    from talkman.ops import Read
 
     d, brain, sent, canvas, say = first
     d.project, d.can_try = "app/page.jsx", False
@@ -272,7 +272,7 @@ async def test_on_a_project_it_can_read_another_file(first):  # noqa: F811
 
 
 async def test_a_file_that_is_not_there_is_answered_with_the_ones_that_are_near_it(first):  # noqa: F811
-    from pablo.ops import Read
+    from talkman.ops import Read
 
     d, brain, sent, canvas, say = first
     d.project, d.can_try = "app/page.jsx", False
@@ -286,7 +286,7 @@ async def test_a_file_that_is_not_there_is_answered_with_the_ones_that_are_near_
 
 
 async def test_a_design_made_from_nothing_has_no_other_file_to_read(first):  # noqa: F811
-    from pablo.ops import Read
+    from talkman.ops import Read
 
     d, brain, sent, canvas, say = first
     brain.rethink_script = [[Read("Button")], [Say("There is only this file.")]]

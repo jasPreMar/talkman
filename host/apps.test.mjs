@@ -8,7 +8,7 @@ import { commandFor } from "./runner.mjs";
 
 /** A throwaway project folder holding these files. */
 const project = (files) => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pablo-apps-")));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "talkman-apps-")));
   for (const [file, content] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), typeof content === "string" ? content : JSON.stringify(content));

@@ -4,7 +4,7 @@ import { motion } from "motion/react";
 import { useDialKit } from "dialkit";
 
 export function Drawer({ open, children }: { open: boolean; children: React.ReactNode }) {
-  const dial = useDialKit("Drawer", { stiffness: [260, 50, 800, 1], damping: [14, 1, 60, 1], offset: [320, 0, 640, 1] }, { id: "pablo:drawer" });
+  const dial = useDialKit("Drawer", { stiffness: [260, 50, 800, 1], damping: [14, 1, 60, 1], offset: [320, 0, 640, 1] }, { id: "talkman:drawer" });
   return (
     <motion.aside
       animate={{ x: open ? 0 : dial.offset }}

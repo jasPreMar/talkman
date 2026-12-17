@@ -1,6 +1,6 @@
 // Whether a change broke the page.
 //
-// After each change to a project's file Pablo asks the page whether it is
+// After each change to a project's file Talkman asks the page whether it is
 // showing an error, and takes the change back if it is. The page can only be
 // believed about errors the change caused. A dev tool's own panel that was
 // there all along, or a request the app fails every few seconds, would

@@ -4,7 +4,7 @@ A short design for Jason to approve. Nothing here is built yet.
 
 ## Why
 
-The wait for a change is almost all the model's own time. Measured stage by stage on the runs of 2026-12-11, for words said to an idle Pablo: the browser takes about 0.7 seconds to decide the speaker has paused, the model takes about 3 seconds to write the edit, and everything in between takes nothing measurable.
+The wait for a change is almost all the model's own time. Measured stage by stage on the runs of 2026-12-11, for words said to an idle Talkman: the browser takes about 0.7 seconds to decide the speaker has paused, the model takes about 3 seconds to write the edit, and everything in between takes nothing measurable.
 
 So the model's time is what there is to shorten, without changing the model. Where it went in each five-minute Sonnet run:
 
@@ -32,7 +32,7 @@ That is a new tool for the model to learn, for a gain smaller than the spread be
 
 ## The change
 
-In Pablo's mode, when an edit has been made, what the model gets back is pi's own line and then **the file as it now is**. When the file is long, it gets the part around the change, with a line saying which lines those are.
+In Talkman's mode, when an edit has been made, what the model gets back is pi's own line and then **the file as it now is**. When the file is long, it gets the part around the change, with a line saying which lines those are.
 
 When an edit could not be made, the model gets pi's own message and the file as it is, so it can put the edit right without reading first.
 
@@ -84,7 +84,7 @@ With the stand-in model, in the mode's own tests:
 ## My calls, for Jason to check
 
 - How long a file is "long", and how much is shown around the change. I would start at 300 lines, and 40 lines either side.
-- This goes in Pablo's mode (`pi-mode/`), not the voice trial, because it is about editing and not about speech. It names no project and no kind of file.
+- This goes in Talkman's mode (`pi-mode/`), not the voice trial, because it is about editing and not about speech. It names no project and no kind of file.
 
 ## As built (2026-12-11)
 

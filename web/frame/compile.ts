@@ -31,7 +31,7 @@ const lucide = new Proxy(Lucide as Record<string, unknown>, {
   get(target, prop) {
     if (typeof prop !== "string" || prop in target) return target[prop as string];
     if (/^[A-Z]/.test(prop)) {
-      console.warn(`[pablo] unknown lucide icon "${prop}", using Square`);
+      console.warn(`[talkman] unknown lucide icon "${prop}", using Square`);
       return target.Square;
     }
     return undefined;

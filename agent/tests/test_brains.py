@@ -10,15 +10,15 @@ from aiohttp import web
 
 from livekit.agents import APIError, inference
 
-from pablo.brains import InferenceBrain, LocalLLM, make_llm, texts
-from pablo.budget import Budget, Budgets, QuotaLog
-from pablo.usage import Credits
-from pablo.director import BrainContext
-from pablo.ops import Patch, Sub
+from talkman.brains import InferenceBrain, LocalLLM, make_llm, texts
+from talkman.budget import Budget, Budgets, QuotaLog
+from talkman.usage import Credits
+from talkman.director import BrainContext
+from talkman.ops import Patch, Sub
 
 
 def test_local_prefix_picks_a_local_model(monkeypatch):
-    monkeypatch.setenv("PABLO_LOCAL_URL", "http://localhost:9999/v1")
+    monkeypatch.setenv("TALKMAN_LOCAL_URL", "http://localhost:9999/v1")
     model = make_llm("local:inkling-2-mini", None)
     assert isinstance(model, LocalLLM)
     assert (model.model, model.base_url) == ("inkling-2-mini", "http://localhost:9999/v1")
@@ -52,7 +52,7 @@ async def server(unused_tcp_port):
 
 async def test_the_fast_brain_streams_operations_from_a_local_server(server, monkeypatch):
     url, seen = server
-    monkeypatch.setenv("PABLO_LOCAL_URL", url)
+    monkeypatch.setenv("TALKMAN_LOCAL_URL", url)
     brain = InferenceBrain(fast_model="local:inkling-2-mini", slow_model="local:inkling-2-mini")
     ctx = BrainContext(code="<button>Go</button>\n", head_id="s1", states=[], handled="", new="make it say send")
     ops = [op async for op in brain.fast(ctx)]
@@ -115,7 +115,7 @@ async def test_a_call_dropped_part_way_is_charged_for_what_was_sent_and_what_cam
 
 async def test_a_model_on_this_machine_is_not_charged(server, monkeypatch):
     url, _ = server
-    monkeypatch.setenv("PABLO_LOCAL_URL", url)
+    monkeypatch.setenv("TALKMAN_LOCAL_URL", url)
     budget = Budget(100_000)
     brain = InferenceBrain(fast_model="local:inkling-2-mini", slow_model="local:inkling-2-mini", budget=budget)
     assert len([op async for op in brain.fast(CTX)]) == 1
@@ -203,7 +203,7 @@ async def test_the_limits_the_service_stamps_on_a_refusal_reach_the_budget(moody
 async def test_the_slower_model_can_be_asked_for_a_whole_reply(server, monkeypatch):
     """Work that is not an edit, such as writing a preview of a component, reads the reply as one text."""
     url, seen = server
-    monkeypatch.setenv("PABLO_LOCAL_URL", url)
+    monkeypatch.setenv("TALKMAN_LOCAL_URL", url)
     brain = InferenceBrain(fast_model="local:fast", slow_model="local:slow")
     assert await brain.write("instructions", "the request") == '<sub line="1" label="Send">Go ==> Send</sub>'
     assert seen[0]["model"] == "slow"
@@ -304,7 +304,7 @@ async def test_a_brain_moved_to_another_model_asks_that_model_next(service, tmp_
 async def test_the_slow_brain_can_be_moved_to_a_model_on_this_machine(service, server, monkeypatch, tmp_path):
     asked, _ = service
     url, seen = server
-    monkeypatch.setenv("PABLO_LOCAL_URL", url)
+    monkeypatch.setenv("TALKMAN_LOCAL_URL", url)
     brain = InferenceBrain(fast_model="a/quick", slow_model="b/thinker", budgets=Budgets(tmp_path))
     brain.use("slow", "local:inkling-2-mini")
     await brain.write("system", "user")

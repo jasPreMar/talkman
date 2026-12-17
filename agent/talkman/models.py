@@ -1,18 +1,18 @@
 """Which model does each kind of work, how it is set, and what can be chosen in its place.
 
-Pablo uses four models: one hears, one speaks, and two write code. The fast
+Talkman uses four models: one hears, one speaks, and two write code. The fast
 brain is asked on every few words; the slow brain does larger writes. Each
 starts from a setting, and the designer can move any of them to another
 model from the page while a room is open, set how hard a brain thinks where
 its model has that control, and switch the fast brain's asking twice on or
-off. What is chosen is kept in Pablo's own folder, so the next room, and
+off. What is chosen is kept in Talkman's own folder, so the next room, and
 every other open room, uses it too.
 
 What is offered is taken from LiveKit Inference's models page
 (https://docs.livekit.io/agents/models/inference/) as read on 2026-12-01:
 a few of each kind first, the rest under "more". The service has no list to
 ask for (its `/models` answers with none). Models come and go there:
-`PABLO_<KIND>_MODELS` adds ids without a code change, and a `local:<name>`
+`TALKMAN_<KIND>_MODELS` adds ids without a code change, and a `local:<name>`
 id is a model on this machine.
 """
 
@@ -26,7 +26,7 @@ from pathlib import Path
 
 from livekit.agents.inference.llm import min_reasoning_effort
 
-log = logging.getLogger("pablo.models")
+log = logging.getLogger("talkman.models")
 
 KINDS = ("stt", "tts", "fast", "slow")
 KIND_NAMES = {"stt": "Speech to text", "tts": "Spoken replies", "fast": "Fast brain", "slow": "Slow brain"}
@@ -34,7 +34,7 @@ BRAINS = ("fast", "slow")
 LEAD = "fast"
 """The kind whose model stands for them all where there is room to name one.
 The fast brain is asked on every few words and makes most of the changes, so
-its model sets how quick Pablo feels and how well it follows."""
+its model sets how quick Talkman feels and how well it follows."""
 
 LOCAL_PREFIX = "local:"
 TOP = 4
@@ -42,7 +42,7 @@ TOP = 4
 EFFORTS = ("none", "minimal", "low", "medium", "high")
 """How hard a model can be asked to think, least first."""
 DEFAULT_FANOUT = 2
-"""Identical fast calls raced per set of words, unless `PABLO_FANOUT` says otherwise."""
+"""Identical fast calls raced per set of words, unless `TALKMAN_FANOUT` says otherwise."""
 
 
 @dataclass(frozen=True)
@@ -133,7 +133,7 @@ def name_of(model: str) -> str:
 def _all(kind: str) -> list[str]:
     """Every model that can be chosen for `kind`: the list, then what the settings add."""
     ids = [id for id, _ in _CATALOG[kind]]
-    extra = os.getenv(f"PABLO_{kind.upper()}_MODELS") or ""
+    extra = os.getenv(f"TALKMAN_{kind.upper()}_MODELS") or ""
     ids += [id.strip() for id in extra.split(",") if id.strip()]
     return list(dict.fromkeys(ids))
 
@@ -162,8 +162,8 @@ def efforts(model: str) -> tuple[str, ...]:
 
 
 def chosen_path() -> Path:
-    """Where the designer's choices are kept, in Pablo's own folder."""
-    return Path(os.getenv("PABLO_HOME") or Path.home() / ".pablo") / "models.json"
+    """Where the designer's choices are kept, in Talkman's own folder."""
+    return Path(os.getenv("TALKMAN_HOME") or Path.home() / ".talkman") / "models.json"
 
 
 DEFAULT_EFFORT = "default"
@@ -172,7 +172,7 @@ DEFAULT_EFFORT = "default"
 
 class Choices:
     """What the designer chose for each kind. A choice made from the page comes
-    first, then the `PABLO_…` setting, then the default.
+    first, then the `TALKMAN_…` setting, then the default.
 
     The file holds a model id for each kind that has one chosen, the efforts
     chosen under `effort`, and whether the fast brain asks twice under `fast_mode`."""
@@ -185,7 +185,7 @@ class Choices:
 
     def of(self, kind: str) -> str:
         kept = self._kept().get(kind)
-        return (kept if isinstance(kept, str) else "") or os.getenv(f"PABLO_{kind.upper()}_MODEL") or default(kind)
+        return (kept if isinstance(kept, str) else "") or os.getenv(f"TALKMAN_{kind.upper()}_MODEL") or default(kind)
 
     def all(self) -> dict[str, str]:
         return {kind: self.of(kind) for kind in KINDS}
@@ -209,7 +209,7 @@ class Choices:
             return None
         if chosen and chosen in efforts(self.of(kind)):
             return chosen
-        return os.getenv(f"PABLO_{kind.upper()}_REASONING") or None
+        return os.getenv(f"TALKMAN_{kind.upper()}_REASONING") or None
 
     def set_effort(self, kind: str, effort: str | None) -> bool:
         """Ask `kind`'s model to think this hard from now on, or leave it to the model
@@ -240,7 +240,7 @@ class Choices:
     @staticmethod
     def _set_fanout() -> int:
         try:
-            return max(1, int(os.getenv("PABLO_FANOUT") or DEFAULT_FANOUT))
+            return max(1, int(os.getenv("TALKMAN_FANOUT") or DEFAULT_FANOUT))
         except ValueError:
             return DEFAULT_FANOUT
 

@@ -6,7 +6,7 @@ Since 17 December 2026 the dials stay across requests and can be spoken to: see 
 
 ## Why
 
-A request gets the design close. The last part is feel: a little more radius, a slower spring, a darker tint. Saying each of those is slow, and each one is a wait. Dials make that part direct. Normally the dials are coded into the page by hand and taken out by hand. Here Pablo does both, so the designer only ever sees a panel that fits what they just asked for.
+A request gets the design close. The last part is feel: a little more radius, a slower spring, a darker tint. Saying each of those is slow, and each one is a wait. Dials make that part direct. Normally the dials are coded into the page by hand and taken out by hand. Here Talkman does both, so the designer only ever sees a panel that fits what they just asked for.
 
 ## Goals
 
@@ -30,20 +30,20 @@ A request gets the design close. The last part is feel: a little more radius, a 
 - Dial code left in a file after the tool is off, or after the next request has started.
 - Values that were dialled in and then lost without the designer being told.
 - An undo that leaves a file half dialled, or that brings back the wrong panel.
-- Pablo saying a panel was made when the files do not show one.
+- Talkman saying a panel was made when the files do not show one.
 - Anything in `pi-mode/` that names an app. It must work in any React app.
 
 ## Approaches
 
 Decided with Jason on 2026-12-16.
 
-**The panel.** Pablo's own panel in DialKit's style would work in any app with nothing installed. Jason chose the real DialKit: the real panel, at the cost of working only in apps of a framework DialKit supports, and of dial code in the app while a panel is up.
+**The panel.** Talkman's own panel in DialKit's style would work in any app with nothing installed. Jason chose the real DialKit: the real panel, at the cost of working only in apps of a framework DialKit supports, and of dial code in the app while a panel is up.
 
 **What happens to the dials at the next request.** Leave the hooks in (they pile up, and the model must work round them), remove them without keeping values (work is lost), or bake and remove. Jason chose bake and remove: the values are written in as plain values and the `useDialKit` calls are taken out. Switching the tool off does the same.
 
-**An app not set up for DialKit.** Never install (the tool is greyed out), set up and take out again each time (an install on every switch), or set up once and leave it. Jason chose: Pablo sets it up the first time, and it stays.
+**An app not set up for DialKit.** Never install (the tool is greyed out), set up and take out again each time (an install on every switch), or set up once and leave it. Jason chose: Talkman sets it up the first time, and it stays.
 
-**Baking with DialKit's own Save.** DialKit 3 can write dialled values back into the source through a helper beside the dev server (`dialkit/vite`, `dialkit/next`, the `dialkit --` command). It was considered for the bake and not used: it rewrites the defaults inside the `useDialKit` config and leaves the calls in, it has no documented way to be started from a page's script, and it needs the app's dev command or config changed. Pablo bakes itself, and does not set the helper up.
+**Baking with DialKit's own Save.** DialKit 3 can write dialled values back into the source through a helper beside the dev server (`dialkit/vite`, `dialkit/next`, the `dialkit --` command). It was considered for the bake and not used: it rewrites the defaults inside the `useDialKit` config and leaves the calls in, it has no documented way to be started from a page's script, and it needs the app's dev command or config changed. Talkman bakes itself, and does not set the helper up.
 
 **Who writes the dials.** The main agent as it builds (every request slower and harder), the main agent in a second turn (pi is busy the whole time), or a side agent after the run. Jason chose the side agent.
 
@@ -60,33 +60,33 @@ Changed on 16 December 2026, after real use: spoken requests come at every pause
 
 ### Setting an app up, once
 
-When the tool is first switched on, Pablo looks at the app's `package.json`:
+When the tool is first switched on, Talkman looks at the app's `package.json`:
 
 - No `react`: the tool is `"none"`, "DialKit needs React, Solid, Svelte or Vue" (and for the three others, "not yet").
-- `dialkit` missing: Pablo installs `dialkit@3` itself (DialKit 3 needs no other package) with the app's package manager, known from its lock file. This is the extension starting a program; the model still has no shell.
-- No mount: Pablo adds one small file to the app that renders `<DialRoot />`, imports `dialkit/styles.css`, and puts DialKit's store where the page layer can reach it (`window.__pabloDials = DialStore`, from `dialkit/store`). The side agent then adds one line to the app's root so the file is rendered. Finding the root is the model's work; everything else is the harness's.
+- `dialkit` missing: Talkman installs `dialkit@3` itself (DialKit 3 needs no other package) with the app's package manager, known from its lock file. This is the extension starting a program; the model still has no shell.
+- No mount: Talkman adds one small file to the app that renders `<DialRoot />`, imports `dialkit/styles.css`, and puts DialKit's store where the page layer can reach it (`window.__talkmanDials = DialStore`, from `dialkit/store`). The side agent then adds one line to the app's root so the file is rendered. Finding the root is the model's work; everything else is the harness's.
 - The mount file and the root's line are one step in the history, and pi says what was installed and added. Undoing that step removes those two and switches the tool off. The packages stay installed; `package.json` and the lock file are not part of the step. (My call.)
 - The `package.json` read is the nearest one at or above pi's folder that has `react`. The install is run in its folder.
-- An app that already uses DialKit keeps its own `<DialRoot />`: Pablo adds only the file that hands over the store. Its own `useDialKit` calls are never touched, checked, baked or counted: Pablo's are known by an `id` that starts `pablo:`. A `dialkit` older than 3.0.0 is not upgraded; the tool is `"none"` and says so. (My calls.)
+- An app that already uses DialKit keeps its own `<DialRoot />`: Talkman adds only the file that hands over the store. Its own `useDialKit` calls are never touched, checked, baked or counted: Talkman's are known by an `id` that starts `talkman:`. A `dialkit` older than 3.0.0 is not upgraded; the tool is `"none"` and says so. (My calls.)
 - An install that fails leaves the tool off and says why.
 
 ### After a request
 
 1. The run ends as now. The outcome line is shown. pi is free.
-2. If the tool is on and files changed, Pablo starts the side agent: a second pi in RPC mode, without a session. It works in a new folder of its own that holds copies of the step's files, laid out as they are around the app so each keeps its name from the app, and edits those: nothing of the designer's is touched while a panel is made. Other files are read from the app. It is given the designer's words, the step's changes, and DialKit's rules. It can read, and can edit only the copies. (My call: it uses the session's model unless `/dials model` names another. No routing by size.) The folder is always removed.
+2. If the tool is on and files changed, Talkman starts the side agent: a second pi in RPC mode, without a session. It works in a new folder of its own that holds copies of the step's files, laid out as they are around the app so each keeps its name from the app, and edits those: nothing of the designer's is touched while a panel is made. Other files are read from the app. It is given the designer's words, the step's changes, and DialKit's rules. It can read, and can edit only the copies. (My call: it uses the session's model unless `/dials model` names another. No routing by size.) The folder is always removed.
 3. `dials` is `"making"` from the end of the request until the panel is up or given up. The toolbar's button shows it. The status light is not changed by it.
-4. When the side agent settles, Pablo checks its copies. If a copy it changed is out of shape, or it changed nothing and an edit failed, the same pi is sent a complaint built from the check's reason and the file (which file, why, the line as written, and to correct it or put it back), up to two times within the one time limit. One that changed nothing and tried nothing is ended. When the side agent ends, Pablo reads its copies and checks them against the strict shape (below). The panel is put up (the dialled text written into the real files, kept as the step's **dial layer**, `dials` `"on"`) only when the copies are in shape, the step is still the current one with no panel, each real file still holds exactly the step's text, and pi is not in a run. If pi is in a run, the result waits for the run to settle and is judged then: a request that changed nothing lets the panel appear late.
+4. When the side agent settles, Talkman checks its copies. If a copy it changed is out of shape, or it changed nothing and an edit failed, the same pi is sent a complaint built from the check's reason and the file (which file, why, the line as written, and to correct it or put it back), up to two times within the one time limit. One that changed nothing and tried nothing is ended. When the side agent ends, Talkman reads its copies and checks them against the strict shape (below). The panel is put up (the dialled text written into the real files, kept as the step's **dial layer**, `dials` `"on"`) only when the copies are in shape, the step is still the current one with no panel, each real file still holds exactly the step's text, and pi is not in a run. If pi is in a run, the result waits for the run to settle and is judged then: a request that changed nothing lets the panel appear late.
 5. A request that makes a new step, an undo, the tool or the mode going off, and pi closing stop the side agent: what it made could no longer be used. Anything else asked meanwhile does not. One side agent runs at a time. The tool is told of every step, also one closed partway through a run when something else asked joins it; when the run settles, the current step gets a side agent if the run made it, it has no panel, and none was tried for it.
-6. Each side agent's end is kept with the session (`pablo-dials-made`: the step's files, the model, the seconds it took, and how it ended), and when there is no panel the status panel says why, from the files and the process, never from what the model said: no dials were added, the shape's own reason, it took too long, the file changed before it was ready, or pi could not be started or ended before it answered, or its edits could not be written. With no panel the entry also keeps each tool call the side agent made (with pi's error or the child's refusal for one that failed) and each copy it changed, cut to 20,000 characters, and a refusal of the shape says what was found and on which line. The entry also keeps how many repairs were asked and each complaint. `/dials why` prints the last entry. Nothing is said when it was stopped for a new step, which gets its own.
+6. Each side agent's end is kept with the session (`talkman-dials-made`: the step's files, the model, the seconds it took, and how it ended), and when there is no panel the status panel says why, from the files and the process, never from what the model said: no dials were added, the shape's own reason, it took too long, the file changed before it was ready, or pi could not be started or ended before it answered, or its edits could not be written. With no panel the entry also keeps each tool call the side agent made (with pi's error or the child's refusal for one that failed) and each copy it changed, cut to 20,000 characters, and a refusal of the shape says what was found and on which line. The entry also keeps how many repairs were asked and each complaint. `/dials why` prints the last entry. Nothing is said when it was stopped for a new step, which gets its own.
 
 ### The strict shape
 
-So that Pablo can bake without a model, the side agent's rules allow one form only:
+So that Talkman can bake without a model, the side agent's rules allow one form only:
 
 - One `const NAME = useDialKit("Title", { ... }, { id: "..." })` in a component, and the `import` for it.
 - Every value is read as `NAME.key`, or `NAME.folder.key`. No destructuring, no passing `NAME` whole, no `useDialKitController`, no actions.
 - Controls: slider, toggle, text, colour, select, spring, folder.
-- The `id` starts `pablo:`.
+- The `id` starts `talkman:`.
 - A file that is not a client component may be given `"use client"` as its first line, only if it is not `async` and imports nothing marked for the server. Baking takes the line out again. Any other server file gets no dials, and the status panel says why. (My call. The trial should say how often this leaves a Next.js change with no panel.)
 
 How far the side agent may rewrite to make a value dialable is under "Rewriting" below.
@@ -133,7 +133,7 @@ Added on 17 December 2026, after Jason's first real use, and approved by him tha
 
 Limits, known and not yet tried: none of this has run on the real DialKit or with a real model; the side agent can still leave an earlier dial out after its one reminder; a dial moved while new dials are made drops the new ones; asking for every dial to go, by voice, leaves them up, since an edit that adds nothing reads as "nothing to add"; the panel is still DialKit's own, with its header and buttons.
 
-The stage after this, agreed in outline: DialKit's own panel is not drawn. Each change's dials are a pin on the page beside what was changed, movable, deletable, hidden with the dials off, opening a small card of Pablo's own with only the controls, drawn with DialKit's bare controls (`ControlRenderer`, or `mountControlRenderer` from `dialkit/vanilla`). A select whose options are an ordered scale is drawn as a slider with detents, and one of two options as a switch; each stays a select in the code. It needs a trial first, that the bare controls run in Pablo's layer on the app's store, and it needs pins that hold to an element, which comments do not yet do.
+The stage after this, agreed in outline: DialKit's own panel is not drawn. Each change's dials are a pin on the page beside what was changed, movable, deletable, hidden with the dials off, opening a small card of Talkman's own with only the controls, drawn with DialKit's bare controls (`ControlRenderer`, or `mountControlRenderer` from `dialkit/vanilla`). A select whose options are an ordered scale is drawn as a slider with detents, and one of two options as a switch; each stays a select in the code. It needs a trial first, that the bare controls run in Talkman's layer on the app's store, and it needs pins that hold to an element, which comments do not yet do.
 
 ## Tests
 
@@ -149,12 +149,12 @@ Tests first, with the stand-in for both agents. No real model without Jason's sa
 
 ## What DialKit 3 changed, and what was proved on it
 
-Read from DialKit's README, `docs/reference.md` and its agent guide on 2026-12-16, then tried on the real DialKit 3.0.1 in the blank app (Next.js 16, React 19) by `spikes/dials/dials.test.mjs`, with Pablo's own mount, page layer, check and bake.
+Read from DialKit's README, `docs/reference.md` and its agent guide on 2026-12-16, then tried on the real DialKit 3.0.1 in the blank app (Next.js 16, React 19) by `spikes/dials/dials.test.mjs`, with Talkman's own mount, page layer, check and bake.
 
 - No runtime dependencies: `motion` is not needed.
 - Frameworks: React, Solid, Svelte, Vue, Lit, and plain JavaScript (`dialkit/vanilla`, with `createDialKit`, `createDialRoot` and a script-tag build). This part is still React only.
 - `useDialKit(name, config, options)` and the control forms are as in 1.4, and `id` is still the stable id of a panel.
-- The mount works as written: `<DialRoot />` with `dialkit/styles.css`, rendered from the root layout, and `DialStore` from `dialkit/store` set on `window.__pabloDials`. It is the same store `useDialKit` registers in. No error and no hydration warning.
+- The mount works as written: `<DialRoot />` with `dialkit/styles.css`, rendered from the root layout, and `DialStore` from `dialkit/store` set on `window.__talkmanDials`. It is the same store `useDialKit` registers in. No error and no hydration warning.
 - The shape the rules prescribe passes `check` and renders: a slider, a toggle, a colour, a select, a folder and a spring, read as `NAME.key` and `NAME.folder.key`.
 - How the page reads, follows and sets a panel, all on `DialStore`:
   - `getPanels()` gives the panels there are, each `{ id, name, controls, values, shortcuts }`.
@@ -165,8 +165,8 @@ Read from DialKit's README, `docs/reference.md` and its agent guide on 2026-12-1
   - `subscribeGlobal(listener)` hears panels come and go, and nothing else.
   - `subscribe(id, listener)` hears one panel's values change.
 - What differed from what was assumed:
-  - **A value moved is not heard by `subscribeGlobal`.** The page looked for moves only every half second, so a hot update just after a drag put back a value from the middle of it. The page now follows each of Pablo's panels with `subscribe` as well.
-  - **A panel's values outlive it.** A panel with an `id` keeps its state in the store after it unmounts, and the next panel with that id gets back every value that was moved from the last one's start, even when its own code starts elsewhere. Pablo uses an id again for the next request's panel, so the page now puts a panel that comes back to its own starting values first (`resetValues`), and then gives it what pi asked for or what the page kept for it. A hot update still keeps a moved dial, since the page keeps that. An option on the call would not do it: `useDialKit` always keeps a panel with an id, and `persist` is off unless asked for, so nothing is kept across a reload.
+  - **A value moved is not heard by `subscribeGlobal`.** The page looked for moves only every half second, so a hot update just after a drag put back a value from the middle of it. The page now follows each of Talkman's panels with `subscribe` as well.
+  - **A panel's values outlive it.** A panel with an `id` keeps its state in the store after it unmounts, and the next panel with that id gets back every value that was moved from the last one's start, even when its own code starts elsewhere. Talkman uses an id again for the next request's panel, so the page now puts a panel that comes back to its own starting values first (`resetValues`), and then gives it what pi asked for or what the page kept for it. A hot update still keeps a moved dial, since the page keeps that. An option on the call would not do it: `useDialKit` always keeps a panel with an id, and `persist` is off unless asked for, so nothing is kept across a reload.
 - Versions (snapshots kept in the browser) are DialKit's own and are left alone.
 
 ## Stage two: the timeline
@@ -187,8 +187,8 @@ What DialKit 3 gives (read from `docs/timeline.md` and the agent guide, not run)
 Proposed shape, to be proved by a trial before it is planned:
 
 - The step's own code, the animation as the request made it, stays the production form. The side agent does not rewrite it into a different kind of animation.
-- The side agent adds the timeline as a preview that mirrors it, and gives Pablo a map: each clip's `at`, `duration`, `from`, `to` and transition, to the literal in the step's file that holds that value (a delay, a duration, a keyframe value, an easing).
-- Pablo checks the map by reading the code: every place named holds the value the timeline starts with. A map that does not check gets no timeline.
+- The side agent adds the timeline as a preview that mirrors it, and gives Talkman a map: each clip's `at`, `duration`, `from`, `to` and transition, to the literal in the step's file that holds that value (a delay, a duration, a keyframe value, an easing).
+- Talkman checks the map by reading the code: every place named holds the value the timeline starts with. A map that does not check gets no timeline.
 - Baking writes the tuned values into those literals in the step's own file and drops the preview whole. No model is asked.
 
 Not yet known, for the trial and for Task 0b's kind of test on the real DialKit 3:
