@@ -1,6 +1,6 @@
 // What pi does with words once they are heard, run through pi itself with the scripted stand-in: when they start
 // a run, when they stop a reply, when they wait. The words are posted at the door kept for that
-// (PABLO_VOICE_PORT), so each arrives exactly when the test says. Hearing itself is in hearing.test.mjs.
+// (TALKMAN_VOICE_PORT), so each arrives exactly when the test says. Hearing itself is in hearing.test.mjs.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,9 +9,9 @@ import { afterEach, test } from "node:test";
 import { notices, start, status } from "../../pi-mode/test/rpc.mjs";
 
 // Any free port, so a test never meets a pi that is really listening.
-process.env.PABLO_VOICE_PORT = "0";
+process.env.TALKMAN_VOICE_PORT = "0";
 // How long a reply may have been in the writing and still be stopped. Short here, so the tests are quick.
-process.env.PABLO_VOICE_TAKE_BACK_MS = "400";
+process.env.TALKMAN_VOICE_TAKE_BACK_MS = "400";
 
 const PAGE = "export default function Page() {\n  return <main><h1>Welcome</h1><button>Start</button></main>;\n}\n";
 
@@ -21,7 +21,7 @@ afterEach(async () => {
 });
 
 async function project(script, options = {}) {
-  const cwd = mkdtempSync(join(tmpdir(), "pablo-voice-app-"));
+  const cwd = mkdtempSync(join(tmpdir(), "talkman-voice-app-"));
   mkdirSync(join(cwd, "src"));
   writeFileSync(join(cwd, "src/page.jsx"), PAGE);
   // The mode's package brings the hearing with it, so pi is started with the package alone.
@@ -63,9 +63,9 @@ test("/voice says where the door for words is, and it answers only with its key"
 });
 
 test("with no door asked for and no one at a terminal, there is nothing to listen with, and pi says so", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "pablo-voice-app-"));
+  const cwd = mkdtempSync(join(tmpdir(), "talkman-voice-app-"));
   // rpc.mjs opens the door for every pi it starts unless told otherwise.
-  const pi = await start({ cwd, script: [], env: { PABLO_VOICE_PORT: undefined } });
+  const pi = await start({ cwd, script: [], env: { TALKMAN_VOICE_PORT: undefined } });
   open.push(async () => {
     await pi.stop();
     rmSync(cwd, { recursive: true, force: true });
@@ -89,24 +89,24 @@ async function eventually(test, ms = 5000) {
 
 test("switching the mode on starts listening, and switching it off stops", async () => {
   const { pi } = await project([]);
-  const turned = await pi.prompt("/pablo");
+  const turned = await pi.prompt("/talkman");
   assert.equal(status(turned.records, "voice"), "voice · listening");
   const address = addressIn(turned.records);
   assert.ok(address, "pi said where the door for words is");
   assert.equal((await fetch(alive(address))).status, 200);
-  const left = await pi.prompt("/pablo");
+  const left = await pi.prompt("/talkman");
   assert.equal(status(left.records, "voice"), undefined);
   await assert.rejects(fetch(address));
 });
 
 test("started in the mode, pi is listening from the start", async () => {
-  const { pi } = await project([], { args: ["--pablo"] });
+  const { pi } = await project([], { args: ["--talkman"] });
   assert.equal(await eventually(() => status(pi.records, "voice")), "voice · listening");
 });
 
 test("/voice stops listening and leaves the mode on", async () => {
   const { pi, read } = await project([{ says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "" }] }]);
-  const turned = await pi.prompt("/pablo");
+  const turned = await pi.prompt("/talkman");
   const address = addressIn(turned.records);
   await pi.prompt("/voice");
   await assert.rejects(fetch(address));
@@ -117,7 +117,7 @@ test("/voice stops listening and leaves the mode on", async () => {
 
 test("words heard reach pi as a message, and the change is made", async () => {
   const { pi, read } = await project([{ says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "" }] }]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const { address } = await listen(pi);
   const settled = pi.until((record) => record.type === "agent_settled");
   const answer = await heard(address, "make it say hello");
@@ -138,7 +138,7 @@ const ALONE = { says: "say hello", then: [{ edit: { path: "src/page.jsx", oldTex
 
 test("words heard while the model is writing its first reply stop it: both are answered together, as one change", async () => {
   const { pi, read } = await project([{ says: "and begin", then: [BOTH, { text: "" }] }, ALONE], { delay: 500 });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const { address } = await listen(pi);
   const started = pi.until((record) => record.type === "agent_start");
   const twice = nth(pi, "agent_settled", 2);
@@ -161,7 +161,7 @@ test("a third piece, heard while the whole thought is being answered, stops that
     [{ says: "should say begin", then: [BOTH, { text: "" }] }, { says: "and the button", then: [{ edit: { path: "src/page.jsx", oldText: "Start", newText: "Stop" } }, { text: "" }] }, ALONE],
     { delay: 500 },
   );
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const { address } = await listen(pi);
   const first = nth(pi, "agent_start", 1);
   const second = nth(pi, "agent_start", 2);
@@ -183,7 +183,7 @@ test("a third piece, heard while the whole thought is being answered, stops that
 
 test("a reply that has been in the writing for a while is not stopped: too much would be thrown away", async () => {
   const { pi, read } = await project([{ says: "and begin", then: [{ edit: { path: "src/page.jsx", oldText: "Start", newText: "Begin" } }, { text: "" }] }, ALONE], { delay: 1000 });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const { address } = await listen(pi);
   const started = pi.until((record) => record.type === "agent_start");
   const settled = pi.until((record) => record.type === "agent_settled");
@@ -217,13 +217,13 @@ export default function (pi) {
 
 /** A project whose pi also posts `pieces` to the door's address at the `n`th `event`. */
 async function posting(script, event, n, pieces, options = {}) {
-  const helper = join(mkdtempSync(join(tmpdir(), "pablo-voice-at-")), "at.ts");
+  const helper = join(mkdtempSync(join(tmpdir(), "talkman-voice-at-")), "at.ts");
   // The helper learns the door's address from a file, written once /voice has said it.
   const where = join(dirname(helper), "address");
   writeFileSync(helper, POSTS(where, event, n, pieces));
   const made = await project(script, { args: ["-e", helper], ...options });
   open.push(async () => rmSync(dirname(helper), { recursive: true, force: true }));
-  await made.pi.prompt("/pablo");
+  await made.pi.prompt("/talkman");
   const { address } = await listen(made.pi);
   writeFileSync(where, new URL(`/heard?t=${address.searchParams.get("t")}`, address).href);
   return { ...made, address };
@@ -293,7 +293,7 @@ export default function (pi) {
 `;
 
 test("words heard as a run ends start the next run together, as one message", async () => {
-  const helper = join(mkdtempSync(join(tmpdir(), "pablo-voice-end-")), "end.ts");
+  const helper = join(mkdtempSync(join(tmpdir(), "talkman-voice-end-")), "end.ts");
   // The helper learns the door's address from a file, written once /voice has said it.
   const where = join(dirname(helper), "address");
   writeFileSync(helper, AT_THE_END(where));
@@ -305,7 +305,7 @@ test("words heard as a run ends start the next run together, as one message", as
     { args: ["-e", helper] },
   );
   open.push(async () => rmSync(dirname(helper), { recursive: true, force: true }));
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const { address } = await listen(pi);
   writeFileSync(where, new URL(`/heard?t=${address.searchParams.get("t")}`, address).href);
   const twice = pi.until((record) => record.type === "agent_settled" && pi.records.filter((entry) => entry.record.type === "agent_settled").length === 2, 8000);

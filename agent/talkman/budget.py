@@ -2,7 +2,7 @@
 
 LiveKit Inference turns requests away once a project has sent a model a set
 number of tokens, or made it a set number of requests, in any 60 seconds. It
-keeps that count for each model by itself. Pablo asks the fast brain on every
+keeps that count for each model by itself. Talkman asks the fast brain on every
 word, so a few sentences can reach that. A budget keeps the count the service
 keeps for one model, so the edit loop can slow down before it is refused
 instead of after, and `Budgets` hands out the budget of each model.
@@ -33,18 +33,18 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-log = logging.getLogger("pablo.budget")
+log = logging.getLogger("talkman.budget")
 
 WINDOW_S = 60.0
 """The service counts over the last 60 seconds, sliding."""
 DEFAULT_LIMIT = 600_000
 """Tokens a minute for each LLM: what LiveKit documents for its free plan, and
-shows on the project's Usage and limits page. Set `PABLO_TPM_LIMIT` to the
+shows on the project's Usage and limits page. Set `TALKMAN_TPM_LIMIT` to the
 project's own figure. Believing a limit that is too high puts itself right,
 since the first refusal states the real one. Believing one that is too low
-never does: Pablo would slow down early for good, with nothing to say so."""
+never does: Talkman would slow down early for good, with nothing to say so."""
 DEFAULT_REQUESTS = 100
-"""Requests a minute for each LLM, from the same page. Set `PABLO_RPM_LIMIT` to
+"""Requests a minute for each LLM, from the same page. Set `TALKMAN_RPM_LIMIT` to
 the project's own figure."""
 STATED_FOR_S = 24 * 3600.0
 """How long a limit the service stated is kept in place of the setting. A limit
@@ -95,12 +95,12 @@ Entry = tuple[float, int, int]
 
 
 def home() -> Path:
-    """Pablo's own folder, where the agent processes on this machine share what they know."""
-    return Path(os.getenv("PABLO_HOME") or Path.home() / ".pablo")
+    """Talkman's own folder, where the agent processes on this machine share what they know."""
+    return Path(os.getenv("TALKMAN_HOME") or Path.home() / ".talkman")
 
 
 def shared_path() -> Path:
-    """The count every agent process on this machine shares, in Pablo's own folder."""
+    """The count every agent process on this machine shares, in Talkman's own folder."""
     return home() / "tokens.log"
 
 
@@ -147,8 +147,8 @@ class Budget:
         stated = self._stated()
         self.confirmed = bool(stated) and not limit
         """Whether the token limit is the service's own figure and not a setting."""
-        self.limit = limit or stated.get("tpm") or _from_env("PABLO_TPM_LIMIT", DEFAULT_LIMIT)
-        self.request_limit = requests or stated.get("rpm") or _from_env("PABLO_RPM_LIMIT", DEFAULT_REQUESTS)
+        self.limit = limit or stated.get("tpm") or _from_env("TALKMAN_TPM_LIMIT", DEFAULT_LIMIT)
+        self.request_limit = requests or stated.get("rpm") or _from_env("TALKMAN_RPM_LIMIT", DEFAULT_REQUESTS)
 
     # -- charging -----------------------------------------------------------
 

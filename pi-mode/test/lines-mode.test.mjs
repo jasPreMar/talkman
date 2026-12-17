@@ -1,4 +1,4 @@
-// Editing by line, run through pi itself with the scripted stand-in. It is switched on with PABLO_EDIT=lines.
+// Editing by line, run through pi itself with the scripted stand-in. It is switched on with TALKMAN_EDIT=lines.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,13 +14,13 @@ const HELLO = "  return <main><h1>Hello</h1><Button /></main>;";
 const open = [];
 afterEach(async () => {
   for (const close of open.splice(0)) await close();
-  delete process.env.PABLO_EDIT;
-  delete process.env.PABLO_PAGE_PORT;
+  delete process.env.TALKMAN_EDIT;
+  delete process.env.TALKMAN_PAGE_PORT;
 });
 
 async function project(script, { lines = true, ...options } = {}) {
-  if (lines) process.env.PABLO_EDIT = "lines";
-  const cwd = mkdtempSync(join(tmpdir(), "pablo-pi-lines-"));
+  if (lines) process.env.TALKMAN_EDIT = "lines";
+  const cwd = mkdtempSync(join(tmpdir(), "talkman-pi-lines-"));
   mkdirSync(join(cwd, "src"));
   writeFileSync(join(cwd, "src/page.jsx"), PAGE);
   writeFileSync(join(cwd, "src/button.jsx"), BUTTON);
@@ -40,7 +40,7 @@ const systemOf = (request) => request.messages.filter((message) => message.role 
 
 test("a read in the mode shows numbered lines, and an edit of a line by number is made", async () => {
   const { pi, read } = await project([{ says: "say hello", then: [look("src/page.jsx"), change("src/page.jsx", { from: 4, to: 4, text: HELLO }), { text: "" }] }]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const run = await pi.prompt("say hello");
   assert.equal(read("src/page.jsx"), PAGE.replace("Welcome", "Hello"));
   const [looked, edited] = shownOf(pi.requests().at(-1)).slice(-1).concat(shownOf(pi.requests()[1]));
@@ -56,7 +56,7 @@ test("after an edit by line, the model is shown the file as it now is, numbered"
     { says: "say hello", then: [look("src/page.jsx"), change("src/page.jsx", { from: 4, to: 4, text: HELLO })] },
     { says: "and again", then: [change("src/page.jsx", { from: 2, to: 1, text: "// greeting" })] },
   ]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("say hello");
   await pi.prompt("and again");
   const shown = shownOf(pi.requests().at(-1)).at(-1);
@@ -65,7 +65,7 @@ test("after an edit by line, the model is shown the file as it now is, numbered"
 
 test("two edits in one reply both count lines as last shown", async () => {
   const { pi, read } = await project([{ says: "both", then: [look("src/page.jsx"), change("src/page.jsx", { from: 1, to: 1, text: 'import { Button } from "./button";\nimport "./x.css";' }, { from: 4, to: 4, text: HELLO })] }]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("both");
   assert.equal(read("src/page.jsx"), 'import { Button } from "./button";\nimport "./x.css";\n\nexport default function Page() {\n' + HELLO + "\n}\n");
 });
@@ -75,7 +75,7 @@ test("a file changed on disk since it was shown: the edit is refused, the file i
     { says: "look", then: [look("src/page.jsx"), { text: "" }] },
     { says: "say hello", then: [change("src/page.jsx", { from: 4, to: 4, text: HELLO }), change("src/page.jsx", { from: 5, to: 5, text: HELLO }), { text: "" }] },
   ]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("look");
   write("src/page.jsx", "// a note\n" + PAGE);
   await pi.prompt("say hello");
@@ -87,7 +87,7 @@ test("a file changed on disk since it was shown: the edit is refused, the file i
 
 test("an edit to a file the model was never shown is refused in the same way", async () => {
   const { pi, read } = await project([{ says: "say hello", then: [change("src/page.jsx", { from: 4, to: 4, text: HELLO }), change("src/page.jsx", { from: 4, to: 4, text: HELLO }), { text: "" }] }]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("say hello");
   assert.match(shownOf(pi.requests()[1]).at(-1), /have not been shown/);
   assert.match(shownOf(pi.requests()[1]).at(-1), /4│  return <main><h1>Welcome/);
@@ -96,7 +96,7 @@ test("an edit to a file the model was never shown is refused in the same way", a
 
 test("overlapping edits are refused, and nothing is changed", async () => {
   const { pi, read } = await project([{ says: "clash", then: [look("src/page.jsx"), change("src/page.jsx", { from: 3, to: 4, text: "a" }, { from: 4, to: 5, text: "b" }), { text: "" }] }]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const run = await pi.prompt("clash");
   assert.equal(read("src/page.jsx"), PAGE);
   assert.match(shownOf(pi.requests().at(-1)).at(-1), /overlap/);
@@ -108,7 +108,7 @@ test("write makes a new file, and is refused for a file that exists", async () =
     { says: "new one", then: [{ write: { path: "src/card.jsx", content: "export const Card = () => null;\n" } }] },
     { says: "rewrite", then: [{ write: { path: "src/page.jsx", content: "gone\n" } }, change("src/page.jsx", { from: 4, to: 4, text: HELLO }), { text: "" }] },
   ]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("new one");
   assert.ok(existsSync(join(cwd, "src/card.jsx")));
   await pi.prompt("rewrite");
@@ -123,7 +123,7 @@ test("a file the model wrote can be edited by line without a read", async () => 
     { says: "new one", then: [{ write: { path: "src/card.jsx", content: "a\nb\nc\n" } }] },
     { says: "change it", then: [change("src/card.jsx", { from: 2, to: 2, text: "B" })] },
   ]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("new one");
   await pi.prompt("change it");
   assert.equal(read("src/card.jsx"), "a\nB\nc\n");
@@ -131,7 +131,7 @@ test("a file the model wrote can be edited by line without a read", async () => 
 
 test("one thing asked is still one undo step", async () => {
   const { pi, read } = await project([{ says: "both", then: [{ calls: [{ name: "read", arguments: { path: "src/page.jsx" } }, { name: "read", arguments: { path: "src/button.jsx" } }] }, { calls: [{ name: "edit", arguments: { path: "src/page.jsx", edits: [{ from: 4, to: 4, text: HELLO }] } }, { name: "edit", arguments: { path: "src/button.jsx", edits: [{ from: 2, to: 2, text: '  return <button className="plain">Begin</button>;' }] } }] }] }]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("both");
   assert.match(read("src/page.jsx"), /Hello/);
   assert.match(read("src/button.jsx"), /Begin/);
@@ -142,7 +142,7 @@ test("one thing asked is still one undo step", async () => {
 
 test("the role and the tool tell the model to edit by line, and write only new files", async () => {
   const { pi } = await project([{ says: "hello", then: [{ text: "" }] }]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("hello");
   const system = systemOf(pi.requests()[0]);
   assert.match(system, /by the numbers of its lines/);
@@ -160,22 +160,22 @@ test("with the mode off, read, edit and write are pi's own", async () => {
 
 test("switched off again, the tools are pi's own again", async () => {
   const { pi, read } = await project([{ says: "say hello", then: [{ calls: [{ name: "edit", arguments: { path: "src/page.jsx", edits: [{ oldText: "Welcome", newText: "Hello" }] } }] }, { text: "" }] }]);
-  await pi.prompt("/pablo");
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
+  await pi.prompt("/talkman");
   await pi.prompt("say hello");
   assert.equal(read("src/page.jsx"), PAGE.replace("Welcome", "Hello"));
 });
 
-test("without PABLO_EDIT=lines, the mode edits by text as before", async () => {
+test("without TALKMAN_EDIT=lines, the mode edits by text as before", async () => {
   const { pi, read } = await project([{ says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }] }], { lines: false });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("say hello");
   assert.equal(read("src/page.jsx"), PAGE.replace("Welcome", "Hello"));
 });
 
 test("a page is told the lines an edit names while it is still being typed, and the lines that changed once it is made", async () => {
   const port = await freePort();
-  process.env.PABLO_PAGE_PORT = String(port);
+  process.env.TALKMAN_PAGE_PORT = String(port);
   const { pi, cwd, read } = await project(
     [
       { says: "look", then: [look("src/page.jsx"), { text: "" }] },
@@ -183,7 +183,7 @@ test("a page is told the lines an edit names while it is still being typed, and 
     ],
     { typing: 40 },
   );
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("look");
   const page = await listen(`http://127.0.0.1:${port}/events`, "http://localhost:3400");
   await page.next();

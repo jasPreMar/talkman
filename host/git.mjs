@@ -1,4 +1,4 @@
-// Git, as Pablo uses it: a session is a branch in its own worktree.
+// Git, as Talkman uses it: a session is a branch in its own worktree.
 import { execFile } from "node:child_process";
 import path from "node:path";
 

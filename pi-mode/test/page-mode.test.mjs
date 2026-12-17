@@ -1,11 +1,12 @@
 // The channel to the page, run through pi itself with the scripted stand-in: what a page is told as pi works.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { freePort, listen } from "./listen.mjs";
 import { notices, start, status } from "./rpc.mjs";
+import { talkmanHome } from "../../voice/home.mjs";
 
 const PAGE = "export default function Page() {\n  return <main><h1>Welcome</h1></main>;\n}\n";
 const ORIGIN = "http://localhost:3400";
@@ -14,8 +15,8 @@ const edit = (path, oldText, newText) => ({ name: "edit", arguments: { path, edi
 const open = [];
 afterEach(async () => {
   for (const close of open.splice(0)) await close();
-  delete process.env.PABLO_PAGE_PORT;
-  delete process.env.PABLO_SETTINGS;
+  delete process.env.TALKMAN_PAGE_PORT;
+  delete process.env.TALKMAN_SETTINGS;
 });
 
 /**
@@ -26,14 +27,14 @@ afterEach(async () => {
  */
 async function project(script, options = {}) {
   const port = options.port ?? (await freePort());
-  process.env.PABLO_PAGE_PORT = String(port);
-  const cwd = mkdtempSync(join(tmpdir(), "pablo-pi-app-"));
+  process.env.TALKMAN_PAGE_PORT = String(port);
+  const cwd = mkdtempSync(join(tmpdir(), "talkman-pi-app-"));
   // The keys held to point are kept in a file of the test's own, never the person's.
-  process.env.PABLO_SETTINGS = join(cwd, "pablo-settings.json");
+  process.env.TALKMAN_SETTINGS = join(cwd, "talkman-settings.json");
   mkdirSync(join(cwd, "src"));
   writeFileSync(join(cwd, "src/page.jsx"), PAGE);
   writeFileSync(join(cwd, "src/button.jsx"), "export const Button = () => <button>Start</button>;\n");
-  const pi = await start({ cwd, script, ...options, env: { PABLO_STREAM: "0", ...options.env } });
+  const pi = await start({ cwd, script, ...options, env: { TALKMAN_STREAM: "0", ...options.env } });
   open.push(async () => {
     await pi.stop();
     rmSync(cwd, { recursive: true, force: true });
@@ -42,7 +43,7 @@ async function project(script, options = {}) {
 }
 
 /** Whether anything answers at the address. */
-const answers = (at) => fetch(`${at}/pablo.js`).then((response) => response.status === 200, () => false);
+const answers = (at) => fetch(`${at}/talkman.js`).then((response) => response.status === 200, () => false);
 
 /** Waits until something is so. */
 async function eventually(test, ms = 5000) {
@@ -62,21 +63,21 @@ test("with the mode off nothing listens for a page", async () => {
 
 test("the channel is there while the mode is on, and gone when it is switched off", async () => {
   const { pi, at } = await project([]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   assert.equal(await answers(at), true);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   assert.equal(await answers(at), false);
 });
 
 test("started in the mode, the channel is there from the start", async () => {
-  const { at } = await project([], { args: ["--pablo"] });
+  const { at } = await project([], { args: ["--talkman"] });
   assert.equal(await eventually(() => answers(at)), true);
 });
 
 test("a page is told when pi starts working, the file being edited, and what changed when it is done", async () => {
   const { pi, at, cwd } = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }]);
   const path = join(cwd, "src/page.jsx");
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const page = await listen(`${at}/events`, ORIGIN);
   assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
   await pi.prompt("greet");
@@ -96,7 +97,7 @@ test("something asked while a run is under way: the page is told what the first 
     ],
     { delay: 300 },
   );
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const page = await listen(`${at}/events`, ORIGIN);
   await page.next();
   const started = pi.until((record) => record.type === "agent_start");
@@ -113,7 +114,7 @@ test("something asked while a run is under way: the page is told what the first 
 
 test("a page is told of a change taken back", async () => {
   const { pi, at } = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("greet");
   const page = await listen(`${at}/events`, ORIGIN);
   assert.deepEqual(await page.next(), { working: false, file: null, line: "Changed src/page.jsx.", at: null });
@@ -126,7 +127,7 @@ test("a page that says undo has the last change taken back, and one that says re
   const { pi, at, cwd } = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }]);
   const say = (type) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type }) });
   const file = () => readFileSync(join(cwd, "src/page.jsx"), "utf8");
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("greet");
   assert.match(file(), /Hello/);
   const page = await listen(`${at}/events`, ORIGIN);
@@ -141,12 +142,12 @@ test("a page that says undo has the last change taken back, and one that says re
 });
 
 const TAP = join(import.meta.dirname, "..", "..", "voice", "tap", "pretend.mjs");
-const MODEL = process.env.PABLO_VOICE_MODEL ?? join(process.env.PABLO_VOICE_MODELS ?? join(homedir(), ".pablo", "models"), "nemotron-560");
+const MODEL = process.env.TALKMAN_VOICE_MODEL ?? join(process.env.TALKMAN_VOICE_MODELS ?? join(talkmanHome(), "models"), "nemotron-560");
 const deaf = !existsSync(join(import.meta.dirname, "..", "..", "voice", "node_modules", "sherpa-onnx-node")) || !existsSync(join(MODEL, "tokens.txt")) ? "the hearing is not set up: run `sh voice/setup.sh`" : false;
 
 test("a page is told that the computer cannot be heard when nothing is there to tap it with", async () => {
-  const { pi, at } = await project([], { env: { PABLO_VOICE_TAP: join(tmpdir(), "no-such-tap") } });
-  await pi.prompt("/pablo");
+  const { pi, at } = await project([], { env: { TALKMAN_VOICE_TAP: join(tmpdir(), "no-such-tap") } });
+  await pi.prompt("/talkman");
   const page = await listen(`${at}/events`, ORIGIN);
   const told = await page.next();
   assert.equal(told.hearing, undefined);
@@ -155,8 +156,8 @@ test("a page is told that the computer cannot be heard when nothing is there to 
 });
 
 test("a page is told while a voice is being heard, and that it is over when the voice goes quiet", { skip: deaf }, async () => {
-  const { pi, at } = await project([], { env: { PABLO_VOICE_FILE: join(MODEL, "test_wavs", "0.wav") } });
-  await pi.prompt("/pablo");
+  const { pi, at } = await project([], { env: { TALKMAN_VOICE_FILE: join(MODEL, "test_wavs", "0.wav") } });
+  await pi.prompt("/talkman");
   const told = await listen(`${at}/events`, ORIGIN);
   let now;
   const seen = [];
@@ -171,9 +172,9 @@ test("a page is told while a voice is being heard, and that it is over when the 
 });
 
 test("a page is told when the computer is heard and when it is not, and a page that says computer switches it", { skip: deaf }, async () => {
-  const { pi, at } = await project([], { env: { PABLO_VOICE_TAP: TAP } });
+  const { pi, at } = await project([], { env: { TALKMAN_VOICE_TAP: TAP } });
   const say = (type) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type }) });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const page = await listen(`${at}/events`, ORIGIN);
   // Not heard, and it could be.
   assert.equal((await page.next()).computer, "off");
@@ -201,7 +202,7 @@ test("a page is told when the computer is heard and when it is not, and a page t
   page.close();
 });
 
-test("a page that says end has Pablo mode switched off but is not left: it is told Pablo rests, and a page that says start, or /pablo, has the mode on again", async () => {
+test("a page that says end has Talkman mode switched off but is not left: it is told Talkman rests, and a page that says start, or /talkman, has the mode on again", async () => {
   const { pi, at } = await project([]);
   const say = (type) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type }) });
   const until = async (test) => {
@@ -210,9 +211,9 @@ test("a page that says end has Pablo mode switched off but is not left: it is to
     while (!test(now));
     return now;
   };
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("/point on");
-  assert.equal(status(pi.records), "pablo");
+  assert.equal(status(pi.records), "talkman");
   const page = await listen(`${at}/events`, ORIGIN);
   assert.equal((await page.next()).resting, undefined);
   // Start does nothing while the mode is on.
@@ -223,20 +224,20 @@ test("a page that says end has Pablo mode switched off but is not left: it is to
   assert.equal(resting.pointing, undefined);
   for (let tries = 0; tries < 100 && status(pi.records) !== undefined; tries++) await new Promise((done) => setTimeout(done, 20));
   assert.equal(status(pi.records), undefined);
-  assert.match(notices(pi.records).join("\n"), /Pablo mode is off/);
+  assert.match(notices(pi.records).join("\n"), /Talkman mode is off/);
   assert.equal(await answers(at), true);
   await say("start");
   await until((now) => now.resting === undefined);
-  for (let tries = 0; tries < 100 && status(pi.records) !== "pablo"; tries++) await new Promise((done) => setTimeout(done, 20));
-  assert.equal(status(pi.records), "pablo");
-  // And from the terminal: /pablo while it rests is Pablo on again, and /pablo then leaves the page as it always did.
+  for (let tries = 0; tries < 100 && status(pi.records) !== "talkman"; tries++) await new Promise((done) => setTimeout(done, 20));
+  assert.equal(status(pi.records), "talkman");
+  // And from the terminal: /talkman while it rests is Talkman on again, and /talkman then leaves the page as it always did.
   await say("end");
   await until((now) => now.resting === true);
   for (let tries = 0; tries < 100 && status(pi.records) !== undefined; tries++) await new Promise((done) => setTimeout(done, 20));
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await until((now) => now.resting === undefined);
-  assert.equal(status(pi.records), "pablo");
-  await pi.prompt("/pablo");
+  assert.equal(status(pi.records), "talkman");
+  await pi.prompt("/talkman");
   await eventually(async () => !(await answers(at)));
   page.close();
 });
@@ -244,7 +245,7 @@ test("a page that says end has Pablo mode switched off but is not left: it is to
 test("a page is told when pi stops listening and when it listens again, and a page that says voice switches it", async () => {
   const { pi, at } = await project([]);
   const say = (type) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type }) });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const page = await listen(`${at}/events`, ORIGIN);
   // Listening, nothing is said of it.
   assert.equal((await page.next()).hearing, undefined);
@@ -259,22 +260,22 @@ test("a page is told when pi stops listening and when it listens again, and a pa
 
 test("a page that says hello is shown in pi's footer until it goes", async () => {
   const { pi, at } = await project([]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const page = await listen(`${at}/events`, ORIGIN);
   await page.next();
   const said = await fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type: "hello", url: `${ORIGIN}/pricing?x=1` }) });
   assert.equal(said.status, 200);
-  assert.equal(await eventually(() => status(pi.records, "pablo-page")), "page · localhost:3400");
+  assert.equal(await eventually(() => status(pi.records, "talkman-page")), "page · localhost:3400");
   page.close();
-  assert.equal(await eventually(() => status(pi.records, "pablo-page") === undefined), true);
+  assert.equal(await eventually(() => status(pi.records, "talkman-page") === undefined), true);
 });
 
 // What a second pi's own page is given is in apps-mode.test.mjs.
 test("when another pi has the port, the mode works and says nothing of it: this pi answers on a port of its own", async () => {
   const first = await project([]);
-  await first.pi.prompt("/pablo");
+  await first.pi.prompt("/talkman");
   const second = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }], { port: first.port });
-  const turned = await second.pi.prompt("/pablo");
+  const turned = await second.pi.prompt("/talkman");
   assert.doesNotMatch(notices(turned.records).join("\n"), /port|page/);
   const run = await second.pi.prompt("greet");
   assert.match(notices(run.records).join("\n"), /Changed src\/page\.jsx\./);
@@ -282,7 +283,7 @@ test("when another pi has the port, the mode works and says nothing of it: this 
 
 test("while the model is still typing an edit, a page is told the lines it is on, before the file is changed", async () => {
   const { pi, at, cwd } = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "<h1>Welcome</h1>", "<h1>Hello</h1>\n    <p>New</p>")] }] }], { typing: 40 });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const page = await listen(`${at}/events`, ORIGIN);
   await page.next();
   const run = pi.prompt("greet");
@@ -306,7 +307,7 @@ test("while the model is still typing an edit, a page is told the lines it is on
 
 test("a whole file written is shown by the lines that changed, once it is written", async () => {
   const { pi, at, cwd } = await project([{ says: "greet", then: [{ calls: [{ name: "write", arguments: { path: "src/page.jsx", content: PAGE.replace("Welcome", "Hello") } }] }] }]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const page = await listen(`${at}/events`, ORIGIN);
   await page.next();
   const run = pi.prompt("greet");
@@ -320,7 +321,7 @@ test("a whole file written is shown by the lines that changed, once it is writte
 
 test("an edit that could not be made leaves the page shown nowhere", async () => {
   const { pi, at } = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Goodbye", "Hello")] }, { text: "" }] }]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const page = await listen(`${at}/events`, ORIGIN);
   await page.next();
   const run = pi.prompt("greet");
@@ -343,7 +344,7 @@ const BUTTON = { type: "pointed", tag: "button", text: "Start", component: "Butt
 
 test("/point on and /point off switch pointing, and a page is told", async () => {
   const { pi, at } = await project([]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const page = await listen(`${at}/events`, ORIGIN);
   assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
   await pi.prompt("/point on");
@@ -355,7 +356,7 @@ test("/point on and /point off switch pointing, and a page is told", async () =>
 
 test("/point opens the recorder of keys on the page, and says where to press them", async () => {
   const { pi, at } = await project([]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const page = await listen(`${at}/events`, ORIGIN);
   await page.next();
   const { records } = await pi.prompt("/point");
@@ -369,7 +370,7 @@ test("/point opens the recorder of keys on the page, and says where to press the
 
 test("/point with no page listening says so, and opens nothing", async () => {
   const { pi, at } = await project([]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const { records } = await pi.prompt("/point");
   assert.match(notices(records).join("\n"), /No page/);
   const page = await listen(`${at}/events`, ORIGIN);
@@ -379,31 +380,31 @@ test("/point with no page listening says so, and opens nothing", async () => {
 
 test("keys saved on the page are kept in the settings file, and pi says which", async () => {
   const { pi, at, cwd } = await project([]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const said = pi.until((record) => record.type === "extension_ui_request" && record.method === "notify" && /hold/i.test(record.message));
   await fetch(`${at}/keys`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ keys: [["AltLeft"], ["ControlLeft", "KeyD"]] }) });
   assert.match((await said).record.message, /AltLeft.*ControlLeft \+ KeyD/);
-  assert.deepEqual(JSON.parse(readFileSync(join(cwd, "pablo-settings.json"), "utf8")).pointKeys, [["AltLeft"], ["ControlLeft", "KeyD"]]);
+  assert.deepEqual(JSON.parse(readFileSync(join(cwd, "talkman-settings.json"), "utf8")).pointKeys, [["AltLeft"], ["ControlLeft", "KeyD"]]);
 });
 
 test("/point with the mode off says the mode is off, and switches nothing", async () => {
   const { pi, at } = await project([]);
   const { records } = await pi.prompt("/point");
-  assert.match(notices(records).join("\n"), /Pablo mode/);
+  assert.match(notices(records).join("\n"), /Talkman mode/);
   assert.equal(await answers(at), false);
 });
 
 test("pointing switched from elsewhere is shown in pi", async () => {
   const { pi, at } = await project([]);
-  await pi.prompt("/pablo");
-  const shown = pi.until((record) => record.type === "extension_ui_request" && record.method === "setStatus" && record.statusKey === "pablo-point" && Boolean(record.statusText));
+  await pi.prompt("/talkman");
+  const shown = pi.until((record) => record.type === "extension_ui_request" && record.method === "setStatus" && record.statusKey === "talkman-point" && Boolean(record.statusText));
   await fetch(`${at}/point`, { method: "POST" });
   assert.match((await shown).record.statusText, /pointing/);
 });
 
 test("what is pointed at is told to the model with what is asked, and only while it is pointed at", async () => {
   const { pi, at } = await project([{ says: "bigger", then: [{ text: "" }] }]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("/point on");
   await say(at, BUTTON);
   await pi.prompt("make this bigger");
@@ -418,7 +419,7 @@ test("what is pointed at is told to the model with what is asked, and only while
 
 test("every locked thing and what the pointer is over are told, and still just after the key is let go on the page", async () => {
   const { pi, at } = await project([{ says: "bigger", then: [{ text: "" }] }]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("/point on");
   await say(at, { type: "pointed", all: [BUTTON, { tag: "h1", text: "Welcome" }, { tag: "p", hover: true }] });
   await pi.prompt("make these bigger");
@@ -431,7 +432,7 @@ test("every locked thing and what the pointer is over are told, and still just a
 
 test("with pointing switched off, nothing is added to what is asked", async () => {
   const { pi, at } = await project([{ says: "bigger", then: [{ text: "" }] }]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("/point on");
   await say(at, BUTTON);
   await pi.prompt("/point off");
@@ -441,11 +442,11 @@ test("with pointing switched off, nothing is added to what is asked", async () =
 
 test("switching the mode off switches pointing off", async () => {
   const { pi, at } = await project([{ says: "bigger", then: [{ text: "" }] }]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("/point on");
   await say(at, BUTTON);
-  await pi.prompt("/pablo");
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
+  await pi.prompt("/talkman");
   assert.deepEqual(await (await fetch(`${at}/pointed`)).json(), { pointing: false, pointed: [], line: null });
   await pi.prompt("make this bigger");
   assert.equal(asked(pi), "make this bigger");
@@ -457,7 +458,7 @@ test("switching the mode off switches pointing off", async () => {
 const linesOf = (page, kinds = ["asked", "pointed", "doing", "outcome", "model", "trouble"]) => page.lines.filter((line) => kinds.includes(line.kind)).map((line) => `${line.kind}: ${line.text}`);
 
 test("the status panel is sent what was asked, each tool the model began, and what changed, in order", async () => {
-  const { pi, at } = await project([{ says: "say hello", then: [{ calls: [{ name: "read", arguments: { path: "src/page.jsx" } }, { name: "grep", arguments: { pattern: "Welcome" } }] }, { calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }], { args: ["--pablo"] });
+  const { pi, at } = await project([{ says: "say hello", then: [{ calls: [{ name: "read", arguments: { path: "src/page.jsx" } }, { name: "grep", arguments: { pattern: "Welcome" } }] }, { calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }], { args: ["--talkman"] });
   await eventually(() => answers(at));
   const page = await listen(`${at}/events`, ORIGIN);
   await pi.prompt("say hello instead");
@@ -473,7 +474,7 @@ test("the status panel is sent what was asked, each tool the model began, and wh
 });
 
 test("words the model writes are sent as the model's, and that nothing changed is said from the files", async () => {
-  const { pi, at } = await project([{ says: "is it good", then: [{ text: "It looks fine to me.\nI changed the heading." }] }], { args: ["--pablo"] });
+  const { pi, at } = await project([{ says: "is it good", then: [{ text: "It looks fine to me.\nI changed the heading." }] }], { args: ["--talkman"] });
   await eventually(() => answers(at));
   const page = await listen(`${at}/events`, ORIGIN);
   await pi.prompt("is it good?");
@@ -484,7 +485,7 @@ test("words the model writes are sent as the model's, and that nothing changed i
 });
 
 test("an edit that could not be made is said, not as a change; and what was pointed at is sent with what was asked", async () => {
-  const { pi, at } = await project([{ says: "bigger", then: [{ calls: [edit("src/page.jsx", "Nowhere", "Hello")] }, { text: "" }] }], { args: ["--pablo"] });
+  const { pi, at } = await project([{ says: "bigger", then: [{ calls: [edit("src/page.jsx", "Nowhere", "Hello")] }, { text: "" }] }], { args: ["--talkman"] });
   await eventually(() => answers(at));
   const page = await listen(`${at}/events`, ORIGIN);
   await fetch(`${at}/tool`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ tool: "inspect" }) });
@@ -497,7 +498,7 @@ test("an edit that could not be made is said, not as a change; and what was poin
 });
 
 test("what the mode says in the terminal is sent as a notice, and so is a page that joins", async () => {
-  const { pi, at } = await project([], { args: ["--pablo"] });
+  const { pi, at } = await project([], { args: ["--talkman"] });
   await eventually(() => answers(at));
   const page = await listen(`${at}/events`, ORIGIN);
   await say(at, { type: "hello", url: `${ORIGIN}/pricing` });
@@ -513,7 +514,7 @@ test("what the mode says in the terminal is sent as a notice, and so is a page t
 });
 
 test("a model that cannot be asked is said as trouble, with its reason", async () => {
-  const { pi, at } = await project([{ says: "break", then: [{ fail: "The stand-in is out of order." }] }], { args: ["--pablo"] });
+  const { pi, at } = await project([{ says: "break", then: [{ fail: "The stand-in is out of order." }] }], { args: ["--talkman"] });
   await eventually(() => answers(at));
   const page = await listen(`${at}/events`, ORIGIN);
   await pi.prompt("break it");
@@ -527,7 +528,7 @@ test("a model that cannot be asked is said as trouble, with its reason", async (
 test("with the mode off nothing is kept of what is asked", async () => {
   const { pi, at } = await project([{ says: "hello", then: [{ text: "hi" }] }]);
   await pi.prompt("hello");
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await eventually(() => answers(at));
   const page = await listen(`${at}/events`, ORIGIN);
   await page.next();
@@ -544,9 +545,9 @@ const OFFERED = [{ id: "standin/middle", label: "Middle" }, { id: "standin/large
 const blue = [{ says: "blue", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }, { says: "slow", then: [{ text: "done" }] }];
 /** A project whose tier settings name the stand-in's three models. */
 async function picking(options = {}) {
-  const tiers = join(mkdtempSync(join(tmpdir(), "pablo-tiers-")), "tiers.json");
+  const tiers = join(mkdtempSync(join(tmpdir(), "talkman-tiers-")), "tiers.json");
   writeFileSync(tiers, JSON.stringify(options.tiers ?? TIERS));
-  return project(options.script ?? blue, { models: MODELS, args: ["--pablo"], ...options, env: { PABLO_TIERS: tiers, ...options.env } });
+  return project(options.script ?? blue, { models: MODELS, args: ["--talkman"], ...options, env: { TALKMAN_TIERS: tiers, ...options.env } });
 }
 /** What a page is told of the model, once that is so: each thing it is told is looked at in turn. */
 async function modelIs(page, test) {
@@ -578,11 +579,11 @@ test("a model named when pi is started is left alone", async () => {
 
 test("switched on later, the mode leaves the model as it is: only a session started in the mode begins on the standard tier's", async () => {
   // pi's own settings name the model it starts on, as a person's do.
-  const home = mkdtempSync(join(tmpdir(), "pablo-pi-home-"));
+  const home = mkdtempSync(join(tmpdir(), "talkman-pi-home-"));
   writeFileSync(join(home, "settings.json"), JSON.stringify({ defaultProvider: "standin", defaultModel: "large" }));
   const { pi, at } = await picking({ model: null, args: [], home });
   await pi.prompt("make it blue");
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const page = await listen(`${at}/events`, ORIGIN);
   await modelIs(page, (model) => model.now === "standin/large");
   await pi.prompt("blue again");
@@ -654,7 +655,7 @@ const lastAsked = (pi) => {
 const noted = [{ says: "Notes", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }, { says: "slow", then: [{ text: "done" }] }];
 
 test("a drawing is given to a model that takes pictures as one message: what to do, what was drawn over, and the picture", async () => {
-  const { pi, at, cwd } = await project(noted, { args: ["--pablo"], pictures: true });
+  const { pi, at, cwd } = await project(noted, { args: ["--talkman"], pictures: true });
   await pi.prompt("/point off");
   const page = await listen(`${at}/events`, ORIGIN);
   assert.equal((await draw(at, { picture: SHOT, marks: MARKS_DRAWN })).status, 200);
@@ -665,10 +666,10 @@ test("a drawing is given to a model that takes pictures as one message: what to 
   page.close();
 });
 
-test("a page that says stop while pi works stops what it is doing, as Escape in pi does, and Pablo stays on; said while pi waits, it does nothing", async () => {
+test("a page that says stop while pi works stops what it is doing, as Escape in pi does, and Talkman stays on; said while pi waits, it does nothing", async () => {
   const { pi, at, cwd } = await project([{ says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }], { delay: 1500 });
   const say = (type) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type }) });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const page = await listen(`${at}/events`, ORIGIN);
   await page.next();
   await say("stop");
@@ -682,14 +683,14 @@ test("a page that says stop while pi works stops what it is doing, as Escape in 
   await asked.catch(() => {});
   assert.match(now.line, /^Stopped\./);
   assert.match(readFileSync(join(cwd, "src/page.jsx"), "utf8"), /Welcome/);
-  assert.match(status(pi.records), /^pablo/);
+  assert.match(status(pi.records), /^talkman/);
   assert.equal(now.resting, undefined);
   page.close();
 });
 
 test("a page is told how much of the model's limit is used, when the service's reply says", async () => {
   const { pi, at } = await project([{ says: "say hello", then: [{ text: "hello" }] }], { headers: { "x-ratelimit-limit-tokens": "1000", "x-ratelimit-remaining-tokens": "400" } });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const page = await listen(`${at}/events`, ORIGIN);
   assert.equal((await page.next()).usage, undefined);
   await pi.prompt("say hello");
@@ -701,7 +702,7 @@ test("a page is told how much of the model's limit is used, when the service's r
 });
 
 test("what is typed on the status panel's line is asked of pi as if typed in the terminal", async () => {
-  const { pi, at, cwd } = await project([{ says: "say hello", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }], { args: ["--pablo"] });
+  const { pi, at, cwd } = await project([{ says: "say hello", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }], { args: ["--talkman"] });
   await pi.prompt("/point off");
   const page = await listen(`${at}/events`, ORIGIN);
   const say = (more) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type: "ask", ...more }) });
@@ -717,7 +718,7 @@ test("what is typed on the status panel's line is asked of pi as if typed in the
 });
 
 test("comments sent from a page are given to the model as one message, each note with what it was left on", async () => {
-  const { pi, at, cwd } = await project([{ says: "Comments", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }], { args: ["--pablo"] });
+  const { pi, at, cwd } = await project([{ says: "Comments", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }], { args: ["--talkman"] });
   await pi.prompt("/point off");
   const page = await listen(`${at}/events`, ORIGIN);
   const sent = await fetch(`${at}/comment`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ comments: [{ notes: ["make it friendlier", "and shorter"], all: [{ tag: "h1", text: "Welcome", file: "src/page.jsx", line: 2 }] }] }) });
@@ -730,7 +731,7 @@ test("comments sent from a page are given to the model as one message, each note
 });
 
 test("a drawing for a model that takes no pictures is given as what was drawn over, without one, and the panel says so", async () => {
-  const { pi, at } = await project(noted, { args: ["--pablo"] });
+  const { pi, at } = await project(noted, { args: ["--talkman"] });
   await pi.prompt("/point off");
   const page = await listen(`${at}/events`, ORIGIN);
   await draw(at, { picture: SHOT, marks: MARKS_DRAWN });
@@ -741,7 +742,7 @@ test("a drawing for a model that takes no pictures is given as what was drawn ov
 });
 
 test("a drawing whose picture could not be taken goes without it and the panel says so; with nothing drawn over either, nothing is sent", async () => {
-  const { pi, at } = await project(noted, { args: ["--pablo"], pictures: true });
+  const { pi, at } = await project(noted, { args: ["--talkman"], pictures: true });
   await pi.prompt("/point off");
   const page = await listen(`${at}/events`, ORIGIN);
   await draw(at, { picture: null, marks: [] });
@@ -776,7 +777,7 @@ const ALONG = "Notes are drawn on the page in pink, and go with what is asked.";
 const LINES_DRAWN = 'Drawn around: <h1> "Welcome" (src/page.jsx:2)\nDrawn on: <button> "Start" (src/button.jsx:1)';
 
 test("what is asked while a page has ink goes as one message with the drawing: what was drawn over, the words, and the picture", async () => {
-  const { pi, at, cwd } = await project(helloed, { args: ["--pablo"], pictures: true });
+  const { pi, at, cwd } = await project(helloed, { args: ["--talkman"], pictures: true });
   await pi.prompt("/point off");
   const page = await inkedPage(at);
   await pi.prompt("make this say hello");
@@ -791,7 +792,7 @@ test("what is asked while a page has ink goes as one message with the drawing: w
 });
 
 test("with ink, a model that takes no pictures is given what was drawn over with the words; a command is given nothing", async () => {
-  const { pi, at } = await project(helloed, { args: ["--pablo"] });
+  const { pi, at } = await project(helloed, { args: ["--talkman"] });
   await pi.prompt("/point off");
   const page = await inkedPage(at);
   // A command is not something asked: the ink stays for what is.
@@ -803,7 +804,7 @@ test("with ink, a model that takes no pictures is given what was drawn over with
 });
 
 test("words asked again with more said, as a voice does when it goes on, carry the drawing the first had", async () => {
-  const { pi, at } = await project([{ says: "say hello", then: [{ text: "done" }] }], { args: ["--pablo"], pictures: true });
+  const { pi, at } = await project([{ says: "say hello", then: [{ text: "done" }] }], { args: ["--talkman"], pictures: true });
   await pi.prompt("/point off");
   const page = await inkedPage(at);
   await pi.prompt("make this say hello");
@@ -816,7 +817,7 @@ test("words asked again with more said, as a voice does when it goes on, carry t
 });
 
 test("words written on the page are given to the model with what they were written on", async () => {
-  const { pi, at } = await project(noted, { args: ["--pablo"], pictures: true });
+  const { pi, at } = await project(noted, { args: ["--talkman"], pictures: true });
   await pi.prompt("/point off");
   const page = await listen(`${at}/events`, ORIGIN);
   await draw(at, { picture: SHOT, marks: [{ how: "on", note: "make this say Hello", all: MARKS_DRAWN[0].all }, { how: "on", note: "more room", all: [] }] });
@@ -826,7 +827,7 @@ test("words written on the page are given to the model with what they were writt
 });
 
 test("a drawing sent while pi works is the next thing it does", async () => {
-  const { pi, at, cwd } = await project(noted, { args: ["--pablo"], pictures: true, delay: 500 });
+  const { pi, at, cwd } = await project(noted, { args: ["--talkman"], pictures: true, delay: 500 });
   await pi.prompt("/point off");
   const page = await listen(`${at}/events`, ORIGIN);
   const first = pi.prompt("slow please");

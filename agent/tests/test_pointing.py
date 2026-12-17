@@ -1,6 +1,6 @@
-from pablo.director import BrainContext
-from pablo.pointing import Pointed, Pointing, Rest, Target, describe, locate, parse_target, render
-from pablo.prompts import render_context
+from talkman.director import BrainContext
+from talkman.pointing import Pointed, Pointing, Rest, Target, describe, locate, parse_target, render
+from talkman.prompts import render_context
 
 CODE = """export default function App() {
   return (
@@ -132,7 +132,7 @@ def test_typed_words_get_what_the_pointer_was_on_when_they_were_sent():
     p.update(INPUT, None)
     clock.now += 0.5
     assert p.pointed(None, typed=(BUTTON,)) == Pointed((Rest(BUTTON, here=True, typed=True),), None)
-    # Typed with the pointer hidden, or over Pablo's own toolbar: nothing came with the words.
+    # Typed with the pointer hidden, or over Talkman's own toolbar: nothing came with the words.
     assert not p.pointed(None)
 
 
@@ -154,7 +154,7 @@ def test_where_the_pointer_went_after_the_words_is_not_what_was_pointed_at():
     clock.now += 2.0
     said_from, said_to = clock.now - 1.0, clock.now  # "make this tighter"
     clock.now += 1.5
-    p.update(BUTTON, None)  # then on to something else, while Pablo was busy
+    p.update(BUTTON, None)  # then on to something else, while Talkman was busy
     clock.now += 3.0
     got = p.during(said_from, said_to)
     assert [(r.target.tag, r.here) for r in got] == [("input", True)]
@@ -251,7 +251,7 @@ def test_render_distinguishes_arriving_from_resting_and_numbers_several():
 
 def test_a_showing_pointer_is_never_played_down():
     """The page only reports a pointer that is showing. Nothing here may tell the model to doubt it."""
-    from pablo.prompts import FAST_PROJECT, FAST_SYSTEM
+    from talkman.prompts import FAST_PROJECT, FAST_SYSTEM
 
     block = render(Pointed((Rest(BUTTON, here=True),), None), CODE)[0]
     for text in (block, FAST_SYSTEM, FAST_PROJECT):
@@ -272,7 +272,7 @@ def test_context_carries_selection_and_pointer_after_the_words():
     assert "<pointer>" not in render_context(BrainContext(CODE, "s1", [], "", "make it blue"))
 
 
-# -- an element of a page Pablo did not build ---------------------------------------------------
+# -- an element of a page Talkman did not build ---------------------------------------------------
 
 
 def test_an_element_without_a_line_is_described_by_how_it_looks():
@@ -290,7 +290,7 @@ def test_an_element_without_a_line_is_described_by_how_it_looks():
 
 
 def test_project_prompts_keep_the_file_and_never_rewrite_it():
-    from pablo.prompts import FAST_PROJECT, FAST_SYSTEM, REPAIR_PROJECT, SLOW_PROJECT, _FOR_PROJECT
+    from talkman.prompts import FAST_PROJECT, FAST_SYSTEM, REPAIR_PROJECT, SLOW_PROJECT, _FOR_PROJECT
 
     for old, new in _FOR_PROJECT:
         if old in new:
@@ -310,7 +310,7 @@ def test_context_names_the_project_file():
 
 def test_a_new_empty_project_file_is_written_whole_and_named_after_itself():
     """A component the designer just created has nothing in it: there is nothing to edit yet."""
-    from pablo.prompts import FAST_NEW, FAST_PROJECT, FAST_SYSTEM, REPAIR_NEW, SLOW_NEW, systems
+    from talkman.prompts import FAST_NEW, FAST_PROJECT, FAST_SYSTEM, REPAIR_NEW, SLOW_NEW, systems
 
     for prompt in (FAST_NEW, SLOW_NEW, REPAIR_NEW):
         assert "<rewrite" in prompt
@@ -380,7 +380,7 @@ def test_a_line_is_only_given_when_one_line_plainly_matches():
 
 
 def test_the_file_of_an_imported_component_is_read_from_the_import():
-    from pablo.pointing import import_source
+    from talkman.pointing import import_source
 
     assert import_source("Button", CARD) == "@/components/ui/button"
     assert import_source("Badge", CARD) == "./Badge"
@@ -391,7 +391,7 @@ def test_the_file_of_an_imported_component_is_read_from_the_import():
 
 def test_only_a_project_is_told_about_other_files():
     """A design made from nothing is one file: nothing in it lives anywhere else."""
-    from pablo.prompts import FAST_NEW, FAST_PROJECT, FAST_SYSTEM
+    from talkman.prompts import FAST_NEW, FAST_PROJECT, FAST_SYSTEM
 
     assert "<elsewhere" not in FAST_SYSTEM
     assert '<elsewhere component="Name">' in FAST_PROJECT and "<elsewhere" in FAST_NEW
@@ -443,14 +443,14 @@ def test_who_uses_the_component_is_said_so_an_arrangement_can_go_to_them():
 
 
 def test_the_model_is_told_which_component_a_change_belongs_to():
-    from pablo.prompts import FAST_PROJECT
+    from talkman.prompts import FAST_PROJECT
 
     assert "belongs to the component it is written in" in FAST_PROJECT
     assert "belongs to the component that uses them" in FAST_PROJECT
 
 
 def test_what_is_pointed_at_comes_with_where_it_is_in_the_page_and_its_size():
-    from pablo.pointing import describe, parse_target
+    from talkman.pointing import describe, parse_target
 
     target = parse_target({"id": 4, "line": 1, "tag": "button", "text": "Go", "src": "<button>Go</button>", "path": [], "key": "0/2/1", "box": [558.2, 382, 84, 36]})
     assert (target.key, target.box) == ("0/2/1", (558.2, 382.0, 84.0, 36.0))

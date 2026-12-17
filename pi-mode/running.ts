@@ -9,15 +9,15 @@
 // This file knows nothing of pi, of the channel, or of a page.
 import { execFile } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, sep } from "node:path";
+import { talkmanHome } from "./home.ts";
 
 /** One pi with its channel open: its process, the folder it was started in, its channel's port, and when it opened. */
 export type Running = { pid: number; cwd: string; port: number; started: number };
 
-/** Where the records are kept: `PABLO_RUNNING` names another folder. */
+/** Where the records are kept: `TALKMAN_RUNNING` names another folder. */
 export function runningDir(): string {
-  return process.env.PABLO_RUNNING || join(homedir(), ".pablo", "running");
+  return process.env.TALKMAN_RUNNING || join(talkmanHome(), "running");
 }
 
 const fileOf = (dir: string, pid: number) => join(dir, `${pid}.json`);

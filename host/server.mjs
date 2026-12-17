@@ -1,4 +1,4 @@
-// Pablo's local host.
+// Talkman's local host.
 //
 // The web app cannot touch files, git or processes, so this small server does
 // it for it, on this machine only. It keeps the list of workspaces (project
@@ -36,21 +36,21 @@ import { createProxy } from "./proxy.mjs";
 import { routeFor } from "./routes.mjs";
 import { freePort, logTail, startDevServer, staticServer, stopTree } from "./runner.mjs";
 
-const HOME = process.env.PABLO_HOME ?? path.join(os.homedir(), ".pablo");
-const PORT = Number(process.env.PABLO_HOST_PORT ?? 3210);
-// Only Pablo's own pages may call this server.
-const ORIGINS = (process.env.PABLO_ORIGINS ?? "http://localhost:3000,http://127.0.0.1:3000").split(",");
+const HOME = process.env.TALKMAN_HOME ?? path.join(os.homedir(), ".talkman");
+const PORT = Number(process.env.TALKMAN_HOST_PORT ?? 3210);
+// Only Talkman's own pages may call this server.
+const ORIGINS = (process.env.TALKMAN_ORIGINS ?? "http://localhost:3000,http://127.0.0.1:3000").split(",");
 const STATE = path.join(HOME, "state.json");
 const TOKEN_FILE = path.join(HOME, "token");
 
-// The layer every previewed page gets: pointing, selecting, measuring, Pablo's keys, and
+// The layer every previewed page gets: pointing, selecting, measuring, Talkman's keys, and
 // reports of errors. It is built with the web app (`pnpm frame`) from web/frame/layer.ts.
 const LAYER_FILE = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "web", "public", "frame", "layer.js");
 const layer = () => {
   try {
     return fs.readFileSync(LAYER_FILE, "utf8");
   } catch {
-    return "console.warn('Pablo: the layer has not been built. Run pnpm frame in web/.')";
+    return "console.warn('Talkman: the layer has not been built. Run pnpm frame in web/.')";
   }
 };
 
@@ -124,7 +124,7 @@ async function pickFolder() {
       "-e",
       "tell me to activate",
       "-e",
-      'POSIX path of (choose folder with prompt "Open a project folder in Pablo")',
+      'POSIX path of (choose folder with prompt "Open a project folder in Talkman")',
     ]);
     return chosen.replace(/\/$/, "");
   } catch {
@@ -163,8 +163,8 @@ async function createSession(workspace, base = null) {
     }
     session.target = start.target;
     session.base = start.target;
-    let branch = `pablo/${slug(name)}`;
-    for (let n = 2; await branchExists(workspace.repo, branch); n++) branch = `pablo/${slug(name)}-${n}`;
+    let branch = `talkman/${slug(name)}`;
+    for (let n = 2; await branchExists(workspace.repo, branch); n++) branch = `talkman/${slug(name)}-${n}`;
     session.branch = branch;
     session.worktree = path.join(HOME, "worktrees", `${slug(workspace.name)}-${workspace.id}`, slug(branch.slice(6)));
     fs.mkdirSync(path.dirname(session.worktree), { recursive: true });
@@ -191,7 +191,7 @@ async function createSession(workspace, base = null) {
 
 const SOURCE = /\.(tsx|jsx|vue|svelte|astro|html)$/;
 const NOT_SOURCE = /\.(test|spec|stories|d)\.[a-z]+$/;
-// Pablo's own previews of single components are not the project's files.
+// Talkman's own previews of single components are not the project's files.
 const SKIP_DIRS = new Set(["node_modules", "dist", "build", "out", "coverage", "public", PREVIEW_DIR]);
 
 /** How many files are listed at most. */
@@ -631,7 +631,7 @@ const server = http.createServer(async (req, res) => {
     ...(origin && ORIGINS.includes(origin)
       ? {
           "access-control-allow-origin": origin,
-          "access-control-allow-headers": "content-type, x-pablo-token",
+          "access-control-allow-headers": "content-type, x-talkman-token",
           "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
         }
       : {}),
@@ -641,7 +641,7 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify(body ?? null));
   };
   if (req.method === "OPTIONS") return reply(204);
-  if ((origin && !ORIGINS.includes(origin)) || req.headers["x-pablo-token"] !== TOKEN) {
+  if ((origin && !ORIGINS.includes(origin)) || req.headers["x-talkman-token"] !== TOKEN) {
     return reply(401, { error: "Not allowed." });
   }
   const url = new URL(req.url, "http://localhost");
@@ -657,7 +657,7 @@ const server = http.createServer(async (req, res) => {
   reply(404, { error: "Not found." });
 });
 
-server.listen(PORT, "127.0.0.1", () => console.log(`pablo host on http://127.0.0.1:${PORT}, home ${HOME}`));
+server.listen(PORT, "127.0.0.1", () => console.log(`talkman host on http://127.0.0.1:${PORT}, home ${HOME}`));
 
 // Stopping the host stops every dev server it started.
 const shutdown = () => {

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A test rig: runs Pablo end to end with nobody there. It starts the blank app, pi in Pablo mode, and a real
+// A test rig: runs Talkman end to end with nobody there. It starts the blank app, pi in Talkman mode, and a real
 // browser without a window, says a list of things to pi as the listening page would, and keeps for each one
 // how long every stage took, whether the badge and the outline showed on the page, and pictures of the page.
 //
@@ -20,7 +20,7 @@
 //   --with FILE       another extension for pi to load beside the mode (may be given more than once)
 //   --long S          an edit made this many seconds or more after the words is a long wait (default 4)
 //
-// What pi is started with comes from here. The mode draws a change while it is typed unless PABLO_STREAM=0
+// What pi is started with comes from here. The mode draws a change while it is typed unless TALKMAN_STREAM=0
 // is before the command, and the report says when each change could first be seen, when half of it was on
 // the page, and how many pieces it was drawn in.
 //
@@ -107,7 +107,7 @@ const note = (kind, more = {}) => {
 // The app's own code is kept, and put back at the end, whatever happens.
 const kept = join(out, "app-before");
 cpSync(join(app, "app"), kept, { recursive: true });
-// The app's server may write notes for agents into the app's folder (Next.js does). They are left for the run, as they are when Pablo is used, and removed after if they were not there before.
+// The app's server may write notes for agents into the app's folder (Next.js does). They are left for the run, as they are when Talkman is used, and removed after if they were not there before.
 const strays = ["AGENTS.md", "CLAUDE.md"].filter((file) => !existsSync(join(app, file)));
 let restored = false;
 function restore() {
@@ -157,15 +157,15 @@ try {
   }
 
   // 2. pi, in the mode, with the page's channel on its usual port (the app's tag names it) and listening on any.
-  log(`Starting pi in Pablo mode with ${values.standin ? "the stand-in" : `${values.provider}/${values.model}`}…`);
-  process.env.PABLO_PAGE_PORT ??= "3418";
-  process.env.PABLO_VOICE_PORT ??= "0";
+  log(`Starting pi in Talkman mode with ${values.standin ? "the stand-in" : `${values.provider}/${values.model}`}…`);
+  process.env.TALKMAN_PAGE_PORT ??= "3418";
+  process.env.TALKMAN_VOICE_PORT ??= "0";
   const chosen = values.standin ? [] : ["--provider", values.provider, "--model", values.model];
   if (values.thinking) chosen.push("--thinking", values.thinking);
   const pi = await start({
     cwd: app,
     script: values.standin ? JSON.parse(readFileSync(values.script, "utf8")) : undefined,
-    args: ["--pablo", "--session-dir", join(out, "session"), ...values.with.flatMap((file) => ["-e", resolve(file)]), ...chosen],
+    args: ["--talkman", "--session-dir", join(out, "session"), ...values.with.flatMap((file) => ["-e", resolve(file)]), ...chosen],
     session: true,
     typing: values.standin ? 25 : 0,
     delay: values.standin ? 300 : 0,
@@ -275,10 +275,10 @@ try {
     window.__rigTell({ kind: "loaded" });
     let last = "";
     setInterval(() => {
-      const root = document.querySelector("pablo-overlay")?.shadowRoot;
+      const root = document.querySelector("talkman-overlay")?.shadowRoot;
       const badge = root?.querySelector(".badge");
       const marks = root ? [...root.querySelectorAll(".mark:not(.out)")].filter((mark) => mark.style.display !== "none") : [];
-      const now = { kind: "overlay", there: Boolean(window.__pablo), badge: badge?.dataset.state ?? null, words: badge?.querySelector(".words")?.textContent ?? null, marks: marks.length, written: marks.filter((mark) => mark.classList.contains("written")).length };
+      const now = { kind: "overlay", there: Boolean(window.__talkman), badge: badge?.dataset.state ?? null, words: badge?.querySelector(".words")?.textContent ?? null, marks: marks.length, written: marks.filter((mark) => mark.classList.contains("written")).length };
       const key = JSON.stringify(now);
       if (key !== last) window.__rigTell(now);
       last = key;
@@ -286,17 +286,17 @@ try {
     // What pi tells the page of a change it draws before the edit is made (each piece written), and what the
     // page tells pi went wrong while it did.
     const found = setInterval(() => {
-      const pablo = window.__pablo;
-      if (!pablo) return;
+      const talkman = window.__talkman;
+      if (!talkman) return;
       clearInterval(found);
       let lines = "";
-      pablo.follow((state) => {
+      talkman.follow((state) => {
         const now = state?.at?.early ? JSON.stringify(state.at.lines) : "";
         if (now && now !== lines) window.__rigTell({ kind: "early", lines: state.at.lines });
         lines = now;
       });
-      const say = pablo.say;
-      pablo.say = (type, more) => {
+      const say = talkman.say;
+      talkman.say = (type, more) => {
         if (type === "error") window.__rigTell({ kind: "page-failed", message: more?.message });
         return say(type, more);
       };
@@ -309,7 +309,7 @@ try {
     const sight = () => {
       const lines = [];
       for (const element of document.body?.querySelectorAll("*") ?? []) {
-        if (element.closest("pablo-overlay, nextjs-portal, script, style")) continue;
+        if (element.closest("talkman-overlay, nextjs-portal, script, style")) continue;
         const box = element.getBoundingClientRect();
         if (!box.width || !box.height) continue;
         const style = getComputedStyle(element);
@@ -354,8 +354,8 @@ try {
     else document.addEventListener("readystatechange", watch, { once: true });
   });
   await page.goto(url, { waitUntil: "load" });
-  await page.waitForFunction(() => window.__pablo?.state, null, { timeout: 15_000 }).catch(() => {
-    throw new Error("The page never heard from pi: window.__pablo.state stayed empty. Is the script tag in the app's layout?");
+  await page.waitForFunction(() => window.__talkman?.state, null, { timeout: 15_000 }).catch(() => {
+    throw new Error("The page never heard from pi: window.__talkman.state stayed empty. Is the script tag in the app's layout?");
   });
   await sleep(1500);
   await shoot("start");
@@ -533,7 +533,7 @@ try {
     badgeWorkingSeen: `${runs.filter((run) => run.badgeWorking).length} of ${runs.length} runs`,
     outlineSeen: `${wrote.filter((run) => run.ms.outlineShown != null).length} of ${wrote.length} changes`,
     outlineGreenSeen: `${wrote.filter((run) => run.ms.outlineGreen != null).length} of ${wrote.length} changes`,
-    // Where changes are drawn while they are typed. With PABLO_STREAM=0 none shows before its edit is made. "Sooner" is before the edit was made.
+    // Where changes are drawn while they are typed. With TALKMAN_STREAM=0 none shows before its edit is made. "Sooner" is before the edit was made.
     shownWhileTyped: `${drawn.seen} of ${drawn.changes} changes`,
     middleMsSooner: drawn.middleMsSeen,
     halfWhileTyped: `${drawn.half} of ${drawn.changes} changes`,
@@ -565,12 +565,12 @@ try {
   const picturesOf = (run) => shots.filter((shot) => run.steps.includes(shot.step));
   writeFileSync(
     join(out, "report.html"),
-    `<!doctype html><meta charset="utf-8"><title>Pablo rig: ${esc(summary.model)}</title>
+    `<!doctype html><meta charset="utf-8"><title>Talkman rig: ${esc(summary.model)}</title>
 <style>body{font:14px/1.45 system-ui,sans-serif;margin:24px;color:#111}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:4px 8px;text-align:right;vertical-align:top}td:nth-child(2),th:nth-child(2){text-align:left;max-width:420px}
 .run{margin:28px 0;border-top:1px solid #ddd;padding-top:12px}.shots{display:flex;gap:10px;flex-wrap:wrap}figure{margin:0}img{width:400px;border:1px solid #ccc;display:block}figcaption{color:#666;font-size:12px}pre{background:#f6f6f6;padding:10px;overflow:auto}</style>
-<h1>Pablo rig: ${esc(summary.model)}, ${esc(summary.pace)} pace</h1>
+<h1>Talkman rig: ${esc(summary.model)}, ${esc(summary.pace)} pace</h1>
 <pre>${esc(JSON.stringify(summary, null, 1))}</pre>
-<p>Times are seconds from the words reaching pi. "(+)" marks words that were heard while the run was under way. "First shows" and "Pieces" are for changes drawn while they are typed (not with PABLO_STREAM=0): when something of the change could first be seen before the edit was made, and how many pieces were written before it. "Half shows" is when half of what the change brought was on the page, drawn early or not. Both go by the rig's reading of the page (each element's place, size, look and words), not by its pixels. In the summary, "sooner" is how long before the edit was made ("File written"), and a change whose pieces were taken back is not counted as one that showed early. "Page changed" is the first change to the page's elements after the edit was made: a change that was already drawn whole while it was typed has none.</p>
+<p>Times are seconds from the words reaching pi. "(+)" marks words that were heard while the run was under way. "First shows" and "Pieces" are for changes drawn while they are typed (not with TALKMAN_STREAM=0): when something of the change could first be seen before the edit was made, and how many pieces were written before it. "Half shows" is when half of what the change brought was on the page, drawn early or not. Both go by the rig's reading of the page (each element's place, size, look and words), not by its pixels. In the summary, "sooner" is how long before the edit was made ("File written"), and a change whose pieces were taken back is not counted as one that showed early. "Page changed" is the first change to the page's elements after the edit was made: a change that was already drawn whole while it was typed has none.</p>
 <table><tr>${head.map((cell) => `<th>${cell}</th>`).join("")}</tr>${runs.map((run) => `<tr>${rowOf(run).map((cell) => `<td>${esc(cell)}</td>`).join("")}</tr>`).join("")}</table>
 ${runs.map((run) => `<div class="run"><b>Run ${run.run}.</b> ${esc([...run.said, ...run.joined].join(" / "))}<br><small>${esc(run.outcome ?? "")}</small><div class="shots">${picturesOf(run).map((shot) => `<figure><img src="${shot.file}"><figcaption>${shot.label}</figcaption></figure>`).join("")}</div></div>`).join("")}
 <h2>The page at the end</h2><img src="final-page.png" style="width:640px">`,

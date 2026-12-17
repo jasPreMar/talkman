@@ -5,7 +5,7 @@ Point at something on the page and say what to do with it. Jason approved this o
 ## What the spike found (SYM-14)
 
 - terminal-browser's ctrl+g is react-grab 0.2.0. It works only in terminal-browser.
-- On a Next 16 page drawn in the browser, react-grab placed 4 of 12 elements in the right file and line after an edit the server swapped in, and 12 of 12 only after a reload. Pablo's own finder placed 12 of 12, 12 of 13 and 12 of 12.
+- On a Next 16 page drawn in the browser, react-grab placed 4 of 12 elements in the right file and line after an edit the server swapped in, and 12 of 12 only after a reload. Talkman's own finder placed 12 of 12, 12 of 13 and 12 of 12.
 - LocatorJS and click-to-react-component need what React 19 no longer keeps, or a change to the app's build.
 
 So pointing is built on the mode's own layer on the page, and nothing is adopted whole. From react-grab come ideas only: which element counts as under the pointer, and the one line that tells a model of an element.
@@ -29,7 +29,7 @@ First built as a switch flipped with a key. Jason tried it the same day and aske
 - When the key is let go, pointing is over and nothing stays pointed at. (It first stayed on what was under the pointer; Jason found that stuck, and asked for this.) The key with another key is not pointing.
 - While pointing, a click locks what is under the pointer and a click on it again lets it go, so several things can be locked. Each has a box that stays. Escape lets go of them all, and so does letting the key go.
 - Everything typed or said while pointing is told every locked thing and what the pointer is over. Since spoken words reach pi a moment after they are said, what was pointed at is still told for 1.5 s after the key is let go. That is not Jason's ask but follows from it; one constant sets it.
-- `/point` opens a recorder on the page: press a key or several together, see it listed, add more, save. The keys are pressed on the page because a terminal is not told of a key such as Option by itself. They are kept in `~/.pablo/settings.json`, not in the browser.
+- `/point` opens a recorder on the page: press a key or several together, see it listed, add more, save. The keys are pressed on the page because a terminal is not told of a key such as Option by itself. They are kept in `~/.talkman/settings.json`, not in the browser.
 - The switch itself, `pointing`, is the channel's, and the key uses it. `POST /point`, and `/point on` in pi, flip it without a key, for any other harness: it is then as if the key were held.
 - It is drawn in the same layer as the edit outline and the badge: blue for pointed at, amber for being edited, green for changed.
 

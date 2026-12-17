@@ -3,7 +3,7 @@ import { del, get, set } from "idb-keyval";
 import type { DesignState } from "./timeline";
 
 /** The scratch design's history. A file in a session has its own, under its own key. */
-export const SCRATCH_KEY = "pablo.session";
+export const SCRATCH_KEY = "talkman.session";
 
 export type SavedSession = { states: DesignState[]; view: number };
 

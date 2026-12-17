@@ -5,10 +5,10 @@ import asyncio
 
 import pytest
 
-from pablo.director import Director
-from pablo.ops import Done, Edit, Escalate, Rewrite, Say
-from pablo.seen import NOTHING
-from pablo.turns import render
+from talkman.director import Director
+from talkman.ops import Done, Edit, Escalate, Rewrite, Say
+from talkman.seen import NOTHING
+from talkman.turns import render
 from tests.test_director import STARTER, FakeBrain, swap
 from tests.test_seen import changed, look
 
@@ -78,7 +78,7 @@ async def test_an_edit_that_would_draw_the_same_is_not_shown(first):
     brain.rethink_script = [[Say("It already looks that way.")]]
     await say("make it wide", swap("<button>", "<button class='w'>", "Wide"))
     assert edits(sent) == []
-    assert 'pablo: "Wide" was not shown: it would draw the same as what is on screen' in render(d.turns.recent())
+    assert 'talkman: "Wide" was not shown: it would draw the same as what is on screen' in render(d.turns.recent())
 
 
 async def test_an_edit_that_was_held_back_goes_to_a_second_look_as_its_first_try(first):
@@ -204,7 +204,7 @@ async def test_when_nothing_better_is_found_an_edit_that_draws_the_same_is_shown
     await say("make it wide", swap("<button>", "<button class='w'>", "Wide"))
     assert [(m["label"], m["code"]) for m in edits(sent)] == [("Wide", "<button class='w'>Go</button>\n")]
     assert not of(sent, "cant") and not of(sent, "drop")
-    assert "pablo: looked again and found nothing better" in render(d.turns.recent())
+    assert "talkman: looked again and found nothing better" in render(d.turns.recent())
 
 
 async def test_an_edit_that_did_not_draw_is_never_shown_for_want_of_something_better(first):
@@ -253,7 +253,7 @@ async def test_an_edit_that_changes_what_a_click_does_is_shown(first):
 
 
 def test_a_style_for_another_state_is_said_as_changed_without_showing():
-    from pablo.seen import effect, parse
+    from talkman.seen import effect, parse
 
     told = effect(parse(look(HOVER["changes"])))
     assert told.text == 'Nothing in view changed. Changed without showing: .btn:hover on <style> "for other states".'
@@ -264,7 +264,7 @@ def test_a_style_for_another_state_is_said_as_changed_without_showing():
 
 
 def test_a_line_that_is_a_marker_of_the_edit_format_is_found_when_an_edit_brought_it():
-    from pablo.patching import leftover
+    from talkman.patching import leftover
 
     assert leftover("<a/>\n", "<a/>\n=======\n<b/>\n") == "======="
     assert leftover("<a/>\n", "<a/>\n  <<<<<<< SEARCH\n") == "<<<<<<< SEARCH"
@@ -299,7 +299,7 @@ async def test_a_try_that_leaves_a_marker_in_the_file_is_told_to_the_slower_mode
 
 
 async def test_the_fast_brain_is_told_when_words_were_sent_on_purpose(first):
-    from pablo.prompts import render_context
+    from talkman.prompts import render_context
 
     d, brain, sent, canvas, say = first
     await say("should we keep it blue")
@@ -308,7 +308,7 @@ async def test_the_fast_brain_is_told_when_words_were_sent_on_purpose(first):
 
 
 async def test_words_heard_with_the_microphone_left_open_are_not_told_as_sent(first):
-    from pablo.prompts import render_context
+    from talkman.prompts import render_context
 
     d, brain, sent, canvas, say = first
     brain.fast_script = [[]]

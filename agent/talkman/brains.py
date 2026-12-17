@@ -29,7 +29,7 @@ from .seen import screen as render_screen
 from .trace import Trace
 from .usage import Credits
 
-log = logging.getLogger("pablo.brains")
+log = logging.getLogger("talkman.brains")
 
 DEFAULT_FAST_MODEL = "deepseek-ai/deepseek-v4.1-flash"
 DEFAULT_SLOW_MODEL = "google/gemma-4-31b-it"
@@ -57,9 +57,9 @@ class LocalLLM:
         from openai import AsyncOpenAI
 
         self.model = model
-        self.base_url = base_url or os.getenv("PABLO_LOCAL_URL", DEFAULT_LOCAL_URL)
+        self.base_url = base_url or os.getenv("TALKMAN_LOCAL_URL", DEFAULT_LOCAL_URL)
         # Local servers ignore the key, but the client insists on one.
-        self._client = AsyncOpenAI(base_url=self.base_url, api_key=os.getenv("PABLO_LOCAL_KEY", "local"))
+        self._client = AsyncOpenAI(base_url=self.base_url, api_key=os.getenv("TALKMAN_LOCAL_KEY", "local"))
 
     async def texts(self, system: str, user: str) -> AsyncIterator[str]:
         stream = await self._client.chat.completions.create(
@@ -104,7 +104,7 @@ def listen(model: Model, budget: Budget | None, credits: Credits | None = None) 
     Unverified against a reply that went through: on 2026-12-01 the project
     had no credits, and that refusal carries none of them. If the SDK moves
     its client, or the service sends no figures, nothing is learnt this way
-    and Pablo's own count stands.
+    and Talkman's own count stands.
     """
     if isinstance(model, LocalLLM) or not (budget or credits):
         return
@@ -126,7 +126,7 @@ def listen(model: Model, budget: Budget | None, credits: Credits | None = None) 
     try:
         model._client._client.event_hooks["response"].append(hear)  # noqa: SLF001 - the SDK offers no other way in
     except (AttributeError, KeyError, TypeError):
-        log.info("the service's own usage figures cannot be read with this SDK; using Pablo's count")
+        log.info("the service's own usage figures cannot be read with this SDK; using Talkman's count")
 
 
 async def texts(
@@ -260,12 +260,12 @@ class InferenceBrain:
         """With `budgets`, each model is charged to its own count, as the service
         counts them. With one `budget`, everything is charged to it."""
         self._ids = {
-            "fast": fast_model or os.getenv("PABLO_FAST_MODEL", DEFAULT_FAST_MODEL),
-            "slow": slow_model or os.getenv("PABLO_SLOW_MODEL", DEFAULT_SLOW_MODEL),
+            "fast": fast_model or os.getenv("TALKMAN_FAST_MODEL", DEFAULT_FAST_MODEL),
+            "slow": slow_model or os.getenv("TALKMAN_SLOW_MODEL", DEFAULT_SLOW_MODEL),
         }
         self._reasoning = {
-            "fast": fast_reasoning or os.getenv("PABLO_FAST_REASONING") or None,
-            "slow": slow_reasoning or os.getenv("PABLO_SLOW_REASONING") or None,
+            "fast": fast_reasoning or os.getenv("TALKMAN_FAST_REASONING") or None,
+            "slow": slow_reasoning or os.getenv("TALKMAN_SLOW_REASONING") or None,
         }
         self._one = budget
         self._budgets = budgets

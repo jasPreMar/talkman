@@ -85,7 +85,7 @@ export class FrameBridge {
     } else if (message.type === "point") {
       this.onPoint(message.hover, message.pin);
     } else if (message.type === "shortcut") {
-      // One of Pablo's keys, pressed while the focus was inside the design. Replay
+      // One of Talkman's keys, pressed while the focus was inside the design. Replay
       // it here so the page's own handlers deal with it as if it were pressed here.
       window.dispatchEvent(
         new KeyboardEvent(message.phase, {
@@ -137,7 +137,7 @@ export class FrameBridge {
     this.getWindow()?.postMessage({ type: "keep" }, "*");
   }
 
-  /** The pointer is over Pablo's own controls, so it is not on the design under them. */
+  /** The pointer is over Talkman's own controls, so it is not on the design under them. */
   pointerAway() {
     this.getWindow()?.postMessage({ type: "away" }, "*");
   }

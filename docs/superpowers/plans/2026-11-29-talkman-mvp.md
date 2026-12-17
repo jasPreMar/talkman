@@ -1,4 +1,4 @@
-# Pablo MVP Implementation Plan
+# Talkman MVP Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,7 +8,7 @@
 
 **Tech Stack:** Next.js (App Router, TypeScript, Tailwind), `livekit-client`, `livekit-server-sdk`, esbuild, Sucrase, `react-refresh`, `@tailwindcss/browser`, `lucide-react`, Vitest. Python 3.12+, `uv`, `livekit-agents` with LiveKit Inference for STT, LLM and TTS, pytest.
 
-**Spec:** `docs/superpowers/specs/2026-11-29-pablo-mvp-design.md`
+**Spec:** `docs/superpowers/specs/2026-11-29-talkman-mvp-design.md`
 
 ## Global Constraints
 
@@ -18,7 +18,7 @@
 - Models go through LiveKit Inference on the linked project. No provider keys.
 - Spoken replies are off by default.
 - Small edit target: visible within about one second of the words.
-- The agent's dispatch name is `pablo`. Text stream topics are `pablo.agent` (agent to browser) and `pablo.client` (browser to agent). Every message is one JSON object with a `t` field.
+- The agent's dispatch name is `talkman`. Text stream topics are `talkman.agent` (agent to browser) and `talkman.client` (browser to agent). Every message is one JSON object with a `t` field.
 
 ## Review Focus
 
@@ -36,7 +36,7 @@
 agent/
   pyproject.toml
   .env.local                 LiveKit credentials (not committed)
-  pablo/
+  talkman/
     patching.py              apply search-and-replace edits to a string
     ops.py                   incremental parser: model text -> Op objects
     transcript.py            running transcript, handled vs new words
@@ -60,14 +60,14 @@ web/
   src/lib/protocol.ts        message types shared by both directions
   src/lib/timeline.ts        pure timeline reducer
   src/lib/storage.ts         save and load the timeline (IndexedDB)
-  src/lib/usePablo.ts        LiveKit room, mic, messages, timeline wiring
+  src/lib/useTalkman.ts        LiveKit room, mic, messages, timeline wiring
   src/components/            Stage, Captions, Bar, Scrubber, ChatPanel
   src/lib/*.test.ts          Vitest
 ```
 
 ## Protocol
 
-Agent to browser (`pablo.agent`):
+Agent to browser (`talkman.agent`):
 
 | `t` | Fields | Meaning |
 | --- | --- | --- |
@@ -78,7 +78,7 @@ Agent to browser (`pablo.agent`):
 | `activity` | `status` (`idle`, `thinking`, `building`, `fixing`), `detail` | Work indicator. |
 | `drop` | `id`, `reason` | A state was abandoned after failed repairs. |
 
-Browser to agent (`pablo.client`):
+Browser to agent (`talkman.client`):
 
 | `t` | Fields | Meaning |
 | --- | --- | --- |
@@ -117,7 +117,7 @@ An `<edit>` may hold several SEARCH/REPLACE blocks; they apply together as one s
 
 ### Task 1: Scaffold both projects
 
-**Files:** `agent/pyproject.toml`, `agent/pablo/__init__.py`, `web/` via `create-next-app`, both `.env.local`, `.gitignore`, `README.md`.
+**Files:** `agent/pyproject.toml`, `agent/talkman/__init__.py`, `web/` via `create-next-app`, both `.env.local`, `.gitignore`, `README.md`.
 
 - [ ] Create `agent/` with `uv init`, add `livekit-agents`, `python-dotenv`, `pytest`, `pytest-asyncio`.
 - [ ] Create `web/` with Next.js (TypeScript, Tailwind, App Router, `src/` directory), add `livekit-client`, `livekit-server-sdk`, `@livekit/protocol`, `esbuild`, `sucrase`, `react-refresh`, `@tailwindcss/browser`, `lucide-react`, `idb-keyval`, `vitest`.
@@ -126,7 +126,7 @@ An `<edit>` may hold several SEARCH/REPLACE blocks; they apply together as one s
 
 ### Task 2: Patching
 
-**Files:** `agent/pablo/patching.py`, `agent/tests/test_patching.py`
+**Files:** `agent/talkman/patching.py`, `agent/tests/test_patching.py`
 
 **Produces:** `apply_edits(code: str, edits: list[tuple[str, str]]) -> str`, raising `PatchError(message)`.
 
@@ -135,7 +135,7 @@ An `<edit>` may hold several SEARCH/REPLACE blocks; they apply together as one s
 
 ### Task 3: Operation parser
 
-**Files:** `agent/pablo/ops.py`, `agent/tests/test_ops.py`
+**Files:** `agent/talkman/ops.py`, `agent/tests/test_ops.py`
 
 **Produces:** dataclasses `Edit(label, edits)`, `Rewrite(label, code)`, `Show(id)`, `Replay()`, `Say(text)`, `Escalate(brief)`; `class OpParser` with `feed(chunk: str) -> list[Op]` and `close() -> list[Op]`.
 
@@ -144,7 +144,7 @@ An `<edit>` may hold several SEARCH/REPLACE blocks; they apply together as one s
 
 ### Task 4: Transcript tracker
 
-**Files:** `agent/pablo/transcript.py`, `agent/tests/test_transcript.py`
+**Files:** `agent/talkman/transcript.py`, `agent/tests/test_transcript.py`
 
 **Produces:** `class Transcript` with `on_interim(text)`, `on_final(text)`, `add_typed(text)`, `new_text() -> str`, `handled_text(max_chars=600) -> str`, `mark_handled() -> str` (returns the text just consumed), `has_new() -> bool`, `new_word_count() -> int`.
 
@@ -153,7 +153,7 @@ An `<edit>` may hold several SEARCH/REPLACE blocks; they apply together as one s
 
 ### Task 5: Document and states
 
-**Files:** `agent/pablo/doc.py`, `agent/tests/test_doc.py`
+**Files:** `agent/talkman/doc.py`, `agent/tests/test_doc.py`
 
 **Produces:** `@dataclass State(id, parent, code, label, cause, kind)`; `class Doc` with `head: State`, `states: dict[str, State]`, `order: list[str]`, `add(code, label, cause, kind) -> State`, `jump(id, cause) -> State`, `set_view(id)`, `load(states, view)`, `revert_head(to_id)`, `recent(n=40) -> list[State]`, `first_id`, `last_id`.
 
@@ -162,7 +162,7 @@ An `<edit>` may hold several SEARCH/REPLACE blocks; they apply together as one s
 
 ### Task 6: Director
 
-**Files:** `agent/pablo/director.py`, `agent/tests/test_director.py`
+**Files:** `agent/talkman/director.py`, `agent/tests/test_director.py`
 
 **Consumes:** Tasks 2 to 5. A brain is any object with `async def fast(ctx: BrainContext) -> AsyncIterator[Op]`, `slow(ctx, brief)`, `repair(ctx, error)`. `BrainContext` carries `code`, `handled`, `new`, `states` (recent), `head_id`.
 
@@ -173,19 +173,19 @@ An `<edit>` may hold several SEARCH/REPLACE blocks; they apply together as one s
 
 ### Task 7: Brains and model choice
 
-**Files:** `agent/pablo/prompts.py`, `agent/pablo/brains.py`, `agent/pablo/bench.py`
+**Files:** `agent/talkman/prompts.py`, `agent/talkman/brains.py`, `agent/talkman/bench.py`
 
 **Produces:** `STARTER_CODE`, `FAST_SYSTEM`, `SLOW_SYSTEM`, `REPAIR_SYSTEM`; `class InferenceBrain(fast_model, slow_model)` implementing the brain interface by streaming `inference.LLM(...).chat(...)` through `OpParser`.
 
 - [ ] Write prompts that describe the general job (any React + Tailwind design, any size), the output format, when to act, when to stay silent, and when to escalate. No composer vocabulary.
-- [ ] `bench.py` sends a fixed small-edit request to each candidate model three times and prints time to first complete `<edit>` and total time. Run it, then set `PABLO_FAST_MODEL` and `PABLO_SLOW_MODEL` defaults in `brains.py` from the results.
+- [ ] `bench.py` sends a fixed small-edit request to each candidate model three times and prints time to first complete `<edit>` and total time. Run it, then set `TALKMAN_FAST_MODEL` and `TALKMAN_SLOW_MODEL` defaults in `brains.py` from the results.
 
 ### Task 8: LiveKit entrypoint
 
-**Files:** `agent/pablo/main.py`
+**Files:** `agent/talkman/main.py`
 
-- [ ] `AgentServer` with `@server.rtc_session(agent_name="pablo")`. Start an `AgentSession` with Inference STT and TTS and no LLM. Forward `user_input_transcribed` to the director and to the browser as `heard`. Register a text-stream handler on `pablo.client` that routes `hello`, `result`, `text`, `view`, `config`. `send` writes JSON with `send_text(topic="pablo.agent")`. `speak` calls `session.say` only when voice is on.
-- [ ] Verify: `uv run python -m pablo.main dev` registers a worker with LiveKit Cloud without errors.
+- [ ] `AgentServer` with `@server.rtc_session(agent_name="talkman")`. Start an `AgentSession` with Inference STT and TTS and no LLM. Forward `user_input_transcribed` to the director and to the browser as `heard`. Register a text-stream handler on `talkman.client` that routes `hello`, `result`, `text`, `view`, `config`. `send` writes JSON with `send_text(topic="talkman.agent")`. `speak` calls `session.say` only when voice is on.
+- [ ] Verify: `uv run python -m talkman.main dev` registers a worker with LiveKit Cloud without errors.
 
 ### Task 9: Timeline
 
@@ -194,7 +194,7 @@ An `<edit>` may hold several SEARCH/REPLACE blocks; they apply together as one s
 **Produces:** `type DesignState = {id, parent, code, label, cause, kind, at}`; `type Timeline = {states: DesignState[], view: number, following: boolean}`; pure functions `append(t, s)`, `scrubTo(t, index)`, `follow(t)`, `replayFrames(t, totalMs) -> {index, atMs}[]`.
 
 - [ ] Tests: `append` while following moves `view` to the new state; `append` after `scrubTo` an earlier index moves `view` to the new state and keeps every earlier state; `scrubTo` clamps to range and sets `following` false unless it lands on the last index; `replayFrames` of n states spans `clamp(n * 120, 2000, 8000)` ms, starts at index 0 and ends on the last index.
-- [ ] Implement, run, pass. `storage.ts` saves on every append with `idb-keyval` under key `pablo.session`.
+- [ ] Implement, run, pass. `storage.ts` saves on every append with `idb-keyval` under key `talkman.session`.
 
 ### Task 10: Frame runtime
 
@@ -208,10 +208,10 @@ An `<edit>` may hold several SEARCH/REPLACE blocks; they apply together as one s
 
 ### Task 11: Connection
 
-**Files:** `web/src/app/api/token/route.ts`, `web/src/lib/usePablo.ts`
+**Files:** `web/src/app/api/token/route.ts`, `web/src/lib/useTalkman.ts`
 
-- [ ] Token route issues a token for a fresh room name with `RoomAgentDispatch({agentName: "pablo"})`.
-- [ ] `usePablo` connects, publishes the microphone, registers the `pablo.agent` handler, sends `hello` with the stored timeline once the agent joins, validates each `state` through the frame before appending, replies with `result`, and exposes timeline, captions, activity, chat log and actions (`sendText`, `scrub`, `replay`, `setMic`, `setVoice`, `newSession`).
+- [ ] Token route issues a token for a fresh room name with `RoomAgentDispatch({agentName: "talkman"})`.
+- [ ] `useTalkman` connects, publishes the microphone, registers the `talkman.agent` handler, sends `hello` with the stored timeline once the agent joins, validates each `state` through the frame before appending, replies with `result`, and exposes timeline, captions, activity, chat log and actions (`sendText`, `scrub`, `replay`, `setMic`, `setVoice`, `newSession`).
 
 ### Task 12: Interface and end-to-end check
 

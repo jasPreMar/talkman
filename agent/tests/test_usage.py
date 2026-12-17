@@ -2,9 +2,9 @@
 
 import pytest
 
-from pablo.budget import Budgets
-from pablo.models import Choices
-from pablo.usage import Credits, Reporter, Rooms, Usage
+from talkman.budget import Budgets
+from talkman.models import Choices
+from talkman.usage import Credits, Reporter, Rooms, Usage
 
 
 class Clock:
@@ -23,9 +23,9 @@ def clean(monkeypatch):
     """No settings of the person running the tests leak into them."""
     for name in ("STT", "TTS", "FAST", "SLOW"):
         for suffix in ("MODEL", "MODELS", "LIMIT"):
-            monkeypatch.delenv(f"PABLO_{name}_{suffix}", raising=False)
-    monkeypatch.delenv("PABLO_TPM_LIMIT", raising=False)
-    monkeypatch.delenv("PABLO_RPM_LIMIT", raising=False)
+            monkeypatch.delenv(f"TALKMAN_{name}_{suffix}", raising=False)
+    monkeypatch.delenv("TALKMAN_TPM_LIMIT", raising=False)
+    monkeypatch.delenv("TALKMAN_RPM_LIMIT", raising=False)
 
 
 def make(tmp_path, pid: int = 100, alive=lambda pid: True) -> tuple[Usage, Clock]:
@@ -108,7 +108,7 @@ def test_two_brains_on_one_model_share_its_minute_and_its_gauges(tmp_path, clean
     assert (gauge(snapshot, "brains.tokens")["label"], gauge(snapshot, "brains.tokens")["used"]) == ("Both brains tokens", 50)
 
 
-def test_a_count_is_marked_as_pablos_own_until_the_service_gives_its_figure(tmp_path, clean):
+def test_a_count_is_marked_as_talkmans_own_until_the_service_gives_its_figure(tmp_path, clean):
     usage, clock = make(tmp_path)
     budget = usage.budgets.of(SLOW)
     budget.spend(4_000)
@@ -133,7 +133,7 @@ def test_a_speech_gauge_is_the_connections_open_out_of_those_allowed(tmp_path, c
     hearing = gauge(snapshot, "stt.connections")
     assert (hearing["used"], hearing["amount"], hearing["span"], hearing["own"]) == (40, "2 of 5", "open now", True)
     assert gauge(snapshot, "tts.connections")["used"] == 20
-    monkeypatch.setenv("PABLO_STT_LIMIT", "20")
+    monkeypatch.setenv("TALKMAN_STT_LIMIT", "20")
     assert gauge(usage.snapshot(), "stt.connections")["used"] == 10
     # Another speech model has connections of its own.
     usage.choices.choose("stt", "deepgram/flux-general-en")
@@ -164,7 +164,7 @@ def test_a_connection_the_service_refused_shows_that_gauge_as_full_for_a_while(t
 def test_the_rest_is_on_livekits_own_page_which_a_setting_can_point_elsewhere(tmp_path, clean, monkeypatch):
     usage, _ = make(tmp_path)
     assert usage.snapshot()["link"].startswith("https://cloud.livekit.io/")
-    monkeypatch.setenv("PABLO_USAGE_URL", "https://example.test/usage")
+    monkeypatch.setenv("TALKMAN_USAGE_URL", "https://example.test/usage")
     assert usage.snapshot()["link"] == "https://example.test/usage"
 
 

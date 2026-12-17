@@ -8,7 +8,7 @@ node spikes/route/sort.mjs ~/.pi/agent/sessions/FOLDER --list # and each change 
 node --test spikes/route                                       # its own tests
 ```
 
-A change is one step of Pablo's history. It is sized by what the files and pi's record show:
+A change is one step of Talkman's history. It is sized by what the files and pi's record show:
 
 - **small**: one file, at most 12 lines changed, at most 400 tokens written, no looking through files first, no file written out whole
 - **large**: over 80 lines changed, or 3 files or more, or over 2,000 tokens written

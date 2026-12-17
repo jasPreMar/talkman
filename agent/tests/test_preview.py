@@ -2,7 +2,7 @@
 
 import pytest
 
-from pablo.preview import (
+from talkman.preview import (
     PREVIEW_SYSTEM,
     PreviewError,
     PreviewRequest,

@@ -2,12 +2,12 @@
 
 import pytest
 
-from pablo.director import BrainContext, Director
-from pablo.doc import State
-from pablo.ops import Edit, Escalate, Say, Show
-from pablo.prompts import FAST_PROJECT, FAST_SYSTEM, REPAIR_SYSTEM, SLOW_SYSTEM, render_context
-from pablo.seen import NOTHING, Effect, parse
-from pablo.turns import Turns, render
+from talkman.director import BrainContext, Director
+from talkman.doc import State
+from talkman.ops import Edit, Escalate, Say, Show
+from talkman.prompts import FAST_PROJECT, FAST_SYSTEM, REPAIR_SYSTEM, SLOW_SYSTEM, render_context
+from talkman.seen import NOTHING, Effect, parse
+from talkman.turns import Turns, render
 from tests.test_director import STARTER, FakeBrain, swap
 from tests.test_seen import changed, look
 
@@ -23,7 +23,7 @@ def test_a_turn_is_the_words_and_what_was_done_about_them():
     turns = Turns()
     turns.changed("s2", "Bigger name")
     turns.heard("make the name bigger", "acted")
-    assert told(turns) == 'designer: make the name bigger\npablo: made s2 "Bigger name". On screen: not measured.'
+    assert told(turns) == 'designer: make the name bigger\ntalkman: made s2 "Bigger name". On screen: not measured.'
 
 
 def test_what_a_change_did_on_screen_is_put_with_it_when_the_page_reports():
@@ -31,7 +31,7 @@ def test_what_a_change_did_on_screen_is_put_with_it_when_the_page_reports():
     turns.changed("s2", "Bigger name")
     turns.heard("make the name bigger", "acted")
     turns.seen("s2", Effect(True, '<h2> "Alex": font-size 17px → 22px.'))
-    assert told(turns).endswith('pablo: made s2 "Bigger name". On screen: <h2> "Alex": font-size 17px → 22px.')
+    assert told(turns).endswith('talkman: made s2 "Bigger name". On screen: <h2> "Alex": font-size 17px → 22px.')
 
 
 def test_a_change_that_showed_nothing_says_so_whatever_its_label_claims():
@@ -39,7 +39,7 @@ def test_a_change_that_showed_nothing_says_so_whatever_its_label_claims():
     turns.changed("s2", "Tooltip added")
     turns.heard("give it a tooltip", "acted")
     turns.seen("s2", Effect(False, NOTHING))
-    assert told(turns).endswith(f'pablo: made s2 "Tooltip added". On screen: {NOTHING}')
+    assert told(turns).endswith(f'talkman: made s2 "Tooltip added". On screen: {NOTHING}')
 
 
 def test_a_report_for_a_state_that_is_not_in_the_record_is_let_go():
@@ -55,19 +55,19 @@ def test_words_nothing_was_done_about_are_kept_with_the_reason():
     turns.heard("and taller", "not asked again")
     assert told(turns) == (
         "designer: hmm let me think\n"
-        "pablo: did nothing: judged there was nothing to do yet\n"
+        "talkman: did nothing: judged there was nothing to do yet\n"
         "designer: make it wider\n"
-        "pablo: tried, and nothing came of it\n"
+        "talkman: tried, and nothing came of it\n"
         "designer: and taller\n"
-        "pablo: did nothing"
+        "talkman: did nothing"
     )
 
 
-def test_what_pablo_said_is_part_of_the_turn():
+def test_what_talkman_said_is_part_of_the_turn():
     turns = Turns()
     turns.said("That is Inter, at 15 pixels.")
     turns.heard("what font is that", "acted")
-    assert told(turns) == 'designer: what font is that\npablo: said "That is Inter, at 15 pixels."'
+    assert told(turns) == 'designer: what font is that\ntalkman: said "That is Inter, at 15 pixels."'
 
 
 def test_an_edit_that_could_not_be_applied_is_kept_as_tried():
@@ -76,7 +76,7 @@ def test_an_edit_that_could_not_be_applied_is_kept_as_tried():
     turns.heard("make the card wider", "answered, nothing done")
     assert told(turns) == (
         "designer: make the card wider\n"
-        'pablo: tried "Wider card" and could not apply it: line 12 does not contain w-80'
+        'talkman: tried "Wider card" and could not apply it: line 12 does not contain w-80'
     )
 
 
@@ -84,7 +84,7 @@ def test_an_edit_that_left_the_file_as_it_was_is_kept_as_that():
     turns = Turns()
     turns.nothing('"Blue button" changed nothing in the file')
     turns.heard("make it blue", "answered, nothing done")
-    assert told(turns) == 'designer: make it blue\npablo: "Blue button" changed nothing in the file'
+    assert told(turns) == 'designer: make it blue\ntalkman: "Blue button" changed nothing in the file'
 
 
 def test_going_back_is_kept_with_the_state_it_made():
@@ -94,7 +94,7 @@ def test_going_back_is_kept_with_the_state_it_made():
     turns.seen("s5", Effect(True, '<button> "Go": background-color #ef4444 → #2563eb.'))
     assert told(turns) == (
         "designer: go back to the blue one\n"
-        'pablo: showed an earlier state again as s5 "Back to: Blue button". '
+        'talkman: showed an earlier state again as s5 "Back to: Blue button". '
         'On screen: <button> "Go": background-color #ef4444 → #2563eb.'
     )
 
@@ -112,7 +112,7 @@ def test_more_of_the_same_step_takes_the_place_of_what_it_amends():
     turns.seen("s2", Effect(True, "Added <section>."))
     turns.changed("s3", "Pricing section", replaces="s2")
     turns.heard("add pricing", "acted")
-    assert told(turns) == 'designer: add pricing\npablo: made s3 "Pricing section". On screen: not measured.'
+    assert told(turns) == 'designer: add pricing\ntalkman: made s3 "Pricing section". On screen: not measured.'
 
 
 def test_a_state_that_did_not_draw_is_said_to_be_gone_and_its_repair_follows_it():
@@ -124,10 +124,10 @@ def test_a_state_that_did_not_draw_is_said_to_be_gone_and_its_repair_follows_it(
     turns.changed("s3", "Menu added", after="s2")
     assert told(turns) == (
         "designer: add a menu\n"
-        'pablo: made s2 "Menu added", which is gone: Unexpected token (12:4)\n'
-        'pablo: made s3 "Menu added". On screen: not measured.\n'
+        'talkman: made s2 "Menu added", which is gone: Unexpected token (12:4)\n'
+        'talkman: made s3 "Menu added". On screen: not measured.\n'
         "designer: and make it blue\n"
-        "pablo: did nothing: judged there was nothing to do yet"
+        "talkman: did nothing: judged there was nothing to do yet"
     )
 
 
@@ -136,7 +136,7 @@ def test_the_rest_of_a_sentence_joins_its_beginning_when_nothing_was_done_in_bet
     turns.heard("now make the corners", "nothing to do")
     turns.changed("s2", "Rounder corners")
     turns.heard("rounder", "acted", goes_on=True)
-    assert told(turns).startswith("designer: now make the corners rounder\npablo: made s2")
+    assert told(turns).startswith("designer: now make the corners rounder\ntalkman: made s2")
 
 
 def test_the_rest_of_a_sentence_that_was_already_acted_on_is_marked_as_going_on():
@@ -145,19 +145,19 @@ def test_the_rest_of_a_sentence_that_was_already_acted_on_is_marked_as_going_on(
     turns.heard("make it blue", "acted")
     turns.changed("s3", "Round")
     turns.heard("and round", "acted", goes_on=True)
-    assert "designer, going on: and round\npablo: made s3" in told(turns)
+    assert "designer, going on: and round\ntalkman: made s3" in told(turns)
 
 
 def test_what_is_being_done_about_the_words_in_hand_is_shown_as_under_way():
     turns = Turns()
     turns.changed("s2", "Header")
-    assert told(turns) == 'pablo, so far for the new words: made s2 "Header". On screen: not measured.'
+    assert told(turns) == 'talkman, so far for the new words: made s2 "Header". On screen: not measured.'
 
 
 def test_words_let_go_unasked_are_kept_as_that():
     turns = Turns()
     turns.heard("a long ramble", "cut")
-    assert told(turns) == "designer: a long ramble\npablo: did not get to these words: too many were waiting"
+    assert told(turns) == "designer: a long ramble\ntalkman: did not get to these words: too many were waiting"
 
 
 # -- how much of it is told ------------------------------------------------------
@@ -178,7 +178,7 @@ def test_the_latest_turn_is_told_even_when_it_alone_is_long():
     turns = Turns()
     turns.heard("word " * 400, "nothing to do")
     text = told(turns, max_chars=200)
-    assert text.startswith("designer: …") and "pablo: did nothing" in text
+    assert text.startswith("designer: …") and "talkman: did nothing" in text
 
 
 def test_the_record_does_not_grow_without_end():
@@ -203,10 +203,10 @@ def test_the_record_is_made_again_from_saved_states():
     )
     assert told(turns) == (
         "designer: make it blue\n"
-        'pablo: made s2 "Blue". On screen: Blue now.\n'
-        'pablo: made s3 "Round". On screen: not measured.\n'
+        'talkman: made s2 "Blue". On screen: Blue now.\n'
+        'talkman: made s3 "Round". On screen: not measured.\n'
         "designer: no go back\n"
-        f'pablo: showed an earlier state again as s4 "Back to: Blue". On screen: {NOTHING}'
+        f'talkman: showed an earlier state again as s4 "Back to: Blue". On screen: {NOTHING}'
     )
 
 
@@ -246,7 +246,7 @@ async def test_the_next_question_is_given_what_was_said_and_done_before(talk):
     d, brain, sent, say, given = talk
     await say("make it say send", swap("Go", "Send"))
     await say("hmm")
-    assert given() == 'designer: make it say send\npablo: made s2 "Send". On screen: not measured.'
+    assert given() == 'designer: make it say send\ntalkman: made s2 "Send". On screen: not measured.'
 
 
 async def test_the_next_question_is_given_what_the_page_measured(talk):
@@ -270,14 +270,14 @@ async def test_words_nothing_was_done_about_are_given_too(talk):
     await say("i wonder about this")
     await say("make it say send", swap("Go", "Send"))
     await say("hmm")
-    assert given().startswith("designer: i wonder about this\npablo: did nothing: judged there was nothing to do yet\n")
+    assert given().startswith("designer: i wonder about this\ntalkman: did nothing: judged there was nothing to do yet\n")
 
 
-async def test_what_pablo_said_is_given(talk):
+async def test_what_talkman_said_is_given(talk):
     d, brain, sent, say, given = talk
     await say("what does it say", Say("It says Go."))
     await say("hmm")
-    assert given() == 'designer: what does it say\npablo: said "It says Go."'
+    assert given() == 'designer: what does it say\ntalkman: said "It says Go."'
 
 
 async def test_an_edit_that_could_not_be_applied_is_given_as_tried(talk):
@@ -285,14 +285,14 @@ async def test_an_edit_that_could_not_be_applied_is_given_as_tried(talk):
     brain.retry_script = [[swap("Nope", "Still nope", "Send label")]]
     await say("make it say send", swap("Missing", "Send", "Send label"))
     await say("hmm")
-    assert given().startswith('designer: make it say send\npablo: tried "Send label" and could not apply it: ')
+    assert given().startswith('designer: make it say send\ntalkman: tried "Send label" and could not apply it: ')
 
 
 async def test_an_edit_that_left_the_file_as_it_was_is_given_as_that(talk):
     d, brain, sent, say, given = talk
     await say("make it say go", swap("Go", "Go", "Label: Go"))
     await say("hmm")
-    assert given() == 'designer: make it say go\npablo: "Label: Go" changed nothing in the file'
+    assert given() == 'designer: make it say go\ntalkman: "Label: Go" changed nothing in the file'
 
 
 async def test_going_back_is_given(talk):
@@ -300,7 +300,7 @@ async def test_going_back_is_given(talk):
     await say("make it say send", swap("Go", "Send"))
     await say("no go back", Show("previous"))
     await say("hmm")
-    assert given().endswith('designer: no go back\npablo: showed an earlier state again as s3 "Back to: Start". On screen: not measured.')
+    assert given().endswith('designer: no go back\ntalkman: showed an earlier state again as s3 "Back to: Start". On screen: not measured.')
 
 
 async def test_a_state_that_did_not_draw_is_given_as_gone(talk):
@@ -309,7 +309,7 @@ async def test_a_state_that_did_not_draw_is_given_as_gone(talk):
     d.on_result("s2", False, "Unexpected token (1:4)")
     await d.wait_idle()
     await say("hmm")
-    assert given() == 'designer: make it say send\npablo: made s2 "Send", which is gone: Unexpected token (1:4)'
+    assert given() == 'designer: make it say send\ntalkman: made s2 "Send", which is gone: Unexpected token (1:4)'
 
 
 async def test_a_repair_is_given_with_the_state_it_stands_in_for(talk):
@@ -321,8 +321,8 @@ async def test_a_repair_is_given_with_the_state_it_stands_in_for(talk):
     await say("hmm")
     assert given() == (
         "designer: make it say send\n"
-        'pablo: made s2 "Send", which is gone: Unexpected token (1:4)\n'
-        'pablo: made s3 "Send". On screen: not measured.'
+        'talkman: made s2 "Send", which is gone: Unexpected token (1:4)\n'
+        'talkman: made s3 "Send". On screen: not measured.'
     )
 
 
@@ -331,7 +331,7 @@ async def test_the_builder_is_given_what_was_already_done_about_the_words_in_han
     brain.slow_script = [[]]
     await say("make it say send and build a page around it", swap("Go", "Send"), Escalate("A page around the button."))
     assert brain.kinds() == ["fast", "slow"]
-    assert given() == 'pablo, so far for the new words: made s2 "Send". On screen: not measured.'
+    assert given() == 'talkman, so far for the new words: made s2 "Send". On screen: not measured.'
 
 
 async def test_the_rest_of_a_sentence_is_given_as_going_on(talk):
@@ -345,9 +345,9 @@ async def test_the_rest_of_a_sentence_is_given_as_going_on(talk):
     await d.wait_idle()
     assert given() == (
         "designer: make it say send\n"
-        'pablo: made s2 "Send". On screen: not measured.\n'
+        'talkman: made s2 "Send". On screen: not measured.\n'
         "designer, going on: and nothing else\n"
-        "pablo: did nothing: judged there was nothing to do yet"
+        "talkman: did nothing: judged there was nothing to do yet"
     )
 
 
@@ -383,7 +383,7 @@ async def test_a_state_the_designer_went_to_by_hand_is_measured_and_nothing_is_s
     # Nothing is said of what going there changed. That they went back from s2 is said.
     assert given() == (
         'designer: make it say send\n'
-        'pablo: made s2 "Send", which the designer has since undone: it is not in the file or on screen now.'
+        'talkman: made s2 "Send", which the designer has since undone: it is not in the file or on screen now.'
     )
 
 
@@ -415,7 +415,7 @@ async def test_a_session_picked_up_again_is_given_its_turns_from_the_saved_state
     await d.on_hello(saved, "s2")
     d.on_final("hmm")
     await d.wait_idle()
-    assert render(brain.calls[-1][1].turns) == 'designer: make it say send\npablo: made s2 "Send". On screen: Now shows "Send".'
+    assert render(brain.calls[-1][1].turns) == 'designer: make it say send\ntalkman: made s2 "Send". On screen: Now shows "Send".'
     await d.aclose()
 
 
@@ -430,7 +430,7 @@ def test_a_question_holds_the_turns_and_no_longer_the_words_alone():
     turns.changed("s2", "Send")
     turns.heard("make it say send", "acted")
     text = render_context(BrainContext(CODE, "s2", [], "make it say send", "hmm", turns=turns.recent()))
-    assert '<turns>\ndesigner: make it say send\npablo: made s2 "Send". On screen: not measured.\n</turns>' in text
+    assert '<turns>\ndesigner: make it say send\ntalkman: made s2 "Send". On screen: not measured.\n</turns>' in text
     assert "<earlier>" not in text
 
 
@@ -479,7 +479,7 @@ async def elsewhere(talk):
 
 async def _in_panel(d, brain, sent, words, *reply):
     """The designer asks for something that belongs to Panel, and the model answers `reply` in Panel's file."""
-    from pablo.ops import Elsewhere
+    from talkman.ops import Elsewhere
     from tests.test_director import PANEL, _until
 
     sent.clear()
@@ -498,7 +498,7 @@ async def test_a_change_made_in_another_file_is_given_with_the_file(elsewhere):
     brain.fast_script = [[]]
     d.on_final("hmm")
     await d.wait_idle()
-    assert given() == 'designer: swap the two buttons\npablo: made s2 "Buttons swapped" in components/Panel.tsx. On screen: not measured.'
+    assert given() == 'designer: swap the two buttons\ntalkman: made s2 "Buttons swapped" in components/Panel.tsx. On screen: not measured.'
 
 
 async def test_an_edit_that_left_another_file_as_it_was_is_given_as_that(elsewhere):
@@ -512,6 +512,6 @@ async def test_an_edit_that_left_another_file_as_it_was_is_given_as_that(elsewhe
     # The words were typed, so having come to nothing they are not left there: the designer is told.
     assert given() == (
         "designer: swap the two buttons\n"
-        'pablo: "Buttons swapped" changed nothing in components/Panel.tsx\n'
-        "pablo: told the designer nothing was changed"
+        'talkman: "Buttons swapped" changed nothing in components/Panel.tsx\n'
+        "talkman: told the designer nothing was changed"
     )

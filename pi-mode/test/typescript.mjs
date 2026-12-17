@@ -31,7 +31,7 @@ export const noTypescript = TYPESCRIPT ? false : "no TypeScript was found: insta
  * (by NODE_PATH, say) stands in for it. Gives the folder's whole path.
  */
 export function app(files = {}, { typescript = true } = {}) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "pablo-app-")));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "talkman-app-")));
   writeFileSync(join(dir, "package.json"), "{}");
   mkdirSync(join(dir, "node_modules"));
   if (typescript && TYPESCRIPT) symlinkSync(TYPESCRIPT, join(dir, "node_modules", "typescript"));

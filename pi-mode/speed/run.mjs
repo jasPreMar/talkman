@@ -5,11 +5,11 @@
 //   node speed/run.mjs --provider NAME --model ID       a real model, as pi is signed in to it. This spends money.
 //
 // It drives pi over its RPC mode on a copy of a small app, sending each request in turn in one session, and
-// does it two ways: plain pi, and pi with Pablo mode on. What changed is worked out by comparing files.
+// does it two ways: plain pi, and pi with Talkman mode on. What changed is worked out by comparing files.
 //
 //   --app DIR         the app to work on (default: the sample here). It is copied, never changed.
 //   --requests FILE   a JSON list of what to ask (default: requests.json here)
-//   --only WAY        plain or pablo
+//   --only WAY        plain or talkman
 //   --thinking LEVEL  passed on to pi
 //   --pi BIN          the pi to run (default: the one in this repo if it has one, else the installed pi)
 //   --out FILE        where to write the numbers as JSON
@@ -27,7 +27,7 @@ import { notices, PACKAGE, piBin, start } from "../test/rpc.mjs";
 import { middle, timesOf } from "./measure.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const WAYS = ["plain", "pablo"];
+const WAYS = ["plain", "talkman"];
 const SKIP = new Set(["node_modules", ".git", ".next", "dist", "build"]);
 
 const { values } = parseArgs({
@@ -80,9 +80,9 @@ if (values.thinking) chosen.push("--thinking", values.thinking);
 const wait = Number(values.wait ?? (values.standin ? 30_000 : 600_000));
 
 async function timed(way) {
-  const cwd = mkdtempSync(join(tmpdir(), "pablo-pi-speed-app-"));
+  const cwd = mkdtempSync(join(tmpdir(), "talkman-pi-speed-app-"));
   cpSync(values.app, cwd, { recursive: true, filter: (path) => !SKIP.has(path.split("/").pop()) });
-  const pi = await start({ cwd, script, bin: values.pi, extension: way === "pablo" ? PACKAGE : null, args: [...chosen, ...(way === "pablo" ? ["--pablo"] : [])], wait, delay: Number(values.slow) });
+  const pi = await start({ cwd, script, bin: values.pi, extension: way === "talkman" ? PACKAGE : null, args: [...chosen, ...(way === "talkman" ? ["--talkman"] : [])], wait, delay: Number(values.slow) });
   // When the folder was first seen to change since a request was sent.
   let seen = null;
   const watcher = watch(cwd, { recursive: true }, () => (seen ??= performance.now()));

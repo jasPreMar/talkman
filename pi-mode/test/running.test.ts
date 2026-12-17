@@ -13,7 +13,7 @@ afterEach(() => {
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 function folder(): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "pablo-running-")));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "talkman-running-")));
   made.push(dir);
   return dir;
 }

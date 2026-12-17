@@ -7,10 +7,10 @@ import os
 
 import pytest
 
-from pablo.brains import InferenceBrain
-from pablo.director import BrainContext, Director
-from pablo.ops import Edit, Escalate, Show
-from pablo.trace import KEEP, Trace, load, open_trace, render
+from talkman.brains import InferenceBrain
+from talkman.director import BrainContext, Director
+from talkman.ops import Edit, Escalate, Show
+from talkman.trace import KEEP, Trace, load, open_trace, render
 from tests.test_brains import server  # noqa: F401 - a stand-in model server
 from tests.test_director import STARTER, FakeBrain, swap
 
@@ -59,7 +59,7 @@ def test_a_room_gets_its_own_file_and_only_the_newest_are_kept(tmp_path):
 
 
 def test_recording_can_be_switched_off(tmp_path, monkeypatch):
-    monkeypatch.setenv("PABLO_TRACE", "0")
+    monkeypatch.setenv("TALKMAN_TRACE", "0")
     trace = open_trace(tmp_path, "room")
     trace.event("start")
     assert trace.path is None and not (tmp_path / "traces").exists()
@@ -207,7 +207,7 @@ def _ctx() -> BrainContext:
 
 async def test_a_question_and_the_model_s_answer_are_recorded(server, monkeypatch, tmp_path):  # noqa: F811
     url, _ = server
-    monkeypatch.setenv("PABLO_LOCAL_URL", url)
+    monkeypatch.setenv("TALKMAN_LOCAL_URL", url)
     trace = Trace(tmp_path / "t.jsonl")
     brain = InferenceBrain(fast_model="local:m", slow_model="local:m", trace=trace)
     [_ async for _ in brain.fast(_ctx())]
@@ -233,11 +233,11 @@ async def test_a_question_and_the_model_s_answer_are_recorded(server, monkeypatc
 
 
 async def test_a_question_is_recorded_with_the_turns_and_the_screen_it_was_given(server, monkeypatch, tmp_path):  # noqa: F811
-    from pablo.seen import parse
-    from pablo.turns import Turns
+    from talkman.seen import parse
+    from talkman.turns import Turns
 
     url, _ = server
-    monkeypatch.setenv("PABLO_LOCAL_URL", url)
+    monkeypatch.setenv("TALKMAN_LOCAL_URL", url)
     trace = Trace(tmp_path / "t.jsonl")
     brain = InferenceBrain(fast_model="local:m", slow_model="local:m", trace=trace)
     turns = Turns()
@@ -248,7 +248,7 @@ async def test_a_question_is_recorded_with_the_turns_and_the_screen_it_was_given
     [_ async for _ in brain.fast(ctx)]
     events = load(tmp_path / "t.jsonl")
     ask = next(e for e in events if e["e"] == "ask")
-    assert ask["turns"] == 'designer: make it say send\npablo: made s2 "Send". On screen: not measured.'
+    assert ask["turns"] == 'designer: make it say send\ntalkman: made s2 "Send". On screen: not measured.'
     codes = {e["hash"]: e["code"] for e in events if e["e"] == "file"}
     assert '1| <button> "Send" 84x36 at 0,0' in codes[ask["screen"]]
     assert any("turns:" in line for line in render(events))
@@ -256,7 +256,7 @@ async def test_a_question_is_recorded_with_the_turns_and_the_screen_it_was_given
 
 async def test_an_answer_nobody_waited_for_is_recorded_as_stopped(server, monkeypatch, tmp_path):  # noqa: F811
     url, _ = server
-    monkeypatch.setenv("PABLO_LOCAL_URL", url)
+    monkeypatch.setenv("TALKMAN_LOCAL_URL", url)
     trace = Trace(tmp_path / "t.jsonl")
     brain = InferenceBrain(fast_model="local:m", slow_model="local:m", trace=trace)
     answer = brain.fast(_ctx())

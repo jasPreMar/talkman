@@ -12,12 +12,12 @@ type Post = (message: Record<string, unknown>) => void;
 export function setupStage(root: HTMLElement, post: Post) {
   const style = document.createElement("style");
   style.textContent = `
-    html[data-pablo-stage="fit"], html[data-pablo-stage="fit"] body { background: var(--pablo-surface, #fff); }
-    html[data-pablo-stage="fit"] body {
+    html[data-talkman-stage="fit"], html[data-talkman-stage="fit"] body { background: var(--talkman-surface, #fff); }
+    html[data-talkman-stage="fit"] body {
       display: grid; box-sizing: border-box;
       /* Grows with the design, so a large one scrolls in both directions and is never cut off. */
       width: max-content; min-width: 100vw; min-height: 100vh;
-      /* Room for Pablo's own controls, which float over the top and bottom. */
+      /* Room for Talkman's own controls, which float over the top and bottom. */
       padding: 64px 32px 96px;
     }
     /* The design sits in the middle at its own size, in a container as wide as the stage.
@@ -26,7 +26,7 @@ export function setupStage(root: HTMLElement, post: Post) {
        Were the container shrunk to fit the design, that share would be a share of the
        design's own content, and the design would never grow. Its height is left to the
        design, as a page's is. */
-    html[data-pablo-stage="fit"] #root {
+    html[data-talkman-stage="fit"] #root {
       display: grid; justify-items: center; align-content: center; min-width: 0; min-height: 0;
     }
   `;
@@ -55,8 +55,8 @@ export function setupStage(root: HTMLElement, post: Post) {
 
   return {
     set(layout: StageLayout, surface: string) {
-      document.documentElement.setAttribute("data-pablo-stage", layout);
-      document.documentElement.style.setProperty("--pablo-surface", surface);
+      document.documentElement.setAttribute("data-talkman-stage", layout);
+      document.documentElement.style.setProperty("--talkman-surface", surface);
       requestAnimationFrame(measure);
     },
     /** The design changed: its size may have too. */

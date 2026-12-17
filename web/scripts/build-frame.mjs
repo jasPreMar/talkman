@@ -22,7 +22,7 @@ await build({
   logLevel: "info",
 });
 
-// Pablo's layer for pages from real projects. Small and self-contained: it is added to pages Pablo did not build.
+// Talkman's layer for pages from real projects. Small and self-contained: it is added to pages Talkman did not build.
 await build({
   entryPoints: [resolve(root, "frame/layer.ts")],
   outfile: resolve(out, "layer.js"),

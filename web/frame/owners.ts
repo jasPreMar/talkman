@@ -1,6 +1,6 @@
 // Which components write an element.
 //
-// On a page Pablo did not build, an element is known by how it looks. A
+// On a page Talkman did not build, an element is known by how it looks. A
 // framework's development build also remembers which component made it,
 // which says whether the file being worked on writes that element or only uses
 // the component that does. The list goes outward: the component the element
