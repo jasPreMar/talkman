@@ -722,15 +722,12 @@
       .toolbar button:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
       .toolbar .tools { display: flex; align-items: center; gap: 4px; }
       /* What is on: a light blue behind it, and its icon filled in a dark blue. So is the microphone while pi listens, and More while the tool that is on is not on the toolbar. */
-      .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar [data-tool="dials"][aria-pressed="true"], .toolbar .tools [role="radio"][aria-checked="true"], .toolbar [data-tool="more"].lit,
-      .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar [data-tool="dials"][aria-pressed="true"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover, .toolbar [data-tool="more"].lit:hover, .toolbar [data-tool="more"].lit[aria-expanded="true"] { color: #1d4ed8; background: rgb(59 130 246 / 0.15); }
-      .toolbar [aria-checked="true"] .fills, .toolbar [data-tool="voice"][aria-pressed="false"] .fills, .toolbar [data-tool="dials"][aria-pressed="true"] .fills { fill: currentColor; }
+      .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar .tools [role="radio"][aria-checked="true"], .toolbar [data-tool="more"].lit,
+      .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover, .toolbar [data-tool="more"].lit:hover, .toolbar [data-tool="more"].lit[aria-expanded="true"] { color: #1d4ed8; background: rgb(59 130 246 / 0.15); }
+      .toolbar [aria-checked="true"] .fills, .toolbar [data-tool="voice"][aria-pressed="false"] .fills { fill: currentColor; }
       /* While pi listens the microphone breathes, so that it is seen to be live. */
       .toolbar [data-tool="voice"][aria-pressed="false"] svg { animation: breathe 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
       @keyframes breathe { 50% { opacity: 0.45; } }
-      /* While a panel of dials is made they pulse slowly, so that it is seen to be under way. */
-      .toolbar [data-tool="dials"][data-dials="making"] svg { animation: breathe 3s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
-      .toolbar [data-tool="dials"]:disabled { opacity: 0.4; cursor: default; }
       .toolbar .dots { fill: currentColor; stroke: none; }
       /* The arrow is the only thing in its group, which would be no taller than the arrow: the group is stretched to the toolbar's
          height (its width, where the toolbar stands upright), and the arrow with it, so it is as tall as the buttons beside it. */
@@ -803,8 +800,8 @@
       .toolbar[data-theme="cyanic"]:is([data-place="l"], [data-place="r"]) .tools:not(.one) { margin: 0 -2px; }
       .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"], .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"]:hover { color: #fff;
         background: linear-gradient(180deg, #6db3ff 0%, #1763d6 48%, #0a46a8 52%, #4b9dff 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.8), 0 0 0 1px #0a3a85, 0 1px 2px rgb(0 30 90 / 0.6); }
-      .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="dials"][aria-pressed="true"], [data-tool="more"].lit, [data-tool="more"].lit[aria-expanded="true"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
-      .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="dials"][aria-pressed="true"], [data-tool="more"].lit):hover { color: #fff; background: rgb(0 30 100 / 0.35); box-shadow: inset 0 1px 2px rgb(0 20 80 / 0.6); }
+      .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit, [data-tool="more"].lit[aria-expanded="true"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
+      .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit):hover { color: #fff; background: rgb(0 30 100 / 0.35); box-shadow: inset 0 1px 2px rgb(0 20 80 / 0.6); }
       .toolbar[data-theme="cyanic"] [data-tool="end"], .toolbar[data-theme="cyanic"] [data-tool="end"]:hover { color: #fff; background: linear-gradient(180deg, #ffb0b0 0%, #ee3a3f 48%, #b70a10 52%, #ff7878 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85), 0 0 0 1px #7a0508; }
       .toolbar[data-theme="cyanic"] .ring .track { stroke: rgb(0 40 110 / 0.35); }
       /* Panels: white pinstripes, a thin steel border, a soft shadow. */
@@ -870,8 +867,8 @@
         .toolbar .ring .track { stroke: rgb(255 255 255 / 0.2); }
         .toolbar .handle:hover { color: rgb(255 255 255 / 0.6); }
         .toolbar .status[aria-expanded="true"] { background: rgb(255 255 255 / 0.15); }
-        .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar [data-tool="dials"][aria-pressed="true"], .toolbar .tools [role="radio"][aria-checked="true"], .toolbar [data-tool="more"].lit,
-        .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar [data-tool="dials"][aria-pressed="true"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover, .toolbar [data-tool="more"].lit:hover, .toolbar [data-tool="more"].lit[aria-expanded="true"] { color: #3b82f6; background: rgb(59 130 246 / 0.15); }
+        .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar .tools [role="radio"][aria-checked="true"], .toolbar [data-tool="more"].lit,
+        .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover, .toolbar [data-tool="more"].lit:hover, .toolbar [data-tool="more"].lit[aria-expanded="true"] { color: #3b82f6; background: rgb(59 130 246 / 0.15); }
         .toolbar :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"] { background: rgb(255 255 255 / 0.15); }
         .toolbar .menu { color: #fff; background: oklch(0.205 0 0); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 8px 16px rgb(0 0 0 / 0.1); }
         .toolbar .menu .title { color: rgb(255 255 255 / 0.5); }
@@ -900,8 +897,8 @@
         .toolbar[data-theme="cyanic"] .tools:not(.one) { background: rgb(0 0 0 / 0.35); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.6); }
         .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"], .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"]:hover { color: #fff;
           background: linear-gradient(180deg, #3470c0 0%, #0f4198 48%, #072c72 52%, #2a72d4 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 0 0 1px #03163c, 0 1px 2px rgb(0 0 0 / 0.7); }
-        .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="dials"][aria-pressed="true"], [data-tool="more"].lit, [data-tool="more"].lit[aria-expanded="true"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
-        .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="dials"][aria-pressed="true"], [data-tool="more"].lit):hover { color: #fff; background: rgb(0 0 0 / 0.4); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.7); }
+        .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit, [data-tool="more"].lit[aria-expanded="true"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
+        .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit):hover { color: #fff; background: rgb(0 0 0 / 0.4); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.7); }
         .toolbar[data-theme="cyanic"] [data-tool="end"], .toolbar[data-theme="cyanic"] [data-tool="end"]:hover { color: #f6dede; background: linear-gradient(180deg, #a85a5e 0%, #9c2026 48%, #6a060b 52%, #c2484d 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 0 0 1px #3d0204; }
         .toolbar[data-theme="cyanic"] .ring .track { stroke: rgb(0 0 0 / 0.45); }
         .toolbar[data-theme="cyanic"] :is(.menu, .menu .sub) { color: #e6e9ee; background: repeating-linear-gradient(0deg, #1e2229 0 2px, #181b21 2px 4px); border-color: #3b4656; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 10px 24px rgb(0 0 0 / 0.6); }
@@ -917,7 +914,7 @@
         .toolbar .hint { color: oklch(0.205 0 0); background: #fff; }
         .toolbar .hint kbd { color: oklch(0.205 0 0 / 0.6); background: rgb(0 0 0 / 0.1); }
       }
-      @media (prefers-reduced-motion: reduce) { .toolbar .light, .toolbar .cursor, .toolbar [data-tool="voice"] svg, .toolbar [data-tool="dials"] svg, .mark::before { animation: none !important; } .toolbar, .toolbar .tip, .toolbar .hint, .toolbar [data-tool="end"] path, .ink .gone { transition: none; } button.send.refused { animation: none; } }
+      @media (prefers-reduced-motion: reduce) { .toolbar .light, .toolbar .cursor, .toolbar [data-tool="voice"] svg, .mark::before { animation: none !important; } .toolbar, .toolbar .tip, .toolbar .hint, .toolbar [data-tool="end"] path, .ink .gone { transition: none; } button.send.refused { animation: none; } }
     </style>
     <div class="margin"></div><div class="edge"></div><div class="padding"></div><div class="point"></div>
     <span class="num"></span><span class="chip edgenum"></span><svg class="arc"><path /></svg><span class="chip radius"></span>
@@ -951,7 +948,6 @@
         <span class="group"><button type="button" role="radio" data-tool="text" aria-label="Text" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16" /><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" /><path d="M9 20h6" /></svg></button></span>
         <span class="group"><button type="button" role="radio" data-tool="comment" aria-label="Comment" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="fills" d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" /></svg></button></span>
       </span>
-      <span class="group" hidden><button type="button" data-tool="dials" aria-label="Dials" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h3M11 6h9M4 12h9M17 12h3M4 18h1M9 18h11" /><circle class="fills" cx="9" cy="6" r="2" /><circle class="fills" cx="15" cy="12" r="2" /><circle class="fills" cx="7" cy="18" r="2" /></svg></button></span>
       <span class="group"><button type="button" data-tool="more" aria-label="More" aria-haspopup="menu" aria-expanded="false"><svg class="dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.75" /><circle cx="12" cy="12" r="1.75" /><circle cx="19" cy="12" r="1.75" /></svg></button><div class="menu" data-menu="more" role="menu" aria-label="All tools" hidden></div></span>
       <span class="group"><span class="rule"></span><button type="button" data-tool="voice" aria-label="Mute" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect class="fills" x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v1a7 7 0 0 0 14 0v-1" /><path d="M12 18v4" /></svg></button></span>
       <span class="group"><button type="button" data-tool="voicemenu" aria-label="Microphone and computer audio" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></button><div class="menu" data-menu="voice" role="menu" aria-label="Microphone" hidden></div></span>
@@ -1596,8 +1592,6 @@
     if (command && !event.altKey && event.code === "KeyZ" && !typing(event)) return event.shiftKey ? "redo" : "undo";
     // A key with another held is something else, the page's or the browser's. But the key held to inspect
     // may itself be Option, and a shortcut pressed while it is held is still a shortcut.
-    // The dials are Option D: a switch, as the microphone is, and not one of the tools' letters.
-    if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.code === "KeyD" && !typing(event)) return "dials";
     if (event.metaKey || event.ctrlKey || event.shiftKey || (event.altKey && !aiming && !matched()) || typing(event)) return null;
     if (event.code === "Escape") {
       // Escape first rubs out the ink or lets go of what is kept, which is done where the key is taken; then
@@ -1624,8 +1618,6 @@
     // A pi with no hearing has no microphone to switch, and no computer to hear.
     if (name === "voice" && state.hearing === "none") return;
     if (name === "computer" && (state.hearing === "none" || !state.computer)) return;
-    // Where the app cannot have dials there is nothing to switch.
-    if (name === "dials" && state.dials === "none") return;
     // With ink to send, undo takes back the last stroke: pi made no change to take back for it.
     if (name === "undo" && inked()) return unstroke();
     if (name === "redo" && unstroked()) return restroke();
@@ -1980,7 +1972,7 @@
   // Each tool has a tip above it: its name and its keys.
   const COMMAND = mac ? "⌘" : "Ctrl+";
   const SHIFT = mac ? "⇧" : "Shift+";
-  const HINTS = { point: ["Point", "V"], inspect: ["Inspect", "I"], pencil: ["Pencil", "P"], text: ["Text", "T"], comment: ["Comment", "C"], more: ["More", "."], voice: ["Microphone", "M"], dials: ["Dials", "⌥D"],
+  const HINTS = { point: ["Point", "V"], inspect: ["Inspect", "I"], pencil: ["Pencil", "P"], text: ["Text", "T"], comment: ["Comment", "C"], more: ["More", "."], voice: ["Microphone", "M"],
     undo: ["Undo", `${COMMAND}Z`], redo: ["Redo", `${SHIFT}${COMMAND}Z`], end: ["Pause", "Esc"] };
   for (const [name, [words, keys]] of Object.entries(HINTS)) {
     // Undo and redo have no button on the toolbar: they are in the More panel, and have their keys.
@@ -2029,7 +2021,6 @@
     tip.textContent = state.speaking ? "Hearing you" : state.working ? "Working" : state.line || "Pablo";
     toolOf("status").setAttribute("aria-label", `Pablo: ${tip.textContent}`);
     drawTools();
-    drawDials(state);
     showBar();
     // A pi with no hearing has no microphone to switch, and no arrow beside it.
     toolOf("voice").parentElement.hidden = toolOf("voicemenu").parentElement.hidden = state.hearing === "none";
@@ -2044,12 +2035,12 @@
   function drawTools() {
     // The switch: the one tool that is on, and the pill behind it.
     for (const name of SWITCH) toolOf(name).setAttribute("aria-checked", String(name === toolNow()));
-    for (const name of [...PINNABLE, ...TOGGLES]) toolOf(name).parentElement.hidden = unpinned.has(name);
+    for (const name of PINNABLE) toolOf(name).parentElement.hidden = unpinned.has(name);
     bar.querySelector(".tools").hidden = SWITCH.every((name) => unpinned.has(name));
     bar.querySelector(".tools").classList.toggle("one", SWITCH.filter((name) => !unpinned.has(name)).length === 1);
     // More is lit while the tool that is on is not on the toolbar, so that it is seen where it is.
     toolOf("more").classList.toggle("lit", unpinned.has(toolNow()));
-    for (const item of moreMenu.querySelectorAll(".row:not(.theme):not(.toggle) > [data-item]")) {
+    for (const item of moreMenu.querySelectorAll(".row:not(.theme) > [data-item]")) {
       item.setAttribute("aria-checked", String(item.dataset.item === toolNow()));
       item.parentElement.classList.toggle("on", item.dataset.item === toolNow());
     }
@@ -2077,24 +2068,11 @@
     unpinned.clear();
     for (const name of UNPINNED_AT_FIRST) unpinned.add(name);
   }
-  // The switches that may be put on the toolbar: only the dials. They begin off it, so what is kept of them is which are on.
-  const TOGGLES = ["dials"];
-  const TOGGLES_KEPT = "__pablo_pinned";
-  {
-    let kept = [];
-    try {
-      kept = JSON.parse(localStorage.getItem(TOGGLES_KEPT) || "[]");
-    } catch {
-      // A page that may keep nothing: every switch is off the toolbar.
-    }
-    for (const name of TOGGLES) if (!(Array.isArray(kept) && kept.includes(name))) unpinned.add(name);
-  }
   function pin(name, on) {
     if (on) unpinned.delete(name);
     else unpinned.add(name);
     try {
       localStorage.setItem(PINS_KEPT, JSON.stringify([...unpinned].filter((one) => PINNABLE.includes(one))));
-      localStorage.setItem(TOGGLES_KEPT, JSON.stringify(TOGGLES.filter((one) => !unpinned.has(one))));
     } catch {
       // Not kept.
     }
@@ -2176,51 +2154,6 @@
       pinner.addEventListener("click", () => pin(name, unpinned.has(name)));
       row.append(item, pinner);
       moreMenu.append(row);
-    }
-    // Then the dials: not a tool, but a switch as the microphone is, with a pin as the tools have.
-    const row = document.createElement("div");
-    row.className = "row toggle";
-    const item = document.createElement("button");
-    item.type = "button";
-    item.setAttribute("role", "menuitemcheckbox");
-    item.setAttribute("aria-checked", "false");
-    item.dataset.item = "dials";
-    const named = document.createElement("span");
-    named.className = "name";
-    named.append(toolOf("dials").querySelector("svg").cloneNode(true), HINTS.dials[0]);
-    item.append(named);
-    item.addEventListener("click", () => {
-      openMenu(null);
-      act("dials");
-    });
-    row.append(sideTip(HINTS.dials[1]));
-    const pinner = document.createElement("button");
-    pinner.type = "button";
-    pinner.dataset.pin = "dials";
-    pinner.innerHTML = PIN_ICON;
-    pinner.addEventListener("click", () => pin("dials", unpinned.has("dials")));
-    row.append(item, pinner);
-    moreMenu.append(row);
-  }
-  /** The dials' button and row, as pi says the dials are: pressed while on, pulsing while a panel is made, and not to be pressed, with why, where the app cannot have them. */
-  function drawDials(state) {
-    const now = state && state.dials;
-    const on = now === "on" || now === "making";
-    const button = toolOf("dials");
-    const item = moreMenu.querySelector('[data-item="dials"]');
-    button.setAttribute("aria-pressed", String(on));
-    button.disabled = item.disabled = now === "none";
-    if (now === "making") button.dataset.dials = "making";
-    else delete button.dataset.dials;
-    item.setAttribute("aria-checked", String(on));
-    item.parentElement.classList.toggle("on", on);
-    const hint = button.parentElement.querySelector(".hint");
-    const why = now === "none" && typeof state.dialsWhy === "string" && state.dialsWhy ? state.dialsWhy : "";
-    if (why) hint.replaceChildren(why);
-    else if (!hint.querySelector("kbd")) {
-      const key = document.createElement("kbd");
-      key.textContent = HINTS.dials[1];
-      hint.replaceChildren(HINTS.dials[0], key);
     }
   }
   // Last, Theme: the toolbar's look, and whether it is light, dark or as the system is. Both are the page's own,
@@ -2341,271 +2274,6 @@
   }
   for (const name of TOOLS) toolOf(name).addEventListener("click", () => turn(name));
   toolOf("voice").addEventListener("click", () => pablo.say("voice"));
-  toolOf("dials").addEventListener("click", () => act("dials"));
-
-  // The dials. The app's dial layer gives the page DialKit's store. While the dials are on the page follows it:
-  // it tells pi a panel's values as soon as the panel appears, which pi takes as where it starts, and again a
-  // little after each change; and it sets into it the values pi says a panel that came back had. Only Pablo's
-  // own panels are followed. The panel is DialKit's own, drawn by the app: nothing of it is drawn here.
-  /**
-   * DialKit's store, by the calls the page makes of it: nothing else touches `window.__pabloDials`. These are
-   * DialKit 3's own, tried on the real one in spikes/dials. Values are flat, by path ("folder.key").
-   */
-  const dialStore = {
-    there: () => Boolean(window.__pabloDials),
-    /** The ids of the panels there are. DialKit gives a list of panels, each with its id. */
-    panels() {
-      const listed = window.__pabloDials.getPanels();
-      if (!listed || typeof listed !== "object") return [];
-      // A list of panels or of ids, a Map by id, or an object keyed by id.
-      const all = listed instanceof Map ? [...listed.keys()] : Symbol.iterator in listed ? Array.from(listed) : Object.keys(listed);
-      return all.map((panel) => (typeof panel === "string" ? panel : panel && panel.id)).filter((id) => typeof id === "string");
-    },
-    values: (id) => window.__pabloDials.getValues(id),
-    /** The values the panel's code starts it at. */
-    starts: (id) => window.__pabloDials.getDefaults(id),
-    set: (id, values) => window.__pabloDials.updateValues(id, values),
-    /** Puts a panel back to the values its code starts it at. */
-    reset: (id) => window.__pabloDials.resetValues(id),
-    /** Calls `listener` when panels come and go; gives a function that stops it. DialKit does not call it when values change. */
-    follow: (listener) => window.__pabloDials.subscribeGlobal(listener),
-    /** Calls `listener` when one panel's values change; gives a function that stops it. */
-    followPanel: (id, listener) => window.__pabloDials.subscribe(id, listener),
-  };
-  /** How long the dials are still before pi is told, and how often the store is looked for, in milliseconds. */
-  const DIALS_QUIET = 150;
-  const DIALS_LOOK = 500;
-  /** Pablo's own panels: those whose id begins so. */
-  const OUR_PANEL = /^pablo:/;
-  let dialsFollowed = null;
-  let dialsUnfollow = null;
-  let dialsLooking = 0;
-  let dialsQuiet = 0;
-  /** While the page sets values into the store, what the store says of them is not looked at. */
-  let dialsSetting = false;
-  /** Each panel told, with what it was last told as. */
-  const dialsSaid = new Map();
-  /** Panels changed since they were last told. */
-  const dialsMoved = new Set();
-  /** Values pi asked to be set, by panel, until the panel is there to take them; and what pi last asked, so that it is set once. */
-  const dialsToSet = new Map();
-  let dialSetSeen = "";
-  /**
-   * What each panel was last moved to or set to, so that a panel that goes and comes back, as a fresh render of
-   * the app does, gets them back and does not start again from the file's. Nothing is kept while a run is under
-   * way, since the panel the run leaves is a new one. Forgotten when a run starts and when it ends, when the dials
-   * go off, and when pi asks for other values.
-   */
-  const dialsKept = new Map();
-  let dialsWorked = false;
-  /** Each of Pablo's panels whose values are followed, with what stops it. */
-  const dialsWatched = new Map();
-  /** Stops following the values of the panels not in `ids`; all of them without it. */
-  function unwatchDials(ids) {
-    for (const [id, stop] of [...dialsWatched]) {
-      if (ids && ids.includes(id)) continue;
-      dialsWatched.delete(id);
-      try {
-        if (typeof stop === "function") stop();
-      } catch {
-        // Gone already.
-      }
-    }
-  }
-  const dialsOn = () => Boolean(pablo.state && (pablo.state.dials === "on" || pablo.state.dials === "making"));
-  /** A panel's values as plain data, or null when the store gives none. */
-  function dialsOf(id) {
-    try {
-      const values = dialStore.values(id);
-      return values && typeof values === "object" && !Array.isArray(values) ? JSON.parse(JSON.stringify(values)) : null;
-    } catch {
-      return null;
-    }
-  }
-  /** Tells pi these panels' values as they are now. */
-  function tellDials(ids) {
-    if (!base) return;
-    const values = {};
-    for (const id of ids) {
-      const now = dialsOf(id);
-      if (!now) continue;
-      values[id] = now;
-      dialsSaid.set(id, JSON.stringify(now));
-    }
-    if (!Object.keys(values).length) return;
-    fetch(`${base}/dials`, { method: "POST", body: JSON.stringify({ values }) }).catch(() => {});
-  }
-  /** Sets values into a panel, and keeps what it then has. A move of it waiting to be told is not: pi knows what it gave. */
-  function setDials(id, values) {
-    dialsSetting = true;
-    try {
-      dialStore.set(id, values);
-    } catch {
-      // The store would not take them.
-    } finally {
-      dialsSetting = false;
-    }
-    if (!dialsWorked) dialsKept.set(id, dialsOf(id) || values);
-    dialsMoved.delete(id);
-    if (!dialsMoved.size) {
-      clearTimeout(dialsQuiet);
-      dialsQuiet = 0;
-    }
-  }
-  /** Whether two sets of values are the same, whatever order their keys are in. */
-  function sameDials(a, b) {
-    if (a === b) return true;
-    if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
-    const keys = Object.keys(a);
-    return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && sameDials(a[key], b[key]));
-  }
-  /**
-   * Puts a panel that has just come back to the values its code starts it at. DialKit keeps a panel's values
-   * under its id after the panel goes, and gives every value moved from the last start to the next panel with
-   * that id; Pablo uses an id again for a new request's panel, which must start as its code says.
-   */
-  function startDials(id) {
-    let starts;
-    try {
-      starts = dialStore.starts(id);
-    } catch {
-      return;
-    }
-    if (!starts || typeof starts !== "object") return;
-    const now = dialsOf(id);
-    if (!now || sameDials(now, starts)) return;
-    dialsSetting = true;
-    try {
-      dialStore.reset(id);
-    } catch {
-      // The store would not.
-    } finally {
-      dialsSetting = false;
-    }
-  }
-  /** Looks at the panels there are: a new one is told at once, and one that changed a little after it is still. */
-  function lookAtDials() {
-    if (dialsSetting || !dialsOn() || !dialStore.there()) return;
-    let ids;
-    try {
-      ids = dialStore.panels().filter((id) => OUR_PANEL.test(id));
-    } catch {
-      return;
-    }
-    // A panel's values are followed from the panel itself: the store tells the page only of panels coming and going.
-    unwatchDials(ids);
-    for (const id of ids) {
-      if (dialsWatched.has(id)) continue;
-      let stop = null;
-      try {
-        stop = dialStore.followPanel(id, () => lookAtDials());
-      } catch {
-        // Looked at as often as the store is looked for.
-      }
-      dialsWatched.set(id, stop);
-    }
-    const fresh = [];
-    let moved = false;
-    for (const id of ids) {
-      const told = dialsSaid.has(id);
-      // A panel that came back starts as its code says, then gets what it last had; what pi has just asked for comes first.
-      if (!told) startDials(id);
-      const asked = dialsToSet.has(id) ? dialsToSet.get(id) : !told && dialsKept.has(id) ? dialsKept.get(id) : null;
-      dialsToSet.delete(id);
-      if (asked) {
-        setDials(id, asked);
-        // What pi set is what pi knows: a panel already told is not told it again.
-        const now = told && dialsOf(id);
-        if (now) {
-          dialsSaid.set(id, JSON.stringify(now));
-          continue;
-        }
-      }
-      if (!told) fresh.push(id);
-      else {
-        const now = dialsOf(id);
-        if (now && JSON.stringify(now) !== dialsSaid.get(id)) {
-          dialsMoved.add(id);
-          if (!dialsWorked) dialsKept.set(id, now);
-          moved = true;
-        }
-      }
-    }
-    // A panel that has gone is forgotten, so that one that comes back is told afresh.
-    for (const id of [...dialsSaid.keys()]) if (!ids.includes(id)) dialsSaid.delete(id);
-    if (fresh.length) tellDials(fresh);
-    if (!moved) return;
-    clearTimeout(dialsQuiet);
-    dialsQuiet = setTimeout(() => {
-      dialsQuiet = 0;
-      // A panel gone since it moved is told when it comes back.
-      const ids = [...dialsMoved].filter((id) => dialsSaid.has(id));
-      dialsMoved.clear();
-      if (dialsOn()) tellDials(ids);
-    }, DIALS_QUIET);
-  }
-  /** Follows the store while the dials are on, looking for it when it is not there yet; off, follows nothing. */
-  function followDials() {
-    if (!dialsOn()) {
-      if (dialsUnfollow) {
-        try {
-          dialsUnfollow();
-        } catch {
-          // Gone already.
-        }
-      }
-      dialsFollowed = dialsUnfollow = null;
-      unwatchDials();
-      clearInterval(dialsLooking);
-      clearTimeout(dialsQuiet);
-      dialsLooking = dialsQuiet = 0;
-      dialsSaid.clear();
-      dialsMoved.clear();
-      dialsKept.clear();
-      return;
-    }
-    if (!dialsLooking) dialsLooking = setInterval(followDials, DIALS_LOOK);
-    const store = window.__pabloDials || null;
-    if (store !== dialsFollowed) {
-      if (dialsUnfollow) {
-        try {
-          dialsUnfollow();
-        } catch {
-          // Gone already.
-        }
-      }
-      dialsFollowed = store;
-      dialsUnfollow = null;
-      unwatchDials();
-      dialsSaid.clear();
-      if (store) {
-        try {
-          const stop = dialStore.follow(() => lookAtDials());
-          dialsUnfollow = typeof stop === "function" ? stop : null;
-        } catch {
-          // A store that cannot be followed is still looked at, as often as it is looked for.
-        }
-      }
-    }
-    lookAtDials();
-  }
-  pablo.follow((state) => {
-    // What pi asks to be set is set once for each time it asks, when the panel is there.
-    const asked = state && state.dialSet ? JSON.stringify(state.dialSet) : "";
-    if (asked !== dialSetSeen) {
-      dialSetSeen = asked;
-      dialsToSet.clear();
-      if (asked) dialsKept.clear();
-      if (asked) {
-        for (const [id, values] of Object.entries(state.dialSet)) if (OUR_PANEL.test(id) && values && typeof values === "object") dialsToSet.set(id, values);
-      }
-    }
-    // A run may change the panels' code: what they had before it, or were moved to during it, is not put back after it.
-    const working = Boolean(state && state.working);
-    if (working !== dialsWorked) dialsKept.clear();
-    dialsWorked = working;
-    followDials();
-  });
   // The last button puts Pablo away, and starts it again when it is. In a corner, folded with Pablo on, it only opens the toolbar out.
   toolOf("end").addEventListener("click", () => {
     if (pablo.state && pablo.state.resting) return void pablo.say("start");
