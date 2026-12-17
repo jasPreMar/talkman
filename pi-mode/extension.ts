@@ -160,6 +160,8 @@ export default function talkman(pi: ExtensionAPI): void {
           pageName = "";
         }
         ui?.setStatus(PAGE_STATUS, pageName ? `page · ${pageName}` : "page");
+        // Kept in the session's record, so that whether a page was listening can be read afterwards.
+        pi.appendEntry(PAGE_STATUS, { pages: listening, page: pageName });
         channel.log("notice", pageName ? `Page joined: ${pageName}` : "Page joined.");
       }
       if (said.type === "hello" || said.type === "page") {
@@ -212,8 +214,10 @@ export default function talkman(pi: ExtensionAPI): void {
       pi.events.emit(PAGE_SAID, said);
     },
     pages(count) {
+      const had = listening;
       listening = count;
       if (count === 0) ui?.setStatus(PAGE_STATUS, undefined);
+      if (count === 0 && had > 0) pi.appendEntry(PAGE_STATUS, { pages: 0 });
       watch();
     },
     }, { keysFile: settingsFile(), running: { dir: runningDir(), cwd: process.cwd() } });

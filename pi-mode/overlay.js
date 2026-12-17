@@ -1,7 +1,9 @@
 // What the mode puts on the designer's own page. page.ts serves this file, and the app's page brings it in
 // with one tag:
 //
-//   <script src="http://127.0.0.1:3418/talkman.js" async></script>
+//   <script>(function ask(){ ...asks for http://127.0.0.1:3418/talkman.js, and again while pi is not there... })()</script>
+//
+// (the whole tag is `tag()` in page.ts, and in the README).
 //
 // It listens to pi, says hello back, and keeps how things stand where anything drawn on the page can read it.
 // It draws two things. While pi edits, a filled outline that says "Changing…" lies over whatever on the page

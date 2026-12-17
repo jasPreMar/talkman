@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
-import { Channel } from "../page.ts";
+import { readFileSync } from "node:fs";
+import { Channel, PORT, tag } from "../page.ts";
+import { freePort } from "./listen.mjs";
 
 let chromium = null;
 try {
@@ -42,6 +44,9 @@ before(async () => {
       return response.end(JSON.stringify(answer));
     }
     response.writeHead(200, { "Content-Type": "text/html" });
+    // A page with the tag as an app carries it, asking at the port named.
+    const asks = /^\/tag\/(\d+)$/.exec(request.url ?? "");
+    if (asks) return response.end(`<!doctype html><html><head>${tag(Number(asks[1]), 100)}</head><body><h1>Welcome</h1></body></html>`);
     const body = request.url === "/marks" ? MARKS : request.url === "/card" ? CARD : "<h1>Welcome</h1>";
     response.end(`<!doctype html><html><head><script src="http://127.0.0.1:${port}/talkman.js" async></script></head><body>${body}</body></html>`);
   });
@@ -1221,6 +1226,43 @@ test("the same keys pressed again are not listed twice, and with none listed not
   await page.keyboard.press("Enter");
   await page.waitForTimeout(150);
   assert.equal(channel.recording, true);
+  await page.close();
+});
+
+// The tag an app's page carries. A page is often opened, or drawn again, while pi is not there: between two
+// sessions, or before the first. A plain script tag fails once and is never tried again, so the tag keeps asking.
+test("the tag in the README is the tag, for the port every app uses", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  assert.ok(readme.includes(tag()), "the README shows the tag as it is");
+  assert.ok(tag().includes(`http://127.0.0.1:${PORT}/talkman.js`));
+  assert.ok(!tag().includes("\n"), "one line");
+});
+
+test("a page opened while pi is not there brings the layer in once pi is", { skip }, async () => {
+  const late = await freePort();
+  const said = [];
+  const page = await browser.newPage();
+  await page.goto(`http://localhost:${app.address().port}/tag/${late}`);
+  await page.waitForTimeout(400);
+  assert.equal(await page.evaluate(() => typeof window.__talkman), "undefined");
+  const other = new Channel({ heard: (one) => said.push(one), pages: () => {} });
+  try {
+    await other.open(late);
+    await page.waitForFunction(() => window.__talkman && window.__talkman.state, null, { timeout: 5000 });
+    assert.equal(await page.evaluate(() => window.__talkman.state.working), false);
+    // Brought in once: the asking stops when the script has come.
+    await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => document.querySelectorAll('script[src$="/talkman.js"]').length), 1);
+  } finally {
+    await page.close();
+    other.close();
+  }
+});
+
+test("with pi there from the start the tag brings the layer in at once", { skip }, async () => {
+  const page = await browser.newPage();
+  await page.goto(`http://localhost:${app.address().port}/tag/${port}`);
+  await page.waitForFunction(() => window.__talkman && window.__talkman.state, null, { timeout: 5000 });
   await page.close();
 });
 

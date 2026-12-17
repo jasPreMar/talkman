@@ -55,8 +55,10 @@ With this, while the mode is on, the model is shown files with each line's numbe
 pi is in a terminal and the app is in a browser beside it (any browser; [terminal-browser](https://github.com/zenbu-labs/terminal-browser) keeps both in one terminal). While the mode is on, pi answers on this machine, and a page that brings in one script can listen to it and speak to it. Put the tag in the app's page, for development only. It is the same tag for every app:
 
 ```html
-<script src="http://127.0.0.1:3418/talkman.js" async></script>
+<script>(function ask(){var s=document.createElement("script");s.src="http://127.0.0.1:3418/talkman.js";s.onerror=function(){s.remove();setTimeout(ask,2000)};document.head.appendChild(s)})()</script>
 ```
+
+The tag asks pi for the script and, while pi is not there, asks again every two seconds (`tag()` in `page.ts`). So the page may be opened before pi is started, or drawn again between two sessions, and the layer still comes when pi does. A plain `<script src>` works too, but only on a page loaded while the mode is on. Each time a page joins, and when the last one goes, the session's record says so (`talkman-page`).
 
 - **pi tells the page how things stand** (`page.ts`): whether it is working, the file being edited and the lines the edit is on, and the last line the mode showed. Each change is sent whole, and a page that joins late is told at once.
 - **The page can speak** to pi. What it says is given to other extensions as the `talkman:page` event. When it says hello, pi's footer names the page.
