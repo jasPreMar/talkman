@@ -4,13 +4,13 @@ import asyncio
 
 import pytest
 
-from pablo.director import BrainContext, Director
-from pablo.doc import State
-from pablo.ops import Done, Edit, Fine, Ok, OpParser, Rethink
-from pablo.prompts import JUDGE_SYSTEM, render_context, render_judging
-from pablo.pointing import Target
-from pablo.seen import NOTHING, Effect
-from pablo.turns import WAITING, Turns, caveats, render
+from talkman.director import BrainContext, Director
+from talkman.doc import State
+from talkman.ops import Done, Edit, Fine, Ok, OpParser, Rethink
+from talkman.prompts import JUDGE_SYSTEM, render_context, render_judging
+from talkman.pointing import Target
+from talkman.seen import NOTHING, Effect
+from talkman.turns import WAITING, Turns, caveats, render
 from tests.test_director import STARTER, FakeBrain, swap
 from tests.test_seen import changed, look
 
@@ -289,7 +289,7 @@ async def test_done_said_before_anything_was_tried_means_what_is_on_screen_is_ri
     await say("make it wide", swap("<button>", "<button class='w'>", "Wide"))
     await d.on_seen(look([]))
     await d.wait_looked()
-    assert render(d.turns.recent()).endswith("pablo: looked again, and what is on screen does what was asked")
+    assert render(d.turns.recent()).endswith("talkman: looked again, and what is on screen does what was asked")
     assert not [m for m in sent if m["t"] == "drop"]
 
 
@@ -304,7 +304,7 @@ async def test_when_a_second_look_the_judge_set_off_gives_up_the_designer_is_not
     await d.wait_looked()
     assert brain.kinds().count("rethink") == 4
     assert not [m for m in sent if m["t"] == "drop"]
-    assert "pablo: looked again and tried 3 edits out of sight; none did what was asked" in render(d.turns.recent())
+    assert "talkman: looked again and tried 3 edits out of sight; none did what was asked" in render(d.turns.recent())
 
 
 async def test_when_the_designer_said_it_was_wrong_giving_up_is_said(judged):
@@ -350,4 +350,4 @@ async def test_a_reply_whose_first_edit_did_nothing_and_whose_second_did_the_job
     await d.wait_looked()
     assert brain.kinds() == ["fast", "judge"]
     # The judge is shown what was tried and did not take, with the rest of the turn.
-    assert 'pablo: "Label kept" changed nothing in the file' in render(brain.calls[-1][1].turns)
+    assert 'talkman: "Label kept" changed nothing in the file' in render(brain.calls[-1][1].turns)

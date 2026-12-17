@@ -123,7 +123,7 @@ const said = (tab) =>
   tab.evaluate(async () => {
     const all = [];
     for (const element of document.querySelectorAll("[data-t]")) {
-      const source = await window.__pablo.sourceOf(element).catch(() => null);
+      const source = await window.__talkman.sourceOf(element).catch(() => null);
       all.push(`${element.dataset.t} at ${source ? `${String(source.filePath).replace(/^.*\/app\//, "app/")}:${source.lineNumber}` : "nowhere"}`);
     }
     return all;
@@ -150,7 +150,7 @@ for (const client of [true, false]) {
     const tab = await browser.newPage();
     try {
       await tab.goto(`http://localhost:${PORT}/`, { waitUntil: "load" });
-      await tab.waitForFunction(() => window.__pablo && window.__pabloSource);
+      await tab.waitForFunction(() => window.__talkman && window.__talkmanSource);
       await tab.waitForFunction(() => !document.querySelector("[data-t^=new]"));
       await allRight(tab, "at the start");
       for (let edit = 1; edit < EDITS.length; edit++) {
@@ -159,7 +159,7 @@ for (const client of [true, false]) {
         await allRight(tab, `after edit ${edit}`);
       }
       await tab.reload({ waitUntil: "load" });
-      await tab.waitForFunction(() => window.__pablo && window.__pabloSource);
+      await tab.waitForFunction(() => window.__talkman && window.__talkmanSource);
       await allRight(tab, "after a reload");
     } finally {
       await tab.close();
@@ -179,10 +179,10 @@ test("what is locked is said with its component, its line and which of a list it
   };
   try {
     await tab.goto(`http://localhost:${PORT}/`, { waitUntil: "load" });
-    await tab.waitForFunction(() => window.__pablo && window.__pabloSource);
+    await tab.waitForFunction(() => window.__talkman && window.__talkmanSource);
     await tab.waitForFunction(() => !document.querySelector("[data-t^=new]"));
     channel.point(true);
-    await tab.waitForFunction(() => window.__pablo.state?.pointing === true);
+    await tab.waitForFunction(() => window.__talkman.state?.pointing === true);
     await tab.getByText("Two", { exact: true }).click();
     const { box: _box, ...item } = await pointed((now) => now.tag === "li" && !now.hover);
     assert.deepEqual(item, { tag: "li", text: "Two", component: "Page", file: "app/page.tsx", line: Number(truth().item.split(":")[1]), nth: 2, of: 3 });

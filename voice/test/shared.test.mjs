@@ -29,23 +29,23 @@ async function eventually(test, ms = 5000) {
 
 /** A folder the pis of one test share, as the pis of one person share theirs. */
 function shared() {
-  const dir = mkdtempSync(join(tmpdir(), "pablo-running-"));
+  const dir = mkdtempSync(join(tmpdir(), "talkman-running-"));
   open.push(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
 
-/** An app with a pi in Pablo mode, listening. `say` posts words at its door as the microphone's, and gives what became of them. */
-async function pablo(running) {
-  const cwd = mkdtempSync(join(tmpdir(), "pablo-shared-app-"));
+/** An app with a pi in Talkman mode, listening. `say` posts words at its door as the microphone's, and gives what became of them. */
+async function talkman(running) {
+  const cwd = mkdtempSync(join(tmpdir(), "talkman-shared-app-"));
   mkdirSync(join(cwd, "src"));
   writeFileSync(join(cwd, "src/page.jsx"), PAGE);
   const port = await freePort();
-  const pi = await start({ cwd, script: GREET, env: { PABLO_RUNNING: running, PABLO_PAGE_PORT: String(port), PABLO_STREAM: "0" } });
+  const pi = await start({ cwd, script: GREET, env: { TALKMAN_RUNNING: running, TALKMAN_PAGE_PORT: String(port), TALKMAN_STREAM: "0" } });
   open.push(async () => {
     await pi.stop();
     rmSync(cwd, { recursive: true, force: true });
   });
-  const turned = await pi.prompt("/pablo");
+  const turned = await pi.prompt("/talkman");
   const address = new URL(notices(turned.records).join("\n").match(/http:\/\/127\.0\.0\.1:\d+\/\?t=[0-9a-f]+/)[0]);
   const at = `http://127.0.0.1:${port}`;
   return {
@@ -61,9 +61,9 @@ async function pablo(running) {
 /** Says the same words to every pi, as one microphone does, and gives what became of them at each. */
 const everyone = (pis, text) => Promise.all(pis.map((one) => one.say(text)));
 
-test("words said once, with two Pablos listening, are taken by one: the one started last", async () => {
+test("words said once, with two Talkmans listening, are taken by one: the one started last", async () => {
   const running = shared();
-  const [first, second] = [await pablo(running), await pablo(running)];
+  const [first, second] = [await talkman(running), await talkman(running)];
   assert.ok(await eventually(() => first.footer() === "voice · listening elsewhere"), `the first one's footer: ${first.footer()}`);
   assert.equal(second.footer(), "voice · listening");
   const settled = second.pi.until((record) => record.type === "agent_settled");
@@ -74,7 +74,7 @@ test("words said once, with two Pablos listening, are taken by one: the one star
 
 test("a page turned to takes the hearing for its own pi, and the page of the other is told it no longer hears", async () => {
   const running = shared();
-  const [first, second] = [await pablo(running), await pablo(running)];
+  const [first, second] = [await talkman(running), await talkman(running)];
   const [pageOne, pageTwo] = [await follow(`${first.at}/events`, ORIGIN), await follow(`${second.at}/events`, ORIGIN)];
   assert.ok(await eventually(() => first.footer() === "voice · listening elsewhere"));
   assert.equal((await pageTwo.next()).hearing, undefined);
@@ -93,9 +93,9 @@ test("a page turned to takes the hearing for its own pi, and the page of the oth
   pageTwo.close();
 });
 
-test("something typed in a Pablo's terminal takes the hearing for it", async () => {
+test("something typed in a Talkman's terminal takes the hearing for it", async () => {
   const running = shared();
-  const [first, second] = [await pablo(running), await pablo(running)];
+  const [first, second] = [await talkman(running), await talkman(running)];
   assert.ok(await eventually(() => first.footer() === "voice · listening elsewhere"));
   await first.pi.prompt("greet");
   assert.equal(first.footer(), "voice · listening");
@@ -103,9 +103,9 @@ test("something typed in a Pablo's terminal takes the hearing for it", async () 
   assert.deepEqual(await everyone([first, second], "greet again"), ["now", "elsewhere"]);
 });
 
-test("mute on one Pablo's page mutes that one, and changes nothing for the other", async () => {
+test("mute on one Talkman's page mutes that one, and changes nothing for the other", async () => {
   const running = shared();
-  const [first, second] = [await pablo(running), await pablo(running)];
+  const [first, second] = [await talkman(running), await talkman(running)];
   assert.ok(await eventually(() => first.footer() === "voice · listening elsewhere"));
   // The second hears. Its page's mute stops it, and the first does not start hearing because of it.
   await second.page("voice");
@@ -113,7 +113,7 @@ test("mute on one Pablo's page mutes that one, and changes nothing for the other
   await new Promise((done) => setTimeout(done, 600));
   assert.equal(first.footer(), "voice · listening elsewhere");
   assert.deepEqual(await first.say("greet"), "elsewhere");
-  // A muted Pablo stays muted when its page is turned to.
+  // A muted Talkman stays muted when its page is turned to.
   await second.page("front");
   await new Promise((done) => setTimeout(done, 400));
   assert.equal(second.footer(), undefined);
@@ -125,9 +125,9 @@ test("mute on one Pablo's page mutes that one, and changes nothing for the other
   assert.ok(await eventually(() => second.footer() === "voice · listening elsewhere"));
 });
 
-test("the mute of a Pablo that is not the one hearing, pressed on its page, makes it the one that hears", async () => {
+test("the mute of a Talkman that is not the one hearing, pressed on its page, makes it the one that hears", async () => {
   const running = shared();
-  const [first, second] = [await pablo(running), await pablo(running)];
+  const [first, second] = [await talkman(running), await talkman(running)];
   assert.ok(await eventually(() => first.footer() === "voice · listening elsewhere"));
   // Its page shows it as muted, so the button there unmutes: it is never switched off by it.
   await first.page("voice");
@@ -135,9 +135,9 @@ test("the mute of a Pablo that is not the one hearing, pressed on its page, make
   assert.ok(await eventually(() => second.footer() === "voice · listening elsewhere"));
 });
 
-test("when the Pablo that hears ends, the other hears", async () => {
+test("when the Talkman that hears ends, the other hears", async () => {
   const running = shared();
-  const [first, second] = [await pablo(running), await pablo(running)];
+  const [first, second] = [await talkman(running), await talkman(running)];
   assert.ok(await eventually(() => first.footer() === "voice · listening elsewhere"));
   await second.pi.stop();
   assert.ok(await eventually(() => first.footer() === "voice · listening"), `the footer: ${first.footer()}`);
@@ -146,19 +146,19 @@ test("when the Pablo that hears ends, the other hears", async () => {
 
 test("words posted at a pi's door and not marked as the microphone's are that pi's own, whoever hears", async () => {
   const running = shared();
-  const [first] = [await pablo(running), await pablo(running)];
+  const [first] = [await talkman(running), await talkman(running)];
   assert.ok(await eventually(() => first.footer() === "voice · listening elsewhere"));
   const address = new URL(notices(first.pi.records).join("\n").match(/http:\/\/127\.0\.0\.1:\d+\/\?t=[0-9a-f]+/)[0]);
   const given = (await (await fetch(new URL(`/heard${address.search}`, address), { method: "POST", body: JSON.stringify({ text: "greet" }) })).json()).given;
   assert.equal(given, "now");
 });
 
-test("a Pablo that was muted while it had the turn, and then ends, gives the turn up: the other hears", async () => {
+test("a Talkman that was muted while it had the turn, and then ends, gives the turn up: the other hears", async () => {
   const running = shared();
-  const [first, second] = [await pablo(running), await pablo(running)];
+  const [first, second] = [await talkman(running), await talkman(running)];
   assert.ok(await eventually(() => first.footer() === "voice · listening elsewhere"));
   await second.page("voice");
   assert.ok(await eventually(() => second.footer() === undefined));
-  await second.pi.prompt("/pablo");
+  await second.pi.prompt("/talkman");
   assert.ok(await eventually(() => first.footer() === "voice · listening"), `the footer: ${first.footer()}`);
 });

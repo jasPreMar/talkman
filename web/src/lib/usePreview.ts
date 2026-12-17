@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Host } from "./host";
 import { NO_PREVIEW, type PreviewDeps, type PreviewState, runPreview } from "./preview";
-import { askForError, type PreviewRequest } from "./usePablo";
+import { askForError, type PreviewRequest } from "./useTalkman";
 
 /** How long the component must be missing from the app's screen before a preview takes over. */
 const MISSING_MS = 800;

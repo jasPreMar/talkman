@@ -57,7 +57,7 @@ for (const row of rows) {
   const run = told.at(-1);
   if (!run) continue;
   if (row.type === "message" && row.message.role === "assistant") for (const part of row.message.content ?? []) if (part.type === "toolCall") run.calls.push(part);
-  if (row.type === "custom" && row.customType === "pablo-history" && row.data.kind === "step") run.changes = row.data.step.changes;
+  if (row.type === "custom" && row.customType === "talkman-history" && row.data.kind === "step") run.changes = row.data.step.changes;
 }
 if (heard.length !== told.length) {
   console.error(`the rig heard ${heard.length} things and pi's record has ${told.length}: they are not of the same run`);

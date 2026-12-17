@@ -30,14 +30,14 @@ export function piBin(env = process.env, has = existsSync) {
  * started with no model named. With `pictures` the stand-in's models are listed as taking pictures.
  */
 export async function start({ cwd, script, args = [], bin = piBin(), extension = PACKAGE, home, session = false, delay = 0, typing = 0, quiet = 0, headers, wait = 30_000, env: more = {}, models = ["scripted"], model: starts = ["standin", models[0]], pictures = false }) {
-  const made = home ? null : mkdtempSync(join(tmpdir(), "pablo-pi-home-"));
+  const made = home ? null : mkdtempSync(join(tmpdir(), "talkman-pi-home-"));
   const dir = home ?? made;
   const log = join(dir, "requests.jsonl");
   const model = script ? await serve(script, { log, delay, typing, quiet, headers }) : null;
   // The channel to the page and the door for heard words take any free port unless a test names one, so pis run side by side never meet.
   // No tap unless a test names one: whether this machine has one built must change no test.
-  // Each pi keeps its record of itself in its own folder unless a test names one to share: it never meets a real Pablo's.
-  const env = { PABLO_PAGE_PORT: "0", PABLO_VOICE_PORT: "0", ...process.env, PABLO_VOICE_TAP: "", PABLO_RUNNING: join(dir, "running"), ...more };
+  // Each pi keeps its record of itself in its own folder unless a test names one to share: it never meets a real Talkman's.
+  const env = { TALKMAN_PAGE_PORT: "0", TALKMAN_VOICE_PORT: "0", ...process.env, TALKMAN_VOICE_TAP: "", TALKMAN_RUNNING: join(dir, "running"), ...more };
   // A name given as undefined is taken away, so a test can start pi without it.
   for (const name of Object.keys(more)) if (more[name] === undefined) delete env[name];
   const chosen = [];
@@ -152,8 +152,6 @@ export async function start({ cwd, script, args = [], bin = piBin(), extension =
     stop,
     kill,
     pid: child.pid,
-    /** pi's settings folder, where it keeps its sessions. */
-    home: dir,
     records,
     errors: () => errors,
     /** What the stand-in was asked, one entry for each request. */
@@ -165,7 +163,7 @@ export async function start({ cwd, script, args = [], bin = piBin(), extension =
 export const notices = (entries) => entries.map((entry) => entry.record).filter((record) => record.type === "extension_ui_request" && record.method === "notify").map((record) => record.message);
 
 /** The last status the mode set in these records, or undefined when it set none. */
-export function status(entries, key = "pablo") {
+export function status(entries, key = "talkman") {
   const set = entries.map((entry) => entry.record).filter((record) => record.type === "extension_ui_request" && record.method === "setStatus" && record.statusKey === key);
   return set.length ? set[set.length - 1].statusText : undefined;
 }

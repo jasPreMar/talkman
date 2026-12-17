@@ -1,4 +1,4 @@
-from pablo.ops import Edit, Escalate, Insert, Lines, Malformed, OpParser, Patch, Replay, Rewrite, Say, Show, Sub
+from talkman.ops import Edit, Escalate, Insert, Lines, Malformed, OpParser, Patch, Replay, Rewrite, Say, Show, Sub
 
 RESPONSE = """Sure.
 <edit label="Label: Send">
@@ -148,7 +148,7 @@ def test_missing_label_is_left_empty_for_the_director_to_fill():
 
 
 def test_elsewhere_names_the_component_a_change_belongs_to():
-    from pablo.ops import Elsewhere
+    from talkman.ops import Elsewhere
 
     (op,) = OpParser().feed('<elsewhere component="Button">That is part of Button.</elsewhere>')
     assert op == Elsewhere("Button", "That is part of Button.")

@@ -6,7 +6,7 @@
 //
 //   node spikes/route/sort.mjs SESSIONS_FOLDER_OR_FILE... [--json] [--list]
 //
-// A change is one step of Pablo's history: everything from the words that led to it up to the files changing.
+// A change is one step of Talkman's history: everything from the words that led to it up to the files changing.
 // What it is sized by is what the files and pi's record show: lines that changed, files touched, tokens the
 // model wrote, whether it looked through files first, and whether it wrote a file out whole.
 //   small   one file, at most 12 lines changed, at most 400 tokens written, no looking first, nothing written whole
@@ -104,7 +104,7 @@ export function changesIn(text) {
         if (part.name === "write") run.writes += 1;
       }
     }
-    if (entry.type === "custom" && entry.customType === "pablo-history" && entry.data?.kind === "step") {
+    if (entry.type === "custom" && entry.customType === "talkman-history" && entry.data?.kind === "step") {
       const made = entry.data.step?.changes ?? [];
       const change = {
         asked: run.asked.join(" ").trim(),

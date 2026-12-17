@@ -5,7 +5,7 @@ The toolbar on the page gets three tools in one switch, shortcuts, a small termi
 ## Why
 
 - Pointing is one switch today. Jason wants to click around his prototype as usual, inspect, or draw, and see at a glance which it is.
-- When Pablo seems stuck there is nothing on the page that says why. "It gives me a preview into what's going on with Pablo, so I can kind of debug if it's not working."
+- When Talkman seems stuck there is nothing on the page that says why. "It gives me a preview into what's going on with Talkman, so I can kind of debug if it's not working."
 - Picking a model means leaving the page and typing in the terminal.
 
 ## Goals
@@ -49,7 +49,7 @@ The toolbar on the page gets three tools in one switch, shortcuts, a small termi
 
 **The switch.** Point, Inspect, Pencil, side by side on one grey track, with a blue pill behind the one that is on. The pill slides when the tool changes.
 
-- **Point**: nothing of Pablo is over the page. Clicks are the prototype's.
+- **Point**: nothing of Talkman is over the page. Clicks are the prototype's.
 - **Inspect**: what pointing is today, with nothing held. What is under the pointer has its box, label and measures. A click keeps it, and several can be kept. They stay kept until Escape, or until another tool is chosen.
 - **Pencil**: in the switch once the pencil is built.
 
@@ -65,7 +65,7 @@ The toolbar on the page gets three tools in one switch, shortcuts, a small termi
 | Option M | Microphone on and off |
 | Option C | Hear the computer, on and off |
 | Option L | Open and close the status panel |
-| Option Escape | End Pablo. While the key is held and something is kept, Escape lets go of that first. (Found while building: with Option as the key held, the two meet.) |
+| Option Escape | End Talkman. While the key is held and something is kept, Escape lets go of that first. (Found while building: with Option as the key held, the two meet.) |
 | Command Z, Shift Command Z | Undo, redo. Not while typing in a field of the prototype, where they stay the field's own. Control off a Mac. |
 
 Each tool has a tip above it with its name and its keys. A shortcut for something this pi does not have (no hearing) does nothing.
@@ -74,10 +74,10 @@ Each tool has a tip above it with its name and its keys. A shortcut for somethin
 
 **The light** is a button. A click, or Option L, opens the panel over the toolbar, as wide as the toolbar. Its tip says what it says today, with the keys.
 
-**The panel.** A dark terminal with a header (the light, "pi · pablo", a close button), lines, and a footer with the model picker. It keeps the last 200 lines and scrolls, staying at the newest. Open or closed is the page's own, kept through a reload.
+**The panel.** A dark terminal with a header (the light, "pi · talkman", a close button), lines, and a footer with the model picker. It keeps the last 200 lines and scrolls, staying at the newest. Open or closed is the page's own, kept through a reload.
 
 ```
-● pi · pablo                                  ×
+● pi · talkman                                  ×
 > make the heading bigger
   Pointed at: <h1> "Welcome" in Page
   Editing app/page.tsx
@@ -110,9 +110,9 @@ It never says a change is on screen: pi does not know that. A line that a tool b
 ## The model picker
 
 - Three choices in the panel's footer, the one in use filled. A click asks pi; the filled one moves when pi says the model changed.
-- **A fresh Pablo session starts on the `standard` tier's model** (Sonnet), unless `--model`, `--provider` or `--models` was given. A session carried on with `--continue` keeps its model. pi's own default outside Pablo is not touched.
+- **A fresh Talkman session starts on the `standard` tier's model** (Sonnet), unless `--model`, `--provider` or `--models` was given. A session carried on with `--continue` keeps its model. pi's own default outside Talkman is not touched.
 - A pick lasts for the session. It is pi's own `setModel`, so pi records it.
-- A model other than the three (`--model pablo/auto`) is shown as a fourth, filled, by its own name.
+- A model other than the three (`--model talkman/auto`) is shown as a fourth, filled, by its own name.
 - Asked while pi is working, the pick is refused and the panel says so. A model pi is not signed in to is not offered at all. (As first written it was offered and said so when picked; leaving it out is plainer, and found while building.)
 - Only the model is changed. How hard it thinks is left as pi has it.
 
@@ -136,4 +136,4 @@ It never says a change is on screen: pi does not know that. A line that a tool b
 - Open or closed is each page's own, not pi's.
 - Labels for the three models live in `route/tiers.json`.
 - What the hearing itself warns of (no microphone leave, no model built) is not in the panel: that needs a change to `voice/`, which another branch is working in.
-- Option with a letter is taken from the prototype while Pablo is on, so the letters Option types on a Mac (√, π) cannot be typed into it then.
+- Option with a letter is taken from the prototype while Talkman is on, so the letters Option types on a Mac (√, π) cannot be typed into it then.

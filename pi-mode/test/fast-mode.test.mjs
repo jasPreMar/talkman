@@ -1,4 +1,4 @@
-// Fast mode (fast.ts), run through pi itself: PABLO_FAST=1 and /fast have a model that has a fast mode asked
+// Fast mode (fast.ts), run through pi itself: TALKMAN_FAST=1 and /fast have a model that has a fast mode asked
 // for it while the mode is on. The model here is a stand-in that speaks Anthropic's API under the name of a
 // model that has one: it keeps each request it is sent, and answers in words. No model is asked.
 import assert from "node:assert/strict";
@@ -40,15 +40,15 @@ function anthropic() {
 /** pi started in an empty folder with a model of the given name, asked as pi asks Anthropic's API. */
 async function project({ env = {}, args = [], name = "claude-opus-5-5" } = {}) {
   const model = await anthropic();
-  const cwd = mkdtempSync(join(tmpdir(), "pablo-pi-fast-"));
-  const home = mkdtempSync(join(tmpdir(), "pablo-pi-home-"));
+  const cwd = mkdtempSync(join(tmpdir(), "talkman-pi-fast-"));
+  const home = mkdtempSync(join(tmpdir(), "talkman-pi-home-"));
   mkdirSync(join(cwd, "src"));
   writeFileSync(join(cwd, "src/page.jsx"), "export default function Page() {\n  return <main />;\n}\n");
   writeFileSync(
     join(home, "models.json"),
     JSON.stringify({ providers: { reasons: { baseUrl: model.url, api: "anthropic-messages", apiKey: "none", models: [{ id: name, reasoning: true, compat: { forceAdaptiveThinking: true } }] } } }),
   );
-  const pi = await start({ cwd, home, args: ["--provider", "reasons", "--model", name, "--thinking", "medium", ...args], env: { PI_CODING_AGENT_DIR: home, PI_OFFLINE: "1", PABLO_FAST: undefined, ...env } });
+  const pi = await start({ cwd, home, args: ["--provider", "reasons", "--model", name, "--thinking", "medium", ...args], env: { PI_CODING_AGENT_DIR: home, PI_OFFLINE: "1", TALKMAN_FAST: undefined, ...env } });
   open.push(async () => {
     await pi.stop();
     await model.close();
@@ -59,15 +59,15 @@ async function project({ env = {}, args = [], name = "claude-opus-5-5" } = {}) {
 }
 
 test("with nothing set, no fast mode is asked for", async () => {
-  const { pi, asked } = await project({ args: ["--pablo"] });
+  const { pi, asked } = await project({ args: ["--talkman"] });
   await pi.prompt("hello");
   assert.equal("speed" in asked[0], false);
 });
 
-test("PABLO_FAST=1 asks for it in the mode, and nothing else of the request is different: the model reasons as hard", async () => {
+test("TALKMAN_FAST=1 asks for it in the mode, and nothing else of the request is different: the model reasons as hard", async () => {
   const sent = [];
-  for (const env of [{ PABLO_FAST: "1" }, {}]) {
-    const { pi, asked, cwd } = await project({ env, args: ["--pablo"] });
+  for (const env of [{ TALKMAN_FAST: "1" }, {}]) {
+    const { pi, asked, cwd } = await project({ env, args: ["--talkman"] });
     await pi.prompt("hello");
     sent.push(JSON.parse(JSON.stringify(asked[0]).replaceAll(cwd, "/app")));
   }
@@ -79,13 +79,13 @@ test("PABLO_FAST=1 asks for it in the mode, and nothing else of the request is d
 });
 
 test("with the mode off the request is pi's own, whatever is set", async () => {
-  const { pi, asked } = await project({ env: { PABLO_FAST: "1" } });
+  const { pi, asked } = await project({ env: { TALKMAN_FAST: "1" } });
   await pi.prompt("hello");
   assert.equal("speed" in asked[0], false);
 });
 
 test("/fast switches it on and off between one thing asked and the next, and says which", async () => {
-  const { pi, asked } = await project({ args: ["--pablo"] });
+  const { pi, asked } = await project({ args: ["--talkman"] });
   const on = await pi.prompt("/fast");
   await pi.prompt("hello");
   assert.equal(asked[0].speed, "fast");
@@ -101,7 +101,7 @@ test("/fast switches it on and off between one thing asked and the next, and say
 });
 
 test("a model that has no fast mode is asked as before, and the mode says so once", async () => {
-  const { pi, asked } = await project({ env: { PABLO_FAST: "1" }, args: ["--pablo"], name: "claude-sonnet-5-5" });
+  const { pi, asked } = await project({ env: { TALKMAN_FAST: "1" }, args: ["--talkman"], name: "claude-sonnet-5-5" });
   const first = await pi.prompt("hello");
   const second = await pi.prompt("hello again");
   assert.equal(asked.length, 2);

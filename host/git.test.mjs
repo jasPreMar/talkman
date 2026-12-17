@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { branches, git, startingPoint, trackedFiles } from "./git.mjs";
 
-const folder = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pablo-git-")));
+const folder = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "talkman-git-")));
 const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
 
 /** A repository with one commit on `main`, cloned from a remote that also has `feature/hero` and `main`. */

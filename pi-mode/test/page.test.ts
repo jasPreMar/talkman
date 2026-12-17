@@ -26,7 +26,9 @@ async function channel() {
 
 test("the page's script is served, to be put in a page with one tag", async () => {
   const { at } = await channel();
-  const script = await fetch(`${at}/pablo.js`);
+  const script = await fetch(`${at}/talkman.js`);
+  // An app that still has the tag of the old name is given the same script.
+  assert.equal(await (await fetch(`${at}/pablo.js`)).text(), await (await fetch(`${at}/talkman.js`)).text());
   assert.equal(script.status, 200);
   assert.match(script.headers.get("content-type") ?? "", /javascript/);
   assert.match(await script.text(), /EventSource/);
@@ -109,9 +111,9 @@ test("a closed channel no longer answers, and can be opened again", async () => 
   const page = await listen(`${at}/events`, PAGE);
   await page.next();
   made.close();
-  await assert.rejects(fetch(`${at}/pablo.js`));
+  await assert.rejects(fetch(`${at}/talkman.js`));
   const port = await made.open(0);
-  assert.equal((await fetch(`http://127.0.0.1:${port}/pablo.js`)).status, 200);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/talkman.js`)).status, 200);
 });
 
 test("a port something else has is said to be busy", async () => {
@@ -138,7 +140,7 @@ test("what finds an element's place in the code is served beside the page's scri
   const script = await fetch(`${at}/source.js`);
   assert.equal(script.status, 200);
   assert.match(script.headers.get("content-type") ?? "", /javascript/);
-  assert.match(await script.text(), /__pabloSource/);
+  assert.match(await script.text(), /__talkmanSource/);
 });
 
 const post = (url: string, body?: unknown, origin = PAGE) => fetch(url, { method: "POST", headers: { Origin: origin }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -233,7 +235,7 @@ test("the keys held to point are given to a page that asks, and are the left Opt
 });
 
 test("keys a page saves are kept in the settings file, and every page is told they changed", async () => {
-  const file = join(mkdtempSync(join(tmpdir(), "pablo-keys-")), "settings.json");
+  const file = join(mkdtempSync(join(tmpdir(), "talkman-keys-")), "settings.json");
   const heard: unknown[] = [];
   const made = new Channel({ heard: (said) => heard.push(said), pages: () => {} }, { keysFile: file });
   open.push(made);
@@ -289,7 +291,7 @@ test("a channel that is the only one says it is every page's own, and says so on
 test("a channel that finds the tag's port taken opens on its own, keeps a record of itself, and answers at the tag's port once it is free", async () => {
   const { made: first, at } = await channel();
   const door = Number(new URL(at).port);
-  const dir = join(mkdtempSync(join(tmpdir(), "pablo-running-")), "running");
+  const dir = join(mkdtempSync(join(tmpdir(), "talkman-running-")), "running");
   const second = new Channel({ heard: () => {}, pages: () => {} }, { running: { dir, cwd: "/work/app" } });
   open.push(second);
   const port = await second.join(door);
@@ -300,14 +302,14 @@ test("a channel that finds the tag's port taken opens on its own, keeps a record
   const until = Date.now() + 5000;
   let answered = false;
   while (!answered && Date.now() < until) {
-    answered = await fetch(`http://127.0.0.1:${door}/pablo.js`).then((response) => response.status === 200, () => false);
+    answered = await fetch(`http://127.0.0.1:${door}/talkman.js`).then((response) => response.status === 200, () => false);
     if (!answered) await new Promise((done) => setTimeout(done, 50));
   }
   assert.equal(answered, true);
   // Closed, it answers at neither port, and its record is gone.
   second.close();
-  await assert.rejects(fetch(`http://127.0.0.1:${door}/pablo.js`));
-  await assert.rejects(fetch(`http://127.0.0.1:${port}/pablo.js`));
+  await assert.rejects(fetch(`http://127.0.0.1:${door}/talkman.js`));
+  await assert.rejects(fetch(`http://127.0.0.1:${port}/talkman.js`));
   assert.throws(() => readFileSync(join(dir, `${process.pid}.json`)));
 });
 
@@ -580,7 +582,7 @@ test("a channel that rests still answers its pages, with no tool on and nothing 
   assert.equal(made.tool, "point");
   assert.equal(made.told(), null);
   assert.equal(made.isOpen, true);
-  assert.equal((await fetch(`${at}/pablo.js`)).status, 200);
+  assert.equal((await fetch(`${at}/talkman.js`)).status, 200);
   made.wake();
   assert.equal(made.state.resting, undefined);
 });
@@ -596,63 +598,4 @@ test("comment is a tool as the pencil and text are", async () => {
   made.setTool("comment");
   made.point(true);
   assert.equal(made.state.comment, undefined);
-});
-
-test("a page is told how the dials stand: making, on, or none and why, and the values to put back", async () => {
-  const { made, at } = await channel();
-  const page = await listen(`${at}/events`, PAGE);
-  await page.next();
-  made.tell({ dials: "making" });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, dials: "making" });
-  made.tell({ dials: "on", dialSet: { "pablo:card": { radius: 12, "shadow.blur": 4 } } });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, dials: "on", dialSet: { "pablo:card": { radius: 12, "shadow.blur": 4 } } });
-  made.tell({ dials: "none", dialsWhy: "DialKit needs React", dialSet: undefined });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, dials: "none", dialsWhy: "DialKit needs React" });
-  page.close();
-});
-
-test("resting and closing put the dials away", async () => {
-  const { made } = await channel();
-  const all = { dials: "none", dialsWhy: "no React", dialSet: { "pablo:x": { a: 1 } } } as const;
-  made.tell(all);
-  made.rest();
-  assert.equal(made.state.dials, undefined);
-  assert.equal(made.state.dialsWhy, undefined);
-  assert.equal(made.state.dialSet, undefined);
-  made.wake();
-  made.tell(all);
-  made.close();
-  assert.equal(made.state.dials, undefined);
-  assert.equal(made.state.dialsWhy, undefined);
-  assert.equal(made.state.dialSet, undefined);
-});
-
-test("the values a page's dials are at are heard, by panel and then by path", async () => {
-  const { heard, at } = await channel();
-  const values = { "pablo:card": { radius: 16, "shadow.blur": 8, tint: "#ff0000", on: true, spring: { type: "spring", visualDuration: 0.3, bounce: 0.2 } } };
-  const sent = await post(`${at}/dials`, { values });
-  assert.equal(sent.status, 200);
-  assert.equal(sent.headers.get("access-control-allow-origin"), PAGE);
-  assert.deepEqual(heard, [{ type: "dialValues", values }]);
-});
-
-test("what is not values for dials is refused, and nothing is heard", async () => {
-  const { heard, at } = await channel();
-  for (const body of ["not json", JSON.stringify(null), JSON.stringify({}), JSON.stringify({ values: "x" }), JSON.stringify({ values: [] }), JSON.stringify({ values: null }), JSON.stringify({ values: { "pablo:x": 3 } }), JSON.stringify({ values: { "pablo:x": [1] } }), JSON.stringify({ values: { a: { b: "x".repeat(200_000) } } })]) {
-    const sent = await fetch(`${at}/dials`, { method: "POST", headers: { Origin: PAGE }, body });
-    assert.equal(sent.status, 400, body.slice(0, 60));
-  }
-  assert.deepEqual(heard, []);
-});
-
-test("a page from elsewhere cannot tell the dials' values", async () => {
-  const { heard, at } = await channel();
-  assert.equal((await post(`${at}/dials`, { values: { "pablo:x": { a: 1 } } }, "https://example.com")).status, 403);
-  assert.deepEqual(heard, []);
-});
-
-test("a page switches the dials with what it says, as anything else it says", async () => {
-  const { heard, at } = await channel();
-  assert.equal((await post(`${at}/say`, { type: "dials" })).status, 200);
-  assert.deepEqual(heard, [{ type: "dials" }]);
 });

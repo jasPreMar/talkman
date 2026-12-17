@@ -1,7 +1,7 @@
 // Which file a component is written in.
 //
 // A component is often not in a file of its own name: one file can hold several,
-// and a file can be called anything. When Pablo offers to open a component, the
+// and a file can be called anything. When Talkman offers to open a component, the
 // file is found by what defines it: a function, a constant or a class of that
 // name. This reads the project's own interface files and nothing else.
 import fs from "node:fs";

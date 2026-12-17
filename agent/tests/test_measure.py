@@ -1,6 +1,6 @@
 """Scoring a session from its record: what each request came to, and how a set of them adds up."""
 
-from pablo.measure import Turn, grade, score, summarise
+from talkman.measure import Turn, grade, score, summarise
 
 
 def ev(at, e, **fields):
@@ -120,7 +120,7 @@ def test_the_judge_is_marked_against_the_referee():
 def test_a_scenario_is_a_subject_and_a_kind_for_each_later_request():
     import random
 
-    from pablo.measure import KINDS, LATER_KINDS, SUBJECTS, plan
+    from talkman.measure import KINDS, LATER_KINDS, SUBJECTS, plan
 
     subject, kinds = plan(random.Random(7), 6)
     assert subject in SUBJECTS and len(kinds) == 5 and len(set(kinds)) == 5
@@ -130,7 +130,7 @@ def test_a_scenario_is_a_subject_and_a_kind_for_each_later_request():
 
 
 def test_a_request_counts_as_dealt_with_only_once_what_it_set_off_has_ended(monkeypatch):
-    import pablo.measure as measure
+    import talkman.measure as measure
 
     now = 1100.0
     monkeypatch.setattr(measure.time, "time", lambda: now)
@@ -150,7 +150,7 @@ def test_a_request_counts_as_dealt_with_only_once_what_it_set_off_has_ended(monk
 
 
 def test_the_design_as_it_stands_is_read_from_the_record():
-    from pablo.measure import _latest_code
+    from talkman.measure import _latest_code
 
     events = [
         ev(0, "file", hash="aa", code="<a/>"),
@@ -165,7 +165,7 @@ def test_the_design_as_it_stands_is_read_from_the_record():
 def test_a_port_something_is_listening_on_is_told_from_a_free_one():
     import socket
 
-    from pablo.measure import in_use
+    from talkman.measure import in_use
 
     with socket.socket() as listening:
         listening.bind(("127.0.0.1", 0))
@@ -193,15 +193,15 @@ def test_a_record_is_scored_knowing_which_lines_each_state_changed():
 
 
 async def test_a_run_can_be_marked_again_from_its_saved_records(tmp_path, monkeypatch):
-    """When what Pablo reports gets better, old runs are worth reading again: no new sessions, only the referee."""
+    """When what Talkman reports gets better, old runs are worth reading again: no new sessions, only the referee."""
     import json
 
-    import pablo.measure as measure
+    import talkman.measure as measure
 
     traces = tmp_path / "pair-0" / "traces"
     traces.mkdir(parents=True)
-    (traces / "20260101-000000-pablo-aaaa.jsonl").write_text("\n".join(json.dumps({"n": i, **e}) for i, e in enumerate(RECORD)) + "\n")
-    (traces / "20260101-000001-pablo-bbbb.jsonl").write_text(json.dumps({"n": 0, **ev(0, "hello", states=0)}) + "\n")
+    (traces / "20260101-000000-talkman-aaaa.jsonl").write_text("\n".join(json.dumps({"n": i, **e}) for i, e in enumerate(RECORD)) + "\n")
+    (traces / "20260101-000001-talkman-bbbb.jsonl").write_text(json.dumps({"n": 0, **ev(0, "hello", states=0)}) + "\n")
     old = {"seed": 7, "pairs": {"quick + strong": {"summary": {}, "turns": [{"kind": f"kind {n}"} for n in range(5)]}}}
     (tmp_path / "results.json").write_text(json.dumps(old))
 
@@ -217,7 +217,7 @@ async def test_a_run_can_be_marked_again_from_its_saved_records(tmp_path, monkey
 
 
 def test_a_turn_whose_only_state_came_from_the_second_look_was_put_right_not_right_first_time():
-    from pablo.measure import Made
+    from talkman.measure import Made
 
     turn = Turn(words="add a label", states=[Made("s5", "Label added", second=True, changed=False, measured="x")])
     turn.referee_first, turn.referee_final = None, True
@@ -233,13 +233,13 @@ ON_SCREEN = [
 
 
 def test_what_is_on_screen_is_listed_for_the_stand_in_designer_to_point_at():
-    from pablo.measure import listed
+    from talkman.measure import listed
 
     assert listed(ON_SCREEN) == '1. <div> "Alex Rivera Follow"\n2. <button> "Follow"'
 
 
 def test_a_request_may_come_with_the_number_of_something_to_point_at():
-    from pablo.measure import spoken
+    from talkman.measure import spoken
 
     assert spoken("point: 2\nmake this bigger") == ("make this bigger", 2)
     assert spoken('Point: 7\n"make this bigger"') == ("make this bigger", 7)
@@ -247,7 +247,7 @@ def test_a_request_may_come_with_the_number_of_something_to_point_at():
 
 
 def test_the_pointer_goes_to_the_middle_of_the_element_inside_the_canvas():
-    from pablo.measure import aim
+    from talkman.measure import aim
 
     assert aim(ON_SCREEN, 2, (0.0, 0.0)) == (413.5, 400.0, '<button> "Follow"')
     assert aim(ON_SCREEN, 2, (10.0, 20.0))[:2] == (423.5, 420.0)
@@ -283,7 +283,7 @@ POINTED = [
 
 
 def test_what_was_pointed_at_is_kept_with_the_turn_and_told_to_the_referee():
-    from pablo.measure import conversation
+    from talkman.measure import conversation
 
     turn = score(POINTED)[0]
     assert turn.pointed == "<button> line 6"
@@ -324,7 +324,7 @@ def test_the_harness_adds_up_over_a_set_of_turns():
 
 
 def test_a_run_is_compared_with_an_earlier_one_pair_by_pair():
-    from pablo.measure import compare
+    from talkman.measure import compare
 
     def run(right, wrong, turns=10):
         return {"summary": {"turns": turns, "grades": {"right first time": right, "wrong": wrong}}}
@@ -342,7 +342,7 @@ def test_a_run_is_compared_with_an_earlier_one_pair_by_pair():
 def test_a_request_said_in_the_same_words_as_an_earlier_one_is_not_taken_for_it(monkeypatch):
     # The record is written a moment after the words are typed. Until this request is in it,
     # the earlier one with the same words must not be read as this one having been dealt with.
-    import pablo.measure as measure
+    import talkman.measure as measure
 
     monkeypatch.setattr(measure.time, "time", lambda: 1100.0)
     first = [ev(1.0, "heard", how="typed", text="bigger"), ev(2.0, "handled", words="bigger", why="acted")]

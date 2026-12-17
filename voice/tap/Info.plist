@@ -3,10 +3,10 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key>
-  <string>pablo.tap</string>
+  <string>talkman.tap</string>
   <key>CFBundleName</key>
   <string>tap</string>
   <key>NSAudioCaptureUsageDescription</key>
-  <string>Pablo hears what the computer plays, so that people on a call can say what they want changed.</string>
+  <string>Talkman hears what the computer plays, so that people on a call can say what they want changed.</string>
 </dict>
 </plist>

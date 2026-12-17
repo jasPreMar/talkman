@@ -1,9 +1,9 @@
-// The join between the rule and pi: one model to choose, "pablo/auto", that sends each ask to the model
+// The join between the rule and pi: one model to choose, "talkman/auto", that sends each ask to the model
 // playing its tier. This file is the only part of the routing that knows pi; the judging is in rule.ts and
 // the settings in tiers.ts, and neither knows any harness.
 //
-// It does something only when pablo/auto is the model chosen (`--model pablo/auto`, or /model). Otherwise
-// nothing is different. Which model plays each tier is read from the file PABLO_TIERS names, and from the
+// It does something only when talkman/auto is the model chosen (`--model talkman/auto`, or /model). Otherwise
+// nothing is different. Which model plays each tier is read from the file TALKMAN_TIERS names, and from the
 // settings that come with the mode (tiers.json, beside this file) when it names none.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -59,7 +59,7 @@ export function moduleJudge(setting: JudgeSetting): Judge {
 }
 
 /** What a run that is moved up is restarted with: a note to the model, shown to no one. */
-const MOVED = "pablo-route";
+const MOVED = "talkman-route";
 const CARRY_ON = "(Nothing has been done about the last thought yet. Act on it now.)";
 
 type Part = { type: string; text?: string };
@@ -85,7 +85,7 @@ export interface Routing {
 }
 
 /**
- * Makes pablo/auto a model that can be chosen, when the tier settings can be used. `judge` is who says which
+ * Makes talkman/auto a model that can be chosen, when the tier settings can be used. `judge` is who says which
  * tier an ask is for: the judge the settings name, and the rule when they name none, unless another is given.
  *
  * The race. A judge that takes time is not waited for: the model playing the fast tier is started at once,
@@ -96,7 +96,7 @@ export interface Routing {
  */
 export function routing(pi: ExtensionAPI, judge?: Judge, env: NodeJS.ProcessEnv = process.env): Routing {
   const still: Routing = { moving: () => false };
-  const path = env.PABLO_TIERS || DEFAULT_TIERS;
+  const path = env.TALKMAN_TIERS || DEFAULT_TIERS;
   let tiers: Tiers;
   let judges: Judge;
   let race = true;
@@ -166,9 +166,9 @@ export function routing(pi: ExtensionAPI, judge?: Judge, env: NodeJS.ProcessEnv 
   };
 
   pi.registerVirtualModel({
-    provider: "pablo",
+    provider: "talkman",
     id: "auto",
-    name: "Pablo: the right size for each ask",
+    name: "Talkman: the right size for each ask",
     thinkingLevels: [...EFFORTS],
     async route(request, ctx) {
       // A run moved up starts on the tier the judge gave it.
