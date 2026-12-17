@@ -2,6 +2,8 @@
 
 A tool on the toolbar that is switched on and off. While it is on, every request that changes the app is followed by a DialKit panel made for that change: sliders, colours, toggles and springs for what was just built. The panel lasts until the next request, and undo and redo bring back the panel each step had.
 
+Since 17 December 2026 the dials stay across requests and can be spoken to: see "Dials that stay, and talking to them" below, which changes what "How it works" says of a panel lasting only until the next request.
+
 ## Why
 
 A request gets the design close. The last part is feel: a little more radius, a slower spring, a darker tint. Saying each of those is slow, and each one is a wait. Dials make that part direct. Normally the dials are coded into the page by hand and taken out by hand. Here Pablo does both, so the designer only ever sees a panel that fits what they just asked for.
@@ -120,6 +122,18 @@ A step may carry a dial layer: for each file, the file with dials, and the value
 - A dial moved on a panel that undo brought back changes that layer's values only. A redo after it goes ahead as now, and pi says those values were not kept. (My call: the other choice, a moved dial clearing redo, loses more for a nudge.)
 - With the tool off, layers are kept but not put on. Switching the tool on puts on the current step's layer if it has one.
 - The rule that a file changed by something else is left alone holds for layers as for steps.
+
+## Dials that stay, and talking to them
+
+Added on 17 December 2026, after Jason's first real use, and approved by him that day. Three things were wrong: each new change wiped the dials of the one before; "make that a slider" reached only the main agent, which sees code with the dials already baked out; and the pulse that says dials are being made was on a button that is off the toolbar unless pinned.
+
+- **Dials stay.** Baking before each request is kept: the main agent never reads dial code. After the request, the dials that were up are laid over the files as they now are by a three-way merge of whole lines, with no model, and are the new step's panel at once, with their values. Where the request changed the lines the dials are on, nothing is laid for that file. The side agent then makes the new panel on plain code, shown the earlier dials to write again, and what it makes takes the place of what was laid. Each dial in it starts at the code's value, so no value has to be carried between two configs. A side agent that fails or adds nothing leaves the laid dials up, so keeping dials does not rest on a model.
+- **Talking to the dials.** The main agent has a `dials` tool while the dials are on, and passes on what is said of the dials themselves. The side agent is then asked for the current step with those words and the dials that are up. No words are matched: the model decides.
+- **Status.** The Dials button is on the toolbar whenever the dials are on, pinned or not.
+
+Limits, known and not yet tried: none of this has run on the real DialKit or with a real model; the side agent can still leave an earlier dial out after its one reminder; a dial moved while new dials are made drops the new ones; asking for every dial to go, by voice, leaves them up, since an edit that adds nothing reads as "nothing to add"; the panel is still DialKit's own, with its header and buttons.
+
+The stage after this, agreed in outline: DialKit's own panel is not drawn. Each change's dials are a pin on the page beside what was changed, movable, deletable, hidden with the dials off, opening a small card of Pablo's own with only the controls, drawn with DialKit's bare controls (`ControlRenderer`, or `mountControlRenderer` from `dialkit/vanilla`). A select whose options are an ordered scale is drawn as a slider with detents, and one of two options as a switch; each stays a select in the code. It needs a trial first, that the bare controls run in Pablo's layer on the app's store, and it needs pins that hold to an element, which comments do not yet do.
 
 ## Tests
 

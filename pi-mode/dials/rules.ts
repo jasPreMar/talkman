@@ -44,6 +44,12 @@ Making a value dialable:
 - Where an inline style cannot go in the class's place, because the class is in a string handed to another component, or the element takes no style, dial the class itself: a select whose options are whole class names of the same family, each written out in full (for example "p-2", "p-3", "p-4", "p-6"), with the class the code has now as its default, read into the string with a template. Never build a class name from a number: a class that is not written out in full somewhere does nothing.
 - Never touch a style sheet. A value that lives only in a style sheet gets no dial.
 
+Dials the designer already has:
+- You may be shown dials made for earlier requests, in files as they were with those dials in. The files you edit do not have them: every file you are given is plain code. The designer wants to keep those dials, so write each of them again in your edit, with the same key, the same title, the same id and the same kind of control, starting at the value the code has now. The dials for this request go beside them: in a component that has a panel already, add to that one call.
+- Leave an earlier dial out only when the value it was for is no longer in the code, or when the designer asks for it to go.
+- When the designer says something about the dials themselves (another kind of control, another range or step, a dial for something more, fewer dials), do that to the dials, and carry the rest over as they were.
+- A value that takes one of a few fixed steps in order, such as a size from a scale, is a select with its options written in that order, smallest first.
+
 What you may change:
 - Only the files you are shown as changed, and in them only what the dials need: the import, the call, the reads, "use client" when it is allowed, and the rewriting above. Nothing else in the file may change: no other code, no formatting, no comments, no blank lines.
 - You may read any file to understand the code.

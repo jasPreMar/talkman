@@ -2044,7 +2044,9 @@
   function drawTools() {
     // The switch: the one tool that is on, and the pill behind it.
     for (const name of SWITCH) toolOf(name).setAttribute("aria-checked", String(name === toolNow()));
-    for (const name of [...PINNABLE, ...TOGGLES]) toolOf(name).parentElement.hidden = unpinned.has(name);
+    for (const name of PINNABLE) toolOf(name).parentElement.hidden = unpinned.has(name);
+    // A switch that is on is on the toolbar whether pinned or not, so that it is seen to be on, and to be at work.
+    for (const name of TOGGLES) toolOf(name).parentElement.hidden = unpinned.has(name) && toolOf(name).getAttribute("aria-pressed") !== "true";
     bar.querySelector(".tools").hidden = SWITCH.every((name) => unpinned.has(name));
     bar.querySelector(".tools").classList.toggle("one", SWITCH.filter((name) => !unpinned.has(name)).length === 1);
     // More is lit while the tool that is on is not on the toolbar, so that it is seen where it is.
@@ -2214,6 +2216,8 @@
     else delete button.dataset.dials;
     item.setAttribute("aria-checked", String(on));
     item.parentElement.classList.toggle("on", on);
+    // On, the button is on the toolbar; off, it is there only if pinned.
+    button.parentElement.hidden = unpinned.has("dials") && !on;
     const hint = button.parentElement.querySelector(".hint");
     const why = now === "none" && typeof state.dialsWhy === "string" && state.dialsWhy ? state.dialsWhy : "";
     if (why) hint.replaceChildren(why);

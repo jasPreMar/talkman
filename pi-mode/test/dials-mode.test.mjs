@@ -1144,3 +1144,165 @@ test("pi killed while a panel is given back: a session carried on finds plain co
   await again.pi.prompt("/dials");
   assert.equal(read("src/page.jsx"), BAKED_40, "the dialled value was kept");
 });
+
+// Dials that stay: the panel that was up is laid over the next change with no model, and the side agent then
+// makes the new panel with the earlier dials carried into it.
+const RESTYLED = LAYOUT.replace("<body>", '<body className="app">');
+const restyle = (words) => ({ says: words, then: [{ calls: [edit("src/layout.jsx", "<body>", '<body className="app">')] }] });
+/** How many times any side agent was asked. */
+const sidesAsked = (pi) => pi.requests().filter((request) => JSON.stringify(request.messages).includes("The designer asked: ")).length;
+/** What the side agent was asked for `words`, as one text. */
+const sideAsk = (pi, words) => JSON.stringify(pi.requests().filter((request) => JSON.stringify(request.messages).includes(`The designer asked: ${words}`)).at(-1)?.messages ?? "");
+
+test("a change to another file: the panel that was up is back with its values before any side agent answers, and undo and redo move between the two panels", async () => {
+  const { pi, dials, read, seen } = await panelUp([side("restyle", [{ wait: 1500, text: "" }]), restyle("restyle")]);
+  await dials({ "pablo:page": { size: 32 } });
+  await dials({ "pablo:page": { size: 40 } });
+  const before = seen.told.length;
+  await pi.prompt("restyle");
+  const back = await seen.until((state) => state.dialSet);
+  assert.deepEqual(back.dialSet, { "pablo:page": { size: 40 } });
+  assert.equal(read("src/page.jsx"), DIALLED, "the dials are in the file again");
+  assert.equal(read("src/layout.jsx"), RESTYLED);
+  assert.equal(seen.told.slice(before).some((state) => state.dials === undefined && "dials" in state), false);
+  // The side agent for the new change adds nothing: the dials stay, and nothing is said of it.
+  await seen.until((state) => state.dials === "making");
+  await seen.until((state) => state.dials === "on");
+  assert.equal(read("src/page.jsx"), DIALLED);
+  assert.ok(!seen.lines().some((line) => line.startsWith("No panel") || line.startsWith("The dials are as they were")), JSON.stringify(seen.lines()));
+  // Undo takes the change back, and the panel of the step before is up with its value.
+  await pi.prompt("/undo");
+  assert.equal(read("src/layout.jsx"), LAYOUT);
+  assert.equal(read("src/page.jsx"), DIALLED);
+  await pi.prompt("/redo");
+  assert.equal(read("src/layout.jsx"), RESTYLED);
+  assert.equal(read("src/page.jsx"), DIALLED);
+  // Off: plain code with the value dialled, and no dial code.
+  await pi.prompt("/dials");
+  assert.equal(read("src/page.jsx"), BAKED_40);
+});
+
+// A page of several lines, so that a later change can be made beside the dials.
+const TALL = 'export default function Page() {\n  return (\n    <main className="page">\n      <h1>Hello</h1>\n      <p>One</p>\n    </main>\n  );\n}\n';
+const TALL_DIALLED = `import { useDialKit } from "dialkit";\nexport default function Page() {\n  const d = useDialKit("Page", { size: [32, 8, 96] }, { id: "pablo:page" });\n  return (\n    <main className="page">\n      <h1 style={{ fontSize: d.size }}>Hello</h1>\n      <p>One</p>\n    </main>\n  );\n}\n`;
+const TALL_40 = TALL.replace("<h1>", "<h1 style={{ fontSize: 40 }}>");
+const TALL_BOTH = TALL_DIALLED.replace("{ size: [32, 8, 96] }", "{ size: [40, 8, 96], gap: [8, 0, 40] }").replace("<p>One</p>", "<p style={{ marginTop: d.gap }}>Two</p>");
+/** The tool on, a page of several lines made, its panel up, and its dial moved to 40. */
+async function tallUp(more = [], options = {}) {
+  const made = await dialling([side("tall", [{ calls: [edit("src/page.jsx", TALL, TALL_DIALLED)] }]), { says: "tall", then: [{ calls: [edit("src/page.jsx", PAGE, TALL)] }] }, ...more], options);
+  await made.pi.prompt("tall");
+  await made.seen.until((state) => state.dials === "making");
+  await made.seen.until((state) => state.dials === "on");
+  assert.equal(made.read("src/page.jsx"), TALL_DIALLED);
+  await made.dials({ "pablo:page": { size: 32 } });
+  await made.dials({ "pablo:page": { size: 40 } });
+  return made;
+}
+const retext = (words) => ({ says: words, then: [{ calls: [edit("src/page.jsx", "<p>One</p>", "<p>Two</p>")] }] });
+
+test("a change beside the dials in their own file: the dials are laid over it, and the side agent is shown them to carry into the new panel, which takes their place", async () => {
+  const { pi, dials, read, seen } = await tallUp([side("retext", [{ wait: 600, calls: [edit("src/page.jsx", TALL_40.replace("One", "Two"), TALL_BOTH)] }]), retext("retext")]);
+  await pi.prompt("retext");
+  await seen.until((state) => state.dialSet);
+  assert.equal(read("src/page.jsx"), TALL_DIALLED.replace("One", "Two"), "the dials laid over the new change, with no model");
+  await seen.until((state) => state.dials === "making");
+  await seen.until((state) => state.dials === "on");
+  assert.equal(read("src/page.jsx"), TALL_BOTH, "the new panel, with the earlier dial in it");
+  const ask = sideAsk(pi, "retext");
+  assert.match(ask, /Dials the designer already has/);
+  assert.ok(ask.includes("fontSize: d.size"), "the dials that are up are shown");
+  assert.ok(ask.includes("fontSize: 40"), "the file it edits is plain, with the value dialled");
+  // The earlier dial starts where it was left; a move of the new one is baked with it.
+  await dials({ "pablo:page": { size: 40, gap: 8 } });
+  await dials({ "pablo:page": { size: 40, gap: 16 } });
+  await pi.prompt("/dials");
+  assert.equal(read("src/page.jsx"), TALL_40.replace("<p>One</p>", "<p style={{ marginTop: 16 }}>Two</p>"));
+  await pi.prompt("/undo");
+  assert.equal(read("src/page.jsx"), TALL_40);
+});
+
+test("a side agent that leaves the earlier panel out of the new one is told so once", async () => {
+  const only = `import { useDialKit } from "dialkit";\n${TALL_40.replace("{\n  return (", '{\n  const g = useDialKit("Text", { gap: [8, 0, 40] }, { id: "pablo:text" });\n  return (').replace("<p>One</p>", "<p style={{ marginTop: g.gap }}>Two</p>")}`;
+  const { pi, read, seen } = await tallUp([{ says: "your edit leaves it out", then: [{ calls: [edit("src/page.jsx", only, TALL_BOTH)] }] }, side("retext", [{ calls: [edit("src/page.jsx", TALL_40.replace("One", "Two"), only)] }]), retext("retext")]);
+  await pi.prompt("retext");
+  await seen.until((state) => state.dials === "making");
+  await seen.until((state) => state.dials === "on");
+  assert.equal(read("src/page.jsx"), TALL_BOTH);
+  assert.equal(pi.requests().filter((request) => JSON.stringify(request.messages).includes("already has the panel pablo:page, and your edit leaves it out")).length, 1);
+});
+
+test("a change on the very line a dial is read on: nothing is laid over it, and the side agent is still shown the dial to write again", async () => {
+  const hi = TALL_40.replace(">Hello<", ">Hi<");
+  const again = TALL_DIALLED.replace("[32, 8, 96]", "[40, 8, 96]").replace(">Hello<", ">Hi<");
+  const { pi, read, seen } = await tallUp([side("rename", [{ wait: 400, calls: [edit("src/page.jsx", hi, again)] }]), { says: "rename", then: [{ calls: [edit("src/page.jsx", ">Hello<", ">Hi<")] }] }]);
+  const text = await during({ pi, seen, read }, "rename");
+  assert.ok(!text.includes("useDialKit"));
+  assert.equal(read("src/page.jsx") === hi || read("src/page.jsx") === again, true);
+  await seen.until((state) => state.dials === "making");
+  await seen.until((state) => state.dials === "on");
+  assert.equal(read("src/page.jsx"), again);
+  assert.match(sideAsk(pi, "rename"), /Dials the designer already has/);
+});
+
+test("a dial moved while the new panel is made: the dials that are up stay, with the move, and that is said", async () => {
+  const { pi, dials, read, seen } = await tallUp([side("retext", [{ wait: 1200, calls: [edit("src/page.jsx", TALL_40.replace("One", "Two"), TALL_BOTH)] }]), retext("retext")]);
+  await pi.prompt("retext");
+  await seen.until((state) => state.dials === "making");
+  await dials({ "pablo:page": { size: 48 } });
+  await seen.line("The dials are as they were: a dial was moved while the new ones were being made.");
+  assert.equal(read("src/page.jsx"), TALL_DIALLED.replace("One", "Two"));
+  await pi.prompt("/dials");
+  assert.equal(read("src/page.jsx"), TALL.replace("<h1>", "<h1 style={{ fontSize: 48 }}>").replace("One", "Two"));
+});
+
+// Talking to the dials: the model passes on what is said of them, and the side agent makes them over.
+const AS_SELECT = TALL_DIALLED.replace("{ size: [32, 8, 96] }", '{ size: { type: "select", options: ["32px", "40px", "48px"], default: "40px" } }');
+const passOn = (words, request = words) => ({ says: words, then: [{ calls: [{ name: "dials", arguments: { request } }] }, { text: "" }] });
+const aboutDials = (then) => ({ says: "About the dials themselves, the designer said: ", then });
+
+test("something said of the dials: the model passes it on, no file is changed by the run, and the side agent makes the panel over", async () => {
+  const { pi, read, seen } = await tallUp([aboutDials([{ wait: 300, calls: [edit("src/page.jsx", TALL_40, AS_SELECT)] }]), passOn("make that a select")]);
+  const text = await during({ pi, seen, read }, "make that a select");
+  assert.equal(text, TALL_40, "plain code while the run was under way");
+  await seen.until((state) => state.dials === "making");
+  await seen.until((state) => state.dials === "on" && read("src/page.jsx") === AS_SELECT);
+  const ask = sideAsk(pi, "make that a select");
+  assert.match(ask, /No file was changed for it\./);
+  assert.match(ask, /About the dials themselves, the designer said: make that a select/);
+  assert.ok(ask.includes("size: [32, 8, 96]"), "the dials as they are were shown");
+  // The step is the same one: one undo takes the page back to before it.
+  await pi.prompt("/undo");
+  assert.equal(read("src/page.jsx"), PAGE);
+});
+
+test("the model has the tool to pass things on to the dials only while the dials are on", async () => {
+  const { pi, at } = await project([{ says: "hello", then: [{ text: "hi" }] }, { says: "again", then: [{ text: "hi" }] }, { says: "last", then: [{ text: "hi" }] }]);
+  const seen = await page(at);
+  const tools = (words) => (pi.requests().filter((request) => JSON.stringify(request.messages.at(-1)).includes(words)).at(-1)?.tools ?? []);
+  await pi.prompt("hello");
+  assert.equal(tools("hello").includes("undo"), true);
+  assert.equal(tools("hello").includes("dials"), false);
+  await pi.prompt("/dials");
+  await seen.until((state) => state.dials === "on");
+  await pi.prompt("again");
+  assert.equal(tools("again").includes("dials"), true);
+  assert.ok(JSON.stringify(pi.requests().at(-1).messages[0]).includes("call the dials tool once"), "the model is told when to use it");
+  await pi.prompt("/dials");
+  await seen.until((state) => !("dials" in state));
+  await pi.prompt("last");
+  assert.equal(tools("last").includes("dials"), false);
+});
+
+test("something said of the dials that the side agent changes nothing for: the dials stay, and that is said", async () => {
+  const { pi, read, seen } = await tallUp([aboutDials([{ text: "" }]), passOn("make that a knob")]);
+  await pi.prompt("make that a knob");
+  await seen.line("The dials are as they were: nothing was changed in them.");
+  assert.equal(read("src/page.jsx"), TALL_DIALLED);
+});
+
+test("something said of the dials before any change was made: said, and no side agent is asked", async () => {
+  const { pi, seen } = await dialling([passOn("give me a slider")]);
+  await pi.prompt("give me a slider");
+  await seen.line("No dials: there is no change yet to make them for.");
+  assert.equal(sidesAsked(pi), 0);
+});

@@ -105,6 +105,8 @@ export class History {
   private kept = new Map<string, string | null>();
   /** The current step's dialled files are in the files now. Never true after a rebuild. */
   private on = false;
+  /** How many times the current step became another: a step made, taken back or put forward. */
+  private turns = 0;
 
   constructor(files: Files, entries: Entry[] = [], record: (entry: Entry) => void = () => {}, takeOut: Baker | null = null) {
     this.files = files;
@@ -124,6 +126,7 @@ export class History {
     this.steps = [...this.steps.slice(0, this.at), step];
     this.at = this.steps.length;
     this.on = false;
+    this.turns += 1;
   }
 
   /** Steps and layers are replaced, never changed in place, so what was recorded stays as it was. */
@@ -160,6 +163,14 @@ export class History {
   /** The step last made or put forward; `null` at the start. */
   get current(): Step | null {
     return this.at > 0 ? this.steps[this.at - 1] : null;
+  }
+
+  /**
+   * A number that changes whenever the current step becomes another one. A layer given to the step, values
+   * told and a bake leave it as it is: the step is still the same change.
+   */
+  get turn() {
+    return this.turns;
   }
 
   /** The current step's dialled files are in the files now. */
@@ -333,6 +344,7 @@ export class History {
     const off = this.current?.layer ? this.takeOff() : null;
     const moved = joined(off, this.move(this.steps[this.at - 1], "after", "before"));
     this.at -= 1;
+    this.turns += 1;
     this.record({ kind: "undo" });
     return moved;
   }
@@ -344,6 +356,7 @@ export class History {
     const off = this.current?.layer ? this.takeOff() : null;
     const moved = joined(off, this.move(this.steps[this.at], "before", "after"));
     this.at += 1;
+    this.turns += 1;
     this.record({ kind: "redo" });
     return moved;
   }

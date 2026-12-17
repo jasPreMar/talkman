@@ -2481,6 +2481,25 @@ const pretendDials = (page) =>
 /** What pi was told of dials, in order. */
 const dialsTold = () => heard.filter((said) => said.type === "dialValues").map((said) => said.values);
 
+test("the dials, not pinned: their button is on the toolbar all the same while they are on, pulsing while dials are made, and gone again when they are off", { skip }, async () => {
+  const page = await toolbarPage();
+  assert.equal((await toolbar(page)).tools.includes("dials"), false);
+  channel.tell({ dials: "making" });
+  const making = await toolbarIs(page, (now) => now.tools.includes("dials"), "the button is on the toolbar while dials are made");
+  assert.equal(making.pressed.includes("dials"), true);
+  assert.equal(await ofBar(page, (bar) => bar.querySelector('[data-tool="dials"]').dataset.dials), "making");
+  assert.notEqual(await ofBar(page, (bar) => getComputedStyle(bar.querySelector('[data-tool="dials"] svg')).animationName), "none");
+  channel.tell({ dials: "on" });
+  await toolbarIs(page, (now) => now.tools.includes("dials"), "and while they are on");
+  assert.equal(await eventually(() => ofBar(page, (bar) => bar.querySelector('[data-tool="dials"]').dataset.dials === undefined)), true);
+  // Still not pinned: the More panel says so, and off they leave the toolbar.
+  await tool(page, "more").click();
+  assert.equal(await ofBar(page, (bar) => bar.querySelector('.menu[data-menu="more"] [data-pin="dials"]').getAttribute("aria-pressed")), "false");
+  await page.mouse.click(200, 100);
+  channel.tell({ dials: undefined });
+  await toolbarIs(page, (now) => !now.tools.includes("dials"), "off the toolbar when the dials are off");
+});
+
 test("the dials: a row in the More panel after the tools and before Theme; pinned, a button to the left of More, as the tools are; a click and Option D each say dials", { skip }, async () => {
   const page = await toolbarPage();
   // Unpinned to begin with: not on the toolbar.

@@ -45,6 +45,8 @@ import { outOf } from "./dials/held.ts";
 /** What the model may use while the mode is on: reading, searching, editing, and going back. */
 const READ_AND_EDIT = ["read", "grep", "find", "edit", "write"];
 const BACK = ["undo", "redo"];
+/** The tool the model passes on what is said of the dials with. It is the model's only while the dials are on. */
+const TO_DIALS = "dials";
 /** pi's own, for when what was active before the mode is not known. */
 const USUAL = ["read", "bash", "edit", "write"];
 const WRITES = new Set(["edit", "write"]);
@@ -253,13 +255,19 @@ export default function pablo(pi: ExtensionAPI): void {
   /** What a page is told of whether a change can be put back. */
   const redo = () => (history.canRedo ? (true as const) : undefined);
 
+  /** The tools the model has while the mode is on. */
+  const modeToolNames = () => [...READ_AND_EDIT, ...BACK, ...(dials.on ? [TO_DIALS] : [])];
   // The dials tool (see dials/tool.ts). Here it is only given what it needs and told when things happen.
-  const dials = new DialTool({
+  const dials: DialTool = new DialTool({
     history: () => history,
     live: () => on,
     tell: (told) => channel.tell(told),
     notice: (text, level) => (ui ? notice(ui, text, level) : channel.log("notice", text, { level })),
-    keep: (kept) => pi.appendEntry(DIALS, kept),
+    keep(kept) {
+      pi.appendEntry(DIALS, kept);
+      // The model can pass on what is said of the dials only while they are on.
+      if (on && pi.getActiveTools().includes(TO_DIALS) !== kept.on) pi.setActiveTools(modeToolNames());
+    },
     record: (outcome) => pi.appendEntry(MADE, outcome),
     stepped(step) {
       const line = ended({ step, failed: [], aborted: false, cwd: process.cwd() });
@@ -527,7 +535,7 @@ export default function pablo(pi: ExtensionAPI): void {
     own = mode?.own ?? (modeTools() ? USUAL : pi.getActiveTools());
     if (on !== was) changeOver();
     if (on) ready(ctx);
-    if (on) pi.setActiveTools([...READ_AND_EDIT, ...BACK]);
+    if (on) pi.setActiveTools(modeToolNames());
     else if (modeTools()) pi.setActiveTools(own);
     if (on !== (mode?.on ?? false)) pi.appendEntry(MODE, { on, own } satisfies Mode);
     if (on || was) show(ctx);
@@ -571,7 +579,7 @@ export default function pablo(pi: ExtensionAPI): void {
         changeOver();
         if (on) {
           own = modeTools() ? USUAL : pi.getActiveTools();
-          pi.setActiveTools([...READ_AND_EDIT, ...BACK]);
+          pi.setActiveTools(modeToolNames());
           mend(ctx);
           ready(ctx);
         } else {
@@ -860,6 +868,24 @@ export default function pablo(pi: ExtensionAPI): void {
     });
   }
 
+  // What the designer says of the dials themselves changes no file: the model passes it on with this tool, and
+  // the side agent that makes the dials is given it when the run has settled.
+  pi.registerTool({
+    name: TO_DIALS,
+    label: "Dials",
+    description: "Pass on what the designer said about the dials: the on-screen controls (sliders, switches, selects, colours) they are given for fine-tuning by hand what was just changed. Use it when they want a control to be of another kind, to have another range or steps, a control for something more, or fewer controls. It changes no file and nothing in the design.",
+    promptSnippet: "Pass on what the designer said about the dials (the on-screen controls for fine-tuning)",
+    promptGuidelines: [
+      "The designer has dials: on-screen controls for fine-tuning by hand what was last changed. You do not see them, and they are not in the code you read. When a thought is about the dials themselves (a slider in place of a select, another range, a dial for something more, fewer of them), do not edit a file for it: call the dials tool once with what they want, in their words, and nothing else.",
+    ],
+    defaultActive: false,
+    parameters: Type.Object({ request: Type.String({ description: "What the designer wants of the dials, in their own words." }) }),
+    async execute(_id, params) {
+      const taken = dials.request(String((params as { request?: unknown }).request ?? ""));
+      return { content: [{ type: "text", text: taken ? "Passed on. Say nothing about it." : "The dials are off." }], details: {} };
+    },
+  });
+
   pi.on("before_agent_start", async (event) => {
     // A panel the dials tool has up is baked before the run reads anything.
     await dials.beforeRun();
@@ -991,7 +1017,7 @@ export default function pablo(pi: ExtensionAPI): void {
     const step = on || history.writing ? close(ctx, event.aborted) : null;
     // The dials tool follows the step with a panel, once the outcome is said. Not a run that was stopped,
     // nor one an undo is waiting to take back.
-    dials.settled(ctx.model, { panel: on && !event.aborted && !waiting.length });
+    dials.settled(ctx.model, { panel: on && !event.aborted && !waiting.length, keep: on && !waiting.length });
     for (const done of waiting) done(step);
     channel.tell({ working: false, file: null, at: null });
   });

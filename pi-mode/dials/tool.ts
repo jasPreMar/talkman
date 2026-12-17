@@ -10,9 +10,10 @@
 // agent's process, said, and kept with the session.
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
-import { type Baked, disk, type History, movedOf, type Step, type Values } from "../steps.ts";
+import { type Baked, disk, type History, type Layer, type LayerFile, movedOf, type Step, type Values } from "../steps.ts";
 import { fileOf } from "../paths.ts";
 import { bake, check, type Dial, heard, lineIn, type Values as Dialled } from "./bake.ts";
+import { merge } from "./carry.ts";
 import { Held } from "./held.ts";
 import { type App, install, look, mountPath, mountText, sources } from "./setup.ts";
 import { type Asked, filesOf, longest, type Made, makeDials, sweep, type Tried } from "./side.ts";
@@ -33,7 +34,11 @@ export type Outcome = {
   files: string[];
   model: string | null;
   seconds: number;
-  outcome: "panel" | "no edit" | "edits failed" | "refused" | "too long" | "new change" | "file changed" | "not started" | "stopped";
+  outcome: "panel" | "no edit" | "edits failed" | "refused" | "too long" | "new change" | "file changed" | "dial moved" | "not started" | "stopped";
+  /** Dials from before stayed up when it ended: what it made was to take their place. */
+  up?: boolean;
+  /** What the designer said of the dials themselves, when it was started for that. */
+  about?: string;
   /** Why, in full: for a refusal, what the check found and its line. */
   why?: string;
   /** Why in a few words, said to the designer, where `why` says more. */
@@ -83,6 +88,15 @@ export const NOT_KEPT = "The dialled values were not kept.";
 export const NO_PANEL = "No panel was made for this change.";
 /** What the designer is told when a side agent ended with no panel. Nothing when Pablo stopped it. */
 export function lineOf(ended: Outcome): string | null {
+  const line = lineFor(ended);
+  if (!line || !ended.up) return line;
+  // Dials stayed up: nothing new was made is only worth saying when something was asked of the dials.
+  if (ended.outcome === "no edit") return ended.about ? `${AS_WERE}: nothing was changed in them.` : null;
+  return line.replace(/^No panel: /, `${AS_WERE}: `);
+}
+/** How a line starts when dials from before are still up. */
+const AS_WERE = "The dials are as they were";
+function lineFor(ended: Outcome): string | null {
   switch (ended.outcome) {
     case "no edit":
       return "No panel: no dials were added for this change.";
@@ -94,6 +108,8 @@ export function lineOf(ended: Outcome): string | null {
       return `No panel: making it took longer than ${longest() / 1000} seconds.`;
     case "file changed":
       return "No panel: the file changed before the panel was ready.";
+    case "dial moved":
+      return "No panel: a dial was moved while the new ones were being made.";
     case "not started":
       if (ended.why) return `No panel: ${ended.why}.`;
       if (ended.refused) return `No panel: pi refused to make it: ${ended.refused}.`;
@@ -156,7 +172,7 @@ const ASKED_MEANWHILE = "No panel: something was asked while the app was being s
  * The side agent at work on copies of a step's files. `made` is what it made, kept when it was done while a
  * run was under way, to be judged once the run has settled. `at` is when it was started; `model` the one asked.
  */
-type Side = { control: AbortController; step: Step; files: Asked["files"]; model: string | null; at: number; done: Promise<void>; made: Made | null };
+type Side = { control: AbortController; turn: number; files: Asked["files"]; model: string | null; at: number; done: Promise<void>; made: Made | null; about?: string };
 /** Setting an app up: the install, then Pablo's file rendered from the root. */
 type Setting = { install: AbortController; root: AbortController | null; rooting: Promise<unknown> | null };
 
@@ -178,8 +194,15 @@ export class DialTool {
   private giving: Step | null = null;
   /** The steps made in the run under way, wherever in it: the last of them may want a panel when it settles. */
   private fresh = new Set<Step>();
-  /** The steps a side agent was started for. */
-  private tried = new WeakSet<Step>();
+  /** The steps a side agent was started for, each by the history's turn it was current at. */
+  private tried = new Set<number>();
+  /**
+   * The panel baked when a run started, as the bake left it: its dials are laid over the run's change when it
+   * has settled, so the designer keeps them.
+   */
+  private carry: Layer | null = null;
+  /** What the designer said of the dials themselves in the run under way, as the model passed it on. */
+  private requests: string[] = [];
   /** What was asked in the run under way, for the side agent. */
   private words: string[] = [];
   /** Each file the last bake changed, as it was and as it is, so lines the page told of it can be moved. */
@@ -372,7 +395,58 @@ export class DialTool {
     // A run started before the last one's give-back was judged finds the dials already out: it carries on.
     if (!history.layerOn) return;
     const baked = this.bakeNow();
-    if (baked && !baked.stuck.length && !baked.lost.length && !baked.beside.length && this.kept.on && this.needs.live()) this.giving = history.current;
+    if (baked && !baked.stuck.length && !baked.lost.length && !baked.beside.length && this.kept.on && this.needs.live()) {
+      this.giving = history.current;
+      this.carry = history.current?.layer ?? null;
+    }
+  }
+
+  /**
+   * What the designer said of the dials themselves, passed on by the model in a run. It reaches the side
+   * agent when the run has settled. Gives whether the tool is on to take it.
+   */
+  request(text: string): boolean {
+    if (!this.kept.on || !this.needs.live()) return false;
+    if (text.trim()) this.requests.push(text.trim());
+    return true;
+  }
+
+  /**
+   * Lays the dials of the panel baked before a run over the files as the run left them, with no model: each
+   * file gets what its dials added, where the run did not change those same lines and the result is still in
+   * the strict shape. The result is the new step's panel, with the values the dials had. Gives the files
+   * whose dials could not be laid, for the side agent to write again or leave out.
+   */
+  private carryOver(carry: Layer): LayerFile[] {
+    const history = this.needs.history();
+    const files: LayerFile[] = [];
+    const left: LayerFile[] = [];
+    for (const file of carry.files) {
+      const now = disk.read(file.path);
+      if (now === null) continue;
+      const merged = merge(file.plain, file.dialled, now);
+      const checked = merged === null || merged === now ? null : check(now, merged);
+      if (merged !== null && checked?.ok && checked.dials.length) files.push({ path: file.path, plain: now, dialled: merged });
+      else left.push(file);
+    }
+    if (!files.length) return left;
+    const wrote: string[] = [];
+    try {
+      for (const file of files) {
+        disk.write(file.path, file.dialled);
+        wrote.push(file.path);
+      }
+    } catch {
+      for (const file of files) if (wrote.includes(file.path)) disk.write(file.path, file.plain);
+      return carry.files;
+    }
+    const ids = new Set(dialsOf(files).map((dial) => dial.id));
+    const own = (values: Values) => Object.fromEntries(Object.entries(values).filter(([id]) => ids.has(id)));
+    const latest = own(carry.latest);
+    history.setLayer({ files, first: own(carry.first), baked: latest, latest });
+    this.hold();
+    this.needs.tell({ dials: "on", dialSet: latest });
+    return left;
   }
 
   /**
@@ -453,6 +527,8 @@ export class DialTool {
   async drop(): Promise<void> {
     await this.stopSide("session");
     this.giving = null;
+    this.carry = null;
+    this.requests = [];
     const history = this.needs.history();
     if (!history.layerOn) return;
     const moved = history.moved;
@@ -476,6 +552,8 @@ export class DialTool {
     }
     await this.stopSide("closing");
     this.giving = null;
+    this.carry = null;
+    this.requests = [];
     this.bakeNow();
   }
 
@@ -491,43 +569,99 @@ export class DialTool {
    * and none was tried for it. Nothing waits for it: pi is already free, and the outcome already said.
    * `again` is a run stopped only to be started again: what was asked is kept for it.
    */
-  settled(model: Model, how: { again?: boolean; panel?: boolean } = {}): void {
+  settled(model: Model, how: { again?: boolean; panel?: boolean; keep?: boolean } = {}): void {
     this.running = false;
     if (how.again) return;
     const words = this.words.join("\n");
     this.words = [];
     const fresh = this.fresh;
     this.fresh = new Set();
+    const about = this.requests.join("\n");
+    this.requests = [];
+    const carry = this.carry;
+    this.carry = null;
     this.giveBack();
     const history = this.needs.history();
+    const live = this.kept.on && this.needs.live();
+    // Whether this run made the step that is now current. Asked before the dials are carried: a step given a panel is a new object.
+    const made = Boolean(history.current && fresh.has(history.current));
+    // The dials that were up are laid over the new change at once, with no model.
+    let left: LayerFile[] = [];
+    if (made && carry && !history.current?.layer && live && (how.keep ?? how.panel)) left = this.carryOver(carry);
     const side = this.side;
     let ended: Promise<void> = Promise.resolve();
-    if (side && history.current !== side.step) ended = this.stopSide("new change");
+    // A side agent is stopped when its step is no longer the current one, or when something is asked of the dials: it is asked anew.
+    if (side && (history.turn !== side.turn || (about && how.panel && live))) ended = this.stopSide("new change");
     else if (side?.made) this.judge(side, side.made);
+    if (!how.panel || !live) return;
     const step = history.current;
-    if (!step || !fresh.has(step) || step.layer || this.tried.has(step)) return;
-    if (!how.panel || !this.kept.on || !this.needs.live()) return;
-    this.start(step, model, words, ended);
+    if (about) {
+      if (step) this.start(step, model, words, ended, { about, left, old: !made });
+      else this.needs.notice("No dials: there is no change yet to make them for.", "warning");
+      return;
+    }
+    if (!step || !made || this.tried.has(history.turn)) return;
+    this.start(step, model, words, ended, { left });
   }
 
-  /** Starts a side agent on `step`, once the one before it (`after`) has ended: one at a time. */
-  private start(step: Step, model: Model, words: string, after: Promise<void>): void {
-    const files = filesOf(step.changes);
+  /**
+   * Starts a side agent on `step`, the current one, once the one before it (`after`) has ended: one at a time.
+   * It is given the step's files and those of the panel that is up, each as plain code, and the dials that
+   * are up or could not be carried (`left`) to write again. `about` is what was said of the dials themselves,
+   * and `old` that the step is not of the run just over.
+   */
+  private start(step: Step, model: Model, words: string, after: Promise<void>, more: { about?: string; left?: LayerFile[]; old?: boolean } = {}): void {
+    const history = this.needs.history();
+    const up = history.layerOn ? (history.current?.layer ?? null) : null;
+    // A panel that is there and not up cannot be made over: the tool is off, or its files were changed.
+    if (step.layer && !up) return;
+    // `old`: the step was made by an earlier request, so nothing in its files was changed for what is asked now.
+    const files = filesOf(step.changes).map((file) => (more.old ? { ...file, before: file.after } : file));
+    for (const file of up?.files ?? []) {
+      const at = files.find((one) => one.path === file.path);
+      if (at) at.after = file.plain;
+      else files.push({ path: file.path, before: file.plain, after: file.plain });
+    }
+    const earlier = (up?.files ?? []).map((file) => ({ path: file.path, text: file.dialled }));
+    for (const file of more.left ?? []) {
+      const now = disk.read(file.path);
+      if (now === null || earlier.some((one) => one.path === file.path)) continue;
+      earlier.push({ path: file.path, text: file.dialled });
+      if (!files.some((one) => one.path === file.path)) files.push({ path: file.path, before: now, after: now });
+    }
     if (!files.length) return;
     const chosen = this.modelFor(model);
     const control = new AbortController();
     const named = chosen.provider ? (chosen.model ? `${chosen.provider}/${chosen.model}` : chosen.provider) : null;
-    const side: Side = { control, step, files, model: named, at: Date.now(), done: Promise.resolve(), made: null };
-    this.tried.add(step);
+    const side: Side = { control, turn: history.turn, files, model: named, at: Date.now(), done: Promise.resolve(), made: null, ...(more.about ? { about: more.about } : {}) };
+    this.tried.add(history.turn);
     this.side = side;
     this.needs.tell({ dials: "making" });
-    const asked: Asked = { cwd: this.needs.cwd, words, files, ...chosen };
+    const asked: Asked = { cwd: this.needs.cwd, words, files, ...(earlier.length ? { earlier } : {}), ...(more.about ? { about: more.about } : {}), ...chosen };
+    // A panel that was up and is not in what it made: it is told so once, unless the designer asked something of the dials.
+    const had = more.about ? [] : dialsOf(up?.files ?? []).map((dial) => dial.id);
+    let reminded = false;
+    const judge = (texts: Map<string, string | null>, tried: Tried[]) => {
+      const complaint = complaintOf(this.needs.cwd, files, texts, tried);
+      if (complaint || reminded || !had.length) return complaint;
+      const now = new Set(files.flatMap((file) => {
+        const text = texts.get(file.path);
+        const checked = text == null || text === file.after ? null : check(file.after, text);
+        return checked?.ok ? checked.dials.map((dial) => dial.id) : [];
+      }));
+      // It added nothing: the dials that are up stay as they are.
+      if (!now.size) return null;
+      const gone = had.filter((id) => !now.has(id));
+      if (!gone.length) return null;
+      reminded = true;
+      return `The designer already has ${gone.length === 1 ? "the panel" : "the panels"} ${gone.join(", ")}, and your edit leaves ${gone.length === 1 ? "it" : "them"} out. Write ${gone.length === 1 ? "it" : "them"} again as shown to you, starting at the values the code has now, and change nothing else. Leave a dial out only if the value it was for is no longer in the code.`;
+    };
     side.done = (async () => {
       await after;
       // Started once pi has finished with this run's end: nothing of it is in the way of what pi does next.
       await new Promise((done) => setImmediate(done));
       if (control.signal.aborted) return;
-      this.made(side, await makeDials(asked, control.signal, (texts, tried) => complaintOf(this.needs.cwd, files, texts, tried)));
+      this.made(side, await makeDials(asked, control.signal, judge));
     })().catch((error) => {
       // Never left at "making": what could not be done is said.
       if (this.side !== side) return;
@@ -565,7 +699,12 @@ export class DialTool {
     const did = { tried: made.tried, wrote: changed.map((file) => ({ path: relative(this.needs.cwd, file.path), text: cut(file.dialled) })) };
     const repairs = { repairs: made.repairs, complaints: made.complaints };
     const none = (outcome: Omit<Outcome, "files" | "model" | "seconds">) => end({ ...outcome, ...did, ...repairs });
-    if (history.current !== side.step || side.step.layer || history.layerOn) return none({ outcome: "new change" });
+    // The panel that is up, which what was made is to take the place of.
+    const layer = history.current?.layer ?? null;
+    const up = history.layerOn ? layer : null;
+    if (history.turn !== side.turn || (layer && !up)) return none({ outcome: "new change" });
+    // What was made starts each dial at the code's value: a dial moved since would be lost.
+    if (up && history.moved) return none({ outcome: "dial moved" });
     if (!made.started) return none({ outcome: "not started", exit: made.exit, ...(made.why ? { why: made.why } : {}), ...(made.refused ? { refused: made.refused } : {}) });
     if (made.timedOut) return none({ outcome: "too long" });
     if (!changed.length) {
@@ -577,7 +716,11 @@ export class DialTool {
       if (!checked.ok) return none({ outcome: "refused", why: checked.where ?? checked.why, ...(checked.where ? { brief: checked.why } : {}) });
       if (!checked.dials.length) return none({ outcome: "refused", why: "no useDialKit with a pablo: id was added" });
     }
-    if (side.files.some((file) => disk.read(file.path) !== file.after)) return none({ outcome: "file changed" });
+    const held = (path: string) => up?.files.find((file) => file.path === path);
+    if (side.files.some((file) => disk.read(file.path) !== (held(file.path)?.dialled ?? file.after))) return none({ outcome: "file changed" });
+    if (up?.files.some((file) => side.files.find((one) => one.path === file.path)?.after !== file.plain)) return none({ outcome: "file changed" });
+    // The panel that was up comes off, and the new one goes on in its place.
+    if (up) history.takeOff();
     const wrote: string[] = [];
     try {
       for (const file of changed) {
@@ -587,6 +730,8 @@ export class DialTool {
     } catch {
       // What was written goes back to the step's text: a panel is all there or not at all.
       for (const file of changed) if (wrote.includes(file.path)) disk.write(file.path, file.plain);
+      if (up) history.putOn();
+      this.hold();
       this.ended(side, { outcome: "file changed" });
       if (this.kept.on && this.needs.live()) {
         this.needs.notice(NO_PANEL, "warning");
@@ -594,7 +739,13 @@ export class DialTool {
       }
       return;
     }
-    history.setLayer({ files: changed, first: {}, latest: {} });
+    // A dial carried into the new panel starts where the code is: at what the one before it was last told.
+    const first: Values = {};
+    for (const dial of dialsOf(changed)) {
+      const was = up?.latest[dial.id];
+      if (was) first[dial.id] = Object.fromEntries(Object.entries(was).filter(([path]) => dial.paths.includes(path)));
+    }
+    history.setLayer({ files: changed, first, latest: structuredClone(first) });
     this.hold();
     this.ended(side, { outcome: "panel", repairs: made.repairs, complaints: made.complaints });
     this.needs.tell({ dials: "on", dialSet: undefined });
@@ -602,7 +753,8 @@ export class DialTool {
 
   /** How a side agent ended is kept with the session, and said when there is a reason to say. */
   private ended(side: Side, outcome: Omit<Outcome, "files" | "model" | "seconds">): void {
-    const whole: Outcome = { files: side.files.map((file) => relative(this.needs.cwd, file.path)), model: side.model, seconds: Math.round((Date.now() - side.at) / 100) / 10, ...outcome };
+    const up = outcome.outcome !== "panel" && this.needs.history().layerOn;
+    const whole: Outcome = { files: side.files.map((file) => relative(this.needs.cwd, file.path)), model: side.model, seconds: Math.round((Date.now() - side.at) / 100) / 10, ...outcome, ...(up ? { up: true } : {}), ...(side.about ? { about: side.about } : {}) };
     try {
       this.needs.record(whole);
     } catch {
@@ -631,6 +783,7 @@ export class DialTool {
     await this.stopSide(kind);
     // A bake waiting to be given back is final: it was recorded so.
     this.giving = null;
+    this.carry = null;
     const history = this.needs.history();
     const lost = kind === "redo" && history.canRedo && history.layerOn && history.moved;
     // What is said not kept is not kept: the panel left behind goes back to what its plain text holds.
@@ -682,6 +835,8 @@ export class DialTool {
   private async turnOff(): Promise<void> {
     await this.stopSide("off");
     this.giving = null;
+    this.carry = null;
+    this.requests = [];
     this.bakeNow();
     this.kept.on = false;
     this.save();
