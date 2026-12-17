@@ -65,7 +65,7 @@ from .transcript import Transcript
 from .turns import WAITING, Turn, Turns
 from .undo import changed_at, changed_lines, take_back
 
-log = logging.getLogger("pablo.director")
+log = logging.getLogger("talkman.director")
 
 MIN_NEW_WORDS = 1
 INTERIM_SETTLE_S = 0.25
@@ -77,7 +77,7 @@ MAX_TEXTS = 2
 HOLD_CHECK_S = 1.0
 """While waiting for room under the per-minute limit, how often to look again."""
 FILE_WAIT_S = 4.0
-"""How long the page has to hand over another file of the project before Pablo stops waiting for it."""
+"""How long the page has to hand over another file of the project before Talkman stops waiting for it."""
 MAX_HOPS = 1
 """How many times the file a change was taken to may pass it on to another."""
 MAX_TRIES = 3
@@ -457,7 +457,7 @@ class Director:
     # -- lifecycle --------------------------------------------------------
 
     def start(self) -> None:
-        self._task = asyncio.create_task(self._run(), name="pablo-director")
+        self._task = asyncio.create_task(self._run(), name="talkman-director")
 
     async def aclose(self) -> None:
         if self._timer:
@@ -623,7 +623,7 @@ class Director:
         """The pointer moved to another element, or the selection changed.
 
         No element means the pointer is not pointing: it left the design, is over
-        Pablo's own controls, or was hidden after not moving for a while.
+        Talkman's own controls, or was hidden after not moving for a while.
         """
         self.pointing.update(hover, selected, seq)
 
@@ -655,7 +655,7 @@ class Director:
     async def on_seen(self, raw: object) -> None:
         """The page read back what it drew for a state, and what differs from the state before.
 
-        This is the only word Pablo has on what a change did, as against what it
+        This is the only word Talkman has on what a change did, as against what it
         was meant to do. It is recorded, and the designer is told: what was
         measured, or that nothing they can see changed.
         """
@@ -1408,7 +1408,7 @@ class Director:
         It is made there: the page hands over that component's file and the same
         words are put to it. The designer stays where they are, and the change
         is one step of this history. When there is no such file to be had (it
-        comes from a package, or the page cannot say), Pablo says where the
+        comes from a package, or the page cannot say), Talkman says where the
         change belongs and the page offers that component to open.
         """
         hint, about = self._open_hint(op, pointed, path, code)

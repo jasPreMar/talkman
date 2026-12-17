@@ -1,6 +1,6 @@
 // A change is written to the file while the model is still typing it, run through pi itself with the scripted
 // stand-in typing its tool calls a few characters at a time. That is how the mode is: nothing is asked for
-// here but the mode, and PABLO_STREAM=0 switches it off.
+// here but the mode, and TALKMAN_STREAM=0 switches it off.
 import assert from "node:assert/strict";
 import { closeSync, existsSync, fstatSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -40,10 +40,10 @@ async function withPage(pi, at, how, args = []) {
   open.push(async () => page.close());
   const prompt = async (message, more) => {
     const result = await pi.prompt(message, more);
-    if (message === "/pablo") await page.join();
+    if (message === "/talkman") await page.join();
     return result;
   };
-  if (args.includes("--pablo")) await page.joined();
+  if (args.includes("--talkman")) await page.joined();
   return { pi: { ...pi, prompt }, page };
 }
 
@@ -54,7 +54,7 @@ async function withPage(pi, at, how, args = []) {
 async function project(script, { stream = true, files = {}, typescript = true, env = {}, page: how, ...options } = {}) {
   const port = await freePort();
   const cwd = app({ "app/page.tsx": PAGE, ...files }, { typescript });
-  const started = await start({ cwd, script, typing: 30, env: { PABLO_PAGE_PORT: String(port), PABLO_STREAM: stream ? undefined : "0", PABLO_EDIT: undefined, ...env }, ...options });
+  const started = await start({ cwd, script, typing: 30, env: { TALKMAN_PAGE_PORT: String(port), TALKMAN_STREAM: stream ? undefined : "0", TALKMAN_EDIT: undefined, ...env }, ...options });
   open.push(async () => {
     await started.stop();
     rmSync(cwd, { recursive: true, force: true });
@@ -68,7 +68,7 @@ async function project(script, { stream = true, files = {}, typescript = true, e
 /** Another pi started in an app that is already there, with a page port of its own. It is stopped before the app is taken away. */
 async function again(cwd, script = [], { env = {}, page: how, ...options } = {}) {
   const port = await freePort();
-  const started = await start({ cwd, script, typing: 30, env: { PABLO_PAGE_PORT: String(port), PABLO_STREAM: undefined, PABLO_EDIT: undefined, ...env }, ...options });
+  const started = await start({ cwd, script, typing: 30, env: { TALKMAN_PAGE_PORT: String(port), TALKMAN_STREAM: undefined, TALKMAN_EDIT: undefined, ...env }, ...options });
   open.push(async () => started.stop());
   return (await withPage(started, `http://127.0.0.1:${port}`, how, options.args)).pi;
 }
@@ -157,14 +157,14 @@ async function told(at, ask) {
 }
 
 /** Whether a notice is about changes being drawn early, or not being. */
-const aboutDrawing = (line) => /TypeScript|PABLO_STREAM|while they are typed/.test(line);
+const aboutDrawing = (line) => /TypeScript|TALKMAN_STREAM|while they are typed/.test(line);
 
 /** What was left in the folder early writes are made beside in. */
-const beside = (cwd) => (existsSync(join(cwd, "node_modules/.cache/pablo")) ? readdirSync(join(cwd, "node_modules/.cache/pablo")) : null);
+const beside = (cwd) => (existsSync(join(cwd, "node_modules/.cache/talkman")) ? readdirSync(join(cwd, "node_modules/.cache/talkman")) : null);
 
 test("while the model types an edit the file grows, every state of it parses, and it ends as pi's own edit leaves it", { skip }, async () => {
   const { pi, cwd, file } = await project(adds);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const stop = watch(file);
   const { records } = await pi.prompt("add a list");
   const seen = stop();
@@ -183,9 +183,9 @@ test("while the model types an edit the file grows, every state of it parses, an
   assert.deepEqual(beside(cwd), [], "nothing is left of the writes beside");
 });
 
-test("with PABLO_STREAM=0 nothing is written before pi's own edit, and nothing is kept beside the app's files", { skip }, async () => {
+test("with TALKMAN_STREAM=0 nothing is written before pi's own edit, and nothing is kept beside the app's files", { skip }, async () => {
   const { pi, cwd, file } = await project(adds, { stream: false });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const stop = watch(file);
   const { records } = await pi.prompt("add a list");
   // pi's own write empties the file before it fills it, so a reader can catch it empty for a moment:
@@ -195,9 +195,9 @@ test("with PABLO_STREAM=0 nothing is written before pi's own edit, and nothing i
   assert.deepEqual(notices(records), ["Changed app/page.tsx."]);
 });
 
-test("PABLO_STREAM=1 is the same as nothing set: the change is drawn early", { skip }, async () => {
-  const { pi, file } = await project(adds, { env: { PABLO_STREAM: "1" } });
-  const switched = await pi.prompt("/pablo");
+test("TALKMAN_STREAM=1 is the same as nothing set: the change is drawn early", { skip }, async () => {
+  const { pi, file } = await project(adds, { env: { TALKMAN_STREAM: "1" } });
+  const switched = await pi.prompt("/talkman");
   const stop = watch(file);
   await pi.prompt("add a list");
   assert.ok(stop().filter((text) => text !== PAGE && text !== LISTED).length >= 3, "the edit was not drawn early");
@@ -206,8 +206,8 @@ test("PABLO_STREAM=1 is the same as nothing set: the change is drawn early", { s
 
 test("with the mode switched off again nothing is written early: the tools are pi's own", { skip }, async () => {
   const { pi, cwd, file } = await project(adds);
-  await pi.prompt("/pablo");
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
+  await pi.prompt("/talkman");
   const stop = watch(file);
   await pi.prompt("add a list");
   assert.deepEqual([...new Set(stop().filter((text) => text !== ""))], [PAGE, LISTED]);
@@ -217,9 +217,9 @@ test("with the mode switched off again nothing is written early: the tools are p
 const HELLO = `      <h1>Hello</h1>\n      <p>One more line</p>\n      <p>And another</p>`;
 const byLine = [{ says: "say hello", then: [{ calls: [{ name: "read", arguments: { path: "app/page.tsx" } }] }, { calls: [{ name: "edit", arguments: { path: "app/page.tsx", edits: [{ from: 4, to: 4, text: HELLO }] } }] }, { text: "" }] }];
 
-test("it does not go with the edit by line: with PABLO_EDIT=lines nothing is written early, and nothing is said of it", { skip }, async () => {
-  const { pi, cwd, file } = await project(byLine, { env: { PABLO_EDIT: "lines" } });
-  await pi.prompt("/pablo");
+test("it does not go with the edit by line: with TALKMAN_EDIT=lines nothing is written early, and nothing is said of it", { skip }, async () => {
+  const { pi, cwd, file } = await project(byLine, { env: { TALKMAN_EDIT: "lines" } });
+  await pi.prompt("/talkman");
   const stop = watch(file);
   await pi.prompt("say hello");
   assert.deepEqual([...new Set(stop().filter((text) => text !== ""))], [PAGE, PAGE.replace(OLD, HELLO)]);
@@ -228,16 +228,16 @@ test("it does not go with the edit by line: with PABLO_EDIT=lines nothing is wri
 });
 
 test("asked for by name together with the edit by line, it says once that nothing is drawn early", { skip }, async () => {
-  const { pi, file } = await project([], { env: { PABLO_EDIT: "lines", PABLO_STREAM: "1" } });
-  await pi.prompt("/pablo");
-  await pi.prompt("/pablo");
-  await pi.prompt("/pablo");
-  assert.equal(notices(pi.records).filter((line) => /PABLO_STREAM/.test(line)).length, 1);
+  const { pi, file } = await project([], { env: { TALKMAN_EDIT: "lines", TALKMAN_STREAM: "1" } });
+  await pi.prompt("/talkman");
+  await pi.prompt("/talkman");
+  await pi.prompt("/talkman");
+  assert.equal(notices(pi.records).filter((line) => /TALKMAN_STREAM/.test(line)).length, 1);
   assert.equal(readFileSync(file, "utf8"), PAGE);
 });
 
 test("started in the mode, a change is drawn early from the first one", { skip }, async () => {
-  const { pi, file } = await project(adds, { args: ["--pablo"] });
+  const { pi, file } = await project(adds, { args: ["--talkman"] });
   const stop = watch(file);
   await pi.prompt("add a list");
   assert.ok(stop().filter((text) => text !== PAGE && text !== LISTED).length >= 3, "the edit was not drawn early");
@@ -245,7 +245,7 @@ test("started in the mode, a change is drawn early from the first one", { skip }
 
 test("undo takes back the whole change, to the file as it was before anything was written early", { skip }, async () => {
   const { pi, file } = await project(adds);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("add a list");
   assert.equal(readFileSync(file, "utf8"), LISTED);
   const undone = await pi.prompt("/undo");
@@ -263,7 +263,7 @@ test("a run stopped while its edit is being typed leaves the file as it was, and
     ],
     { typing: 60 },
   );
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("more room");
   const roomy = PAGE.replace("p-8", "p-12");
   const running = pi.prompt("add a list");
@@ -280,7 +280,7 @@ test("a run stopped while its edit is being typed leaves the file as it was, and
 test("an edit that cannot be made leaves the file as it was, though part of it was written early", { skip }, async () => {
   const bad = { name: "edit", arguments: { path: "app/page.tsx", edits: [{ oldText: OLD, newText: NEW }, { oldText: "      <h2>Not in the file</h2>", newText: "      <h2>Here</h2>" }] } };
   const { pi, file } = await project([{ says: "add a list", then: [{ calls: [bad] }, { text: "" }] }]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const stop = watch(file);
   const { records } = await pi.prompt("add a list");
   const seen = stop();
@@ -296,7 +296,7 @@ const uses = { name: "edit", arguments: { path: "app/page.tsx", edits: [{ oldTex
 
 test("a new file is drawn as it is written, in a folder made for it, and the page that uses it follows", { skip }, async () => {
   const { pi, cwd, read, file } = await project([{ says: "add a card", then: [{ calls: [card, uses] }, { text: "" }] }]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const stop = watch(join(cwd, "parts/card.tsx"));
   const stopPage = watch(file);
   const { records } = await pi.prompt("add a card");
@@ -317,7 +317,7 @@ test("a new file is drawn as it is written, in a folder made for it, and the pag
 
 test("a new file half written when the run is stopped is taken away, with the folder made for it", { skip }, async () => {
   const { pi, cwd, read } = await project([{ says: "add a card", then: [{ calls: [card] }, { text: "" }] }], { typing: 60 });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const running = pi.prompt("add a card");
   assert.ok(await eventually(() => read("parts/card.tsx") !== null), "the new file was written early");
   await pi.prompt("/undo");
@@ -329,7 +329,7 @@ test("a reply that also looks at a file is not drawn early: what was written is 
   const looks = { name: "read", arguments: { path: "app/layout.tsx" } };
   const edit = { name: "edit", arguments: { path: "app/page.tsx", edits: [{ oldText: OLD, newText: NEW }] } };
   const { pi, file, at } = await project([{ says: "add a list", then: [{ calls: [edit, looks] }, { text: "" }] }], { files: { "app/layout.tsx": "export default function Layout({ children }) {\n  return children;\n}\n" } });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const stop = watch(file);
   const states = await told(at, () => pi.prompt("add a list"));
   const seen = stop();
@@ -348,7 +348,7 @@ test("a reply that also looks at a file is not drawn early: what was written is 
 test("after a reply that only looked at a file, the edit in the next reply is drawn early", { skip }, async () => {
   const looks = { name: "read", arguments: { path: "app/page.tsx" } };
   const { pi, file } = await project([{ says: "add a list", then: [{ calls: [looks] }, adds[0].then[0], { text: "" }] }]);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const stop = watch(file);
   await pi.prompt("add a list");
   const seen = stop();
@@ -360,7 +360,7 @@ test("what the model has typed is drawn though it then goes quiet: a piece that 
   // A small edit typed fast: all of it arrives sooner than one early write may follow another, and then nothing comes.
   const small = { path: "app/page.tsx", oldText: OLD, newText: `${OLD}\n      <p>One more line</p>` };
   const { pi, file } = await project([{ says: "add a line", then: [{ edit: small }, { text: "" }] }], { typing: 1, quiet: 3_000 });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const running = pi.prompt("add a line");
   assert.ok(await eventually(() => readFileSync(file, "utf8") !== PAGE, 2_000), "nothing was drawn while the model was quiet");
   await pi.prompt("/undo");
@@ -370,7 +370,7 @@ test("what the model has typed is drawn though it then goes quiet: a piece that 
 
 test("pi closed while an edit is being typed leaves the file as it was", { skip }, async () => {
   const { pi, cwd, file } = await project(adds, { typing: 60, wait: 5_000 });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   // The run is never over for the one who asked: pi is gone first.
   const running = pi.prompt("add a list").catch(() => {});
   assert.ok(await eventually(() => readFileSync(file, "utf8") !== PAGE), "something was written early");
@@ -382,7 +382,7 @@ test("pi closed while an edit is being typed leaves the file as it was", { skip 
 
 test("a file someone else saves while the edit is typed is theirs: the edit is made to what they saved", { skip }, async () => {
   const { pi, file } = await project(adds, { typing: 60 });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const running = pi.prompt("add a list");
   assert.ok(await eventually(() => readFileSync(file, "utf8") !== PAGE), "something was written early");
   const theirs = PAGE.replace("p-8", "p-12");
@@ -393,7 +393,7 @@ test("a file someone else saves while the edit is typed is theirs: the edit is m
 
 test("the page is told the lines drawn so far while the edit is typed, and at the end the lines that changed", { skip }, async () => {
   const { pi, at } = await project(adds);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const states = await told(at, () => pi.prompt("add a list"));
   const places = states.filter((state) => state.at).map((state) => state.at);
   const early = places.filter((place) => place.early);
@@ -411,7 +411,7 @@ test("the page is told the lines drawn so far while the edit is typed, and at th
 test("lines that are only taken away go once the call is whole, before the edit is made: until then more could still be typed", { skip }, async () => {
   const three = `${OLD}\n      <p>One</p>\n      <p>Two</p>`;
   const { pi, at } = await project([{ says: "fewer", then: [{ edit: { path: "app/page.tsx", oldText: three, newText: OLD } }, { text: "" }] }], { files: { "app/page.tsx": PAGE.replace(OLD, three) } });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const states = await told(at, () => pi.prompt("fewer"));
   const places = states.filter((state) => state.at).map((state) => state.at);
   const early = places.filter((place) => place.early);
@@ -421,7 +421,7 @@ test("lines that are only taken away go once the call is whole, before the edit 
 
 test("when the page says something went wrong while a change is drawn early, the change is taken back until it is made", { skip }, async () => {
   const { pi, file, at } = await project(adds, { typing: 80 });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const running = pi.prompt("add a list");
   assert.ok(await eventually(() => readFileSync(file, "utf8") !== PAGE), "something was written early");
   const stop = watch(file);
@@ -440,7 +440,7 @@ const pieces = (page) => page.told.filter((state) => state.at?.early && state.at
 
 test("the page is told the number of each piece, and a piece it says it drew is followed by the next as soon as that is typed", { skip }, async () => {
   const { pi, page } = await project(adds);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("add a list");
   const drawn = pieces(page);
   assert.ok(drawn.length >= 4, `${drawn.length} pieces`);
@@ -452,7 +452,7 @@ test("the page is told the number of each piece, and a piece it says it drew is 
 
 test("a page that does not say it drew a piece is given the next one only after a while: it may yet fail on the last", { skip }, async () => {
   const { pi, page, file } = await project(adds, { page: { drawn: false }, typing: 60 });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await pi.prompt("add a list");
   const drawn = pieces(page);
   assert.ok(drawn.length >= 2, `${drawn.length} pieces`);
@@ -469,7 +469,7 @@ test("a page that does not say it drew a piece is given the next one only after 
 
 test("while no page is listening nothing is written early: there is no one to say that the page failed", { skip }, async () => {
   const { pi, cwd, file } = await project(adds, { page: false });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const stop = watch(file);
   const { records } = await pi.prompt("add a list");
   assert.deepEqual([...new Set(stop().filter((text) => text !== ""))], [PAGE, LISTED]);
@@ -479,16 +479,16 @@ test("while no page is listening nothing is written early: there is no one to sa
 
 test("asked for by name with no page listening, it says once why nothing is drawn early", { skip }, async () => {
   const twice = [adds[0], { says: "and a title", then: [{ edit: { path: "app/page.tsx", oldText: "<h1>Welcome</h1>", newText: "<h1>Welcome back</h1>" } }, { text: "" }] }];
-  const { pi } = await project(twice, { page: false, env: { PABLO_STREAM: "1" } });
-  await pi.prompt("/pablo");
+  const { pi } = await project(twice, { page: false, env: { TALKMAN_STREAM: "1" } });
+  await pi.prompt("/talkman");
   await pi.prompt("add a list");
   await pi.prompt("and a title");
-  assert.deepEqual(notices(pi.records).filter(aboutDrawing), ["No page that has Pablo's tag is open, so changes are not drawn while they are typed."]);
+  assert.deepEqual(notices(pi.records).filter(aboutDrawing), ["No page that has Talkman's tag is open, so changes are not drawn while they are typed."]);
 });
 
 test("a page that comes to listen while a change is being typed is drawn on from then", { skip }, async () => {
   const { pi, file, at } = await project(adds, { page: false, typing: 80 });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const stop = watch(file);
   const running = pi.prompt("add a list");
   // Long enough for the first items of the list to be typed.
@@ -505,7 +505,7 @@ test("a page that comes to listen while a change is being typed is drawn on from
 test("a page that shows an error of its development server's is not drawn on, and is again once the error is gone", { skip }, async () => {
   const twice = [adds[0], { says: "and more", then: [{ edit: { path: "app/page.tsx", oldText: "      </ul>", newText: `${ITEMS.map((item) => `        <li>${item} again</li>`).join("\n")}\n      </ul>` } }, { text: "" }] }];
   const { pi, page, file } = await project(twice, { page: { failing: true } });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   let stop = watch(file);
   await pi.prompt("add a list");
   assert.deepEqual([...new Set(stop().filter((text) => text !== ""))], [PAGE, LISTED], "the change was made whole");
@@ -521,7 +521,7 @@ test("a page that shows an error of its development server's is not drawn on, an
 
 test("an error the page reports when nothing is drawn early changes nothing", { skip }, async () => {
   const { pi, file, at } = await project(adds);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   await fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type: "error", message: "Something of the app's own" }) });
   const stop = watch(file);
   await pi.prompt("add a list");
@@ -531,7 +531,7 @@ test("an error the page reports when nothing is drawn early changes nothing", { 
 test("a new file whose making something else refuses: what was drawn of it is not there for the edit after it, and is gone in the end", { skip }, async () => {
   const then = { name: "edit", arguments: { path: "parts/card.tsx", edits: [{ oldText: "Today", newText: "Tomorrow" }] } };
   const { pi, cwd, read } = await project([{ says: "add a card", then: [{ calls: [card, then] }, { text: "" }] }], { args: ["-e", join(import.meta.dirname, "refuses.ts")] });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const stop = watch(join(cwd, "parts/card.tsx"));
   const { records } = await pi.prompt("add a card");
   assert.ok(stop().some((text) => text !== null), "the new file was written early");
@@ -553,7 +553,7 @@ test("the model is told of its edit just what it is told without: in a long file
   const results = [];
   for (const stream of [true, false]) {
     const { pi, cwd, file } = await project([...adds, { says: "thanks", then: [{ text: "" }] }], { stream, files: { "app/page.tsx": long } });
-    await pi.prompt("/pablo");
+    await pi.prompt("/talkman");
     const stop = watch(file);
     await pi.prompt("add a list");
     const between = stop().filter((text) => text !== long && text !== long.replace(OLD, NEW));
@@ -569,7 +569,7 @@ test("the model is told of its edit just what it is told without: in a long file
 
 test("in an app without TypeScript the mode works as it always did: nothing is drawn early, and nothing is said of it", async () => {
   const { pi, cwd, file } = await project(adds, { typescript: false });
-  const switched = await pi.prompt("/pablo");
+  const switched = await pi.prompt("/talkman");
   const stop = watch(file);
   const first = await pi.prompt("add a list");
   assert.deepEqual([...new Set(stop().filter((text) => text !== ""))], [PAGE, LISTED]);
@@ -583,14 +583,14 @@ test("in an app without TypeScript the mode works as it always did: nothing is d
 });
 
 test("asked for by name in an app without TypeScript, it says once why nothing is drawn early", async () => {
-  const { pi, file } = await project(adds, { typescript: false, env: { PABLO_STREAM: "1" } });
-  const switched = await pi.prompt("/pablo");
+  const { pi, file } = await project(adds, { typescript: false, env: { TALKMAN_STREAM: "1" } });
+  const switched = await pi.prompt("/talkman");
   const stop = watch(file);
   const first = await pi.prompt("add a list");
   assert.deepEqual([...new Set(stop().filter((text) => text !== ""))], [PAGE, LISTED]);
   await pi.prompt("/undo");
-  await pi.prompt("/pablo");
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
+  await pi.prompt("/talkman");
   await pi.prompt("add a list");
   assert.equal(notices(switched.records).filter((line) => /TypeScript/.test(line)).length, 1, "it says so when the mode is switched on");
   assert.equal(notices(pi.records).filter((line) => /TypeScript/.test(line)).length, 1, "and only once");
@@ -605,7 +605,7 @@ async function killedWhileDrawing(script = adds, says = "add a list", watched = 
   const made = await project(script, { typing: 60 });
   const { pi, cwd, read } = made;
   const was = read(watched);
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const running = pi.prompt(says).catch(() => {});
   assert.ok(await eventually(() => read(watched) !== was), "something was written early");
   await pi.kill();
@@ -620,7 +620,7 @@ test("pi killed outright while an edit is typed leaves a part of it in the file,
   const { cwd, file, left } = await killedWhileDrawing();
   assert.ok(left !== PAGE && left !== LISTED && parses(left), "killed, pi put nothing back: the file holds a part of the change");
   assert.equal(onRecord(cwd).length, 1, "what the file truly held is on record");
-  const next = await again(cwd, adds, { args: ["--pablo"] });
+  const next = await again(cwd, adds, { args: ["--talkman"] });
   assert.equal(await found(next), "Took back a change pi was stopped in the middle of: app/page.tsx.");
   assert.equal(readFileSync(file, "utf8"), PAGE);
   assert.deepEqual(beside(cwd), [], "the record is gone, and nothing else is left beside");
@@ -634,7 +634,7 @@ test("pi killed outright while an edit is typed leaves a part of it in the file,
 });
 
 test("the file is put back by the next pi to start there though its mode is off, and though drawing early is switched off", { skip }, async () => {
-  for (const env of [{}, { PABLO_STREAM: "0" }]) {
+  for (const env of [{}, { TALKMAN_STREAM: "0" }]) {
     const { cwd, file } = await killedWhileDrawing();
     const next = await again(cwd, [], { env });
     assert.equal(await found(next), "Took back a change pi was stopped in the middle of: app/page.tsx.");
@@ -648,13 +648,13 @@ test("a pi that was already running puts the file back when its mode is switched
   const first = await project(adds, { typing: 60 });
   const waiting = await again(first.cwd);
   await waiting.prompt("/undo");
-  await first.pi.prompt("/pablo");
+  await first.pi.prompt("/talkman");
   const running = first.pi.prompt("add a list").catch(() => {});
   assert.ok(await eventually(() => readFileSync(first.file, "utf8") !== PAGE), "something was written early");
   await first.pi.kill();
   await running;
   assert.notEqual(readFileSync(first.file, "utf8"), PAGE);
-  const switched = await waiting.prompt("/pablo");
+  const switched = await waiting.prompt("/talkman");
   assert.deepEqual(notices(switched.records).slice(0, 1), ["Took back a change pi was stopped in the middle of: app/page.tsx."]);
   assert.equal(readFileSync(first.file, "utf8"), PAGE);
 });
@@ -663,7 +663,7 @@ test("a file someone changed after pi was killed is theirs: it is left as it is,
   const { cwd, file } = await killedWhileDrawing();
   const theirs = PAGE.replace("Welcome", "Put right by hand");
   writeFileSync(file, theirs);
-  const next = await again(cwd, [], { args: ["--pablo"] });
+  const next = await again(cwd, [], { args: ["--talkman"] });
   assert.equal(await found(next), "Nothing was taken back of a change pi was stopped in the middle of. Left app/page.tsx alone: it was changed since.");
   assert.equal(readFileSync(file, "utf8"), theirs);
   assert.deepEqual(beside(cwd), []);
@@ -672,7 +672,7 @@ test("a file someone changed after pi was killed is theirs: it is left as it is,
 test("a new file half written when pi is killed is taken away by the next pi, with the folder made for it", { skip }, async () => {
   const { cwd, left } = await killedWhileDrawing([{ says: "add a card", then: [{ calls: [card] }, { text: "" }] }], "add a card", "parts/card.tsx");
   assert.ok(left !== null && left !== CARD, "killed, pi left the new file half written");
-  const next = await again(cwd, [], { args: ["--pablo"] });
+  const next = await again(cwd, [], { args: ["--talkman"] });
   assert.equal(await found(next), "Took back a change pi was stopped in the middle of: parts/card.tsx.");
   assert.equal(existsSync(join(cwd, "parts")), false);
   assert.deepEqual(beside(cwd), []);
@@ -681,12 +681,12 @@ test("a new file half written when pi is killed is taken away by the next pi, wi
 test("a pi started while another is drawing a change leaves that change alone", { skip }, async () => {
   // The whole change is drawn, and the model then goes quiet for a while before the edit is made.
   const { pi, cwd, file } = await project(adds, { typing: 5, quiet: 4_000 });
-  await pi.prompt("/pablo");
+  await pi.prompt("/talkman");
   const running = pi.prompt("add a list");
   assert.ok(await eventually(() => readFileSync(file, "utf8") === LISTED), "the whole change was drawn early");
   assert.equal(onRecord(cwd).length, 1);
   const stop = watch(file);
-  const other = await again(cwd, [], { args: ["--pablo"] });
+  const other = await again(cwd, [], { args: ["--talkman"] });
   await other.prompt("/undo");
   assert.equal(onRecord(cwd).length, 1, "the record is still the first pi's");
   const { records } = await running;
@@ -703,7 +703,7 @@ test("the page and pi's footer are told what they are told without it: working w
   const ends = [];
   for (const stream of [true, false]) {
     const { pi, at } = await project(adds, { stream });
-    await pi.prompt("/pablo");
+    await pi.prompt("/talkman");
     let run;
     const states = await told(at, async () => (run = await pi.prompt("add a list")));
     const drawn = states.filter((state) => state.at?.early);
@@ -713,7 +713,7 @@ test("the page and pi's footer are told what they are told without it: working w
     ends.push({ last: states.at(-1), footer: status(run.records), said: notices(run.records) });
   }
   assert.deepEqual(ends[0].last, { working: false, file: null, line: "Changed app/page.tsx.", at: null });
-  assert.equal(ends[0].footer, "pablo · Changed app/page.tsx.");
+  assert.equal(ends[0].footer, "talkman · Changed app/page.tsx.");
   assert.deepEqual(ends[0], ends[1]);
 });
 
@@ -732,8 +732,8 @@ const ROOMY_LISTED = LISTED.replace("p-8", "p-12");
 test("words heard while a change is being drawn stop the reply: what was drawn is taken back, and the whole thought is drawn and made as one change", { skip }, async () => {
   // A reply may be stopped however long it has been in the writing, so the test does not hang on its timing.
   const script = [{ says: "and more room", then: [{ calls: [ROOMY] }, { text: "" }] }, ...adds];
-  const { pi, cwd, file } = await project(script, { typing: 60, env: { PABLO_VOICE_TAKE_BACK_MS: "60000" } });
-  await pi.prompt("/pablo");
+  const { pi, cwd, file } = await project(script, { typing: 60, env: { TALKMAN_VOICE_TAKE_BACK_MS: "60000" } });
+  await pi.prompt("/talkman");
   const heard = await door(pi);
   const settledTwice = pi.until((record) => record.type === "agent_settled" && pi.records.filter((entry) => entry.record.type === "agent_settled").length === 2);
   await heard("add a list");
@@ -759,8 +759,8 @@ test("words heard while a change is being drawn stop the reply: what was drawn i
 test("words heard once the change is typed and its edit is being made stop nothing: the change is made, and they are answered next", { skip }, async () => {
   const script = [{ says: "more room", then: [{ edit: { path: "app/page.tsx", oldText: "p-8", newText: "p-12" } }, { text: "" }] }, ...adds];
   // The model goes quiet once the change is typed: the reply is not over, and the whole change is on the page.
-  const { pi, file } = await project(script, { typing: 5, quiet: 1_500, env: { PABLO_VOICE_TAKE_BACK_MS: "300" } });
-  await pi.prompt("/pablo");
+  const { pi, file } = await project(script, { typing: 5, quiet: 1_500, env: { TALKMAN_VOICE_TAKE_BACK_MS: "300" } });
+  await pi.prompt("/talkman");
   const heard = await door(pi);
   const settled = pi.until((record) => record.type === "agent_settled");
   await heard("add a list");
@@ -780,7 +780,7 @@ test("words heard once the change is typed and its edit is being made stop nothi
 const SIZES = ["small", "middle", "large"];
 
 test("a run moved up to a larger model is drawn while that model types it, and nothing is said or left of the run that was stopped", { skip }, async () => {
-  const kept = mkdtempSync(join(tmpdir(), "pablo-tiers-"));
+  const kept = mkdtempSync(join(tmpdir(), "talkman-tiers-"));
   open.push(async () => rmSync(kept, { recursive: true, force: true }));
   const settings = join(kept, "tiers.json");
   // The test's judge takes 50 ms and sends anything that is to be added to the middle model, which takes 600 ms to begin.
@@ -790,7 +790,7 @@ test("a run moved up to a larger model is drawn while that model types it, and n
     deep: { provider: "standin", model: "large", effort: "high" },
     judge: { module: join(PACKAGE, "test", "slow-judge.mjs"), within: 2000 },
   }));
-  const { pi, cwd, file } = await project(adds, { models: SIZES, model: ["pablo", "auto"], args: ["--pablo"], delay: 600, env: { PABLO_TIERS: settings, JUDGE_MS: "50" } });
+  const { pi, cwd, file } = await project(adds, { models: SIZES, model: ["talkman", "auto"], args: ["--talkman"], delay: 600, env: { TALKMAN_TIERS: settings, JUDGE_MS: "50" } });
   const from = pi.records.length;
   const stop = watch(file);
   // pi settles once when the first run is stopped, and again when the change is made.
@@ -810,11 +810,11 @@ test("a run moved up to a larger model is drawn while that model types it, and n
   assert.equal(readFileSync(file, "utf8"), PAGE);
 });
 
-const LAUNCHER = join(PACKAGE, "..", "pablo");
+const LAUNCHER = join(PACKAGE, "..", "talkman");
 /** The launcher starts the `pi` that is on the PATH. */
 const noPi = (process.env.PATH ?? "").split(delimiter).some((folder) => folder && existsSync(join(folder, "pi"))) ? false : "there is no pi on the PATH for the launcher to start";
 
-test("the pablo command starts pi in the mode with changes drawn early: nothing else is asked of whoever starts it", { skip: skip || noPi }, async () => {
+test("the talkman command starts pi in the mode with changes drawn early: nothing else is asked of whoever starts it", { skip: skip || noPi }, async () => {
   const { pi, page, file } = await project(adds, { bin: LAUNCHER, extension: null });
   // The command switches the mode on itself, and the page finds pi once it is there.
   assert.ok(await page.joined());

@@ -1,0 +1,9 @@
+#!/bin/bash
+# Starts Talkman: pi in Talkman mode, listening, in the folder you are in (an app whose dev server is running).
+# Anything after it is passed on to pi, such as --model ID or --continue.
+# Talkman was called Pablo once. A setting still named the old way (PABLO_STREAM=0) is taken as the new one, unless the new one is set.
+for old in $(compgen -v PABLO_); do
+  new="TALKMAN_${old#PABLO_}"
+  [ -z "${!new+x}" ] && export "$new=${!old}"
+done
+exec pi -e "$(cd "$(dirname "$0")" && pwd)/pi-mode" --talkman "$@"

@@ -1,6 +1,6 @@
 // Running a project the way the project runs itself.
 //
-// Pablo runs the dev command of the app it chose (see apps.mjs) on a free port,
+// Talkman runs the dev command of the app it chose (see apps.mjs) on a free port,
 // and waits for it to answer. A folder with no dev command but an HTML file is
 // served as it is, with a reload when a file changes. Nothing here knows about
 // any one framework beyond how to ask its dev server for a particular port.
@@ -136,7 +136,7 @@ const MIME = {
 /** Serves a folder of plain files, and reloads the page when one of them changes. */
 export function staticServer(dir) {
   const listeners = new Set();
-  const reload = "<script>new EventSource('/__pablo/reload').onmessage = () => location.reload()</script>";
+  const reload = "<script>new EventSource('/__talkman/reload').onmessage = () => location.reload()</script>";
   let watcher = null;
   try {
     let timer = null;
@@ -151,7 +151,7 @@ export function staticServer(dir) {
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
-    if (url.pathname === "/__pablo/reload") {
+    if (url.pathname === "/__talkman/reload") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
       listeners.add(res);
       return req.on("close", () => listeners.delete(res));

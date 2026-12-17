@@ -1,21 +1,21 @@
 """A record of one session, written as it happens.
 
-When Pablo does the wrong thing, or nothing, what the designer saw is not
+When Talkman does the wrong thing, or nothing, what the designer saw is not
 enough to say why. This keeps the rest: every word as it was heard, every
 question put to a model and the answer exactly as it came back, and what the
 edit loop did with it, including what it decided not to do.
 
-One file for each room, in Pablo's own folder under `traces/`, one JSON object
+One file for each room, in Talkman's own folder under `traces/`, one JSON object
 on each line. Every event has `n` (its number), `at` (the time) and `e` (what
 kind it is). A file's text is written once, as a `file` event, and named by
 its hash wherever it is meant.
 
-    uv run python -m pablo.trace            the latest session, as a timeline
-    uv run python -m pablo.trace --list     the sessions that are kept
-    uv run python -m pablo.trace <file>     one of them
+    uv run python -m talkman.trace            the latest session, as a timeline
+    uv run python -m talkman.trace --list     the sessions that are kept
+    uv run python -m talkman.trace <file>     one of them
 
 It holds the designer's words and code, and stays on this machine. Set
-`PABLO_TRACE=0` to keep no record.
+`TALKMAN_TRACE=0` to keep no record.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-log = logging.getLogger("pablo.trace")
+log = logging.getLogger("talkman.trace")
 
 KEEP = 40
 """How many sessions are kept. The oldest go when a new one starts."""
@@ -85,7 +85,7 @@ def folder(home: Path) -> Path:
 
 def open_trace(home: Path, room: str, keep: int = KEEP) -> Trace:
     """The record for a room that has just opened."""
-    if os.getenv("PABLO_TRACE", "").strip().lower() in OFF:
+    if os.getenv("TALKMAN_TRACE", "").strip().lower() in OFF:
         return Trace(None)
     where = folder(home)
     try:

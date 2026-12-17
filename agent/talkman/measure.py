@@ -1,25 +1,25 @@
 """Measuring how well a pair of models follows a designer.
 
-    uv run python -m pablo.measure --fast A,B --slow X --scenarios 2 --turns 6
+    uv run python -m talkman.measure --fast A,B --slow X --scenarios 2 --turns 6
 
 For each fast and slow model it runs real sessions and scores them. Nothing
-is simulated: the tool starts a copy of Pablo of its own (agent, host and
+is simulated: the tool starts a copy of Talkman of its own (agent, host and
 page, on ports of its own), opens the page in a headless browser, and types
 requests into it the way a designer would. The session's own record (see
 `trace.py`) is then read for what each request came to.
 
 The requests are not a fixed list. A model plays the designer: before each
 request it is shown the design as it is by then and told only what kind of
-thing to ask for, so no two runs ask the same things and nothing in Pablo
+thing to ask for, so no two runs ask the same things and nothing in Talkman
 can be shaped to the questions. `--seed` repeats a run's choice of subjects
 and kinds; the wording still varies.
 
 A turn is marked by a referee: a model that is neither of the two being
 measured, given what was asked and what the page measured, and asked the
-same question as Pablo's own judge. So the marks do not rest on the models
+same question as Talkman's own judge. So the marks do not rest on the models
 under test, and the judge is marked too, against the referee.
 
-It spends credits: about four model calls for each turn, beside Pablo's own.
+It spends credits: about four model calls for each turn, beside Talkman's own.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ AGENT_DIR = Path(__file__).resolve().parent.parent
 ROOT = AGENT_DIR.parent
 DEFAULT_REFEREE = "openai/gpt-6.1-sol"
 DEFAULT_DESIGNER = "google/gemini-3.8-flash"
-AGENT_NAME = "pablo-measure"
+AGENT_NAME = "talkman-measure"
 
 # -- reading a session's record ---------------------------------------------------------
 
@@ -73,7 +73,7 @@ class Turn:
     states: list[Made] = field(default_factory=list)
     said: list[str] = field(default_factory=list)
     first_s: float | None = None
-    """From the request to the first thing Pablo showed or said."""
+    """From the request to the first thing Talkman showed or said."""
     settled_s: float | None = None
     """From the request to the last thing that happened because of it."""
     trouble: str = ""
@@ -233,7 +233,7 @@ def summarise(turns: list[Turn]) -> dict:
         "first_s_median": round(statistics.median(firsts), 1) if firsts else None,
         "second_looks": dict(Counter(turn.looked for turn in turns if turn.looked)),
         "calls_per_turn": {brain: round(count / len(turns), 1) for brain, count in sorted(asks.items())} if turns else {},
-        # The judge is Pablo's own check. The referee's mark is taken for the truth.
+        # The judge is Talkman's own check. The referee's mark is taken for the truth.
         "judge": {
             "seen": len(both),
             "agreed": sum(turn.judged == turn.referee_first for turn in both),
@@ -249,10 +249,10 @@ def conversation(turns: list[Turn]) -> str:
     for turn in turns:
         lines.append(f"designer: {turn.words}" + (f" (pointing at {turn.aimed})" if turn.aimed else ""))
         for state in turn.states:
-            lines.append(f'pablo: made {state.id} "{state.label}". On screen: {state.measured or "not measured."}')
-        lines += [f'pablo: said "{text}"' for text in turn.said]
+            lines.append(f'talkman: made {state.id} "{state.label}". On screen: {state.measured or "not measured."}')
+        lines += [f'talkman: said "{text}"' for text in turn.said]
         if not turn.states and not turn.said:
-            lines.append("pablo: did nothing")
+            lines.append("talkman: did nothing")
     return "\n".join(lines)
 
 
@@ -426,7 +426,7 @@ async def mark(model: str, turns: list[Turn]) -> None:
 # -- a browser, driven over its debugging port -----------------------------------------------
 
 CHROMES = (
-    os.environ.get("PABLO_CHROME", ""),
+    os.environ.get("TALKMAN_CHROME", ""),
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
     "/usr/bin/google-chrome",
@@ -459,7 +459,7 @@ class Browser:
 
         binary = next((path for path in CHROMES if path and Path(path).exists()), None)
         if binary is None:
-            raise RuntimeError("No Chrome was found. Set PABLO_CHROME to a Chrome or Chromium binary.")
+            raise RuntimeError("No Chrome was found. Set TALKMAN_CHROME to a Chrome or Chromium binary.")
         self._process = subprocess.Popen(
             [
                 binary,
@@ -507,7 +507,7 @@ class Browser:
         return (result.get("result") or {}).get("value")
 
     async def type(self, words: str) -> None:
-        """Type words into Pablo's box and send them, as a designer who types would."""
+        """Type words into Talkman's box and send them, as a designer who types would."""
         for _ in range(60):
             if await self.evaluate(FOCUS_BOX):
                 break
@@ -628,7 +628,7 @@ def _on_screen(events: list[dict]) -> list[dict]:
 def in_use(port: int) -> bool:
     """Is something listening on this port, under either of this machine's own names?
 
-    Both are tried because Pablo's page and its canvas use one each: a port taken
+    Both are tried because Talkman's page and its canvas use one each: a port taken
     under one name only would give a page whose canvas never answers.
     """
     for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
@@ -736,8 +736,8 @@ async def measure(args: argparse.Namespace) -> None:
     load_dotenv(AGENT_DIR / ".env.local")
     taken = [port for port in (args.port, args.port + 1, args.port + 2) if in_use(port)]
     if taken:
-        raise SystemExit(f"Port {taken[0]} is in use. Give --port three free ports in a row, away from a running Pablo (3000 and 3210).")
-    out = Path(args.out or Path.home() / ".pablo" / "measure" / time.strftime("%Y%m%d-%H%M%S"))
+        raise SystemExit(f"Port {taken[0]} is in use. Give --port three free ports in a row, away from a running Talkman (3000 and 3210).")
+    out = Path(args.out or Path.home() / ".talkman" / "measure" / time.strftime("%Y%m%d-%H%M%S"))
     out.mkdir(parents=True, exist_ok=True)
     web, page = ROOT / "web", f"http://localhost:{args.port}"
     rng = random.Random(args.seed)
@@ -749,11 +749,11 @@ async def measure(args: argparse.Namespace) -> None:
     for subject, kinds in scenarios:
         print(f"  scenario: {subject}; then " + "; ".join(kind.split(":")[0] for kind in kinds))
 
-    shared = {"PABLO_HOST_PORT": str(args.port + 1), "PABLO_AGENT_NAME": AGENT_NAME}
+    shared = {"TALKMAN_HOST_PORT": str(args.port + 1), "TALKMAN_AGENT_NAME": AGENT_NAME}
     subprocess.run(["node", "scripts/build-frame.mjs"], cwd=web, check=True, stdout=subprocess.DEVNULL)
     running: list[subprocess.Popen] = [
-        _spawn(["node", "host/server.mjs"], ROOT, _plain_env(PABLO_HOME=str(out / "host"), PABLO_ORIGINS=page, **shared), out / "host.log"),
-        _spawn(["pnpm", "exec", "next", "dev", "-p", str(args.port)], web, _plain_env(PABLO_HOME=str(out / "host"), **shared), out / "web.log"),
+        _spawn(["node", "host/server.mjs"], ROOT, _plain_env(TALKMAN_HOME=str(out / "host"), TALKMAN_ORIGINS=page, **shared), out / "host.log"),
+        _spawn(["pnpm", "exec", "next", "dev", "-p", str(args.port)], web, _plain_env(TALKMAN_HOME=str(out / "host"), **shared), out / "web.log"),
     ]
     results: dict[str, dict] = {}
     try:
@@ -778,7 +778,7 @@ async def measure(args: argparse.Namespace) -> None:
             print(f"\n{name}")
             home = out / f"pair-{n}"
             log = out / f"pair-{n}-agent.log"
-            env = {**os.environ, "PABLO_HOME": str(home), "PABLO_AGENT_NAME": AGENT_NAME, "PABLO_FAST_MODEL": fast, "PABLO_SLOW_MODEL": slow}
+            env = {**os.environ, "TALKMAN_HOME": str(home), "TALKMAN_AGENT_NAME": AGENT_NAME, "TALKMAN_FAST_MODEL": fast, "TALKMAN_SLOW_MODEL": slow}
             agent = _spawn([sys.executable, "agent.py", "dev"], AGENT_DIR, env, log)
             running.append(agent)
             turns: list[Turn] = []
@@ -809,7 +809,7 @@ async def measure(args: argparse.Namespace) -> None:
 async def remark(out: Path, referee_model: str) -> dict[str, dict]:
     """Mark a finished run again from the records it kept: no new sessions, only the referee.
 
-    Worth doing when what Pablo reports of a change has got better, since a turn is marked
+    Worth doing when what Talkman reports of a change has got better, since a turn is marked
     on that report. The sessions themselves are as they were.
     """
     old = json.loads((out / "results.json").read_text())
@@ -915,7 +915,7 @@ def main() -> None:
     parser.add_argument("--referee", default=DEFAULT_REFEREE, help="the model that marks each turn")
     parser.add_argument("--designer", default=DEFAULT_DESIGNER, help="the model that plays the designer")
     parser.add_argument("--port", type=int, default=3310, help="the page's port; the two after it are used too")
-    parser.add_argument("--out", default="", help="where to keep the run (default ~/.pablo/measure/<time>)")
+    parser.add_argument("--out", default="", help="where to keep the run (default ~/.talkman/measure/<time>)")
     parser.add_argument("--point", type=float, default=POINT_SHARE, help="the share of later requests made with the pointer on something")
     parser.add_argument("--against", default="", help="the folder of an earlier run to compare this one with, pair by pair")
     parser.add_argument("--remark", default="", help="mark a finished run again from its folder, without running anything")

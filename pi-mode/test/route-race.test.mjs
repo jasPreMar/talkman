@@ -13,7 +13,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const MODELS = ["small", "middle", "large"];
 
 function place() {
-  const cwd = mkdtempSync(join(tmpdir(), "pablo-race-"));
+  const cwd = mkdtempSync(join(tmpdir(), "talkman-race-"));
   writeFileSync(join(cwd, "a.txt"), "red\n");
   const settings = join(cwd, "tiers.json");
   writeFileSync(settings, JSON.stringify({
@@ -34,7 +34,7 @@ const script = [
 ];
 
 /** pi with the race on: the model takes `delay` to begin answering, the judge `judge` to decide. */
-const racing = (cwd, settings, delay, judge) => start({ cwd, script, delay, models: MODELS, model: ["pablo", "auto"], args: ["--pablo"], env: { PABLO_TIERS: settings, JUDGE_MS: String(judge) } });
+const racing = (cwd, settings, delay, judge) => start({ cwd, script, delay, models: MODELS, model: ["talkman", "auto"], args: ["--talkman"], env: { TALKMAN_TIERS: settings, JUDGE_MS: String(judge) } });
 const asked = (pi) => pi.requests().map((request) => request.model);
 /**
  * Asks for something whose run is moved up, and waits for the run that takes its place to be over: pi has

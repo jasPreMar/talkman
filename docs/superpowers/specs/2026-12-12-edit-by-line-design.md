@@ -21,7 +21,7 @@ The earlier design (`2026-12-11-current-file-after-edit-design.md`) set this asi
 
 ## The change
 
-In Pablo's mode only. With the mode off, pi's tools are exactly pi's own.
+In Talkman's mode only. With the mode off, pi's tools are exactly pi's own.
 
 1. **Lines are numbered where the model sees a file.** What the read tool gives, and what is shown after each edit, has each line's number in front of it, set apart by a mark that does not occur in code (`12│`).
 2. **An edit names lines.** The edit tool keeps its name and takes, for one file, a list of `{ from, to, text }`: put `text` in place of lines `from` to `to`. With `to` one less than `from`, `text` goes in before line `from` and nothing is taken out. Empty `text` takes the lines out. Every edit in one reply counts lines as the model was last shown them, the same way pi's edits all match the original file. They may not overlap.
@@ -108,7 +108,7 @@ With the stand-in model, in the mode's own tests:
 
 Built as above, with the stand-in tests listed, in `pi-mode/lines.ts` (the lines), `pi-mode/linetools.ts` (the three tools) and a few lines of wiring in `pi-mode/extension.ts`. Three things differ from the design or add to it:
 
-- **It is a trial behind a switch.** Editing by line is on only when pi is started with `PABLO_EDIT=lines`. Without it the mode is exactly as before, and every earlier test runs unchanged. This is so the two ways can be run side by side on the rig, and so nothing changes for Jason until it has been judged. Making it the default is a one-word change, and then the earlier tests that edit by text in the mode are moved over.
+- **It is a trial behind a switch.** Editing by line is on only when pi is started with `TALKMAN_EDIT=lines`. Without it the mode is exactly as before, and every earlier test runs unchanged. This is so the two ways can be run side by side on the rig, and so nothing changes for Jason until it has been judged. Making it the default is a one-word change, and then the earlier tests that edit by text in the mode are moved over.
 - **The page is told where an edit is from its numbers**, as soon as both have arrived, which is before any of the new text. With text matching it has to wait for the old text to be typed.
 - **After an undo or redo, the next edit to that file is refused once and the file shown**, because the file is no longer what the model was last shown. That is one extra request after an undo. It could be saved by showing the model the file in the note it already gets about the undo; not done here.
 
@@ -196,7 +196,7 @@ The untested case, run on the rig. Both runs start from one 12 KB page (240 line
 - The two final pages look the same.
 - No change either way came near one second. The quickest were 1.1 s and 1.4 s, for a one-line change.
 
-**Conclusion: editing by line is not a speed cut.** Three tests from a shared or comparable start (cards, a small page, a large page) show no gain. It stays behind `PABLO_EDIT=lines`, off, as a record, and should not become the default. Jason's goal of a typical edit under one second cannot be met by changing what the model types: about 0.7 s passes before its first output and 2.4 s before the edit begins. It needs the change to show while the model is still typing, or a quicker path to the model's first words.
+**Conclusion: editing by line is not a speed cut.** Three tests from a shared or comparable start (cards, a small page, a large page) show no gain. It stays behind `TALKMAN_EDIT=lines`, off, as a record, and should not become the default. Jason's goal of a typical edit under one second cannot be met by changing what the model types: about 0.7 s passes before its first output and 2.4 s before the edit begins. It needs the change to show while the model is still typing, or a quicker path to the model's first words.
 
 ## Correction: by line did break the page in two runs (2026-12-13)
 

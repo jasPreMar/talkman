@@ -1,8 +1,8 @@
 """Benchmark candidate models for the fast and slow brains.
 
-    uv run python -m pablo.bench fast
-    uv run python -m pablo.bench slow
-    uv run python -m pablo.bench fast google/gemini-3.5-flash-lite:none
+    uv run python -m talkman.bench fast
+    uv run python -m talkman.bench slow
+    uv run python -m talkman.bench fast google/gemini-3.5-flash-lite:none
 
 Prints time to the first complete operation and total time per model, plus
 whether the returned edits apply cleanly to the file.
@@ -67,7 +67,7 @@ FAST_CASES = [
     ("go back", "hmm fourteen. yeah go back to fourteen", "show s4"),
     ("musing", "i mean does anyone even read it because i", "nothing"),
     ("musing 2", "hmm what's on your mind maybe just nothing at all", "nothing"),
-    ("question", "pablo what font is this using right now", "say"),
+    ("question", "talkman what font is this using right now", "say"),
     ("fragment", "now make the corners", "nothing"),
     ("fragment 2", "okay and the background should be", "nothing"),
     ("big", "okay now add a second row underneath with buttons for images files and web search and a model switcher menu", "escalate"),

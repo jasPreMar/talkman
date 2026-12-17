@@ -5,7 +5,7 @@ import { changesIn, linesChanged, sizeOf } from "./sort.mjs";
 const line = (entry) => JSON.stringify(entry);
 const user = (text) => line({ type: "message", message: { role: "user", content: [{ type: "text", text }] } });
 const model = (output, calls = [], more = {}) => line({ type: "message", message: { role: "assistant", model: "m", usage: { output }, durationMs: 1000, content: calls.map((name) => ({ type: "toolCall", name })), ...more } });
-const step = (...changes) => line({ type: "custom", customType: "pablo-history", data: { kind: "step", step: { changes } } });
+const step = (...changes) => line({ type: "custom", customType: "talkman-history", data: { kind: "step", step: { changes } } });
 
 test("lines changed are those taken away plus those put in", () => {
   assert.equal(linesChanged("a\nb\nc", "a\nB\nc"), 2);

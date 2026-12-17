@@ -45,7 +45,7 @@ type Options = {
   sourceLine: (line: number) => string;
   /**
    * Whether elements carry the source line they were written on. They do in
-   * Pablo's own canvas. On a page from a real project they do not, and an
+   * Talkman's own canvas. On a page from a real project they do not, and an
    * element is known only by how it looks: its tag, text and class names.
    */
   tagged?: boolean;
@@ -241,7 +241,7 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
   let under = "";
 
   // What the pointer is on only counts while it is showing over the design. Left
-  // still it is hidden, and then, as over Pablo's own toolbar, it points at nothing.
+  // still it is hidden, and then, as over Talkman's own toolbar, it points at nothing.
   const presence = createPresence((state) => {
     document.documentElement.toggleAttribute(MODES.idle, state.idle);
     post({ type: "presence", ...state });
@@ -265,7 +265,7 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
   layer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;contain:strict;";
   document.documentElement.appendChild(layer);
 
-  // While pointing is on, the pointer is Pablo's and not the design's: the design must not take
+  // While pointing is on, the pointer is Talkman's and not the design's: the design must not take
   // it for a hover. A design that did would be read with its hover colours on whatever the
   // pointer happened to rest on, and those would be reported as changes an edit made. So a
   // clear sheet lies over the design and takes the pointer, and what is under it is looked up.
@@ -306,7 +306,7 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
   );
 
   // While selecting, the cursor says so over every element, whatever cursor it sets itself.
-  // The pointer is Pablo's own. An element that asks for a cursor of its own (a link's hand, a
+  // The pointer is Talkman's own. An element that asks for a cursor of its own (a link's hand, a
   // field's text bar) keeps it, except while talking, when the pointer shows the voice everywhere.
   const cursor = document.createElement("style");
   cursor.textContent =
@@ -421,7 +421,7 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
   for (const type of ["pointerdown", "wheel"]) {
     window.addEventListener(type, () => at && presence.moved(), { capture: true, passive: true });
   }
-  // The pointer went off the design: out of the window, or onto Pablo's own controls.
+  // The pointer went off the design: out of the window, or onto Talkman's own controls.
   const leave = () => {
     at = null;
     post({ type: "cursor", at: null });
@@ -444,7 +444,7 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
     redraw();
   };
 
-  // While selecting, clicks belong to Pablo: the design must not react to them.
+  // While selecting, clicks belong to Talkman: the design must not react to them.
   const selecting = () => picking;
   for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "dblclick", "contextmenu"]) {
     window.addEventListener(
@@ -523,7 +523,7 @@ export function setupPointer({ root, post, sourceLine, tagged = true }: Options)
       presence.keep();
     },
     /**
-     * The pointer is over Pablo's own controls, which float above the design. A frame
+     * The pointer is over Talkman's own controls, which float above the design. A frame
      * is not always told when the pointer leaves it for something drawn over it.
      */
     away() {

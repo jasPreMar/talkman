@@ -1,6 +1,6 @@
 """What the page drew.
 
-Pablo changes code, and code is not what the designer looks at. After each
+Talkman changes code, and code is not what the designer looks at. After each
 state is put on screen the page reads back what it actually drew and what
 differs from before (see `web/frame/seen.ts`), and sends that here. A change
 is then known by what it did on screen, which can be less than what was

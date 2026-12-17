@@ -1,6 +1,6 @@
-# A test rig: Pablo with nobody there
+# A test rig: Talkman with nobody there
 
-One command runs Pablo end to end without Jason, a microphone or a window: the blank app, pi in Pablo mode with the page's channel and listening on, and a real Chromium looking at the page. It says a list of things to pi the way the listening page does (a POST to `/heard`), and for each run keeps the time of every stage, whether the badge and the outline showed on the page, pictures of the page, and what it cost.
+One command runs Talkman end to end without Jason, a microphone or a window: the blank app, pi in Talkman mode with the page's channel and listening on, and a real Chromium looking at the page. It says a list of things to pi the way the listening page does (a POST to `/heard`), and for each run keeps the time of every stage, whether the badge and the outline showed on the page, pictures of the page, and what it cost.
 
 ```bash
 node spikes/rig/run.mjs --standin                    # free: the scripted stand-in, three steps, checks the rig
@@ -47,7 +47,7 @@ Times are seconds from the words reaching pi: the model's first output, the edit
 
 ## A change drawn while it is typed
 
-The mode draws a change while it is typed unless `PABLO_STREAM=0` is before the command (`pi-mode/README.md`), and the rig keeps more for each run:
+The mode draws a change while it is typed unless `TALKMAN_STREAM=0` is before the command (`pi-mode/README.md`), and the rig keeps more for each run:
 
 - "First shows" (`firstShown`): the first time anything on the page looked different after a piece of the change was written, before the edit was made. With drawing switched off there is none. It can be little: room made for a list that has nothing in it yet moves what is under it, and counts.
 - "Half shows" (`halfShown`): the first time half of what the change brought was on the page. This one is kept with drawing switched off too, where it comes as the page changes after the edit, so the two ways can be set side by side. `built` holds the whole of it for each run: the share of the change on the page, each time what could be seen changed.
@@ -85,9 +85,9 @@ A whole page written over the empty one, the way a model builds something new, h
 node spikes/rig/run.mjs --standin --script spikes/rig/standin-scratch.json --say spikes/rig/standin-scratch-say.json
 ```
 
-One change: 86 lines written out with the write tool. A type, a list of six rows and two small components stand above the page's own function, and in it are a row of buttons drawn from a list written out among them, a grid drawn from the list above, an either-or and a section. On 13 December 2026, the same in four runs: 22 to 24 pieces, none that the page failed on, and the page was never loaded afresh. Nothing could be seen for the first 4.0 of the 7.4 s the typing took: what stands above the page's function draws nothing, and its eight or nine pieces came 0.4 s apart, each waiting out a page that had nothing to say. Then the page built from the top down, and half of it was there 1.2 s before the edit was made. With `PABLO_STREAM=0` before the command the whole page appears 7.7 s in.
+One change: 86 lines written out with the write tool. A type, a list of six rows and two small components stand above the page's own function, and in it are a row of buttons drawn from a list written out among them, a grid drawn from the list above, an either-or and a section. On 13 December 2026, the same in four runs: 22 to 24 pieces, none that the page failed on, and the page was never loaded afresh. Nothing could be seen for the first 4.0 of the 7.4 s the typing took: what stands above the page's function draws nothing, and its eight or nine pieces came 0.4 s apart, each waiting out a page that had nothing to say. Then the page built from the top down, and half of it was there 1.2 s before the edit was made. With `TALKMAN_STREAM=0` before the command the whole page appears 7.7 s in.
 
-`--with FILE` has pi load another extension beside the mode. The mode now asks the model for no written summary of its reasoning by itself (`pi-mode/quiet.ts`, and `PABLO_QUIET=0` asks for it again): the summary was measured to hold an edit back by about a second and deliver it in a burst, while the model reasons the same and costs the same. `spikes/latency/quiet-thinking.ts` is the trial that was measured with, from when the mode did not. A run with a model that is to judge drawing early needs nothing set (it spends money, and needs Jason's say), and the same command after `PABLO_STREAM=0 PABLO_QUIET=0` is the mode with neither:
+`--with FILE` has pi load another extension beside the mode. The mode now asks the model for no written summary of its reasoning by itself (`pi-mode/quiet.ts`, and `TALKMAN_QUIET=0` asks for it again): the summary was measured to hold an edit back by about a second and deliver it in a burst, while the model reasons the same and costs the same. `spikes/latency/quiet-thinking.ts` is the trial that was measured with, from when the mode did not. A run with a model that is to judge drawing early needs nothing set (it spends money, and needs Jason's say), and the same command after `TALKMAN_STREAM=0 TALKMAN_QUIET=0` is the mode with neither:
 
 ```bash
 node spikes/rig/run.mjs --model claude-sonnet-5-5
@@ -95,7 +95,7 @@ node spikes/rig/run.mjs --model claude-sonnet-5-5
 
 ### The one run with a model
 
-Made on 13 December 2026 with Jason's say: the first 70 things said in a session of real work (`--say spikes/latency/real-work-test.json --limit 70`), to Sonnet 5.5, with both, which were switches then (`PABLO_STREAM=1`, and `--with spikes/latency/quiet-thinking.ts`). It cost $0.57 and took 251 s. 49 of the 70 runs changed a file: 30 by an edit, 18 by writing the file out whole, one by both.
+Made on 13 December 2026 with Jason's say: the first 70 things said in a session of real work (`--say spikes/latency/real-work-test.json --limit 70`), to Sonnet 5.5, with both, which were switches then (`TALKMAN_STREAM=1`, and `--with spikes/latency/quiet-thinking.ts`). It cost $0.57 and took 251 s. 49 of the 70 runs changed a file: 30 by an edit, 18 by writing the file out whole, one by both.
 
 - Nothing went wrong. No piece was taken back, the page had no error and was never loaded afresh, no run ended with a file that does not parse, and no edit failed. Each of the 50 edits and writes left what it would have left without the switch: they are `spikes/stream/recorded/work-drawn.json`, typed again in that folder's test.
 - 27 of the 49 changes brought something new that could be seen. Of 16 of those, half was on the page before the edit was made: 0.9 s before it in the middle one, 2.1 s at most, and 0.5 s or more in 11. The whole of it was there before the edit in 12, 0.6 s before in the middle one (worked out from `built`).

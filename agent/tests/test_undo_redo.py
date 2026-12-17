@@ -5,12 +5,12 @@ import asyncio
 
 import pytest
 
-from pablo.director import Director
-from pablo.doc import Doc
-from pablo.ops import Ok, Rethink, Show
-from pablo.prompts import render_context
-from pablo.seen import Effect
-from pablo.turns import Turns, caveats, render
+from talkman.director import Director
+from talkman.doc import Doc
+from talkman.ops import Ok, Rethink, Show
+from talkman.prompts import render_context
+from talkman.seen import Effect
+from talkman.turns import Turns, caveats, render
 from tests.test_director import STARTER, FakeBrain, swap
 from tests.test_seen import changed, look
 
@@ -57,7 +57,7 @@ def test_a_change_that_was_undone_is_told_as_undone_with_what_it_had_done():
     told = render(turns.recent(standing={"s1"}))
     assert told == (
         "designer: make it blue\n"
-        'pablo: made s2 "Blue", which the designer has since undone: it is not in the file or on screen now.'
+        'talkman: made s2 "Blue", which the designer has since undone: it is not in the file or on screen now.'
         " On screen then: color #000000 → #0000ff."
     )
     assert caveats(turns.recent(standing={"s1"})) == {"s2": "undone"}
@@ -111,8 +111,8 @@ async def test_after_an_undo_the_model_is_told_the_change_is_undone(back):
     question = asked()
     assert "<button>Send</button>" in question
     assert 's3: Submit  (undone)' in question and "s2: Send  (on screen)" in question
-    assert 'pablo: made s3 "Submit", which the designer has since undone' in question
-    assert 'pablo: made s2 "Send". On screen:' in question
+    assert 'talkman: made s3 "Submit", which the designer has since undone' in question
+    assert 'talkman: made s2 "Send". On screen:' in question
 
 
 async def test_after_an_undo_the_model_is_told_where_the_designer_is(back):
@@ -144,7 +144,7 @@ async def test_what_was_gone_back_from_stays_undone_after_the_designer_goes_on_f
     await say("make it say done", swap("Send", "Done"))
     await say("hmm")
     question = asked()
-    assert 'pablo: made s3 "Submit", which the designer has since undone' in question
+    assert 'talkman: made s3 "Submit", which the designer has since undone' in question
     assert "now: the designer" not in question
     assert "<button>Done</button>" in question
 
@@ -154,7 +154,7 @@ async def test_going_back_by_asking_marks_what_was_gone_back_from_too(back):
     await two_changes(d, say)
     await say("go back to send", Show("s2"))
     await say("hmm")
-    assert 'pablo: made s3 "Submit", which the designer has since undone' in asked()
+    assert 'talkman: made s3 "Submit", which the designer has since undone' in asked()
 
 
 async def test_a_change_the_designer_undid_is_not_gone_over_again(back):

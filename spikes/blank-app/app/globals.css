@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Dark follows the system, but a part of the page may set its own shade with data-shade, as Pablo's toolbar does. */
+/* Dark follows the system, but a part of the page may set its own shade with data-shade, as Talkman's toolbar does. */
 @custom-variant dark {
   @media (prefers-color-scheme: dark) {
     &:not(:where([data-shade="light"], [data-shade="light"] *)) {

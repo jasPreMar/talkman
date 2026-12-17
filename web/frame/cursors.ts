@@ -1,4 +1,4 @@
-// Pablo's own pointers, shared by Pablo's page and the design's frame so the
+// Talkman's own pointers, shared by Talkman's page and the design's frame so the
 // pointer looks the same wherever it is.
 //
 // They are small drawings given to the browser as cursors, so they move with
@@ -29,7 +29,7 @@ export const CURSORS = {
     "crosshair",
   ),
   /**
-   * While the microphone is open the system's pointer is hidden and Pablo draws
+   * While the microphone is open the system's pointer is hidden and Talkman draws
    * its own in its place (see TALK_POINTER). A browser hides the pointer while a
    * key is held, and the talk key is held: a drawn pointer stays.
    */

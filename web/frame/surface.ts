@@ -41,7 +41,7 @@ type Seen = {
   canvas: Rgba;
   /** The colour of the component's words. Null when it has none to read, or draws them on a colour of its own. */
   text: Rgba | null;
-  /** Pablo's own surface, used when the app's colours give no answer. */
+  /** Talkman's own surface, used when the app's colours give no answer. */
   preferred: Rgba;
 };
 

@@ -8,7 +8,7 @@ const MAX_HEIGHT = 18;
 
 /**
  * The designer's voice as a scrolling row of bars: the newest moment enters on
- * the right. It sits inside the text box while Pablo is listening, in place of
+ * the right. It sits inside the text box while Talkman is listening, in place of
  * the placeholder. Heights are written straight to the DOM, since they change
  * many times a second and must not re-render anything.
  */

@@ -1,6 +1,6 @@
 "use client";
 
-// The page's side of Pablo's local host: workspaces (project folders), their
+// The page's side of Talkman's local host: workspaces (project folders), their
 // sessions (each a branch in its own worktree), and what can be done to them.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { back, dive, pick, readWhere, writeWhere, type Where } from "./trail";
@@ -93,7 +93,7 @@ export function useHost() {
     const { url, token } = connection.current!;
     const response = await fetch(url + route, {
       method,
-      headers: { "x-pablo-token": token, "content-type": "application/json" },
+      headers: { "x-talkman-token": token, "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const result = await response.json().catch(() => null);
@@ -225,7 +225,7 @@ export type Host = ReturnType<typeof useHost>;
 // -- which session this tab is in --------------------------------------------------------
 // Kept in the address, so each tab has its own and a reload keeps it.
 
-const CHANGED = "pablo:session";
+const CHANGED = "talkman:session";
 const watch = (onChange: () => void) => {
   window.addEventListener("popstate", onChange);
   window.addEventListener(CHANGED, onChange);

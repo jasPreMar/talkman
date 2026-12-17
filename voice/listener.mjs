@@ -168,7 +168,7 @@ if (sherpa && (file || program || decibri)) {
     // The microphones there are, for whoever wants to choose: those that can be asked for by a name that lasts.
     if (!program) {
       try {
-        const list = process.env.PABLO_VOICE_MICS ? JSON.parse(process.env.PABLO_VOICE_MICS) : decibri ? decibri.Microphone.devices() : null;
+        const list = process.env.TALKMAN_VOICE_MICS ? JSON.parse(process.env.TALKMAN_VOICE_MICS) : decibri ? decibri.Microphone.devices() : null;
         if (Array.isArray(list)) say({ kind: "devices", list: list.filter((one) => one && one.id && one.name).map((one) => ({ id: String(one.id), name: String(one.name), isDefault: one.isDefault === true })) });
       } catch {
         // None can be said: the machine's own choice is used.

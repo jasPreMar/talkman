@@ -47,7 +47,7 @@ describe("whether the pointer is pointing", () => {
     expect(presence.pointing()).toBe(true);
   });
 
-  it("is not pointing over Pablo's own toolbar, which is off the design", () => {
+  it("is not pointing over Talkman's own toolbar, which is off the design", () => {
     const { presence, seen } = setup();
     presence.moved();
     presence.left();

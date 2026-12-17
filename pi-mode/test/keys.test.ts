@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_KEYS, checked, load, save } from "../keys.ts";
 
-const folder = () => mkdtempSync(join(tmpdir(), "pablo-keys-"));
+const folder = () => mkdtempSync(join(tmpdir(), "talkman-keys-"));
 
 test("with no settings file, pointing is held with the left Option key", () => {
   const dir = folder();

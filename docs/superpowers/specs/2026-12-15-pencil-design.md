@@ -61,7 +61,7 @@ Three throwaway trials, none kept in the repository.
 
 **Send.** While there is ink, one button sits at the bottom middle where the toolbar is: "Send" and a return-key icon, in the ink's pink. The toolbar and the status panel move up to make room. Enter, or a click, sends. Enter is taken only while there is ink and the pencil is on, and not while typing in a field.
 
-**What is sent.** The page takes the picture of what the window shows, with the ink on it and Pablo's own toolbar left out, no more than 1568 pixels on its longer side, as a JPEG. It works out what each stroke was drawn over, at most 12 things in all, with the same record inspecting makes. It posts both to `POST /draw`, which takes up to 4 MB.
+**What is sent.** The page takes the picture of what the window shows, with the ink on it and Talkman's own toolbar left out, no more than 1568 pixels on its longer side, as a JPEG. It works out what each stroke was drawn over, at most 12 things in all, with the same record inspecting makes. It posts both to `POST /draw`, which takes up to 4 MB.
 
 pi is sent, as one message:
 

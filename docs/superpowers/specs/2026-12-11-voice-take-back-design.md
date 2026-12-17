@@ -9,7 +9,7 @@ Speaking is not typing. A thought comes out in pieces with pauses inside it, and
 - **A half-thought is acted on alone.** "Give me a tall gray rectangle with", then "rounded corners", then "and", then "make it very light gray" reached the model as four separate instructions. The model edits on the first, is asked again for each of the others, and sometimes answers a stray "and" in words or undoes something by mistake.
 - **A pause costs time.** The browser waits about 0.7 seconds after the last word before it passes anything on.
 
-The aim: the designer pauses whenever they like, Pablo starts at once on what it has, and if more of the same thought arrives before the change is made, Pablo acts on the whole thought as one change.
+The aim: the designer pauses whenever they like, Talkman starts at once on what it has, and if more of the same thought arrives before the change is made, Talkman acts on the whole thought as one change.
 
 ## What was measured
 
@@ -47,7 +47,7 @@ Jason reruns the five-minute card test on Sonnet after each step. Compared with 
 
 ## Approaches considered
 
-- **A. Choose steer or follow-up by the length of the pause.** In Pablo's mode a run is one reply, so the two are delivered at the same moment. Nothing visible would change.
+- **A. Choose steer or follow-up by the length of the pause.** In Talkman's mode a run is one reply, so the two are delivered at the same moment. Nothing visible would change.
 - **B. Send early and take back.** Chosen by Jason on 2026-12-11.
 - **C. Leave the pause alone and shorten the model's own three seconds** (a leaner way of making edits). Still worth doing, separately.
 - **Stop the reply as soon as the designer starts speaking again.** Rejected: in four runs out of five he was already speaking again while a reply was being written, mostly on a new instruction, so nearly every change would be delayed.
@@ -55,7 +55,7 @@ Jason reruns the five-minute card test on Sonnet after each step. Compared with 
 ## Not included
 
 - No judgement of what the words mean, and no list of filler words.
-- No change to Pablo's mode (`pi-mode/`), to the rules given to the model, or to the model.
+- No change to Talkman's mode (`pi-mode/`), to the rules given to the model, or to the model.
 - No change to how words are handled once an edit has been made.
 
 ## Tests, written first
@@ -66,7 +66,7 @@ With the stand-in model, in the voice trial's own tests:
 - Words that arrive after a tool has started do not stop anything, and are given when the reply ends.
 - Words that arrive during a later reply of the same run do not stop anything.
 - Three pieces arriving one after another during replies end as one change.
-- With Pablo's mode on, a taken-back thought is one undo step.
+- With Talkman's mode on, a taken-back thought is one undo step.
 
 ## My calls, for Jason to check
 
@@ -83,7 +83,7 @@ Step one was built as above, with no limit on how late a reply could be stopped.
 - **It was not faster.** 23 changes against 30 in the baseline (Jason also said about a fifth fewer words). Typical wait 4.3 seconds against 4.8, which is inside the spread between two runs.
 - Counted afterwards over the four earlier runs: with no limit, 43 replies would have been stopped and 190 seconds thrown away. Stopping only replies less than two seconds in: 18 stopped, 26 seconds thrown away.
 
-**Change made:** a reply is stopped only in its first two seconds. Later than that the words wait, as before. `PABLO_VOICE_TAKE_BACK_MS` sets the limit, and 0 never stops a reply.
+**Change made:** a reply is stopped only in its first two seconds. Later than that the words wait, as before. `TALKMAN_VOICE_TAKE_BACK_MS` sets the limit, and 0 never stops a reply.
 
 ## Step two is not worth building
 

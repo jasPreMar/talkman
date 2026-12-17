@@ -6,7 +6,7 @@ import type { Gauge, Usage } from "./protocol";
 
 /** From here a figure is shown as a warning: the limit is getting close. */
 export const WARN_AT = 60;
-/** From here it is shown as danger: Pablo is about to be, or is being, turned away. */
+/** From here it is shown as danger: Talkman is about to be, or is being, turned away. */
 export const DANGER_AT = 85;
 
 export type Tone = "ok" | "warn" | "danger";
@@ -23,7 +23,7 @@ export function inRange(percent: number): number {
 /**
  * The limits worth showing when there is room for `count` of them: the fullest
  * first. Among equals the agent's order stands, which puts first the ones that
- * stop Pablo soonest.
+ * stop Talkman soonest.
  */
 export function fullest(usage: Usage | null, count: number): Gauge[] {
   if (!usage) return [];

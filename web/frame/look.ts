@@ -1,6 +1,6 @@
 // Reads what the page has drawn, and reports what changed since the last look.
 //
-// The reading is the same for a design made in Pablo's canvas and for a page of
+// The reading is the same for a design made in Talkman's canvas and for a page of
 // the designer's own project: it only looks at the DOM. See seen.ts for what is
 // read and how two readings are compared.
 import { withoutModes } from "./modes";
@@ -163,7 +163,7 @@ function ownWords(element: Element): string {
   return squeeze(words);
 }
 
-// Attributes that act through the styles, which are read for themselves, and Pablo's own mark.
+// Attributes that act through the styles, which are read for themselves, and Talkman's own mark.
 const NOT_KEPT = new Set(["class", "style", SOURCE_LINE]);
 const MAX_ATTRS = 24;
 
@@ -261,7 +261,7 @@ export function createReader(root: Element) {
 
   /** Every element under the root, as it is drawn now. `beyond` counts what a very large page left unread. */
   return function read(): { facts: Facts[]; beyond: number } {
-    // Pablo's own pointer changes the cursor over every element while it selects, is talked
+    // Talkman's own pointer changes the cursor over every element while it selects, is talked
     // to, or rests. That is not the design's doing, so the design is read without it.
     return withoutModes(document.documentElement, readNow);
   };
