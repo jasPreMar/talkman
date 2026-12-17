@@ -15,7 +15,7 @@ const TIERS = {
 
 /** A folder with a file to change in it, and the tier settings beside it. */
 function place(tiers = TIERS) {
-  const cwd = mkdtempSync(join(tmpdir(), "pablo-route-"));
+  const cwd = mkdtempSync(join(tmpdir(), "talkman-route-"));
   writeFileSync(join(cwd, "a.txt"), "red\n");
   const settings = join(cwd, "tiers.json");
   writeFileSync(settings, typeof tiers === "string" ? tiers : JSON.stringify(tiers));
@@ -29,7 +29,7 @@ const script = [
 
 test("each ask goes to the model that plays its tier, told how hard to think", async () => {
   const { cwd, settings } = place();
-  const pi = await start({ cwd, script, models: MODELS, model: ["pablo", "auto"], args: ["--pablo"], env: { PABLO_TIERS: settings } });
+  const pi = await start({ cwd, script, models: MODELS, model: ["talkman", "auto"], args: ["--talkman"], env: { TALKMAN_TIERS: settings } });
   try {
     await pi.prompt("make it blue");
     await pi.prompt("add a footer");
@@ -45,7 +45,7 @@ test("a run stays with the model it began on, whatever is asked next", async () 
   // The first run's edit cannot be made (the file does not hold what it looks for), so the model is asked
   // again within the run: after the edit's result, not after words of the person's.
   const { cwd, settings } = place();
-  const pi = await start({ cwd, script, models: MODELS, model: ["pablo", "auto"], args: ["--pablo"], env: { PABLO_TIERS: settings } });
+  const pi = await start({ cwd, script, models: MODELS, model: ["talkman", "auto"], args: ["--talkman"], env: { TALKMAN_TIERS: settings } });
   try {
     await pi.prompt("redesign this page");
     await pi.prompt("make it blue");
@@ -57,7 +57,7 @@ test("a run stays with the model it began on, whatever is asked next", async () 
 
 test("a tier that is not set is played by the nearest one that is", async () => {
   const { cwd, settings } = place({ standard: TIERS.standard });
-  const pi = await start({ cwd, script, models: MODELS, model: ["pablo", "auto"], args: ["--pablo"], env: { PABLO_TIERS: settings } });
+  const pi = await start({ cwd, script, models: MODELS, model: ["talkman", "auto"], args: ["--talkman"], env: { TALKMAN_TIERS: settings } });
   try {
     await pi.prompt("make it blue");
     assert.equal(pi.requests()[0].model, "middle");
@@ -68,7 +68,7 @@ test("a tier that is not set is played by the nearest one that is", async () => 
 
 test("a judge that pi cannot reach holds nothing up: the rule says in its place", async () => {
   const { cwd, settings } = place({ ...TIERS, judge: { provider: "nowhere", model: "no-judge", within: 200 } });
-  const pi = await start({ cwd, script, models: MODELS, model: ["pablo", "auto"], args: ["--pablo"], env: { PABLO_TIERS: settings } });
+  const pi = await start({ cwd, script, models: MODELS, model: ["talkman", "auto"], args: ["--talkman"], env: { TALKMAN_TIERS: settings } });
   try {
     await pi.prompt("make it blue");
     await pi.prompt("add a footer");
@@ -80,7 +80,7 @@ test("a judge that pi cannot reach holds nothing up: the rule says in its place"
 
 test("a tier played by a model that is not there is said plainly, and nothing is asked of any model", async () => {
   const { cwd, settings } = place({ fast: { provider: "standin", model: "gone" } });
-  const pi = await start({ cwd, script, models: MODELS, model: ["pablo", "auto"], args: ["--pablo"], env: { PABLO_TIERS: settings } });
+  const pi = await start({ cwd, script, models: MODELS, model: ["talkman", "auto"], args: ["--talkman"], env: { TALKMAN_TIERS: settings } });
   try {
     const { records } = await pi.prompt("make it blue");
     assert.equal(pi.requests().length, 0);
@@ -92,7 +92,7 @@ test("a tier played by a model that is not there is said plainly, and nothing is
 
 test("settings that cannot be used are said once, and pi runs as it did", async () => {
   const { cwd, settings } = place("{ not json");
-  const pi = await start({ cwd, script, models: MODELS, args: ["--pablo"], env: { PABLO_TIERS: settings } });
+  const pi = await start({ cwd, script, models: MODELS, args: ["--talkman"], env: { TALKMAN_TIERS: settings } });
   try {
     const { records } = await pi.prompt("make it blue");
     assert.equal(pi.requests()[0].model, "small");
@@ -104,7 +104,7 @@ test("settings that cannot be used are said once, and pi runs as it did", async 
 
 test("with another model chosen nothing is different: the model chosen is the model asked", async () => {
   const { cwd } = place();
-  const pi = await start({ cwd, script, models: MODELS, model: ["standin", "middle"], args: ["--pablo"], env: { PABLO_TIERS: undefined } });
+  const pi = await start({ cwd, script, models: MODELS, model: ["standin", "middle"], args: ["--talkman"], env: { TALKMAN_TIERS: undefined } });
   try {
     await pi.prompt("make it blue");
     assert.deepEqual(pi.requests().map((request) => request.model), ["middle"]);

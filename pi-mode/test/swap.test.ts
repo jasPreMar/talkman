@@ -8,7 +8,7 @@ import { swapIn, swapping } from "../stream/swap.ts";
 
 /** A folder with a file in it, and a second folder to write beside in. */
 function folder() {
-  const dir = mkdtempSync(join(tmpdir(), "pablo-swap-"));
+  const dir = mkdtempSync(join(tmpdir(), "talkman-swap-"));
   const path = join(dir, "app", "page.tsx");
   mkdirSync(join(dir, "app"));
   writeFileSync(path, "old\n");

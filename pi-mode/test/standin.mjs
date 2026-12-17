@@ -11,8 +11,6 @@
 //   { "calls": [{ "name", "arguments" }, ...] }       any tool calls, in one reply
 //   { "fail": "why" }                                 no reply: the service refuses the request, with this reason
 //
-// Any reply may also have "wait": ms, a wait before that one reply is answered, as a slow model's.
-//
 // The first entry whose words are in what was asked since the model last spoke is used, and its replies are
 // given in order, one for each time the model is asked within that run. Past the end, and when nothing
 // matches, it says "ok".
@@ -68,7 +66,6 @@ export function serve(script, { log, delay = 0, typing = 0, quiet = 0, headers =
     const reply = answer(script, body.messages ?? []);
     if (log) appendFileSync(log, `${JSON.stringify({ model: body.model, effort: body.reasoning_effort, tools: (body.tools ?? []).map((tool) => tool.function?.name), messages: body.messages, reply })}\n`);
     if (delay) await new Promise((done) => setTimeout(done, delay));
-    if (reply.wait) await new Promise((done) => setTimeout(done, reply.wait));
     if (reply.fail) {
       response.writeHead(400, { "Content-Type": "application/json" });
       response.end(JSON.stringify({ error: { message: reply.fail, type: "invalid_request_error" } }));

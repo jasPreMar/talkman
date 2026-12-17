@@ -18,12 +18,12 @@ afterEach(() => {
 
 /** An app's folder with one file in it, and where its records are kept. */
 function folder() {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "pablo-record-")));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "talkman-record-")));
   open.push(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "app", "page.tsx");
   mkdirSync(join(dir, "app"));
   writeFileSync(path, OLD);
-  return { dir, path, beside: join(dir, "node_modules", ".cache", "pablo") };
+  return { dir, path, beside: join(dir, "node_modules", ".cache", "talkman") };
 }
 
 /** A process that has ended: what a pi that was killed is known by. It started a moment ago. */
@@ -186,11 +186,11 @@ test("a record from before the machine was last started is of a pi that is gone,
 test("the record goes with the app's folder: in a copy of the app it is the copy's file that is put back", () => {
   const { dir, path, beside } = folder();
   write(new Records(beside, dir, gone()), path, OLD, PART);
-  const copy = realpathSync(mkdtempSync(join(tmpdir(), "pablo-record-copy-")));
+  const copy = realpathSync(mkdtempSync(join(tmpdir(), "talkman-record-copy-")));
   open.push(() => rmSync(copy, { recursive: true, force: true }));
   cpSync(dir, copy, { recursive: true });
   const copied = join(copy, "app", "page.tsx");
-  assert.deepEqual(new Records(join(copy, "node_modules", ".cache", "pablo"), copy).recover(), { back: [copied], left: [] });
+  assert.deepEqual(new Records(join(copy, "node_modules", ".cache", "talkman"), copy).recover(), { back: [copied], left: [] });
   assert.equal(readFileSync(copied, "utf8"), OLD);
   assert.equal(readFileSync(path, "utf8"), PART, "the file it was copied from is for its own app's pi");
   assert.equal(kept(beside)!.length, 1);
@@ -198,7 +198,7 @@ test("the record goes with the app's folder: in a copy of the app it is the copy
 
 test("a file outside the app's folder is known by its whole path", () => {
   const { dir, beside } = folder();
-  const outside = realpathSync(mkdtempSync(join(tmpdir(), "pablo-record-outside-")));
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), "talkman-record-outside-")));
   open.push(() => rmSync(outside, { recursive: true, force: true }));
   const path = join(outside, "notes.ts");
   writeFileSync(path, OLD);

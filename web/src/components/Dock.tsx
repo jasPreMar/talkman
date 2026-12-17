@@ -37,7 +37,7 @@ type Props = {
   onPointed: (handler: (hover: PointTarget | null) => void) => void;
   /** Called as the designer types, so a pointer resting on the design stays showing meanwhile. */
   onTyping: () => void;
-  /** How close Pablo is to the model service's limits. Null until the agent has said. */
+  /** How close Talkman is to the model service's limits. Null until the agent has said. */
   usage: Usage | null;
   /** Which model does each kind of work, and what can be chosen. Null until the agent has said. */
   models: Models | null;
@@ -242,7 +242,7 @@ export function Dock({ inputRef, history, ...props }: Props) {
             </>
           ) : (
             // The main action in speak mode. It names its own shortcut, and while
-            // Pablo is listening it shows the voice instead.
+            // Talkman is listening it shows the voice instead.
             <button
               type="button"
               disabled={props.disabled || props.connecting}

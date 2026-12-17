@@ -1,7 +1,7 @@
 // A measuring aid, not part of the mode: it writes down when each part of a run happened, so that
 // `breakdown.cjs` can say where the time went. Load it beside the mode:
 //
-//   ~/code/pablo/pablo -e ~/code/pablo/spikes/latency/timing.ts
+//   ~/code/talkman/talkman -e ~/code/talkman/spikes/latency/timing.ts
 //
 // It changes nothing about a run. Each time the model is asked, the moments of that request are kept: sent,
 // the service's answer began, the first word of each kind (reasoning, words, a tool call), each tool call

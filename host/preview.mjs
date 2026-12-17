@@ -1,6 +1,6 @@
 // A preview of one component: a page of its own in the project.
 //
-// Pablo can pull a component out of the running app only while the app is
+// Talkman can pull a component out of the running app only while the app is
 // drawing it. For every other component it adds a small page to the session's
 // copy of the project that draws just that component. The project's own dev
 // server serves the page, so the component has the project's real styles,
@@ -9,13 +9,13 @@
 // depends on the framework: each one adds a page in its own way, so each has a
 // small recipe. With no recipe that fits, the project gets no previews.
 //
-// Previews live in folders named `pablo-preview` and are kept out of git, so
+// Previews live in folders named `talkman-preview` and are kept out of git, so
 // they are never committed or merged into the designer's project.
 import fs from "node:fs";
 import path from "node:path";
 import { git } from "./git.mjs";
 
-export const PREVIEW_DIR = "pablo-preview";
+export const PREVIEW_DIR = "talkman-preview";
 
 /** Lines kept on each side of a use, so the agent sees what the app passes the component. */
 const AROUND = 8;
@@ -54,14 +54,14 @@ const REACT_RULES = [
 ].join("\n");
 
 /**
- * The page around a React preview. Pablo writes this part, so that what the
+ * The page around a React preview. Talkman writes this part, so that what the
  * framework needs of a page is right by construction and the agent only has to
  * write what is drawn.
  */
-const reactPage = (from, client) => `${client ? '"use client";\n' : ""}// Written by Pablo: a page that draws one component by itself. It is not part of the project.
+const reactPage = (from, client) => `${client ? '"use client";\n' : ""}// Written by Talkman: a page that draws one component by itself. It is not part of the project.
 import Preview from "${from}";
 
-export default function PabloPreview() {
+export default function TalkmanPreview() {
   // Alone on a page, a component's outer box would stretch across it. This holds it to its own width.
   return (
     <div style={{ width: "fit-content" }}>
@@ -72,9 +72,9 @@ export default function PabloPreview() {
 `;
 
 /**
- * How the project in `appDir` adds a page, or null when Pablo does not know.
+ * How the project in `appDir` adds a page, or null when Talkman does not know.
  * `place` says where the agent's file goes (`file`), the address the preview
- * is then served at (`url`), and the files around it that Pablo writes itself
+ * is then served at (`url`), and the files around it that Talkman writes itself
  * (`scaffold`). `rules` is what the agent's file must be, in words.
  */
 export function recipeFor(appDir) {
@@ -165,7 +165,7 @@ export function findUses(root, files, names, skip) {
 export function describePreview({ root, appDir, file, names, files }) {
   const recipe = appDir ? recipeFor(appDir) : null;
   if (!recipe) {
-    return { supported: false, reason: "Pablo does not know how to add a preview page to this kind of project yet." };
+    return { supported: false, reason: "Talkman does not know how to add a preview page to this kind of project yet." };
   }
   const placed = recipe.place(slugFor(file));
   return {
@@ -196,13 +196,13 @@ export async function keepOutOfGit(root) {
   if (current.split("\n").includes(rule)) return;
   fs.mkdirSync(path.dirname(rules), { recursive: true });
   const gap = current && !current.endsWith("\n") ? "\n" : "";
-  fs.appendFileSync(rules, `${gap}# Pablo's previews of single components\n${rule}\n`);
+  fs.appendFileSync(rules, `${gap}# Talkman's previews of single components\n${rule}\n`);
 }
 
 /** Put a preview's file where the project will serve it. Resolves with its address. */
 export async function writePreview({ root, appDir, file, code }) {
   const recipe = appDir ? recipeFor(appDir) : null;
-  if (!recipe) throw new Error("Pablo does not know how to add a preview page to this kind of project yet.");
+  if (!recipe) throw new Error("Talkman does not know how to add a preview page to this kind of project yet.");
   const placed = recipe.place(slugFor(file));
   // Before the files exist, so they are never seen as changes.
   await keepOutOfGit(root);

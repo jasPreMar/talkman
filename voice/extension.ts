@@ -1,4 +1,4 @@
-// Pablo's hearing: speak, and what was said reaches pi as if it had been typed. `/voice` switches it on and off.
+// Talkman's hearing: speak, and what was said reaches pi as if it had been typed. `/voice` switches it on and off.
 //
 // The microphone is heard from pi's own process, so the terminal is what macOS asks about, and a model on this
 // machine turns the sound into words (listener.mjs, in a thread of its own). Each time the speaker goes quiet
@@ -11,45 +11,45 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
+import { talkmanHome } from "./home.mjs";
 import { Turn } from "./turn.mjs";
 
 const STATUS = "voice";
-/** What Pablo mode says on pi's shared events when it is switched on or off: `{ on, ctx, until }`. */
-const MODE = "pablo:mode";
-/** What Pablo mode says on pi's shared events when a page says something: what the page said, with its `type`. */
-const PAGE = "pablo:page";
+/** What Talkman mode says on pi's shared events when it is switched on or off: `{ on, ctx, until }`. */
+const MODE = "talkman:mode";
+/** What Talkman mode says on pi's shared events when a page says something: what the page said, with its `type`. */
+const PAGE = "talkman:page";
 /**
  * What is said on pi's shared events when listening starts or stops, or the computer starts or stops being heard:
  * `{ on, computer }`. `computer` is "on", "off", or "none" when this machine has no way to hear what it plays.
  */
-const SET = "pablo:voice";
+const SET = "talkman:voice";
 /** What is kept in the session for each stretch of speech: its words and its times. */
 const HEARD = "voice-heard";
 /** What is kept each time words that waited are given to pi together: the pieces, and when. */
 const GIVEN = "voice-given";
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** Where the model that turns sound into words is kept: outside the repository. `setup.sh` fetches it. */
-const MODEL = process.env.PABLO_VOICE_MODEL ?? join(process.env.PABLO_VOICE_MODELS ?? join(homedir(), ".pablo", "models"), "nemotron-560");
+const MODEL = process.env.TALKMAN_VOICE_MODEL ?? join(process.env.TALKMAN_VOICE_MODELS ?? join(talkmanHome(), "models"), "nemotron-560");
 /** How long the voice must be quiet, in milliseconds, for what was said to be given to pi. */
-const QUIET_MS = Number(process.env.PABLO_VOICE_QUIET_MS ?? 400);
+const QUIET_MS = Number(process.env.TALKMAN_VOICE_QUIET_MS ?? 400);
 /** How loud a moment must be to count as voice, from 0 to 1. */
-const LEVEL = Number(process.env.PABLO_VOICE_LEVEL ?? 0.015);
+const LEVEL = Number(process.env.TALKMAN_VOICE_LEVEL ?? 0.015);
 /** A recording to play in place of the microphone. For the tests. */
-const RECORDING = process.env.PABLO_VOICE_FILE;
+const RECORDING = process.env.TALKMAN_VOICE_FILE;
 /**
  * The program that writes what the computer plays to its output (tap/, built by `setup.sh` and kept outside the
  * repository). Only macOS has one, unless another is named here.
  */
-const TAP = process.env.PABLO_VOICE_TAP ?? (process.platform === "darwin" ? join(homedir(), ".pablo", "bin", "tap") : null);
+const TAP = process.env.TALKMAN_VOICE_TAP ?? (process.platform === "darwin" ? join(talkmanHome(), "bin", "tap") : null);
 /**
  * A door for words that were not spoken: with a port named here (0 is any free one), words posted to it on this
  * machine are taken as heard. The tests and the test rig say their words through it. Not open otherwise.
  */
-const DOOR = process.env.PABLO_VOICE_PORT;
+const DOOR = process.env.TALKMAN_VOICE_PORT;
 /** The most of the words being said that the footer shows: their end. */
 const SHOWN = 60;
 /**
@@ -57,7 +57,7 @@ const SHOWN = 60;
  * Stopping throws the reply's work away. Tried without a limit, a five-minute session lost 23 seconds that way,
  * most of it in replies stopped five to nine seconds in. 0 never stops a reply.
  */
-const TAKE_BACK_MS = Number(process.env.PABLO_VOICE_TAKE_BACK_MS ?? 2000);
+const TAKE_BACK_MS = Number(process.env.TALKMAN_VOICE_TAKE_BACK_MS ?? 2000);
 /** The most one stretch of speech may hold. */
 const MAX_BYTES = 20_000;
 /** How often a pi that is listening looks whether it is still the one that hears, in milliseconds. */
@@ -275,12 +275,12 @@ export default function voice(pi: ExtensionAPI): void {
   /** Why the listening could not go on, in words for the person, with what to do about it. */
   function trouble(why: string, detail: string): string {
     const setup = `sh ${join(HERE, "setup.sh")}`;
-    if (why === "packages") return `Pablo cannot hear yet: its packages are not here. Run this once, then /voice: ${setup}`;
-    if (why === "model") return `Pablo cannot hear yet: the model that turns sound into words is not on this machine. Run this once (a 465 MB download), then /voice: ${setup}`;
-    if (why === "tap") return `Pablo cannot hear the computer yet: the program that taps its sound is not built. Run this once, then /voice computer: ${setup}`;
-    if (why === "program") return `Pablo can no longer hear the computer: ${detail}. If macOS asked whether to allow recording of system audio, allow it in System Settings, Privacy & Security, then /voice computer.`;
-    if (why === "silent") return `Pablo is listening, and ${detail}. Allow this terminal the microphone in System Settings, Privacy & Security, Microphone. Then quit the terminal, open it again, and start Pablo.`;
-    return `Pablo cannot hear: ${detail}`;
+    if (why === "packages") return `Talkman cannot hear yet: its packages are not here. Run this once, then /voice: ${setup}`;
+    if (why === "model") return `Talkman cannot hear yet: the model that turns sound into words is not on this machine. Run this once (a 465 MB download), then /voice: ${setup}`;
+    if (why === "tap") return `Talkman cannot hear the computer yet: the program that taps its sound is not built. Run this once, then /voice computer: ${setup}`;
+    if (why === "program") return `Talkman can no longer hear the computer: ${detail}. If macOS asked whether to allow recording of system audio, allow it in System Settings, Privacy & Security, then /voice computer.`;
+    if (why === "silent") return `Talkman is listening, and ${detail}. Allow this terminal the microphone in System Settings, Privacy & Security, Microphone. Then quit the terminal, open it again, and start Talkman.`;
+    return `Talkman cannot hear: ${detail}`;
   }
 
   /**
@@ -355,7 +355,7 @@ export default function voice(pi: ExtensionAPI): void {
       return void ctx.ui.notify("No longer hearing the computer.", "info");
     }
     if (tap) return;
-    if (!TAP) return void ctx.ui.notify("Pablo cannot hear the computer on this machine.", "warning");
+    if (!TAP) return void ctx.ui.notify("Talkman cannot hear the computer on this machine.", "warning");
     if (!existsSync(TAP)) return void ctx.ui.notify(trouble("tap", TAP), "warning");
     if (!on) await listen(true, ctx);
     if (!on) return;
@@ -370,7 +370,7 @@ export default function voice(pi: ExtensionAPI): void {
   /** Sets whether the computer is heard while pi listens, without starting to listen: for a page's switch while the microphone is off. */
   function want(next: boolean, ctx: ExtensionContext) {
     if (on) return computer(next, ctx);
-    if (next && (!TAP || !existsSync(TAP))) return void ctx.ui.notify(TAP ? trouble("tap", TAP) : "Pablo cannot hear the computer on this machine.", "warning");
+    if (next && (!TAP || !existsSync(TAP))) return void ctx.ui.notify(TAP ? trouble("tap", TAP) : "Talkman cannot hear the computer on this machine.", "warning");
     wanted = next;
     tell();
   }
@@ -461,7 +461,7 @@ export default function voice(pi: ExtensionAPI): void {
     },
   });
 
-  // Pablo mode says when it is switched on or off, and listening goes with it. `/voice` still switches it alone.
+  // Talkman mode says when it is switched on or off, and listening goes with it. `/voice` still switches it alone.
   pi.events.on(MODE, (data) => {
     const { on: mode, ctx, until } = data as { on: boolean; ctx: ExtensionContext; until: Promise<unknown>[] };
     // A pi that was muted when its mode ends has kept its turn until now.

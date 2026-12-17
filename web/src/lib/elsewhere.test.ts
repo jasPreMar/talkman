@@ -47,7 +47,7 @@ describe("the file a component is written in", () => {
   it("uses the file the page saw the component come from", () => {
     const files = ["src/App.vue", "src/parts/Footer.vue", "src/other/Footer.vue"];
     expect(
-      resolveComponent(files, "src/App.vue", hint({ component: "Footer", file: "/Users/me/.pablo/worktrees/oslo/src/other/Footer.vue" })),
+      resolveComponent(files, "src/App.vue", hint({ component: "Footer", file: "/Users/me/.talkman/worktrees/oslo/src/other/Footer.vue" })),
     ).toBe("src/other/Footer.vue");
   });
 

@@ -1,7 +1,7 @@
 // Which app of a project to run.
 //
 // A project may be one app, or a workspace holding several apps and the
-// packages they share. Pablo runs one app at a time: the one that owns the file
+// packages they share. Talkman runs one app at a time: the one that owns the file
 // the designer picked. That is the nearest folder above the file with a dev
 // server of its own. A file in a shared package belongs to an app that uses the
 // package. A script at the top of a workspace that starts every app at once is
@@ -239,7 +239,7 @@ export function startingApp(root, hint = "") {
   const choices = inside.length ? inside : apps;
   if (choices.length === 1) return asApp(choices[0], root);
   if (choices.length > 1) return null;
-  // No dev server that Pablo recognises. A dev script of any kind is still the project's own way to run.
+  // No dev server that Talkman recognises. A dev script of any kind is still the project's own way to run.
   const scripted = all.find((item) => item.script);
   return scripted ? asApp(scripted, root) : staticApp(root, hint, null);
 }

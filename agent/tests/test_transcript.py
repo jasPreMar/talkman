@@ -1,4 +1,4 @@
-from pablo.transcript import MAX_NEW_WORDS, Transcript
+from talkman.transcript import MAX_NEW_WORDS, Transcript
 
 
 def test_only_words_after_handled_are_new():

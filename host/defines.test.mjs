@@ -7,7 +7,7 @@ import { findDefinitions } from "./defines.mjs";
 
 /** A throwaway project folder holding these files. */
 const project = (files) => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pablo-defines-")));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "talkman-defines-")));
   for (const [name, text] of Object.entries(files)) {
     const full = path.join(root, name);
     fs.mkdirSync(path.dirname(full), { recursive: true });

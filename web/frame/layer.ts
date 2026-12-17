@@ -1,9 +1,9 @@
-// Pablo's layer on a page Pablo did not build.
+// Talkman's layer on a page Talkman did not build.
 //
 // A project session shows the project's own page, served by its own dev server.
-// This script is added to that page on its way through Pablo's proxy. It gives
+// This script is added to that page on its way through Talkman's proxy. It gives
 // the page what the scratch canvas has: pointing and selecting, measurements,
-// Pablo's keys, and a way to say that an edit broke something. It knows nothing
+// Talkman's keys, and a way to say that an edit broke something. It knows nothing
 // about the framework the page was built with: it only looks at the DOM.
 import { createErrorWatch } from "./errors";
 import { forwardKeys } from "./keys";
@@ -105,7 +105,7 @@ function start() {
   post({ type: "ready" });
 }
 
-// Only inside Pablo's canvas, and only once the page has settled: adding
+// Only inside Talkman's canvas, and only once the page has settled: adding
 // anything to a page while its framework is still starting up can upset it.
 if (window.top !== window) {
   const settled = () => window.setTimeout(start, 250);

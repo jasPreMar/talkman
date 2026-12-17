@@ -1,11 +1,11 @@
-// What Pablo's own pointer puts on the design's page to say what it is doing: selecting, being
+// What Talkman's own pointer puts on the design's page to say what it is doing: selecting, being
 // talked to, put away for not moving. Each changes the cursor over every element. They are
-// Pablo's, not the design's, so the design is read with them taken off.
+// Talkman's, not the design's, so the design is read with them taken off.
 
 export const MODES = {
-  talking: "data-pablo-talking",
-  idle: "data-pablo-idle",
-  selecting: "data-pablo-selecting",
+  talking: "data-talkman-talking",
+  idle: "data-talkman-idle",
+  selecting: "data-talkman-selecting",
 } as const;
 
 type Marked = {

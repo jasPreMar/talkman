@@ -5,10 +5,10 @@ import asyncio
 
 import pytest
 
-from pablo.director import Director
-from pablo.ops import Edit, Fine, Say
-from pablo.pointing import Target
-from pablo.turns import render
+from talkman.director import Director
+from talkman.ops import Edit, Fine, Say
+from talkman.pointing import Target
+from talkman.turns import render
 from tests.test_director import STARTER, FakeBrain, swap
 
 
@@ -149,7 +149,7 @@ async def test_a_change_made_on_going_over_a_message_that_was_let_pass_is_shown(
         await asyncio.sleep(0.001)
     from tests.test_seen import changed, look
 
-    brain.rethink_script = [[__import__("pablo.ops", fromlist=["Done"]).Done()]]
+    brain.rethink_script = [[__import__("talkman.ops", fromlist=["Done"]).Done()]]
     d.on_tried({"n": of(sent, "try")[-1]["n"], "ok": True, **look([changed(text="Send", words=["Go", "Send"])], id="try", since="base")})
     await settle(d)
     assert of(sent, "state")[-1]["code"] == "<button>Send</button>\n" and not of(sent, "cant")
@@ -164,7 +164,7 @@ async def test_when_nothing_comes_of_a_message_the_designer_is_told_and_offered_
     (cant,) = of(sent, "cant")
     assert cant["words"] == "make it pop" and cant["text"]
     assert [option["id"] for option in cant["options"]] == ["again", "harder"]
-    assert "pablo: told the designer nothing was changed" in render(d.turns.recent())
+    assert "talkman: told the designer nothing was changed" in render(d.turns.recent())
 
 
 async def test_a_change_that_could_not_be_made_is_told_once_with_what_to_do(desk):
@@ -246,7 +246,7 @@ async def test_what_changed_outside_what_was_pointed_at_is_told_to_the_designer_
 
     d, brain, sent = desk
     brain.fast_script = [[swap("Go", "Send")]]
-    brain.judge_script = [[__import__("pablo.ops", fromlist=["Ok"]).Ok()]]
+    brain.judge_script = [[__import__("talkman.ops", fromlist=["Ok"]).Ok()]]
     button = Target(id=4, line=1, tag="button", text="Go", src="<button>Go</button>", key="0/1", box=(10.0, 20.0, 84.0, 36.0))
     d.on_typed("make this say send", button)
     await d.wait_idle()
@@ -268,7 +268,7 @@ async def test_what_changed_outside_what_was_pointed_at_is_told_to_the_designer_
 
 
 async def test_the_model_is_told_the_size_of_what_was_pointed_at(desk):
-    from pablo.prompts import render_context
+    from talkman.prompts import render_context
 
     d, brain, sent = desk
     brain.fast_script = [[]]

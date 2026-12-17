@@ -1,9 +1,9 @@
 {
-  "name": "pablo-pi-mode",
+  "name": "talkman-pi-mode",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Pablo as a mode of the pi coding agent: small changes to a running app, one undoable step for each thing asked.",
+  "description": "Talkman as a mode of the pi coding agent: small changes to a running app, one undoable step for each thing asked.",
   "keywords": ["pi-package"],
   "pi": {
     "extensions": ["./extension.ts", "../voice/extension.ts"]

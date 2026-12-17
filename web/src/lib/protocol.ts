@@ -1,8 +1,8 @@
 // Messages exchanged with the agent over LiveKit text streams.
-// Agent to browser on `pablo.agent`, browser to agent on `pablo.client`.
+// Agent to browser on `talkman.agent`, browser to agent on `talkman.client`.
 
-export const TOPIC_FROM_AGENT = "pablo.agent";
-export const TOPIC_TO_AGENT = "pablo.client";
+export const TOPIC_FROM_AGENT = "talkman.agent";
+export const TOPIC_TO_AGENT = "talkman.client";
 
 export type StateKind = "start" | "edit" | "jump" | "repair";
 
@@ -21,7 +21,7 @@ export type StateFields = {
 };
 
 // "checking": a change went wrong and is being gone over again, out of sight.
-/** Nothing came of a message: what it was, what Pablo says of it, and what is offered. */
+/** Nothing came of a message: what it was, what Talkman says of it, and what is offered. */
 export type Cant = {
   turn: number;
   words: string;
@@ -69,7 +69,7 @@ export type AgentMessage =
   | { t: "try"; n: number; base: string; code: string }
   | { t: "replay" }
   | { t: "heard"; seg: number; text: string; final: boolean }
-  // `open` is there when Pablo is saying the change belongs to another component: which one,
+  // `open` is there when Talkman is saying the change belongs to another component: which one,
   // with the designer's words and what they pointed at, to take along if they open it.
   | { t: "say"; text: string; open?: OpenHint; words?: string; about?: PointTarget }
   | { t: "activity"; status: ActivityStatus; detail: string }
@@ -82,7 +82,7 @@ export type AgentMessage =
   | { t: "problem"; text: string }
   // The answer to a `preview` request: the file's text, or why it could not be written.
   | { t: "preview"; n: number; code?: string; error?: string }
-  // How close Pablo is to each of the model service's limits. Sent when it changes.
+  // How close Talkman is to each of the model service's limits. Sent when it changes.
   | ({ t: "usage" } & Usage)
   // Which model does each kind of work, and what can be chosen in its place. Sent when it changes.
   | ({ t: "models" } & Models);
@@ -100,12 +100,12 @@ export type Gauge = {
   amount: string;
   /** What the amount is counted over, such as "last minute". */
   span: string;
-  /** The figure is Pablo's own count, not one the service gave. */
+  /** The figure is Talkman's own count, not one the service gave. */
   own: boolean;
 };
 
 export type Usage = {
-  /** Every limit of the models in use, the ones that stop Pablo soonest first. */
+  /** Every limit of the models in use, the ones that stop Talkman soonest first. */
   gauges: Gauge[];
   /** The project's monthly credits, shared by every model. `used` is null when the service has not said. */
   credits: { out: boolean; used: number | null };

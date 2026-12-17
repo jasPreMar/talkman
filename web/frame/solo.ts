@@ -15,9 +15,9 @@ import { chooseSurface, type Rgba } from "./surface";
 
 type Post = (message: Record<string, unknown>) => void;
 
-export const ON = "data-pablo-solo";
-const ROOT = "data-pablo-solo-root";
-const PATH = "data-pablo-solo-path";
+export const ON = "data-talkman-solo";
+const ROOT = "data-talkman-solo-root";
+const PATH = "data-talkman-solo-path";
 /** Room kept clear around a component too large to centre. */
 const EDGE = 32;
 
@@ -164,7 +164,7 @@ const cssOf = ([r, g, b]: Rgba) => `rgb(${Math.round(r)} ${Math.round(g)} ${Math
 
 /**
  * The colour to show these elements on: what the app has behind them. Read
- * while the page is as the app drew it, with nothing of Pablo's hiding it.
+ * while the page is as the app drew it, with nothing of Talkman's hiding it.
  */
 function surfaceFor(roots: Element[], preferred: string): string {
   const first = roots[0];
@@ -195,7 +195,7 @@ export function setupSolo(post: Post) {
   // component visible again shows it and what is in it, while anything the
   // component itself hides stays hidden.
   style.textContent = `
-    html[${ON}], html[${ON}] body { background: var(--pablo-surface, #fff) !important; }
+    html[${ON}], html[${ON}] body { background: var(--talkman-surface, #fff) !important; }
     html[${ON}] body { visibility: hidden !important; }
     html[${ON}] [${ROOT}] { visibility: visible !important; }
     /* Moved out of its place, the component must not be clipped by what holds it. */
@@ -216,7 +216,7 @@ export function setupSolo(post: Post) {
    * Shift a component without its own animation running. A component that
    * animates all its properties would glide to its new place, and be measured
    * part of the way there: the next correction then overshoots, and it bounces
-   * around the page. Moving it is Pablo's doing and no part of the design, so
+   * around the page. Moving it is Talkman's doing and no part of the design, so
    * it happens at once, and whatever transition the component has is put back.
    */
   const shiftTo = (root: Element, value: string) => {
@@ -278,7 +278,7 @@ export function setupSolo(post: Post) {
         parent.setAttribute(PATH, "");
       }
     }
-    document.documentElement.style.setProperty("--pablo-surface", surface);
+    document.documentElement.style.setProperty("--talkman-surface", surface);
     document.documentElement.setAttribute(ON, "");
     coloured = colours(roots[0]);
   };
@@ -293,12 +293,12 @@ export function setupSolo(post: Post) {
     const now = colours(live[0]);
     if (!sure && now === coloured) return;
     coloured = now;
-    // Pablo's own surface is lifted for the reading and put straight back, before anything is drawn.
+    // Talkman's own surface is lifted for the reading and put straight back, before anything is drawn.
     document.documentElement.removeAttribute(ON);
     const surface = surfaceFor(live, wanted.surface);
     document.documentElement.setAttribute(ON, "");
-    if (document.documentElement.style.getPropertyValue("--pablo-surface") !== surface) {
-      document.documentElement.style.setProperty("--pablo-surface", surface);
+    if (document.documentElement.style.getPropertyValue("--talkman-surface") !== surface) {
+      document.documentElement.style.setProperty("--talkman-surface", surface);
     }
   };
 

@@ -1,6 +1,6 @@
 // What is drawn, and what changed.
 //
-// Pablo changes code, and code is not what the designer looks at. After every
+// Talkman changes code, and code is not what the designer looks at. After every
 // change the canvas reads back what it actually drew: each element's size and
 // place, its words, whether it can be seen, and every style the browser
 // computed for it. Two such readings are compared here, so a change can be
