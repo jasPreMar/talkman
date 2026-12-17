@@ -1,11 +1,12 @@
 // The channel to the page, run through pi itself with the scripted stand-in: what a page is told as pi works.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { freePort, listen } from "./listen.mjs";
 import { notices, start, status } from "./rpc.mjs";
+import { talkmanHome } from "../../voice/home.mjs";
 
 const PAGE = "export default function Page() {\n  return <main><h1>Welcome</h1></main>;\n}\n";
 const ORIGIN = "http://localhost:3400";
@@ -141,7 +142,7 @@ test("a page that says undo has the last change taken back, and one that says re
 });
 
 const TAP = join(import.meta.dirname, "..", "..", "voice", "tap", "pretend.mjs");
-const MODEL = process.env.TALKMAN_VOICE_MODEL ?? join(process.env.TALKMAN_VOICE_MODELS ?? join(homedir(), ".talkman", "models"), "nemotron-560");
+const MODEL = process.env.TALKMAN_VOICE_MODEL ?? join(process.env.TALKMAN_VOICE_MODELS ?? join(talkmanHome(), "models"), "nemotron-560");
 const deaf = !existsSync(join(import.meta.dirname, "..", "..", "voice", "node_modules", "sherpa-onnx-node")) || !existsSync(join(MODEL, "tokens.txt")) ? "the hearing is not set up: run `sh voice/setup.sh`" : false;
 
 test("a page is told that the computer cannot be heard when nothing is there to tap it with", async () => {

@@ -41,7 +41,10 @@ else
 fi
 
 # 3. Hearing: two packages, and the model that turns sound into words.
-models="${TALKMAN_VOICE_MODELS:-$HOME/.talkman/models}"
+# Talkman was called Pablo once and kept its things in ~/.pablo: where that folder is there and ~/.talkman is not, it is used.
+kept="$HOME/.talkman"
+[ ! -d "$kept" ] && [ -d "$HOME/.pablo" ] && kept="$HOME/.pablo"
+models="${TALKMAN_VOICE_MODELS:-$kept/models}"
 hears() { [ -d "$here/voice/node_modules" ] && [ -f "$models/nemotron-560/tokens.txt" ]; }
 if ! hears && [ "$what" = install ]; then
   echo "Setting up hearing. The first time, this is a 465 MB download."
@@ -69,6 +72,10 @@ elif [ "$what" = install ]; then
   yes "the talkman command (in $rc: open a new terminal window to have it)"
 else
   no "There is no \`talkman\` command yet. Until there is, this starts Talkman: $here/talkman"
+fi
+# Talkman was called Pablo once, and its command was `pablo`. That one starts nothing now, and it is yours to take out.
+if [ -f "$rc" ] && grep -q '^alias pablo=' "$rc"; then
+  echo "• The old \`pablo\` command is still in $rc and starts nothing now. The command is \`talkman\`. You can delete this line: $(grep '^alias pablo=' "$rc" | head -1)"
 fi
 
 # 5. A model to ask. Signing in is yours to do: it cannot be done from here.

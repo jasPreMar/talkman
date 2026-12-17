@@ -11,10 +11,10 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
+import { talkmanHome } from "./home.mjs";
 import { Turn } from "./turn.mjs";
 
 const STATUS = "voice";
@@ -33,7 +33,7 @@ const HEARD = "voice-heard";
 const GIVEN = "voice-given";
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** Where the model that turns sound into words is kept: outside the repository. `setup.sh` fetches it. */
-const MODEL = process.env.TALKMAN_VOICE_MODEL ?? join(process.env.TALKMAN_VOICE_MODELS ?? join(homedir(), ".talkman", "models"), "nemotron-560");
+const MODEL = process.env.TALKMAN_VOICE_MODEL ?? join(process.env.TALKMAN_VOICE_MODELS ?? join(talkmanHome(), "models"), "nemotron-560");
 /** How long the voice must be quiet, in milliseconds, for what was said to be given to pi. */
 const QUIET_MS = Number(process.env.TALKMAN_VOICE_QUIET_MS ?? 400);
 /** How loud a moment must be to count as voice, from 0 to 1. */
@@ -44,7 +44,7 @@ const RECORDING = process.env.TALKMAN_VOICE_FILE;
  * The program that writes what the computer plays to its output (tap/, built by `setup.sh` and kept outside the
  * repository). Only macOS has one, unless another is named here.
  */
-const TAP = process.env.TALKMAN_VOICE_TAP ?? (process.platform === "darwin" ? join(homedir(), ".talkman", "bin", "tap") : null);
+const TAP = process.env.TALKMAN_VOICE_TAP ?? (process.platform === "darwin" ? join(talkmanHome(), "bin", "tap") : null);
 /**
  * A door for words that were not spoken: with a port named here (0 is any free one), words posted to it on this
  * machine are taken as heard. The tests and the test rig say their words through it. Not open otherwise.

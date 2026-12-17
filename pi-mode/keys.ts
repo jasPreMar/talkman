@@ -5,8 +5,8 @@
 // be several shortcuts; holding any one of them points. They are a person's own, not a project's, so the
 // file is in the home folder. This file knows nothing of pi, of the channel, or of a page.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { talkmanHome } from "./home.ts";
 
 /** One shortcut: the keys held together. */
 export type Keys = string[];
@@ -21,7 +21,7 @@ const KEPT = new Set(["Enter", "Escape"]);
 
 /** Where the settings are kept: `TALKMAN_SETTINGS` names another file. */
 export function settingsFile(): string {
-  return process.env.TALKMAN_SETTINGS || join(homedir(), ".talkman", "settings.json");
+  return process.env.TALKMAN_SETTINGS || join(talkmanHome(), "settings.json");
 }
 
 /** What is given as shortcuts, taken only where it is shortcuts: each a few keys, none twice. */

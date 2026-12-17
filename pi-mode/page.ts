@@ -122,8 +122,11 @@ const FOLDER_FOR = 2000;
 /** How long what was pointed at is still told after the key is let go, in milliseconds: words spoken while pointing are heard a moment later. */
 export const LINGER = 1500;
 const HERE_DIR = dirname(fileURLToPath(import.meta.url));
-/** The scripts a page may fetch: the mode's own, and the one it uses to find where an element was written. */
-const SCRIPTS: Record<string, string> = { "/talkman.js": join(HERE_DIR, "overlay.js"), "/source.js": join(HERE_DIR, "vendor", "bippy.js") };
+/**
+ * The scripts a page may fetch: the mode's own, and the one it uses to find where an element was written.
+ * `/pablo.js` is the mode's own by the name it had when Talkman was called Pablo: an app that still has the old tag goes on working.
+ */
+const SCRIPTS: Record<string, string> = { "/talkman.js": join(HERE_DIR, "overlay.js"), "/pablo.js": join(HERE_DIR, "overlay.js"), "/source.js": join(HERE_DIR, "vendor", "bippy.js") };
 /** The most lines of the status panel kept for a page that joins late, and the most letters in one. */
 const MOST_LINES = 200;
 const MOST_LINE = 400;

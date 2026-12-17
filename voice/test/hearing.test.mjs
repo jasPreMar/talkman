@@ -5,12 +5,13 @@
 // here when it is there because it loads faster.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { notices, start, status } from "../../pi-mode/test/rpc.mjs";
+import { talkmanHome } from "../home.mjs";
 
-const MODELS = process.env.TALKMAN_VOICE_MODELS ?? join(homedir(), ".talkman", "models");
+const MODELS = process.env.TALKMAN_VOICE_MODELS ?? join(talkmanHome(), "models");
 const MODEL = ["zipformer-2023", "nemotron-560"].map((name) => join(MODELS, name)).find((folder) => existsSync(join(folder, "tokens.txt")));
 const PACKAGES = existsSync(join(import.meta.dirname, "..", "node_modules", "sherpa-onnx-node"));
 const skip = !PACKAGES ? "the packages are not here: run `sh setup.sh`" : !MODEL ? "no model is here: run `sh setup.sh`" : false;

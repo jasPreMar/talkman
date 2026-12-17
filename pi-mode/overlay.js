@@ -1837,6 +1837,15 @@
   let heldDown = false;
   // Where it rests is the page's own, kept for the app: the middle of a side, or a corner.
   const PLACES = ["b", "t", "l", "r", "bl", "br", "tl", "tr"];
+  // Talkman was called Pablo once, and a page kept its choices under that name: they are carried over, once.
+  try {
+    for (const what of ["place", "unpinned", "theme", "shade"]) {
+      const before = localStorage.getItem(`__pablo_${what}`);
+      if (before !== null && localStorage.getItem(`__talkman_${what}`) === null) localStorage.setItem(`__talkman_${what}`, before);
+    }
+  } catch {
+    // A page that may keep nothing has nothing to carry over.
+  }
   const PLACE_KEPT = "__talkman_place";
   let spot = "b";
   try {

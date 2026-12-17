@@ -106,3 +106,33 @@ test("an unknown word is refused", () => {
   assert.notEqual(out.status, 0);
   assert.equal(w.read(join(w.root, "npm.log")), "");
 });
+
+test("hearing set up under the old name, in ~/.pablo, is found and not fetched again", () => {
+  const w = world({ has: ["pi"] });
+  mkdirSync(join(w.checkout, "voice", "node_modules"));
+  mkdirSync(join(w.home, ".pablo", "models", "nemotron-560"), { recursive: true });
+  writeFileSync(join(w.home, ".pablo", "models", "nemotron-560", "tokens.txt"), "");
+  const out = w.run();
+  assert.match(out.stdout, /✓ hearing/);
+  assert.equal(w.read(join(w.root, "setup.log")), "");
+});
+
+test("the command of the old name is said to start nothing now, and is left for its owner to take out", () => {
+  const w = world({ has: ["pi"] });
+  writeFileSync(w.rc, "alias pablo='/old/pablo'\n");
+  const out = w.run();
+  assert.match(out.stdout, /old `pablo` command.*alias pablo='\/old\/pablo'/s);
+  assert.match(w.read(w.rc), /^alias pablo='\/old\/pablo'$/m);
+  assert.match(w.read(w.rc), /^alias talkman=/m);
+});
+
+test("a setting still named the old way reaches pi under the new name, unless the new one is set", () => {
+  const w = world();
+  program(join(w.bin, "pi"), 'echo "stream=$TALKMAN_STREAM fast=$TALKMAN_FAST"');
+  const launcher = join(dirname(SCRIPT), "talkman");
+  const out = spawnSync("bash", [launcher], {
+    encoding: "utf8",
+    env: { HOME: w.home, PATH: `${w.bin}:/usr/bin:/bin`, PABLO_STREAM: "0", PABLO_FAST: "1", TALKMAN_FAST: "0" },
+  });
+  assert.equal(out.stdout.trim(), "stream=0 fast=0");
+});

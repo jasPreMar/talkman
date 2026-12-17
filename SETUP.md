@@ -116,3 +116,12 @@ sh ~/code/talkman/install.sh check
 - Safari and Firefox are untried: use Chrome.
 
 `pi-mode/README.md` says how all of it works.
+
+## If you had it when it was called Pablo
+
+Talkman was called Pablo before. Nothing has to be set up again:
+
+- Run `sh install.sh` once more. It adds the `talkman` command, and says that the old `pablo` line in your shell's file can be deleted.
+- What was kept in `~/.pablo` (your settings, and the model that hears) is still used where there is no `~/.talkman`. To move over, rename the folder to `~/.talkman`.
+- An app that still has the old tag (`/pablo.js`) goes on working. The tag is now `/talkman.js`.
+- A setting named the old way, such as `PABLO_STREAM=0`, is taken as `TALKMAN_STREAM=0`.

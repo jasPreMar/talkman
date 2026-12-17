@@ -27,6 +27,8 @@ async function channel() {
 test("the page's script is served, to be put in a page with one tag", async () => {
   const { at } = await channel();
   const script = await fetch(`${at}/talkman.js`);
+  // An app that still has the tag of the old name is given the same script.
+  assert.equal(await (await fetch(`${at}/pablo.js`)).text(), await (await fetch(`${at}/talkman.js`)).text());
   assert.equal(script.status, 200);
   assert.match(script.headers.get("content-type") ?? "", /javascript/);
   assert.match(await script.text(), /EventSource/);

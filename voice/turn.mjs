@@ -9,12 +9,12 @@
 //
 // Nothing here knows of pi, of a page, or of what is heard.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { talkmanHome } from "./home.mjs";
 
 /** Where the turn is kept: `TALKMAN_RUNNING` names another folder. The mode keeps its own records in the same one. */
 export function turnDir() {
-  return process.env.TALKMAN_RUNNING || join(homedir(), ".talkman", "running");
+  return process.env.TALKMAN_RUNNING || join(talkmanHome(), "running");
 }
 
 /** The file that names the one that hears. */

@@ -7,7 +7,10 @@
 set -e
 cd "$(dirname "$0")"
 npm install --no-audit --no-fund
-models="${TALKMAN_VOICE_MODELS:-$HOME/.talkman/models}"
+# Talkman was called Pablo once and kept its things in ~/.pablo: where that folder is there and ~/.talkman is not, it is used.
+kept="$HOME/.talkman"
+[ ! -d "$kept" ] && [ -d "$HOME/.pablo" ] && kept="$HOME/.pablo"
+models="${TALKMAN_VOICE_MODELS:-$kept/models}"
 base=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models
 
 fetch() { # folder, archive name, then the files to keep
