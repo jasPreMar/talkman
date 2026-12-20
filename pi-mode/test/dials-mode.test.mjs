@@ -1439,3 +1439,34 @@ test("the handoff: what was asked along the versions, the files from the very fi
   assert.ok(!text.includes("useDialKit"), "the dials are baked into the file part");
   assert.ok(text.endsWith(`  Page (talkman:page), for "smaller":\n    size: 40\n`), text);
 });
+
+test("+ said while a request runs is done once it is over: the change stays with the version it was asked in", async () => {
+  const made = await panelUp([dialsIn("smaller", HI, DIALLED_HI_ONLY), { says: "smaller", then: [{ wait: 1200, calls: [edit("src/page.jsx", "<h1>Hello</h1>", "<h1>Hi</h1>")] }] }]);
+  const asked = made.pi.prompt("smaller");
+  await made.seen.until((state) => state.working === true);
+  await made.say({ type: "version" });
+  await asked;
+  // It waits for the panel being made for the change, too: the new version starts with it.
+  await made.seen.until((state) => state.version === 2 && state.versions?.length === 2);
+  assert.equal(made.read("src/page.jsx"), DIALLED_HI_ONLY);
+  await made.pi.prompt("/undo");
+  await made.seen.line("Nothing to undo.");
+  await made.say({ type: "select", id: 1 });
+  await made.seen.until((state) => state.version === 1);
+  await made.pi.prompt("/undo");
+  assert.equal(made.read("src/page.jsx"), DIALLED, "the first version's undo takes the change back");
+});
+
+test("versions are kept with the session: a session carried on has the same versions, names and selection", async () => {
+  const home = mkdtempSync(join(tmpdir(), "talkman-dials-home-"));
+  open.push(async () => rmSync(home, { recursive: true, force: true }));
+  const first = await panelUp([], { home, session: true });
+  await first.say({ type: "version", name: "Bolder" });
+  await first.seen.until((state) => state.version === 2);
+  await first.say({ type: "rename", id: 1, name: "Start" });
+  await first.seen.until((state) => state.versions?.[0]?.name === "Start");
+  await first.pi.stop();
+  const again = await project([], { home, session: true, cwd: first.cwd, args: ["--continue"] });
+  const later = await page(again.at);
+  await later.until((state) => state.dials === "on" && state.version === 2 && JSON.stringify(state.versions) === JSON.stringify([{ id: 1, name: "Start" }, { id: 2, name: "Bolder" }]));
+});

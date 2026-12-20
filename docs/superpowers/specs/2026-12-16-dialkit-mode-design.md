@@ -147,7 +147,7 @@ Added on 20 December 2026, to Jason's model, settled by the trial in `spikes/dia
 
 **A version** is the files and the dials as one line left them: a line of its own (steps, moves, layers, reset), the files at its start, and its name. There is always one, "V1", the session's own; a session with no versions on record loads as that one. Only the selected version's line is walked by undo, redo and reset.
 
-- **New ("+", `version`)**: only between runs; while pi works it is done when the run has settled, so the run's change stays with the version it was asked in. The version left keeps its line and where it was in it. The new one is selected, with an empty line, starting from the files as they are. If a panel is up, its dials go with it at the same values: the new line starts with a copy of the layer as its **base**, whose plain text is the dialled text baked with the values in effect (the carried values are the new version's start, as the trial made them its defaults). Nothing is written: the files hold the same dialled text, and the layer is on in the new version. The old version's layer, moves and all, is as it was, and is put on again when it is selected.
+- **New ("+", `version`)**: only between runs; while pi works it is done when the run has settled, and when a panel being made for its change is up or given up, so the change and its panel stay with the version they were asked in and go into the new one. The version left keeps its line and where it was in it. The new one is selected, with an empty line, starting from the files as they are. If a panel is up, its dials go with it at the same values: the new line starts with a copy of the layer as its **base**, whose plain text is the dialled text baked with the values in effect (the carried values are the new version's start, as the trial made them its defaults). Nothing is written: the files hold the same dialled text, and the layer is on in the new version. The old version's layer, moves and all, is as it was, and is put on again when it is selected.
 - **Select**: as undo does with a run: an undo would stop it, so a select stops it and waits for it to be over. The layer that is up is taken off; each file goes to what the other version holds; a file that something else changed since the version being left last held it is left alone, and that is said, as undo does; the other version's current layer is put on, with its values. Each version keeps its own redo.
 - **Delete (`remove`)**: not the first. Deleting the selected one selects the one listed before it first, as DialKit does. Its line goes; the session keeps its entries.
 - **Rename**: the name only. Names are "V1", "V2"… by default, or the name the page says DialKit chose.
@@ -160,6 +160,15 @@ Added on 20 December 2026, to Jason's model, settled by the trial in `spikes/dia
 **The handoff**, `GET /handoff`, plain text, for DialKit's Copy: for the selected version, what was asked along the versions that led to it (each version's words at the time it was left by "+", then this version's, a change taken back named so), each file's diff from the very first state of the session (with the dials that are up baked in at their values), and the dial values in effect, by panel and the request it was made for.
 
 Not here: site sessions have no dials, so they keep one line. The page side, and DialKit's own reset arrow, which the page will say as `reset`.
+
+What building taught, and changed above:
+
+- A move of an old session's kind (`values`, a value told with no step) is still read, so old sessions load; nothing writes it now.
+- A redo after a dial was moved on a panel that undo brought back no longer loses the values: the move dropped the redo. "The dialled values were not kept." is no longer said for it.
+- Each line counts its turns from one count for all lines, so a side agent made for a step of one version is never taken for one of another, and a step of a new version is never taken as already tried.
+- After a session is taken up again a panel is not live, so its moves are walked only once the panel is put on again (switching the dials on, or selecting a version).
+- The handoff names each panel by its title, as DialKit shows it, and "for" the request in the selected version's line whose step first had it. A panel whose values no page has told yet has none to list.
+- The page put off its telling each time it looked at the store, even with nothing new, so a move could wait past the start of a run. It now counts only a change since it last looked.
 
 ## Tests
 
