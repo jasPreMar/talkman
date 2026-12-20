@@ -1242,7 +1242,7 @@ const toolbar = (page) =>
       below: Math.round(innerHeight - box.bottom),
       tools: tools.map((tool) => tool.dataset.tool),
       pressed: tools.filter((tool) => tool.getAttribute("aria-pressed") === "true").map((tool) => tool.dataset.tool),
-      // Which of the tools is on, and whether it is lit: light blue behind it in Humanist, a quiet fill in Obsidian.
+      // Which of the tools is on, and whether it is lit: light blue behind it in Humanist, a quiet fill in Graphite.
       on: bar.querySelector('[role="radio"][aria-checked="true"]')?.dataset.tool ?? null,
       lit: (() => {
         const on = bar.querySelector('[role="radio"][aria-checked="true"]');
@@ -1296,7 +1296,7 @@ async function toolbarPage() {
   return page;
 }
 
-/** The page as one that kept Humanist and no shade, as every page did before Obsidian: loaded again, with the toolbar showing. */
+/** The page as one that kept Humanist and no shade, as every page did before Graphite: loaded again, with the toolbar showing. */
 async function keepHumanist(page) {
   await page.evaluate(() => {
     localStorage.setItem("__talkman_theme", "humanist");
@@ -1992,7 +1992,7 @@ test("the arrow beside the microphone is as tall as the microphone, in each look
     const [arrow, mic] = [box("voicemenu"), box("voice")];
     return { arrow: [arrow.width, arrow.height, arrow.top, arrow.left], mic: [mic.width, mic.height, mic.top, mic.left] };
   });
-  for (const theme of ["plain", "cyanic", "obsidian"]) {
+  for (const theme of ["plain", "cyanic", "graphite"]) {
     await ofBar(page, `(bar) => { if ("${theme}" === "plain") delete bar.dataset.theme; else bar.dataset.theme = "${theme}"; }`);
     const flat = await sizes();
     assert.ok(flat.mic[1] > 20, "the microphone has a height to compare with");
@@ -2133,7 +2133,7 @@ test("Theme, last in the More panel, opens a menu beside it: the look of the too
     };
   });
   const pick = (item) => page.locator("talkman-overlay").locator(`.menu .sub [data-item="${item}"]`).click();
-  // A page that kept Humanist and no shade, as every page did before Obsidian, goes on as the system is, and looks as it did.
+  // A page that kept Humanist and no shade, as every page did before Graphite, goes on as the system is, and looks as it did.
   await keepHumanist(page);
   const plain = await look();
   assert.deepEqual([plain.theme, plain.shade, plain.radius, plain.gel, plain.back], ["humanist", "system", "12px", false, "rgba(255, 255, 255, 0.9)"]);
@@ -2142,10 +2142,10 @@ test("Theme, last in the More panel, opens a menu beside it: the look of the too
   assert.deepEqual([now.last, now.icon, now.says, now.open], [true, true, "ThemeHumanist", false]);
   await page.locator("talkman-overlay").locator('.menu [data-item="theme"]').hover();
   now = await sub();
-  assert.deepEqual([now.open, now.inside, now.beside, now.items], [true, true, true, ["obsidian", "humanist*", "cyanic", "system*", "light", "dark"]]);
+  assert.deepEqual([now.open, now.inside, now.beside, now.items], [true, true, true, ["graphite", "humanist*", "cyanic", "system*", "light", "dark"]]);
   await pick("cyanic");
   now = await sub();
-  assert.deepEqual([now.says, now.items], ["ThemeCyanic", ["obsidian", "humanist", "cyanic*", "system*", "light", "dark"]]);
+  assert.deepEqual([now.says, now.items], ["ThemeCyanic", ["graphite", "humanist", "cyanic*", "system*", "light", "dark"]]);
   const cyanic = await look();
   assert.deepEqual([cyanic.theme, cyanic.radius, cyanic.gel], ["cyanic", "9999px", true]);
   // Dark, whatever the page is: the plain toolbar is then the dark one.
@@ -2178,7 +2178,7 @@ test("Theme, last in the More panel, opens a menu beside it: the look of the too
   await page.close();
 });
 
-test("a page that has kept nothing gets Obsidian, dark: DialKit's own panel, menus, controls and icons, light where it is chosen, and kept once chosen", { skip }, async () => {
+test("a page that has kept nothing gets Graphite, dark: DialKit's own panel, menus, controls and icons, light where it is chosen, and kept once chosen", { skip }, async () => {
   const page = await toolbarPage();
   // Dark whatever the system is, as DialKit is.
   await page.emulateMedia({ colorScheme: "light" });
@@ -2207,7 +2207,7 @@ test("a page that has kept nothing gets Obsidian, dark: DialKit's own panel, men
     };
   });
   const dark = await look();
-  assert.deepEqual([dark.theme, dark.shade], ["obsidian", "dark"]);
+  assert.deepEqual([dark.theme, dark.shade], ["graphite", "dark"]);
   assert.deepEqual(dark.bar, ["rgb(32, 32, 33)", "14px", "0px", "blur(20px)", "rgba(255, 255, 255, 0.106) 0px 0px 0px 1px inset, rgba(0, 0, 0, 0.25) 0px 4px 16px 0px", "system-ui, sans-serif", "13px"]);
   assert.deepEqual(dark.on, ["rgba(255, 255, 255, 0.11)", "rgb(247, 247, 247)"]);
   assert.deepEqual(dark.off, ["rgb(217, 217, 217)", "1.875px", "8px"]);
@@ -2219,12 +2219,12 @@ test("a page that has kept nothing gets Obsidian, dark: DialKit's own panel, men
   assert.equal(dark.sub, "rgb(32, 32, 33)");
   assert.deepEqual(dark.switch, ["rgba(255, 255, 255, 0.11)", "rgb(247, 247, 247)", "10px"]);
   assert.deepEqual(dark.panel, ["rgb(32, 32, 33)", "14px", "rgba(255, 255, 255, 0.106)"]);
-  // The Theme menu lists Obsidian first, and says it is the one.
+  // The Theme menu lists Graphite first, and says it is the one.
   await tool(page, "more").click();
   await page.locator("talkman-overlay").locator('.menu [data-item="theme"]').hover();
   const items = () => ofBar(page, (bar) => [...bar.querySelectorAll(".menu .sub [role=menuitemradio]")].map((item) => item.dataset.item + (item.getAttribute("aria-checked") === "true" ? "*" : "")));
-  assert.deepEqual(await items(), ["obsidian*", "humanist", "cyanic", "system", "light", "dark*"]);
-  assert.equal(await ofBar(page, (bar) => bar.querySelector('.menu [data-item="theme"]').textContent), "ThemeObsidian");
+  assert.deepEqual(await items(), ["graphite*", "humanist", "cyanic", "system", "light", "dark*"]);
+  assert.equal(await ofBar(page, (bar) => bar.querySelector('.menu [data-item="theme"]').textContent), "ThemeGraphite");
   // Light: DialKit's light tokens.
   await page.locator("talkman-overlay").locator('.menu .sub [data-item="light"]').click();
   // Its controls ease from one colour to the next, as DialKit's do.
@@ -2239,13 +2239,13 @@ test("a page that has kept nothing gets Obsidian, dark: DialKit's own panel, men
   await page.reload();
   await page.mouse.move(...(await nearBottom(page)));
   await toolbarIs(page, (bar) => bar?.shown, "there again");
-  assert.deepEqual(await ofBar(page, (bar) => [bar.dataset.theme, bar.dataset.shade]), ["obsidian", "light"]);
+  assert.deepEqual(await ofBar(page, (bar) => [bar.dataset.theme, bar.dataset.shade]), ["graphite", "light"]);
   // Humanist chosen from here looks as it always did, its icons as they were drawn; and a shade that was never chosen is kept with it, so a reload does not change it.
   await page.evaluate(() => localStorage.removeItem("__talkman_shade"));
   await page.reload();
   await page.mouse.move(...(await nearBottom(page)));
   await toolbarIs(page, (bar) => bar?.shown, "there again");
-  assert.deepEqual(await ofBar(page, (bar) => [bar.dataset.theme, bar.dataset.shade]), ["obsidian", "system"]);
+  assert.deepEqual(await ofBar(page, (bar) => [bar.dataset.theme, bar.dataset.shade]), ["graphite", "system"]);
   await tool(page, "more").click();
   await page.locator("talkman-overlay").locator('.menu [data-item="theme"]').hover();
   await page.locator("talkman-overlay").locator('.menu .sub [data-item="humanist"]').click();
@@ -2255,6 +2255,16 @@ test("a page that has kept nothing gets Obsidian, dark: DialKit's own panel, men
   });
   assert.deepEqual(humanist, ["rgba(255, 255, 255, 0.9)", "12px", "none", "rgba(59, 130, 246, 0.15)", 'path("M 20 6 L 9 17 L 4 12")', "2px", "rgb(255, 255, 255)"]);
   assert.deepEqual(await page.evaluate(() => [localStorage.getItem("__talkman_theme"), localStorage.getItem("__talkman_shade")]), ["humanist", "system"]);
+  // A page that kept this look under the name it first had goes on in it, and keeps it under the name it has now.
+  await page.evaluate(() => {
+    localStorage.setItem("__talkman_theme", "obsidian");
+    localStorage.setItem("__talkman_shade", "light");
+  });
+  await page.reload();
+  await page.mouse.move(...(await nearBottom(page)));
+  await toolbarIs(page, (bar) => bar?.shown, "there again");
+  assert.deepEqual(await ofBar(page, (bar) => [bar.dataset.theme, bar.dataset.shade]), ["graphite", "light"]);
+  assert.deepEqual(await page.evaluate(() => [localStorage.getItem("__talkman_theme"), localStorage.getItem("__talkman_shade")]), ["graphite", "light"]);
   await page.close();
 });
 
