@@ -1739,6 +1739,20 @@
     const at = event.composedPath()[0];
     return at instanceof Element && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
   }
+  /**
+   * DialKit's panel and its "All versions" grid, known by DialKit's own classes (it uses them itself to tell
+   * its own elements from the page's). What is done in them is DialKit's: its keys, and Option held over a
+   * slider, which is DialKit's fine drag.
+   */
+  const DIALKIT = ".dialkit-root, .dialkit-version-overlay";
+  const inDialKit = (event) => event.composedPath().some((at) => at instanceof Element && at.matches(DIALKIT));
+  /** Whether the pointer is over DialKit, where it was last seen. */
+  function overDialKit() {
+    const at = lastAt && document.elementFromPoint(lastAt[0], lastAt[1]);
+    return Boolean(at && at.closest(DIALKIT));
+  }
+  /** DialKit's grid of versions is open: it listens for Escape on the window, after this layer does, and closes on it. */
+  const gridOpen = () => Boolean(document.querySelector(".dialkit-version-overlay:not([data-closing])"));
   /** What a key pressed asks for, or null when it is no shortcut. */
   function shortcutOf(event) {
     if (!talkman.state) return null;
@@ -1790,6 +1804,10 @@
     // Put away, Talkman takes no key: every one is the app's.
     if (talkman.state && talkman.state.resting) return;
     settle(event);
+    // Escape with DialKit's grid open closes the grid. Inside DialKit's panel every key is DialKit's, but undo
+    // and redo, which are Talkman's everywhere but in a field.
+    const undoing = event.code === "KeyZ" && (event.metaKey || event.ctrlKey);
+    if ((event.code === "Escape" && gridOpen()) || (inDialKit(event) && !undoing)) return;
     const short = shortcutOf(event);
     // With the pencil on and ink on the page, Enter sends it and Escape rubs it out. In a field they are the field's.
     if (!short && inked() && !typing(event) && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && (event.key === "Enter" || event.key === "Escape")) {
@@ -1832,6 +1850,8 @@
     /** The key held has already gone to the tool a shortcut asks for. */
     let turned = false;
     // With Inspect chosen and no key held, the key changes nothing.
+    // The keys held to point, pressed over DialKit, are DialKit's: Option there is its fine drag.
+    if (match && !aiming && overDialKit()) return;
     if (match && !aiming && !event.repeat && !(pointing && !keyed)) begin();
     // Another key pressed with it means something else was meant: nothing is pointed at. Unless it is the
     // key for Inspect, which then stays; and the key for another tool is the tool to go back to.
@@ -2534,30 +2554,99 @@
   // it tells pi a panel's values as soon as the panel appears, which pi takes as where it starts, and again a
   // little after each change; and it sets into it the values pi says a panel that came back had. Only Talkman's
   // own panels are followed. The panel is DialKit's own, drawn by the app: nothing of it is drawn here.
+  //
+  // The app's mount gives one DialKit panel, "Talkman" (`window.__talkmanPanel`), in which each of Talkman's
+  // dial calls is a folder. pi knows each call as a panel of its own, by its id ("talkman:card") and paths in
+  // it; DialKit knows one panel, by paths "<folder>.<path>". The store below is where one is made the other,
+  // both ways: nothing else here knows of the one panel. An older mount has no such panel, and each call is
+  // then a panel of DialKit's own, as before.
+  /** A folder's values out of the one panel's, by path inside the folder. */
+  function folderValues(flat, key) {
+    const out = {};
+    if (!flat || typeof flat !== "object") return out;
+    for (const [path, value] of Object.entries(flat)) if (path.startsWith(`${key}.`)) out[path.slice(key.length + 1)] = value;
+    return out;
+  }
+  /** Values by path inside a folder, as the one panel's paths. */
+  const panelValues = (values, key) => Object.fromEntries(Object.entries(values || {}).map(([path, value]) => [`${key}.${path}`, value]));
   /**
-   * DialKit's store, by the calls the page makes of it: nothing else touches `window.__talkmanDials`. These are
-   * DialKit 3's own, tried on the real one in spikes/dials. Values are flat, by path ("folder.key").
+   * DialKit's store, by the calls the page makes of it: nothing else touches `window.__talkmanDials` or
+   * `window.__talkmanPanel`. These are DialKit 3's own, tried on the real one in spikes/dials. Values are flat,
+   * by path ("folder.key").
    */
   const dialStore = {
     there: () => Boolean(window.__talkmanDials),
-    /** The ids of the panels there are. DialKit gives a list of panels, each with its id. */
+    /** Talkman's one panel, from the mount: its id, its hidden row, whether it is shown, and its folders. Null with an older mount. */
+    panel() {
+      const one = window.__talkmanPanel;
+      return one && typeof one === "object" && typeof one.id === "string" && typeof one.folders === "function" && typeof one.show === "function" ? one : null;
+    },
+    /** The one panel, while it is shown. */
+    shown() {
+      const one = dialStore.panel();
+      return one && one.shown() ? one : null;
+    },
+    /** The folders of the one panel while it is shown, each call's id to its folder's key. */
+    folders() {
+      const one = dialStore.shown();
+      const out = new Map();
+      for (const folder of (one && one.folders()) || []) if (folder && typeof folder.id === "string" && typeof folder.key === "string") out.set(folder.id, folder.key);
+      return out;
+    },
+    /** The ids of the panels there are: DialKit's, but the one panel, and the one panel's folders by their calls' ids. */
     panels() {
       const listed = window.__talkmanDials.getPanels();
-      if (!listed || typeof listed !== "object") return [];
+      const one = dialStore.panel();
+      const folders = dialStore.folders();
+      if (!listed || typeof listed !== "object") return [...folders.keys()];
       // A list of panels or of ids, a Map by id, or an object keyed by id.
       const all = listed instanceof Map ? [...listed.keys()] : Symbol.iterator in listed ? Array.from(listed) : Object.keys(listed);
-      return all.map((panel) => (typeof panel === "string" ? panel : panel && panel.id)).filter((id) => typeof id === "string");
+      const ids = all.map((panel) => (typeof panel === "string" ? panel : panel && panel.id)).filter((id) => typeof id === "string" && !(one && id === one.id) && !folders.has(id));
+      return [...ids, ...folders.keys()];
     },
-    values: (id) => window.__talkmanDials.getValues(id),
+    values(id) {
+      const key = dialStore.folders().get(id);
+      return key === undefined ? window.__talkmanDials.getValues(id) : folderValues(window.__talkmanDials.getValues(dialStore.panel().id), key);
+    },
     /** The values the panel's code starts it at. */
-    starts: (id) => window.__talkmanDials.getDefaults(id),
-    set: (id, values) => window.__talkmanDials.updateValues(id, values),
+    starts(id) {
+      const key = dialStore.folders().get(id);
+      return key === undefined ? window.__talkmanDials.getDefaults(id) : folderValues(window.__talkmanDials.getDefaults(dialStore.panel().id), key);
+    },
+    set(id, values) {
+      const key = dialStore.folders().get(id);
+      return key === undefined ? window.__talkmanDials.updateValues(id, values) : window.__talkmanDials.updateValues(dialStore.panel().id, panelValues(values, key));
+    },
     /** Puts a panel back to the values its code starts it at. */
-    reset: (id) => window.__talkmanDials.resetValues(id),
+    reset(id) {
+      const key = dialStore.folders().get(id);
+      return key === undefined ? window.__talkmanDials.resetValues(id) : dialStore.set(id, dialStore.starts(id));
+    },
     /** Calls `listener` when panels come and go; gives a function that stops it. DialKit does not call it when values change. */
     follow: (listener) => window.__talkmanDials.subscribeGlobal(listener),
     /** Calls `listener` when one panel's values change; gives a function that stops it. */
-    followPanel: (id, listener) => window.__talkmanDials.subscribe(id, listener),
+    followPanel(id, listener) {
+      const key = dialStore.folders().get(id);
+      return window.__talkmanDials.subscribe(key === undefined ? id : dialStore.panel().id, listener);
+    },
+    /** The one panel's hidden row: its value, and setting it. */
+    hidden() {
+      const one = dialStore.shown();
+      return one ? window.__talkmanDials.getValues(one.id)[one.hidden] : undefined;
+    },
+    setHidden(value) {
+      const one = dialStore.shown();
+      if (one) window.__talkmanDials.updateValues(one.id, { [one.hidden]: value });
+    },
+    // The one panel's versions, by DialKit's calls for them: public on DialStore, though DialKit's README does not name them.
+    presets: () => window.__talkmanDials.getPresets(dialStore.panel().id) || [],
+    active: () => window.__talkmanDials.getActivePresetId(dialStore.panel().id),
+    baseName: () => window.__talkmanDials.getBaseName(dialStore.panel().id),
+    savePreset: (name) => window.__talkmanDials.savePreset(dialStore.panel().id, name),
+    loadPreset: (preset) => (preset === null ? window.__talkmanDials.clearActivePreset(dialStore.panel().id) : window.__talkmanDials.loadPreset(dialStore.panel().id, preset)),
+    deletePreset: (preset) => window.__talkmanDials.deletePreset(dialStore.panel().id, preset),
+    renamePreset: (preset, name) => window.__talkmanDials.renamePreset(dialStore.panel().id, preset, name),
+    keepEdits: () => window.__talkmanDials.keepEdits(dialStore.panel().id),
   };
   /**
    * pi makes each telling of a move one step, so one movement of the hand is told once: from a press to its
@@ -2724,6 +2813,14 @@
   /** Looks at the panels there are: a new one is told at once, and one that changed a little after it is still. */
   function lookAtDials() {
     if (dialsSetting || !dialsOn() || !dialStore.there()) return;
+    // What he did with DialKit's own buttons is said first; the values it changed are no move of a dial.
+    let byHand = false;
+    try {
+      byHand = lookAtVersions();
+    } catch {
+      // A store with no versions: dials only.
+    }
+    if (byHand) dialsBaseline();
     let ids;
     try {
       ids = dialStore.panels().filter((id) => OUR_PANEL.test(id));
@@ -2804,9 +2901,21 @@
       dialsSeen.clear();
       dialsMoved.clear();
       dialsKept.clear();
+      forgetVersions();
+      try {
+        if (dialStore.there() && dialStore.panel()) dialStore.panel().show(false);
+      } catch {
+        // A mount that would not.
+      }
       return;
     }
     if (!dialsLooking) dialsLooking = setInterval(followDials, DIALS_LOOK);
+    try {
+      // While the dials are on, the one panel is shown, with DialKit's title, reset arrow, Copy and versions.
+      if (dialStore.there() && dialStore.panel() && !dialStore.panel().shown()) dialStore.panel().show(true);
+    } catch {
+      // A mount that would not.
+    }
     const store = window.__talkmanDials || null;
     if (store !== dialsFollowed) {
       if (dialsUnfollow) {
@@ -2830,24 +2939,235 @@
       }
     }
     lookAtDials();
+    try {
+      followVersions();
+    } catch {
+      // A store with no versions: dials only.
+    }
+  }
+
+  /*
+   * DialKit's own controls on the one panel drive pi. Its "+" makes a version, a thumbnail selects one, its x
+   * removes one and a double-click renames it: each is said to pi (`version`, `select`, `remove`, `rename`), and
+   * what pi then tells (`versions`, `version`) is made DialKit's. pi's first version is DialKit's base (no preset
+   * id). The values of a version are pi's: after every change of version they are set from what pi tells
+   * (`dialSet`), and what DialKit kept for a version is never read as a move. DialKit's reset arrow sets every
+   * control to its config's start, and is drawn live only when something differs from it, so the panel has one
+   * hidden row that the page keeps at 1 while pi says a reset could take something back: when the arrow puts it
+   * to 0, the page says `reset`. DialKit keeps nothing across a reload (no `persist`): its versions are made
+   * again from pi's.
+   */
+  /** pi's version id to DialKit's preset id; null for DialKit's base. */
+  const presetOf = new Map();
+  /** Presets he made with "+" and said to pi, oldest first, until pi lists the version for each. */
+  const presetsMade = [];
+  /** What was said and not yet answered: a select, renames by version, and a reset. */
+  let selectSaid = null;
+  const renamesSaid = new Map();
+  let resetSaid = false;
+  /** The version last followed, so a change of it is known. */
+  let versionFollowed = null;
+  /** What this page last left DialKit at: the preset selected, each version's name, the hidden row. A change from it is his. */
+  let activeFollowed;
+  const namesFollowed = new Map();
+  let hiddenFollowed = 0;
+  function forgetVersions() {
+    activeFollowed = undefined;
+    namesFollowed.clear();
+    hiddenFollowed = 0;
+    presetOf.clear();
+    presetsMade.length = 0;
+    selectSaid = null;
+    renamesSaid.clear();
+    resetSaid = false;
+    versionFollowed = null;
+  }
+  /** pi's versions, while the one panel is shown and pi tells them. */
+  function versionsNow() {
+    const state = talkman.state;
+    if (!dialsOn() || !dialStore.there() || !dialStore.shown() || !state || !Array.isArray(state.versions) || !state.versions.length) return null;
+    return state;
+  }
+  /** What DialKit names a preset, or its base. */
+  const presetName = (preset, presets) => (preset === null ? dialStore.baseName() : (presets.find((one) => one.id === preset) || {}).name);
+  /** What every panel holds now is what pi holds: nothing waits to be told. */
+  function dialsBaseline() {
+    for (const id of [...dialsSaid.keys()]) {
+      const now = dialsOf(id);
+      if (!now) continue;
+      dialsSaid.set(id, JSON.stringify(now));
+      dialsSeen.set(id, JSON.stringify(now));
+    }
+    dialsMoved.clear();
+    clearTimeout(dialsQuiet);
+    dialsQuiet = 0;
+  }
+  /** Looks at what he did with DialKit's own buttons, and says it. Gives whether anything was. */
+  function lookAtVersions() {
+    const state = versionsNow();
+    if (!state || !presetOf.size) return false;
+    const presets = dialStore.presets();
+    const ids = new Set(presets.map((one) => one.id));
+    const mapped = new Set(presetOf.values());
+    let did = false;
+    // "+": a preset this page did not make. DialKit has already selected it.
+    for (const preset of presets) {
+      if (mapped.has(preset.id) || presetsMade.includes(preset.id)) continue;
+      presetsMade.push(preset.id);
+      talkman.say("version", { name: preset.name });
+      did = true;
+    }
+    // x: a version's preset gone.
+    for (const [id, preset] of [...presetOf]) {
+      if (preset === null || ids.has(preset)) continue;
+      presetOf.delete(id);
+      talkman.say("remove", { id });
+      // Removing the one selected, DialKit selects the one before, as pi does: that is no select of his.
+      if (id === state.version) activeFollowed = dialStore.active();
+      did = true;
+    }
+    // A name changed with a double-click.
+    for (const [id, preset] of presetOf) {
+      const name = presetName(preset, presets);
+      const was = namesFollowed.get(id);
+      if (!name || was === undefined || name === was || renamesSaid.get(id) === name) continue;
+      renamesSaid.set(id, name);
+      talkman.say("rename", { id, name });
+      did = true;
+    }
+    // A thumbnail, in the strip or the grid, or the one DialKit selected after a remove.
+    const active = dialStore.active();
+    const chosen = [...presetOf].find(([, preset]) => preset === active);
+    if (chosen && active !== activeFollowed && chosen[0] !== state.version && !presetsMade.includes(active)) {
+      if (selectSaid !== chosen[0]) talkman.say("select", { id: chosen[0] });
+      selectSaid = chosen[0];
+      did = true;
+    }
+    // The reset arrow: the hidden row put to 0 while pi said a reset could take something back.
+    if (state.reset && hiddenFollowed === 1 && dialStore.hidden() === 0 && !resetSaid) {
+      resetSaid = true;
+      // What pi sets after it is set, though it be what it set before: the arrow wrote over it.
+      dialSetSeen = "";
+      talkman.say("reset");
+      did = true;
+    }
+    return did;
+  }
+  /** Makes DialKit's versions pi's: the list, the names, the one selected, and the hidden row. */
+  function followVersions() {
+    const state = versionsNow();
+    if (!state) return;
+    let moved = false;
+    dialsSetting = true;
+    try {
+      const live = new Set(state.versions.map((one) => one.id));
+      // Gone from pi, gone from DialKit.
+      for (const [id, preset] of [...presetOf]) {
+        if (live.has(id)) continue;
+        presetOf.delete(id);
+        if (preset !== null && dialStore.presets().some((one) => one.id === preset)) dialStore.deletePreset(preset);
+      }
+      for (const [at, version] of state.versions.entries()) {
+        if (presetOf.has(version.id)) continue;
+        // The first is DialKit's base; one he made with "+" is his preset; any other is made, as after a reload.
+        if (at === 0) presetOf.set(version.id, null);
+        else {
+          let made = presetsMade.shift();
+          while (made !== undefined && !dialStore.presets().some((one) => one.id === made)) made = presetsMade.shift();
+          presetOf.set(version.id, made !== undefined ? made : dialStore.savePreset(version.name));
+        }
+      }
+      // pi's names, but one he has just changed that pi has not answered yet.
+      for (const version of state.versions) {
+        const preset = presetOf.get(version.id);
+        if (renamesSaid.has(version.id)) {
+          if (renamesSaid.get(version.id) !== version.name) continue;
+          renamesSaid.delete(version.id);
+        }
+        if (presetName(preset, dialStore.presets()) !== version.name) dialStore.renamePreset(preset, version.name);
+        namesFollowed.set(version.id, version.name);
+      }
+      for (const id of [...namesFollowed.keys()]) if (!presetOf.has(id)) namesFollowed.delete(id);
+      if (selectSaid === state.version) selectSaid = null;
+      // The one selected, but while what he did is not yet answered.
+      const want = presetOf.get(state.version);
+      if (want !== undefined && selectSaid === null && !presetsMade.length && dialStore.active() !== want) {
+        dialStore.loadPreset(want);
+        moved = true;
+      }
+      if (selectSaid === null && !presetsMade.length) activeFollowed = dialStore.active();
+      if (versionFollowed !== state.version) moved = true;
+      versionFollowed = state.version;
+      // The hidden row: 1 while a reset could take something back.
+      if (!state.reset) resetSaid = false;
+      const hidden = state.reset ? 1 : 0;
+      if (dialStore.hidden() !== hidden && !resetSaid) dialStore.setHidden(hidden);
+      if (!resetSaid) hiddenFollowed = hidden;
+    } finally {
+      dialsSetting = false;
+    }
+    if (!moved) return;
+    // What DialKit kept for the version is not pi's: nothing of it is told, and what pi tells is set again.
+    dialsBaseline();
+    dialSetSeen = "";
+    dialsKept.clear();
+    takeDialSet(talkman.state);
+    lookAtDials();
+  }
+  /** What pi asks to be set is set once for each time it asks, when the panel is there. */
+  function takeDialSet(state) {
+    const asked = state && state.dialSet ? JSON.stringify(state.dialSet) : "";
+    if (asked === dialSetSeen) return;
+    dialSetSeen = asked;
+    dialsToSet.clear();
+    if (!asked) return;
+    dialsKept.clear();
+    for (const [id, values] of Object.entries(state.dialSet)) if (OUR_PANEL.test(id) && values && typeof values === "object") dialsToSet.set(id, values);
   }
   talkman.follow((state) => {
-    // What pi asks to be set is set once for each time it asks, when the panel is there.
-    const asked = state && state.dialSet ? JSON.stringify(state.dialSet) : "";
-    if (asked !== dialSetSeen) {
-      dialSetSeen = asked;
-      dialsToSet.clear();
-      if (asked) dialsKept.clear();
-      if (asked) {
-        for (const [id, values] of Object.entries(state.dialSet)) if (OUR_PANEL.test(id) && values && typeof values === "object") dialsToSet.set(id, values);
-      }
-    }
+    takeDialSet(state);
     // A run may change the panels' code: what they had before it, or were moved to during it, is not put back after it.
     const working = Boolean(state && state.working);
     if (working !== dialsWorked) dialsKept.clear();
     dialsWorked = working;
     followDials();
   });
+
+  /*
+   * DialKit's Copy on the one panel copies pi's handoff for the selected version (`GET /handoff`) in place of
+   * DialKit's prompt. DialKit writes with navigator.clipboard.writeText, which is wrapped once here. Its prompt
+   * for a panel starts "Update the " and names the panel ("configuration for "Talkman"") and, in its JSON, each
+   * key, the hidden row's among them; neither is documented. Any other text, the app's own panels' Copy
+   * among it, goes through as it came, and so does DialKit's prompt when pi gives no handoff. A move not yet
+   * told is told first, so the handoff has it. The text is fetched at the click: in a ClipboardItem where the
+   * browser has one, which keeps the click's leave to write while it is fetched.
+   */
+  {
+    const clipboard = navigator.clipboard;
+    const write = clipboard && typeof clipboard.writeText === "function" ? clipboard.writeText.bind(clipboard) : null;
+    const ours = (text) => {
+      const one = dialStore.there() && dialStore.panel();
+      return Boolean(one) && typeof text === "string" && text.startsWith("Update the ") && (text.includes('configuration for "Talkman"') || text.includes(`"${one.hidden}":`));
+    };
+    if (write) {
+      clipboard.writeText = (text) => {
+        if (!base || !ours(text)) return write(text);
+        const first = talkman.before ? talkman.before() : null;
+        const handoff = Promise.resolve(first)
+          .then(() => fetch(`${base}/handoff`))
+          .then((response) => (response.ok ? response.text() : text))
+          .catch(() => text);
+        if (typeof ClipboardItem === "function" && typeof clipboard.write === "function") {
+          try {
+            return clipboard.write([new ClipboardItem({ "text/plain": handoff.then((one) => new Blob([one], { type: "text/plain" })) })]).catch(() => handoff.then(write));
+          } catch {
+            // A ClipboardItem that does not take a promise.
+          }
+        }
+        return handoff.then(write);
+      };
+    }
+  }
   // The last button puts Talkman away, and starts it again when it is. In a corner, folded with Talkman on, it only opens the toolbar out.
   toolOf("end").addEventListener("click", () => {
     if (talkman.state && talkman.state.resting) return void talkman.say("start");

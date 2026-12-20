@@ -1,6 +1,8 @@
-// The dials on the real DialKit, on a real development server: Talkman's mount, a panel in the shape the side
-// agent is told to write, the page layer following it and setting it, the bake, and what DialKit keeps of a
-// panel once it is gone. Everything is Talkman's own code and DialKit's own; nothing is pretended.
+// The dials on the real DialKit, on a real development server: Talkman's mount and its one "Talkman" panel, a
+// dial call in the shape the side agent is told to write as a folder of it, the page layer following it and
+// setting it, the bake, and DialKit's own buttons (its "+", thumbnails, reset arrow and Copy) driving what the
+// page says to pi. Everything is Talkman's own code and DialKit's own; nothing is pretended. pi is played by
+// the test, through a real channel: it hears what the page says and tells the page what pi would.
 //
 // It works on a copy of the blank app made in a folder of its own beside this file, with the blank app's
 // packages linked in, and a development server of its own on port 3417. The blank app itself, and anything
@@ -18,13 +20,16 @@ import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { bake, check, heard as heardFor } from "../../pi-mode/dials/bake.ts";
-import { look, mountPath, mountText, MOUNT } from "../../pi-mode/dials/setup.ts";
+import { importOf, look, mountPath, mountText, MOUNT } from "../../pi-mode/dials/setup.ts";
 import { Channel } from "../../pi-mode/page.ts";
 import { History } from "../../pi-mode/steps.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const blank = join(here, "..", "blank-app");
 const PORT = 3417;
+const SHOTS = join(here, "shots");
+/** The import the side agent is given for app/card.tsx and app/tag.tsx: the mount is at the app's top. */
+const FROM = "../talkman-dials";
 
 let chromium = null;
 try {
@@ -53,7 +58,7 @@ const plain = ({ radius, tint, align, gap, words = "Words" }) => `export functio
 
 /** The same card as the side agent is told to dial it: one call, each value read as NAME.key or NAME.folder.key. */
 const dialled = ({ radius, tint, align, gap, words = "Words" }) => `"use client";
-import { useDialKit } from "dialkit";
+import { useDialKit } from "${FROM}";
 
 export function Card() {
   const card = useDialKit("Card", { radius: [${radius}, 0, 40], solid: true, tint: "${tint}", align: { type: "select", options: ["left", "center", "right"], default: "${align}" }, inner: { gap: [${gap}, 0, 32] }, pop: { type: "spring", visualDuration: 0.3, bounce: 0.2 } }, { id: "talkman:card" });
@@ -85,13 +90,28 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 }
 `;
 const PAGE = `import { Card } from "./card";
+import { Tag } from "./tag";
 
 export default function Page() {
   return (
     <main data-t="main" style={{ padding: 32, width: 400 }}>
       <Card />
+      <Tag />
     </main>
   );
+}
+`;
+/** A second component, with a dial call of its own, its title with a capital inside it. */
+const TAG_PLAIN = `export function Tag() {
+  return <b data-t="tag" style={{ fontSize: 14 }}>Buy now</b>;
+}
+`;
+const TAG = `"use client";
+import { useDialKit } from "${FROM}";
+
+export function Tag() {
+  const tag = useDialKit("Says Buy now", { size: [14, 8, 40] }, { id: "talkman:tag" });
+  return <b data-t="tag" style={{ fontSize: tag.size }}>Buy now</b>;
 }
 `;
 
@@ -126,13 +146,17 @@ before(async () => {
   writeFileSync(layoutPath, LAYOUT(port));
   writeFileSync(join(dir, "app", "page.tsx"), PAGE);
   writeFileSync(cardPath, plain(FIRST));
+  writeFileSync(join(dir, "app", "tag.tsx"), TAG_PLAIN);
+  mkdirSync(SHOTS, { recursive: true });
   next = spawn(join(dir, "node_modules", ".bin", "next"), ["dev", "-p", String(PORT)], { cwd: dir, stdio: ["ignore", "pipe", "pipe"], detached: true });
   next.stdout.on("data", (part) => (log += part));
   next.stderr.on("data", (part) => (log += part));
   for (let waited = 0; waited < 60_000 && !/Ready/.test(log) && next.exitCode === null; waited += 250) await new Promise((done) => setTimeout(done, 250));
   assert.match(log, /Ready/, `the development server did not start:\n${log}`);
   browser = await chromium.launch();
-  tab = await browser.newPage();
+  const context = await browser.newContext({ deviceScaleFactor: 2, viewport: { width: 1100, height: 760 } });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: `http://localhost:${PORT}` });
+  tab = await context.newPage();
   tab.on("pageerror", (error) => troubles.push(`page error: ${error.message}`));
   tab.on("console", (message) => {
     if (message.type() === "error" || /hydrat/i.test(message.text())) troubles.push(`${message.type()}: ${message.text()}`);
@@ -171,13 +195,31 @@ const drawn = () =>
     const style = getComputedStyle(card);
     return { radius: style.borderTopLeftRadius, background: style.backgroundColor, opacity: style.opacity, align: style.textAlign, gap: style.rowGap, pop: card.dataset.pop ?? null };
   });
-/** What the store holds for the card, or null when it has no such panel. */
-const stored = () => tab.evaluate(() => (window.__talkmanDials?.getPanel("talkman:card") ? window.__talkmanDials.getValues("talkman:card") : null));
+/** What the store holds for the card's folder of the one panel, by path inside it, or null when it has no such folder. */
+const stored = () =>
+  tab.evaluate(() => {
+    const folder = window.__talkmanPanel?.folders().find((one) => one.id === "talkman:card");
+    if (!folder || !window.__talkmanDials.getPanel("talkman")) return null;
+    const out = {};
+    for (const [path, value] of Object.entries(window.__talkmanDials.getValues("talkman"))) if (path.startsWith(`${folder.key}.`)) out[path.slice(folder.key.length + 1)] = value;
+    return out;
+  });
+/** The folder titles DialKit draws in the one panel. */
+const folders = () => tab.evaluate(() => [...document.querySelectorAll(".dialkit-root .dialkit-folder:not(.dialkit-folder-root) > .dialkit-folder-header .dialkit-folder-title")].map((node) => node.textContent));
+/** The card's folder, as DialKit draws it. */
+const cardFolder = () => tab.locator(".dialkit-root .dialkit-folder-title", { hasText: /^Card$/ });
 /** The values pi was told for the card, in order. */
 const toldCard = () => said.filter((one) => one.type === "dialValues" && one.values["talkman:card"]).map((one) => one.values["talkman:card"]);
 const rgb = (hex) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(", ")})`;
+/** DialKit's version strip, reset arrow and Copy on the one panel, by DialKit's own classes and labels. */
+const STRIP = '.dialkit-versions[data-panel="talkman"]';
+const reset = () => tab.locator('.dialkit-root button[aria-label="Reset Talkman to original values"]');
+const copy = () => tab.locator('.dialkit-root button.dialkit-action[data-action="copy"]');
+const thumbs = () => tab.evaluate((STRIP) => [...document.querySelectorAll(`${STRIP} .dialkit-version-thumb`)].map((node) => ({ label: node.querySelector(".dialkit-version-thumb-label")?.textContent, active: node.dataset.active === "true" })), STRIP);
+/** What the page said of versions, in order. */
+const versionsSaid = () => said.filter((one) => ["version", "select", "remove", "rename", "reset"].includes(one.type)).map(({ type, id, name }) => ({ type, ...(id !== undefined ? { id } : {}), ...(name !== undefined ? { name } : {}) }));
 /** The radius slider of the real panel. */
-const slider = () => tab.locator('.dialkit-slider[aria-label="Radius"]');
+const slider = () => tab.locator('.dialkit-root [role="slider"][aria-label="Radius"]');
 
 /** Drags the radius slider the way a person does, to a point along it, and gives the value it then shows. */
 async function dragRadius(fraction) {
@@ -198,6 +240,7 @@ test("a. look says the app can have dials; the mount, rendered from the root, pu
   const path = mountPath(app);
   assert.equal(path, join(dir, "talkman-dials.tsx"));
   assert.equal(mountText(app), MOUNT);
+  assert.equal(importOf(cardPath, path), FROM);
   writeFileSync(path, mountText(app));
   assert.deepEqual([look(dir).mount, look(dir).rooted], [path, false]);
   // The one line the root rules ask for: the mount imported and rendered once, inside the body.
@@ -212,18 +255,30 @@ test("a. look says the app can have dials; the mount, rendered from the root, pu
   });
   assert.deepEqual(store, { calls: ["getPanels", "getPanel", "getValues", "getDefaults", "updateValues", "resetValues", "subscribe", "subscribeGlobal"], panels: [] });
   assert.equal(await tab.locator(".dialkit-root").count(), 1, "DialRoot is on the page");
+  // The one panel is the page's to show: not before the dials are on.
+  assert.equal(await tab.evaluate(() => window.__talkmanPanel.shown()), false);
+  channel.tell({ dials: "on", versions: [{ id: 1, name: "V1" }], version: 1 });
+  await tab.waitForFunction(() => window.__talkmanPanel.shown());
+  await tab.locator(".dialkit-root .dialkit-folder-title-root", { hasText: "Talkman" }).waitFor();
   await tab.waitForTimeout(500);
+  // With no dials: DialKit's title, its reset arrow (live from nothing, so greyed), Copy and the version strip, and no row.
+  assert.deepEqual(await folders(), []);
+  assert.equal(await reset().count(), 1, "the reset arrow is drawn");
+  assert.equal(await reset().isDisabled(), true, "and greyed");
+  assert.equal(await copy().count(), 1);
+  assert.equal(await tab.locator(STRIP).count(), 1);
+  assert.equal(await tab.locator('.dialkit-root [aria-label="Talkman Changes"]').isVisible(), false, "the hidden row is not seen");
+  await tab.screenshot({ path: join(SHOTS, "no-dials.png") });
+  assert.deepEqual(said.filter((one) => one.type !== "hello" && one.type !== "point"), [], "nothing said of its own");
   assert.deepEqual(troubles, []);
 });
 
 test("b. a panel written as the rules say passes the check, renders, and is told to pi soon after it appears, with every dial's starting value", { skip, timeout: 120_000 }, async () => {
-  const checked = check(plain(FIRST), dialled(FIRST));
+  const checked = check(plain(FIRST), dialled(FIRST), FROM);
   assert.deepEqual(checked, { ok: true, dials: [{ id: "talkman:card", name: "card", title: "Card", paths: ["radius", "solid", "tint", "align", "inner.gap", "pop"] }], client: true });
-  channel.tell({ dials: "on" });
-  await tab.waitForFunction(() => window.__talkman.state?.dials === "on");
   said.length = 0;
   writeFileSync(cardPath, dialled(FIRST));
-  await tab.locator('.dialkit-panel [aria-label="Card"]').waitFor({ timeout: 20_000 });
+  await cardFolder().waitFor({ timeout: 20_000 });
   const appeared = Date.now();
   // The card looks as it did before it was dialled.
   assert.deepEqual(await until("the card is drawn from the dials", async () => (await stored()) && (await drawn())), { radius: "12px", background: rgb(FIRST.tint), opacity: "1", align: "left", gap: "8px", pop: JSON.stringify(SPRING) });
@@ -243,6 +298,9 @@ test("c. a dial dragged on the real panel changes what is drawn, and pi is told 
   const told = await until("pi is told the new value", () => toldCard().find((values) => values.radius === value), 1000);
   assert.ok(Date.now() - moved <= 1000, `told ${Date.now() - moved} ms after the move`);
   assert.deepEqual(told, { ...starting(FIRST), radius: value });
+  // One drag, one telling, by the card's id and its own paths; nothing of the hidden row.
+  await tab.waitForTimeout(500);
+  assert.deepEqual(said.filter((one) => one.type === "dialValues").map((one) => one.values), [{ "talkman:card": { ...starting(FIRST), radius: value } }]);
   assert.deepEqual(troubles, []);
 });
 
@@ -262,17 +320,17 @@ test("d. values pi sets go into the store: the card is drawn with them and the p
 test("e. what was dialled is baked into plain code that draws the dialled look; with nothing moved, the step's own text comes back", { skip, timeout: 60_000 }, async () => {
   // What pi holds as the latest: what it was told, with what it set over it.
   const told = toldCard().at(-1);
-  const latest = heardFor({ "talkman:card": { ...told, radius: 6, tint: "#3366ff", "inner.gap": 20 } }, check(plain(FIRST), dialled(FIRST)).dials);
+  const latest = heardFor({ "talkman:card": { ...told, radius: 6, tint: "#3366ff", "inner.gap": 20 } }, check(plain(FIRST), dialled(FIRST), FROM).dials);
   const baked = bake(plain(FIRST), dialled(FIRST), latest);
   assert.ok(baked, "the file bakes");
-  assert.doesNotMatch(baked, /dialkit|useDialKit|use client/);
+  assert.doesNotMatch(baked, /dialkit|talkman-dials|useDialKit|use client/);
   writeFileSync(cardPath, baked);
   await until("the card is drawn from the baked file, with the panel gone", async () => {
     const now = await drawn();
-    return now.radius === "6px" && now.background === rgb("#3366ff") && now.gap === "20px" && !(await tab.locator('.dialkit-panel [aria-label="Card"]').count());
+    return now.radius === "6px" && now.background === rgb("#3366ff") && now.gap === "20px" && !(await cardFolder().count());
   }, 20_000);
   assert.deepEqual(await drawn(), { radius: "6px", background: rgb("#3366ff"), opacity: "1", align: "left", gap: "20px", pop: JSON.stringify(SPRING) });
-  assert.equal(await tab.evaluate(() => window.__talkmanDials.getPanels().length), 0);
+  assert.deepEqual(await tab.evaluate(() => window.__talkmanPanel.folders()), [], "the folder has gone; the one panel stays while the dials are on");
 
   // Nothing moved: Talkman's history, here over the file held in memory, puts the step's text back byte for byte, the class and all.
   const files = new Map([["card", dialled(FIRST)]]);
@@ -293,10 +351,10 @@ test("f. a new panel with the same id and other starting values starts at its ow
   await tab.waitForFunction(() => window.__talkman.state?.working === true);
   channel.tell({ working: false });
   await tab.waitForFunction(() => window.__talkman.state?.working === false);
-  assert.equal(check(plain(SECOND), dialled(SECOND)).ok, true);
+  assert.equal(check(plain(SECOND), dialled(SECOND), FROM).ok, true);
   said.length = 0;
   writeFileSync(cardPath, dialled(SECOND));
-  await tab.locator('.dialkit-panel [aria-label="Card"]').waitFor({ timeout: 20_000 });
+  await cardFolder().waitFor({ timeout: 20_000 });
   const want = { radius: "20px", background: rgb(SECOND.tint), opacity: "1", align: "center", gap: "4px", pop: JSON.stringify(SPRING) };
   const told = await until("pi is told the new panel", () => toldCard()[0], 3000);
   assert.deepEqual(told, starting(SECOND), "what pi is first told is the new panel's starting values");
@@ -309,7 +367,7 @@ test("f. a new panel with the same id and other starting values starts at its ow
   // A full reload: the store starts again, and nothing kept by DialKit comes back.
   said.length = 0;
   await tab.reload({ waitUntil: "load" });
-  await tab.waitForFunction(() => window.__talkman && window.__talkmanDials?.getPanel("talkman:card"), null, { timeout: 30_000 });
+  await tab.waitForFunction(() => window.__talkman && window.__talkmanPanel?.folders().some((one) => one.id === "talkman:card"), null, { timeout: 30_000 });
   await tab.waitForFunction(() => window.__talkman.state?.dials === "on");
   assert.deepEqual(await until("pi is told the panel again", () => toldCard()[0], 3000), starting(SECOND));
   assert.deepEqual(await stored(), starting(SECOND));
@@ -330,5 +388,90 @@ test("g. an edit elsewhere in the dialled file, swapped in while a dial has just
   assert.equal(await slider().getAttribute("aria-valuenow"), String(value));
   assert.equal(toldCard().at(-1)?.radius, value, JSON.stringify(toldCard()));
   assert.equal(toldCard().some((values) => values.radius === SECOND.radius), false, "pi is never told the file's start again");
+  assert.deepEqual(troubles, []);
+});
+
+test("h. two dial calls in two components are two folders of the one Talkman panel, each titled by its title, with its values reaching its component", { skip, timeout: 120_000 }, async () => {
+  assert.equal(check(TAG_PLAIN, TAG, FROM).ok, true);
+  said.length = 0;
+  writeFileSync(join(dir, "app", "tag.tsx"), TAG);
+  await until("the tag's folder", async () => (await folders()).includes("Says Buy now"), 20_000);
+  assert.equal((await folders()).filter((one) => one === "Card" || one === "Says Buy now").length, 2);
+  assert.equal(await tab.locator(".dialkit-root .dialkit-folder-root").count(), 1, "one panel");
+  const told = await until("pi is told the tag", () => said.find((one) => one.type === "dialValues" && one.values["talkman:tag"])?.values["talkman:tag"], 3000);
+  assert.deepEqual(told, { size: 14 });
+  channel.tell({ dialSet: { "talkman:tag": { size: 30 } } });
+  await until("the tag is drawn with what pi set", () => tab.evaluate(() => getComputedStyle(document.querySelector('[data-t="tag"]')).fontSize === "30px"), 3000);
+  assert.equal(await tab.locator('.dialkit-root [role="slider"][aria-label="Size"]').getAttribute("aria-valuenow"), "30");
+  assert.equal(await tab.locator('.dialkit-root [aria-label="Talkman Changes"]').isVisible(), false, "the hidden row is not seen");
+  await tab.mouse.move(10, 700);
+  await tab.waitForTimeout(400);
+  await tab.screenshot({ path: join(SHOTS, "two-folders.png") });
+  assert.deepEqual(troubles, []);
+});
+
+test("i. DialKit's real +: version is said with its name; pi's answer is that preset; a real thumbnail click says select, and what pi then sets is set", { skip, timeout: 120_000 }, async () => {
+  said.length = 0;
+  await tab.locator(`${STRIP} button[aria-label="New version"]`).click();
+  await until("version is said", () => versionsSaid().length === 1, 5000);
+  await tab.waitForTimeout(500);
+  assert.deepEqual(versionsSaid(), [{ type: "version", name: (await thumbs()).at(-1).label }]);
+  assert.equal(said.filter((one) => one.type === "dialValues").length, 0, "a new version is no move");
+  // pi makes it, and selects it.
+  channel.tell({ versions: [{ id: 1, name: "V1" }, { id: 2, name: versionsSaid()[0].name }], version: 2 });
+  await tab.waitForTimeout(400);
+  assert.equal((await thumbs()).length, 2, "no second preset is made for it");
+  assert.equal((await thumbs())[1].active, true);
+  await tab.mouse.move(10, 700);
+  await tab.screenshot({ path: join(SHOTS, "two-versions.png") });
+  // Back to V1 by its real thumbnail.
+  said.length = 0;
+  await tab.locator(`${STRIP} .dialkit-version-thumb`).first().locator(".dialkit-version-thumb-frame").click();
+  await until("select is said", () => versionsSaid().length === 1, 5000);
+  await tab.waitForTimeout(500);
+  assert.deepEqual(versionsSaid(), [{ type: "select", id: 1 }]);
+  assert.equal(said.filter((one) => one.type === "dialValues").length, 0, "a version switch is no move");
+  channel.tell({ dialSet: { "talkman:tag": { size: 18 } } });
+  channel.tell({ version: 1 });
+  await until("pi's values are set", () => tab.evaluate(() => getComputedStyle(document.querySelector('[data-t="tag"]')).fontSize === "18px"), 3000);
+  assert.equal((await thumbs())[0].active, true);
+  assert.deepEqual(troubles, []);
+});
+
+test("j. DialKit's real reset arrow, live while pi says a reset could be made: reset is said, its writes are no move, and what pi answers is set", { skip, timeout: 60_000 }, async () => {
+  channel.tell({ reset: true, dialSet: undefined });
+  await until("the arrow is live", async () => !(await reset().isDisabled()), 3000);
+  said.length = 0;
+  await reset().click();
+  await until("reset is said", () => versionsSaid().length === 1, 5000);
+  await tab.waitForTimeout(500);
+  assert.deepEqual(versionsSaid(), [{ type: "reset" }]);
+  assert.equal(said.filter((one) => one.type === "dialValues").length, 0, "the arrow's writes are no move");
+  channel.tell({ reset: undefined, dialSet: { "talkman:tag": { size: 24 } } });
+  await until("pi's values are set over the arrow's", () => tab.evaluate(() => getComputedStyle(document.querySelector('[data-t="tag"]')).fontSize === "24px"), 3000);
+  assert.equal(await tab.locator('.dialkit-root [aria-label="Talkman Changes"]').isVisible(), false);
+  assert.deepEqual(troubles, []);
+});
+
+test("k. DialKit's real Copy on the one panel puts pi's handoff on the clipboard", { skip, timeout: 60_000 }, async () => {
+  channel.on.handoff = () => "Talkman's handoff for V1.";
+  try {
+    await copy().click();
+    await until("the handoff is copied", async () => (await tab.evaluate(() => navigator.clipboard.readText())) === "Talkman's handoff for V1.", 3000);
+  } finally {
+    delete channel.on.handoff;
+  }
+  assert.deepEqual(troubles, []);
+});
+
+test("l. Escape with DialKit's All versions grid open closes the grid, and Talkman is not ended", { skip, timeout: 60_000 }, async () => {
+  said.length = 0;
+  await tab.click(`${STRIP} .dialkit-versions-button[data-icon]`);
+  await tab.waitForSelector(".dialkit-version-overlay");
+  await tab.waitForTimeout(900);
+  await tab.keyboard.press("Escape");
+  await tab.waitForSelector(".dialkit-version-overlay", { state: "detached", timeout: 5000 });
+  await tab.waitForTimeout(200);
+  assert.equal(said.some((one) => one.type === "end"), false);
   assert.deepEqual(troubles, []);
 });
