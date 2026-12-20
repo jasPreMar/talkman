@@ -18,7 +18,7 @@ import { createEditToolDefinition, createReadToolDefinition, createWriteToolDefi
 import { constants, readFileSync, writeFileSync } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { Type } from "typebox";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { ended, note, recovered, went } from "./outcome.ts";
 import { settingsFile } from "./keys.ts";
 import { usedOf } from "./usage.ts";
@@ -32,7 +32,7 @@ import { changed, found, pathOf } from "./where.ts";
 import { RULES, RULES_BY_LINE } from "./rules.ts";
 import { quiet } from "./quiet.ts";
 import { runningDir } from "./running.ts";
-import { copyNotes, sitesDir } from "./site.ts";
+import { copyNotes, inside, sitesDir } from "./site.ts";
 import { disk, type Entry, History, type Step } from "./steps.ts";
 import { Records } from "./stream/record.ts";
 import { type Early, Speculator } from "./stream/speculate.ts";
@@ -226,13 +226,22 @@ export default function talkman(pi: ExtensionAPI): void {
     }, { keysFile: settingsFile(), running: { dir: runningDir(), cwd: process.cwd() }, ...(SITE ? { site: { dir: sitesDir() } } : {}) });
   // The notes that tell the model what a site's files are, where pi finds a project's notes.
   if (SITE) copyNotes(sitesDir());
-  /** In site mode, the line that says which page the designer is on and where its site's files are, or null while none has said. */
-  function pageLine(): string | null {
+  /** In site mode, the folder of the site of the page the designer is on, by its whole path, or null while no page has said. */
+  function siteFolder(): string | null {
     const page = SITE ? channel.sitePage : null;
-    if (!page) return null;
-    const folder = relative(process.cwd(), join(sitesDir(), page.folder)) || ".";
-    return `Page: ${page.url} (its files are in ${folder}/)`;
+    return page ? resolve(sitesDir(), page.folder) : null;
   }
+  /**
+   * In site mode, the line that says which page the designer is on and where its site's files are, or null
+   * while none has said. The folder is named by its whole path: pi shows the model notes from the folders
+   * above this one too, and a folder of the same name may be beside them, from before.
+   */
+  function pageLine(): string | null {
+    const folder = siteFolder();
+    return folder ? `Page: ${channel.sitePage!.url} (its files are in ${folder}/)` : null;
+  }
+  /** In site mode, whether a write to this file is refused: it is not in the sites' folder. */
+  const outside = (file: string) => SITE && !inside(file, sitesDir());
   /**
    * What the mode says in the terminal is also a line of the page's status panel: whoever looks only at the
    * page sees it there. What says how a run ended is not said here, but as an outcome.
@@ -882,7 +891,9 @@ export default function talkman(pi: ExtensionAPI): void {
       notice(ctx.ui, "No page that has Talkman's tag is open, so changes are not drawn while they are typed.", "warning");
     }
     const path = pathOf(call.arguments, typed.type === "toolcall_end");
-    const file = path ? fileOf(path, ctx.cwd) : "";
+    const given = path ? fileOf(path, ctx.cwd) : "";
+    // A write outside the sites' folder is refused, so nothing of it is shown.
+    const file = given && outside(given) ? "" : given;
     // Once something of the change is drawn, the page has been told the lines as they are drawn.
     if (file && !early?.showing(file)) point(file, ctx.cwd, call.arguments);
   });
@@ -901,11 +912,14 @@ export default function talkman(pi: ExtensionAPI): void {
   });
 
   // Before a write: keep what the file holds. The path is made whole, so pi writes exactly the file that was kept.
+  // In site mode a write anywhere but the sites' folder is refused, with where to make it. It fails as an edit
+  // that could not be made does, so the run is carried on and the model makes it there.
   pi.on("tool_call", async (event, ctx) => {
     if (!on || !WRITES.has(event.toolName)) return undefined;
     const input = event.input as { path?: unknown };
     if (typeof input.path !== "string" || !input.path) return undefined;
     const file = fileOf(input.path, ctx.cwd);
+    if (outside(file)) return { block: true, reason: `This is outside the site's folder. A site's files are in ${siteFolder() ?? resolve(sitesDir())}/: make the change there.` };
     input.path = file;
     // What is kept is the file as it truly is, not as it is drawn.
     history.touch(file, truly(file));
@@ -917,7 +931,10 @@ export default function talkman(pi: ExtensionAPI): void {
     if (on) began(event.toolName, event.args, ctx.cwd);
     if (!on || !WRITES.has(event.toolName)) return;
     const path = (event.args as { path?: unknown } | undefined)?.path;
-    const file = typeof path === "string" && path ? fileOf(path, ctx.cwd) : "";
+    const given = typeof path === "string" && path ? fileOf(path, ctx.cwd) : "";
+    // One refused for being outside the sites' folder is as one that had no file: no file of the site's was
+    // touched, and an edit made after it answers for it.
+    const file = given && outside(given) ? "" : given;
     run.calls.set(event.toolCallId, file);
     if (file && !early?.showing(file)) point(file, ctx.cwd, event.args);
   });

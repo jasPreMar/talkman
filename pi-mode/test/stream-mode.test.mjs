@@ -49,12 +49,13 @@ async function withPage(pi, at, how, args = []) {
 
 /**
  * An app with TypeScript in it, and pi started there with nothing set: changes are drawn early. `stream: false`
- * switches that off. The stand-in types slowly enough for several early writes.
+ * switches that off. The stand-in types slowly enough for several early writes. `env` may be a function of the
+ * app's folder.
  */
 async function project(script, { stream = true, files = {}, typescript = true, env = {}, page: how, ...options } = {}) {
   const port = await freePort();
   const cwd = app({ "app/page.tsx": PAGE, ...files }, { typescript });
-  const started = await start({ cwd, script, typing: 30, env: { TALKMAN_PAGE_PORT: String(port), TALKMAN_STREAM: stream ? undefined : "0", TALKMAN_EDIT: undefined, ...env }, ...options });
+  const started = await start({ cwd, script, typing: 30, env: { TALKMAN_PAGE_PORT: String(port), TALKMAN_STREAM: stream ? undefined : "0", TALKMAN_EDIT: undefined, ...(typeof env === "function" ? env(cwd) : env) }, ...options });
   open.push(async () => {
     await started.stop();
     rmSync(cwd, { recursive: true, force: true });
@@ -196,9 +197,8 @@ test("with TALKMAN_STREAM=0 nothing is written before pi's own edit, and nothing
 });
 
 test("for websites (TALKMAN_SITE=1) nothing is written before pi's own edit", { skip }, async () => {
-  const sites = mkdtempSync(join(tmpdir(), "talkman-sites-"));
-  open.push(async () => rmSync(sites, { recursive: true, force: true }));
-  const { pi, cwd, file } = await project(adds, { env: { TALKMAN_SITE: "1", TALKMAN_SITES: sites } });
+  // The app is the sites' folder: a pi in site mode writes nowhere else.
+  const { pi, cwd, file } = await project(adds, { env: (cwd) => ({ TALKMAN_SITE: "1", TALKMAN_SITES: cwd }) });
   await pi.prompt("/talkman");
   const stop = watch(file);
   await pi.prompt("add a list");

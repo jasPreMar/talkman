@@ -131,9 +131,9 @@ test("on a site of the internet, Talkman's toolbar is there, the page is picture
 
   await ask(tab, "make it red");
   assert.ok(await eventually(async () => same(await looks(page), TWEAKED)), `the page did not change: ${JSON.stringify(await looks(page))}`);
-  // The model was told the page and its site's folder.
+  // The model was told the page and its site's folder, by its whole path in the tab's own folder.
   const asked = requests().find((request) => JSON.stringify(request.messages).includes("make it red"));
-  assert.match(JSON.stringify(asked.messages), new RegExp(`Page: http://site\\.test:${sitePort}/ \\(its files are in ${host.replace(/\./g, "\\.")}/\\)`));
+  assert.ok(JSON.stringify(asked.messages).includes(JSON.stringify(`Page: http://site.test:${sitePort}/ (its files are in ${tab.files}/)`).slice(1, -1)), JSON.stringify(asked.messages));
 
   mkdirSync(SHOTS, { recursive: true });
   // The toolbar shows while the pointer is near it.

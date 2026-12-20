@@ -25,7 +25,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { talkmanHome } from "../home.ts";
 import { all } from "../running.ts";
-import { copyNotes, sitesDir } from "../site.ts";
+import { copyNotes, removeOwnNotes, sitesDir } from "../site.ts";
 
 const HERE_DIR = dirname(fileURLToPath(import.meta.url));
 /** The mode's package: what each pi is given with -e. */
@@ -113,6 +113,10 @@ export async function startHub(options: HubOptions = {}): Promise<{ port: number
   for (const [name, value] of Object.entries({ ...process.env, ...options.env })) if (value !== undefined) env[name] = value;
   // Where each pi keeps its record once its channel is open: how the hub learns its port.
   const running = env.TALKMAN_RUNNING || join(talkmanHome(), "running");
+  // Each tab's pi runs below the sites' folder, and pi gives the model the notes of every folder above it with
+  // their paths. Talkman's notes left there by a single pi from before tabs, beside that pi's site folders, are
+  // taken away, so that a tab's model is told of its own folder only. Anything else there is left as it is.
+  if (removeOwnNotes(sites)) log(`Took away Talkman's old notes in ${sites}: each tab has its own.`);
 
   const live = new Map<string, Tab>();
   /** Tabs' pis asked to stop that are not gone yet: one started again for the same tab waits for it, as they share a session. */
