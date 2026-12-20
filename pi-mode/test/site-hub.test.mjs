@@ -181,3 +181,19 @@ test("a tab's pi listens for a voice though no terminal is there: without a mode
   assert.ok(!one.notices.some((notice) => /not at a terminal/.test(notice)), JSON.stringify(one.notices));
   assert.equal(typeof port, "number");
 });
+
+test("the hub starts a tab's pi with its microphone off: it tries to hear only once its page asks", async () => {
+  const prepared = await prepare(SCRIPT);
+  const running = await hub(prepared, { env: { ...prepared.env, TALKMAN_VOICE_START: undefined } });
+  open.push(async () => {
+    await running.close();
+    await remove(prepared);
+  });
+  const port = await mine(running.at, "tabaaaa001");
+  // What a tab's pi has said, as the hub now lists it.
+  const notices = () => running.tabs()[0].notices;
+  await new Promise((done) => setTimeout(done, 1500));
+  assert.ok(!notices().some((notice) => /cannot hear|Listening/.test(notice)), `it started listening: ${JSON.stringify(notices())}`);
+  await post(`http://127.0.0.1:${port}/say`, { type: "voice" });
+  assert.ok(await eventually(() => notices().some((notice) => /cannot hear yet/.test(notice))), `the page's microphone did not turn it on: ${JSON.stringify(notices())}`);
+});
