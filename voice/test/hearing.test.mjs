@@ -91,7 +91,7 @@ test("/voice stops the listening: nothing said after it reaches pi", { skip }, a
   await pi.until((record) => record.type === "extension_ui_request" && record.method === "setStatus" && /after/i.test(record.statusText ?? ""), 20_000);
   const turned = await pi.prompt("/voice");
   assert.match(notices(turned.records).join("\n"), /no longer listening/i);
-  assert.equal(status(turned.records, "voice"), undefined);
+  assert.equal(status(turned.records, "voice"), "voice · off");
   await new Promise((done) => setTimeout(done, 9000));
   assert.equal(pi.requests().length, 0);
 });

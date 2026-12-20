@@ -22,7 +22,7 @@ const HEARS = "hears";
 const fileOf = (dir, pid) => join(dir, `voice-${pid}.json`);
 
 /** Whether a process is still there. */
-function alive(pid) {
+export function alive(pid) {
   try {
     process.kill(pid, 0);
     return true;

@@ -98,7 +98,7 @@ test("whether the computer is heard is kept while listening is off: /voice off s
   await pi.prompt("/voice computer");
   await pi.until((record) => record.type === "extension_ui_request" && record.method === "setStatus" && /after/i.test(record.statusText ?? ""), 20_000);
   const off = await pi.prompt("/voice off");
-  assert.equal(status(off.records, "voice"), undefined);
+  assert.equal(status(off.records, "voice"), "voice · off");
   const turned = await pi.prompt("/voice on");
   assert.equal(status(turned.records, "voice"), "voice · listening · computer");
   // Switched off for the computer alone, it stays off through the same.
