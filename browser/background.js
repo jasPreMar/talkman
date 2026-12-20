@@ -73,3 +73,9 @@ chrome.runtime.onConnect.addListener((port) => {
   else if (port.name === "events") listen(port);
   else port.disconnect();
 });
+
+// The extension's button in Chrome's toolbar: on a site, the X puts Talkman away altogether, and this brings it
+// back, or puts it away. The page's own part does it. A page it is not on does not answer, and that is all.
+chrome.action.onClicked.addListener((tab) => {
+  if (tab?.id !== undefined) chrome.tabs.sendMessage(tab.id, { talkman: "button" }).catch(() => {});
+});

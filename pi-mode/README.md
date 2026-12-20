@@ -90,7 +90,7 @@ Talkman also works on the page of any website, where there is no code of yours t
 /path/to/talkman/talkman site
 ```
 
-That builds Talkman's extension for Chrome into `browser/dist/` and says where it is. Load it once: open `chrome://extensions`, switch Developer mode on, choose "Load unpacked" and pick that folder. Then go to any site: the toolbar is there while `talkman site` runs. Pages of this machine (`localhost`, `127.0.0.1`) are left alone by the extension: they use the tag, as before.
+That builds Talkman's extension for Chrome into `browser/dist/` and says where it is. Load it once: open `chrome://extensions`, switch Developer mode on, choose "Load unpacked" and pick that folder. Then go to any site: the toolbar is there while `talkman site` runs. Pages of this machine (`localhost`, `127.0.0.1`) are left alone by the extension: they use the tag, as before. On a site the toolbar's X puts Talkman away altogether, with no small button left on the page; the extension's button in Chrome's toolbar brings it back.
 
 How it works:
 

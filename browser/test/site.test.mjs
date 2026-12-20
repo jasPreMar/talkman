@@ -169,3 +169,50 @@ test("on this machine's own pages the extension does nothing: they bring the pag
   await page.waitForTimeout(1500);
   assert.equal(await page.evaluate(() => Boolean(document.querySelector("talkman-overlay"))), false);
 });
+
+test("on a site, the X puts the toolbar away altogether, and the extension's button in Chrome's toolbar brings it back and puts it away again", { skip }, async () => {
+  const page = await context.newPage();
+  await page.goto(`http://site.test:${sitePort}/`);
+  /** Whether anything of the toolbar can be seen: the bar itself and its last button, which is all a folded bar shows. */
+  const seen = () =>
+    page.evaluate(() => {
+      const bar = document.querySelector("talkman-overlay")?.shadowRoot?.querySelector(".toolbar");
+      if (!bar) return null;
+      const end = bar.querySelector('[data-tool="end"]');
+      return getComputedStyle(bar).display !== "none" && end.checkVisibility();
+    });
+  // The page script lives in the extension's own world, not the page's: whether Talkman rests is read off its last button.
+  const resting = () => page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('[data-tool="end"]').getAttribute("aria-label") === "Start Talkman");
+  assert.ok(await eventually(async () => (await seen()) === true), "the toolbar was not there");
+  await page.mouse.move(450, 590);
+  await page.waitForTimeout(600);
+  await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('[data-tool="end"]').click());
+  assert.ok(await eventually(resting), "pi did not put Talkman away");
+  assert.ok(await eventually(async () => (await seen()) === false), "something of the toolbar is still there");
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: join(SHOTS, "hidden.png") });
+
+  // Headless Chromium has no toolbar of its own to click, so the extension's button is clicked from its service worker.
+  const [worker] = context.serviceWorkers().length ? context.serviceWorkers() : [await context.waitForEvent("serviceworker")];
+  const click = () =>
+    worker.evaluate(async () => {
+      // Without the "tabs" permission a tab's address is not told, so the tab is the one in front.
+      const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      chrome.action.onClicked.dispatch(tab);
+    });
+  await page.bringToFront();
+  await click();
+  assert.ok(await eventually(async () => !(await resting())), "the extension's button did not start Talkman again");
+  assert.ok(await eventually(async () => (await seen()) === true), "the toolbar did not come back");
+  await page.mouse.move(450, 590);
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: join(SHOTS, "back.png") });
+
+  await click();
+  assert.ok(await eventually(resting), "the extension's button did not put Talkman away");
+  assert.ok(await eventually(async () => (await seen()) === false), "the toolbar did not go");
+  // Left started, for the tests after this one.
+  await click();
+  assert.ok(await eventually(async () => !(await resting())), "Talkman was not started again");
+  await page.close();
+});
