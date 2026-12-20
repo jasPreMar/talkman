@@ -11,6 +11,13 @@
 //
 // The step's text is never written over a file that something else has changed beside the dials: the dials
 // are taken out of the file as it is now, and the change is kept.
+//
+// A dial moved on a layer that is on is a step too: a move, kept on the layer, which writes no file. Undo and
+// redo walk the moves of the current step's layer, while it is on, before they move a step. A new step of
+// either kind drops what could be redone.
+//
+// A line may start with a base: a layer from another line, whose dials are up when nothing has been done in
+// this one. Reset then goes back to the base: its files, and its dials as they started.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -41,13 +48,17 @@ export type LayerFile = { path: string; plain: string; dialled: string };
  * it is never changed. `baked` is what the values were at the last bake, which the plain text now holds.
  * `latest` is what they are.
  */
-export type Layer = { files: LayerFile[]; first: Values; baked?: Values; latest: Values };
-export type Step = { changes: Change[]; layer?: Layer };
+export type Layer = { files: LayerFile[]; first: Values; baked?: Values; latest: Values; moves?: Move[]; done?: number };
+/** A dial move: the values of a layer before it and after it. A layer's `moves` are in order, and `done` of them are in effect. */
+export type Move = { from: Values; to: Values };
+/** `asked` is what was asked for it; `reset` is a reset's step. */
+export type Step = { changes: Change[]; layer?: Layer; asked?: string; reset?: true };
 /** What is written down as it happens, so the history can be rebuilt. */
 export type Entry =
   | { kind: "step"; step: Step }
-  | { kind: "undo" }
-  | { kind: "redo" }
+  | { kind: "undo"; move?: true }
+  | { kind: "redo"; move?: true }
+  | { kind: "move"; latest: Values }
   | { kind: "layer"; layer: Layer }
   | { kind: "values"; latest: Values }
   | { kind: "baked"; files: { path: string; plain: string }[] };
@@ -68,7 +79,10 @@ export type Baker = (plain: string, now: string, values: Values, path: string) =
  * `moved` is whether any file was put back. The history moves past the step either way, so a step whose
  * files were all changed by hand does not stand in the way of the one before it.
  */
-export type Moved = { moved: boolean; restored: string[]; left: string[] };
+export type Moved = { moved: boolean; restored: string[]; left: string[]; dial?: Move };
+
+const movesOf = (layer: Layer) => layer.moves ?? [];
+const doneOf = (layer: Layer) => Math.min(layer.done ?? movesOf(layer).length, movesOf(layer).length);
 
 export interface Files {
   read(path: string): string | null;
@@ -108,22 +122,40 @@ export class History {
   private on = false;
   /** How many times the current step became another: a step made, taken back or put forward. */
   private turns = 0;
+  /** What is current before the first step: the base, as it is now and as it was given. */
+  private base: Step | null;
+  private readonly origin: Step | null;
 
-  constructor(files: Files, entries: Entry[] = [], record: (entry: Entry) => void = () => {}, takeOut: Baker | null = null) {
+  constructor(files: Files, entries: Entry[] = [], record: (entry: Entry) => void = () => {}, takeOut: Baker | null = null, base: Layer | null = null) {
     this.files = files;
     this.record = record;
     this.takeOut = takeOut;
-    for (const entry of entries) {
-      if (entry.kind === "step") this.add(entry.step);
-      else if (entry.kind === "undo" && this.at > 0) this.at -= 1;
-      else if (entry.kind === "redo" && this.at < this.steps.length) this.at += 1;
-      else if (entry.kind === "layer" && this.at > 0) this.replace({ ...this.steps[this.at - 1], layer: entry.layer });
-      else if (entry.kind === "values") this.changeLayer((layer) => ({ ...layer, latest: entry.latest }));
-      else if (entry.kind === "baked") this.applyBake(entry.files);
-    }
+    // A base has no moves in this line.
+    const { moves: _moves, done: _done, ...start } = base ?? ({} as Layer);
+    this.base = this.origin = base ? { changes: [], layer: structuredClone(start) } : null;
+    for (const entry of entries) this.replay(entry);
+  }
+
+  /** Does again what an entry recorded, writing nothing. */
+  replay(entry: Entry): void {
+    const layer = this.current?.layer;
+    if (entry.kind === "step") this.add(entry.step);
+    else if (entry.kind === "undo" && entry.move) {
+      if (layer && doneOf(layer) > 0) this.walk(true);
+    } else if (entry.kind === "redo" && entry.move) {
+      if (layer && doneOf(layer) < movesOf(layer).length) this.walk(false);
+    } else if (entry.kind === "undo" && this.at > 0) this.at -= 1;
+    else if (entry.kind === "redo" && this.at < this.steps.length) this.at += 1;
+    else if (entry.kind === "layer" && this.current) this.replace({ ...this.current, layer: entry.layer });
+    else if (entry.kind === "values") this.changeLayer((layer) => ({ ...layer, latest: entry.latest }));
+    else if (entry.kind === "move" && layer) this.addMove(entry.latest);
+    else if (entry.kind === "baked") this.applyBake(entry.files);
   }
 
   private add(step: Step) {
+    // The moves taken back on the step that was current can no longer be put back.
+    const layer = this.current?.layer;
+    if (layer && doneOf(layer) < movesOf(layer).length) this.replace({ ...this.current!, layer: { ...layer, moves: movesOf(layer).slice(0, doneOf(layer)) } });
     this.steps = [...this.steps.slice(0, this.at), step];
     this.at = this.steps.length;
     this.on = false;
@@ -132,7 +164,29 @@ export class History {
 
   /** Steps and layers are replaced, never changed in place, so what was recorded stays as it was. */
   private replace(step: Step) {
-    this.steps = this.steps.map((each, i) => (i === this.at - 1 ? step : each));
+    if (this.at === 0) this.base = step;
+    else this.steps = this.steps.map((each, i) => (i === this.at - 1 ? step : each));
+  }
+
+  /** A move of the current layer's dials: the redo past it goes, steps and moves. */
+  private addMove(latest: Values): Move {
+    const step = this.current!;
+    const layer = step.layer!;
+    const made = { from: layer.latest, to: structuredClone(latest) };
+    this.steps = this.steps.slice(0, this.at);
+    const moves = [...movesOf(layer).slice(0, doneOf(layer)), made];
+    this.replace({ ...step, layer: { ...layer, latest: made.to, moves, done: moves.length } });
+    return made;
+  }
+
+  /** Takes the current layer's last move in effect back, or puts the next forward. Gives what the values went from and to. */
+  private walk(back: boolean): Move {
+    const step = this.current!;
+    const layer = step.layer!;
+    const done = doneOf(layer);
+    const one = movesOf(layer)[back ? done - 1 : done];
+    this.replace({ ...step, layer: { ...layer, done: back ? done - 1 : done + 1, latest: back ? one.from : one.to } });
+    return back ? { from: one.to, to: one.from } : one;
   }
 
   private changeLayer(change: (layer: Layer) => Layer) {
@@ -161,9 +215,35 @@ export class History {
     this.replace({ ...step, changes, layer: { ...step.layer, files: layerFiles, baked: step.layer.latest } });
   }
 
-  /** The step last made or put forward; `null` at the start. */
+  /** The step last made or put forward; the base, or `null`, at the start. */
   get current(): Step | null {
-    return this.at > 0 ? this.steps[this.at - 1] : null;
+    return this.at > 0 ? this.steps[this.at - 1] : this.base;
+  }
+
+  /** The steps of the line, and how many of them are in the files. */
+  get line(): { steps: readonly Step[]; at: number } {
+    return { steps: this.steps, at: this.at };
+  }
+
+  /**
+   * What the line has each file it knows of hold where it is: what its steps up to there left, or what the
+   * first step past there found, or the base's plain text. Dials are not in it.
+   */
+  holds(): Map<string, string | null> {
+    const out = new Map<string, string | null>();
+    this.steps.forEach((step, i) => {
+      for (const change of step.changes) {
+        if (i < this.at) out.set(change.path, change.after);
+        else if (!out.has(change.path)) out.set(change.path, change.before);
+      }
+    });
+    for (const file of this.base?.layer?.files ?? []) if (!out.has(file.path)) out.set(file.path, file.plain);
+    return out;
+  }
+
+  /** The files are another line's now: nothing of this one's is on. */
+  leave(): void {
+    this.on = false;
   }
 
   /**
@@ -187,8 +267,8 @@ export class History {
 
   /** Gives the current step a layer. The files already hold its dialled text. */
   setLayer(layer: Layer) {
-    if (this.at === 0) return;
-    this.replace({ ...this.steps[this.at - 1], layer: structuredClone(layer) });
+    if (!this.current) return;
+    this.replace({ ...this.current, layer: structuredClone(layer) });
     this.on = true;
     this.record({ kind: "layer", layer: structuredClone(layer) });
   }
@@ -200,12 +280,25 @@ export class History {
     this.record({ kind: "values", latest: structuredClone(latest) });
   }
 
+  /**
+   * A dial moved on the current layer: `latest` is what its values are now. It is a step of the line, and what
+   * could be redone goes. Gives what the values went from and to, or `null` when they are as they were.
+   */
+  move(latest: Values): Move | null {
+    const layer = this.current?.layer;
+    if (!layer || isDeepStrictEqual(layer.latest, latest)) return null;
+    const made = this.addMove(latest);
+    this.record({ kind: "move", latest: structuredClone(latest) });
+    return made;
+  }
+
   /** Writes the dialled text over each file that holds the plain. `null` with no layer. */
   putOn(): Moved | null {
     const layer = this.current?.layer;
     if (!layer) return null;
     const moved = this.swap(layer, "plain", "dialled");
-    if (moved.moved) this.on = true;
+    // Files that already hold the dialled text are on as well.
+    if (moved.moved || layer.files.every((file) => this.files.read(file.path) === file.dialled)) this.on = true;
     return moved;
   }
 
@@ -317,8 +410,8 @@ export class History {
     return this.kept.size > 0;
   }
 
-  /** The run is over. The files that now differ are one step; `null` when none do. */
-  end(): Step | null {
+  /** The run is over. The files that now differ are one step, with what was asked for it; `null` when none do. */
+  end(asked?: string): Step | null {
     const changes: Change[] = [];
     for (const [path, before] of this.kept) {
       const after = this.files.read(path);
@@ -326,7 +419,7 @@ export class History {
     }
     this.kept = new Map();
     if (!changes.length) return null;
-    const step = { changes };
+    const step: Step = asked ? { changes, asked } : { changes };
     this.add(step);
     this.record({ kind: "step", step });
     return step;
@@ -334,16 +427,23 @@ export class History {
 
   /** There is a step that was taken back and can be put forward. */
   get canRedo() {
-    return this.at < this.steps.length;
+    const layer = this.current?.layer;
+    return this.at < this.steps.length || Boolean(this.on && layer && doneOf(layer) < movesOf(layer).length);
   }
 
   /** Takes the last step back. `null` when there is none. A run still writing is ended first. */
   undo(): Moved | null {
     if (this.writing) this.end();
+    const layer = this.current?.layer;
+    if (this.on && layer && doneOf(layer) > 0) {
+      const dial = this.walk(true);
+      this.record({ kind: "undo", move: true });
+      return { moved: true, restored: [], left: [], dial };
+    }
     if (this.at === 0) return null;
     // Dial code is taken off even when not known to be on: a run or a rebuild may have left it there.
     const off = this.current?.layer ? this.takeOff() : null;
-    const moved = joined(off, this.move(this.steps[this.at - 1], "after", "before"));
+    const moved = joined(off, this.cross(this.steps[this.at - 1], "after", "before"));
     this.at -= 1;
     this.turns += 1;
     this.record({ kind: "undo" });
@@ -353,18 +453,24 @@ export class History {
   /** Puts forward the step last taken back. `null` when there is none. */
   redo(): Moved | null {
     if (this.writing) this.end();
+    const layer = this.current?.layer;
+    if (this.on && layer && doneOf(layer) < movesOf(layer).length) {
+      const dial = this.walk(false);
+      this.record({ kind: "redo", move: true });
+      return { moved: true, restored: [], left: [], dial };
+    }
     if (this.at === this.steps.length) return null;
     const off = this.current?.layer ? this.takeOff() : null;
-    const moved = joined(off, this.move(this.steps[this.at], "before", "after"));
+    const moved = joined(off, this.cross(this.steps[this.at], "before", "after"));
     this.at += 1;
     this.turns += 1;
     this.record({ kind: "redo" });
     return moved;
   }
 
-  /** There is a change in the files that a reset would take back. */
+  /** There is a change in the files, or to the base's dials, that a reset would take back. */
   get canReset() {
-    return this.since(0).some((change) => change.before !== change.after);
+    return this.sinceStart().some((change) => change.before !== change.after) || this.dialsBack() !== null;
   }
 
   /**
@@ -376,10 +482,39 @@ export class History {
    */
   reset(): Moved | null {
     if (this.writing) this.end();
-    if (!this.canReset) return null;
+    if (!this.sinceStart().some((change) => change.before !== change.after)) {
+      // Only the base's dials were moved: one move puts them back as they started.
+      const back = this.dialsBack();
+      if (!back) return null;
+      const dial = this.addMove(back);
+      this.record({ kind: "move", latest: structuredClone(back) });
+      return { moved: true, restored: [], left: [], dial };
+    }
     const off = this.current?.layer ? this.takeOff() : null;
-    const moved = this.back(0);
+    const moved = this.back();
     return moved ? joined(off, moved) : off;
+  }
+
+  /**
+   * The values the base's dials started at, when the base's layer is the one up and its values are not
+   * those; else `null`.
+   */
+  private dialsBack(): Values | null {
+    const start = this.origin?.layer;
+    const layer = this.current?.layer;
+    if (!start || !layer) return null;
+    const same = layer.files.length === start.files.length && layer.files.every((file) => start.files.some((one) => one.path === file.path && one.dialled === file.dialled));
+    return same && !isDeepStrictEqual(layer.latest, start.latest) ? start.latest : null;
+  }
+
+  /** Each file changed since the line started: what it held then, the base's own text for the base's, and what it holds now. */
+  private sinceStart(): Change[] {
+    const net = new Map(this.since(0).map((change) => [change.path, change]));
+    for (const file of this.origin?.layer?.files ?? []) {
+      const now = net.has(file.path) ? net.get(file.path)!.after : (this.base?.layer?.files.find((one) => one.path === file.path)?.plain ?? file.plain);
+      net.set(file.path, { path: file.path, before: file.plain, after: now });
+    }
+    return [...net.values()];
   }
 
   /**
@@ -397,12 +532,15 @@ export class History {
     return [...net.values()];
   }
 
-  /** Puts the files back as they were before step `from`, as one new step. */
-  private back(from: number): Moved | null {
+  /**
+   * Puts the files back as they were when the line started, as one new step. With a base, the step has the
+   * base's layer as it started, to be put on.
+   */
+  private back(): Moved | null {
     const restored: string[] = [];
     const left: string[] = [];
     const changes: Change[] = [];
-    for (const change of this.since(from)) {
+    for (const change of this.sinceStart()) {
       if (change.before === change.after) continue;
       if (this.files.read(change.path) !== change.after) {
         left.push(change.path);
@@ -415,7 +553,8 @@ export class History {
     }
     if (!restored.length && !left.length) return null;
     if (changes.length) {
-      const step = { changes };
+      const start = this.origin?.layer;
+      const step: Step = { changes, reset: true, ...(start ? { layer: { files: start.files, first: start.first, baked: start.latest, latest: start.latest } } : {}) };
       this.add(step);
       this.record({ kind: "step", step });
     }
@@ -423,7 +562,7 @@ export class History {
   }
 
   /** Each file that is still as the step left it goes to the other side of the step. */
-  private move(step: Step, from: "before" | "after", to: "before" | "after"): Moved {
+  private cross(step: Step, from: "before" | "after", to: "before" | "after"): Moved {
     const restored: string[] = [];
     const left: string[] = [];
     for (const change of step.changes) {

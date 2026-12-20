@@ -679,3 +679,109 @@ test("a panel with a template in it, unmoved and untouched, bakes to the step's 
   history.bakeLayer((p, now, values) => bake(p, now, values as never));
   assert.equal(held.get("/a"), plain);
 });
+
+// A dial move: one telling of the page's that changes a value of the layer that is up, as a step of the line.
+
+test("a dial move is a step: undo takes it back before the change, and redo puts the change and then the move back", () => {
+  const { held, history } = layered();
+  assert.deepEqual(history.move({ box: { size: 2 } }), { from: { box: { size: 1 } }, to: { box: { size: 2 } } });
+  assert.deepEqual(history.current?.layer?.latest, { box: { size: 2 } });
+  assert.deepEqual(history.undo(), { moved: true, restored: [], left: [], dial: { from: { box: { size: 2 } }, to: { box: { size: 1 } } } });
+  assert.deepEqual(history.current?.layer?.latest, { box: { size: 1 } });
+  assert.equal(held.get("/a"), "dialled", "a move writes no file, and its undo none either");
+  assert.equal(history.layerOn, true);
+  assert.equal(history.canRedo, true);
+  // The next undo takes back the change itself.
+  assert.deepEqual(history.undo(), { moved: true, restored: ["/a"], left: [] });
+  assert.equal(held.get("/a"), "a1");
+  assert.equal(history.redo()?.moved, true);
+  // The layer is off until it is put on again; then the move can be put back.
+  assert.equal(history.canRedo, false);
+  history.putOn();
+  assert.equal(history.canRedo, true);
+  assert.deepEqual(history.redo(), { moved: true, restored: [], left: [], dial: { from: { box: { size: 1 } }, to: { box: { size: 2 } } } });
+  assert.deepEqual(history.current?.layer?.latest, { box: { size: 2 } });
+  assert.equal(history.canRedo, false);
+});
+
+test("values the same as those held are no move", () => {
+  const recorded: Entry[] = [];
+  const { history } = layered(recorded);
+  assert.equal(history.move({ box: { size: 1 } }), null);
+  assert.equal(history.undo()?.dial, undefined, "the undo is of the change: there was no move");
+  assert.ok(!recorded.some((entry) => entry.kind === "move"));
+});
+
+test("a move after an undo drops what could be redone: the steps past it and the moves past it", () => {
+  const { held, history } = layered();
+  history.move({ box: { size: 2 } });
+  history.move({ box: { size: 3 } });
+  history.undo();
+  history.undo();
+  assert.deepEqual(history.current?.layer?.latest, { box: { size: 1 } });
+  history.move({ box: { size: 5 } });
+  assert.equal(history.canRedo, false);
+  assert.equal(history.redo(), null);
+  // And a move drops a step that could be put forward.
+  run(history, held, { "/a": "next" });
+  history.undo();
+  history.putOn();
+  history.move({ box: { size: 6 } });
+  assert.equal(history.canRedo, false);
+  assert.deepEqual(history.undo()?.dial, { from: { box: { size: 6 } }, to: { box: { size: 5 } } });
+});
+
+test("a request's step made after a move was taken back drops that move from what can be redone", () => {
+  const { held, history } = layered();
+  history.move({ box: { size: 2 } });
+  history.undo();
+  run(history, held, { "/a": "next" });
+  history.undo();
+  history.putOn();
+  assert.equal(history.canRedo, true, "the step can be put forward");
+  assert.equal(history.redo()?.dial, undefined, "and the move taken back before it cannot");
+});
+
+test("with the layer off, undo passes over the moves and takes back the step", () => {
+  const { held, history } = layered();
+  history.move({ box: { size: 2 } });
+  history.takeOff();
+  assert.deepEqual(history.undo(), { moved: true, restored: ["/a"], left: [] });
+  assert.equal(held.get("/a"), "a1");
+});
+
+test("a bake writes in the values in effect: a move taken back is not baked", () => {
+  const { held, history } = layered();
+  history.move({ box: { size: 2 } });
+  history.move({ box: { size: 3 } });
+  history.undo();
+  history.bakeLayer(baker);
+  assert.equal(held.get("/a"), 'dialled baked {"box":{"size":2}}');
+});
+
+test("a history rebuilt from what it recorded has the same moves, and walks them once its layer is on", () => {
+  const recorded: Entry[] = [];
+  const { files, history } = layered(recorded);
+  history.move({ box: { size: 2 } });
+  history.move({ box: { size: 3 } });
+  history.undo();
+  const again = new History(files, recorded);
+  assert.deepEqual(again.current?.layer?.latest, { box: { size: 2 } });
+  assert.equal(again.layerOn, false);
+  again.putOn();
+  assert.equal(again.layerOn, true, "the dialled text is already there: the layer is on");
+  assert.deepEqual(again.redo()?.dial, { from: { box: { size: 2 } }, to: { box: { size: 3 } } });
+  assert.deepEqual(again.undo()?.dial, { from: { box: { size: 3 } }, to: { box: { size: 2 } } });
+  assert.deepEqual(again.undo()?.dial, { from: { box: { size: 2 } }, to: { box: { size: 1 } } });
+});
+
+test("reset takes back the moves with the change, and one undo brings both back", () => {
+  const { held, history } = layered();
+  history.move({ box: { size: 2 } });
+  assert.equal(history.reset()?.moved, true);
+  assert.equal(held.get("/a"), "a1");
+  history.undo();
+  history.putOn();
+  assert.deepEqual(history.current?.layer?.latest, { box: { size: 2 } });
+  assert.deepEqual(history.undo()?.dial, { from: { box: { size: 2 } }, to: { box: { size: 1 } } });
+});
