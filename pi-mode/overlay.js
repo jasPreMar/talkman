@@ -689,15 +689,21 @@
       .ink { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; overflow: visible; pointer-events: none; touch-action: none; opacity: 1; }
       .ink.open { pointer-events: auto; cursor: crosshair; }
       .ink .gone { opacity: 0; transition: opacity 2.5s ease-in; }
-      .ink path { fill: none; stroke: #ec4899; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
       .ink.typing { cursor: text; }
-      .ink text { fill: #ec4899; stroke: none; font: 700 22px/1 "Bradley Hand", "Segoe Print", "Marker Felt", "Comic Sans MS", cursive; }
+      /* A note's letters, with a thin soft edge in the other colour under them; their colour is the note's own. */
+      .ink text { stroke-width: 3px; stroke-linejoin: round; paint-order: stroke; font: 700 22px/1 "Bradley Hand", "Segoe Print", "Marker Felt", "Comic Sans MS", cursive; }
+      /* The stroke being drawn, over the whole window. */
+      canvas.live { position: fixed; left: 0; top: 0; pointer-events: none; }
       input.note { all: unset; box-sizing: content-box; position: fixed; z-index: 1; height: 26px; min-width: 8px; field-sizing: content; pointer-events: auto; cursor: text;
-        color: #ec4899; caret-color: #ec4899; font: 700 22px/26px "Bradley Hand", "Segoe Print", "Marker Felt", "Comic Sans MS", cursive; white-space: pre; }
+        font: 700 22px/26px "Bradley Hand", "Segoe Print", "Marker Felt", "Comic Sans MS", cursive; white-space: pre; }
       @keyframes shake { 25% { transform: translateX(calc(-50% - 5px)); } 75% { transform: translateX(calc(-50% + 5px)); } }
       button.send { all: unset; box-sizing: border-box; position: fixed; left: 50%; bottom: 16px; z-index: 1; transform: translateX(-50%); display: flex; align-items: center; gap: 6px;
-        height: 36px; padding: 0 12px 0 16px; border-radius: 9999px; cursor: pointer; pointer-events: auto; font: 500 14px/20px ui-sans-serif, system-ui, sans-serif; color: #fff; background: #ec4899;
-        box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1); }
+        height: 36px; padding: 0 12px 0 16px; border-radius: 9999px; cursor: pointer; pointer-events: auto; font: 500 14px/20px ui-sans-serif, system-ui, sans-serif;
+        color: var(--chalk, #f7f7f5); background: var(--marker, #1c1c1e); box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1); }
+      /* Send is in the ink's colours: marker with words in chalk beside a light toolbar, and the other way round beside a dark one. */
+      @media (prefers-color-scheme: dark) {
+        button.send { color: var(--marker, #1c1c1e); background: var(--chalk, #f7f7f5); }
+      }
       button.send[hidden] { display: none; }
       button.send:hover { filter: brightness(0.94); }
       button.send:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
@@ -1056,6 +1062,7 @@
     </div>
     <div class="catch"></div>
     <svg class="ink" aria-hidden="true"></svg>
+    <canvas class="live" aria-hidden="true"></canvas>
     <button type="button" class="sendall" aria-label="Send all comments" hidden>Send all <b></b></button>
     <button type="button" class="clear" aria-label="Clear what is drawn" title="Clear (Esc)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg></button>
     <button type="button" class="send" aria-label="Send what is drawn" hidden>Send<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v7a4 4 0 0 1-4 4H4" /><path d="m9 10-5 5 5 5" /></svg></button>
@@ -2324,7 +2331,10 @@
   const sheet = root.querySelector("style");
   const SHEET = sheet.textContent;
   const themeRow = document.createElement("div");
+  /** Draws the ink there is again in the theme's colours, once the ink is there to be drawn. */
+  let tinted = null;
   function drawTheme() {
+    if (tinted) tinted();
     bar.dataset.theme = theme;
     bar.dataset.shade = shade;
     // Light or dark by choice: the rules written for a dark system are then always so, or never.
@@ -2588,9 +2598,223 @@
   openPanel(panelOpen);
 
   // The pencil: with it on, a drag on the page draws a note in ink, fixed to the window. The ink stays until
-  // it is sent or rubbed out. Sending gives pi a picture of the page as the window shows it with the ink on
-  // it, and what each stroke was drawn round or on, each as inspecting would say it.
-  const INK = "#ec4899";
+  // it is sent or rubbed out. Sending gives pi pictures of the page as the window shows it, with the ink on it,
+  // without it, and the ink alone; where each stroke is; and what each stroke was drawn round or on, each as
+  // inspecting would say it.
+  //
+  // Ink is black marker on what is light and white chalk on what is dark, picked for each stroke from what the
+  // page shows under it, in the black and white of the toolbar's theme.
+  /** Each theme's chalk and marker. */
+  const INKS = { graphite: ["#f7f7f5", "#1c1c1e"], humanist: ["#fbf5e9", "#2b2622"], cyanic: ["#e9f7ff", "#0a2540"] };
+  /**
+   * How each is drawn: how wide, how solid, how much of the chalk skips the board, and the soft edge under it,
+   * in the other colour, that keeps it seen on what is busy.
+   */
+  const PENS = { chalk: { width: 7, alpha: 0.95, effect: 0.5, halo: "#000", haloAlpha: 0.18 }, marker: { width: 4.5, alpha: 1, effect: 0, halo: "#fff", haloAlpha: 0.35 } };
+  /** How soft that edge is, in the canvas's own pixels. */
+  const HALO_BLUR = 3;
+  /** The colour ink of a kind is drawn in, in the theme there is now. */
+  const inkOf = (kind) => (INKS[theme] || INKS.graphite)[kind === "chalk" ? 0 : 1];
+  /** Numbers that seem random and are the same each time for the same seed: a stroke's flecks are the same each time it is drawn. */
+  function rng(seed) {
+    return () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  /** The line through a stroke's places, smoothed between them. */
+  function trace(pen, points) {
+    pen.beginPath();
+    pen.moveTo(points[0][0], points[0][1]);
+    for (let i = 1; i < points.length - 1; i++) pen.quadraticCurveTo(points[i][0], points[i][1], (points[i][0] + points[i + 1][0]) / 2, (points[i][1] + points[i + 1][1]) / 2);
+    const last = points[points.length - 1];
+    pen.lineTo(last[0], last[1]);
+  }
+  /**
+   * Draws a stroke on a canvas in chalk or marker: the one drawing used while it is drawn, once it is kept,
+   * and in the pictures sent. The chalk's flecks are Mohamed Moustafa's Chalkboard effect (MIT, 2012,
+   * github.com/mmoustafa/Chalkboard), as the reveal.js chalkboard plugin by Asvin Goel (MIT) carries it: small
+   * pieces rubbed out along the line, where chalk skips over a board.
+   */
+  function drawStroke(pen, points, kind, seed) {
+    const look = PENS[kind];
+    pen.save();
+    pen.lineCap = pen.lineJoin = "round";
+    pen.lineWidth = look.width;
+    pen.strokeStyle = inkOf(kind);
+    pen.globalAlpha = look.alpha;
+    trace(pen, points);
+    pen.stroke();
+    pen.globalAlpha = 1;
+    if (look.effect) {
+      const random = rng(seed);
+      pen.globalCompositeOperation = "destination-out";
+      for (let s = 1; s < points.length; s++) {
+        const [ax, ay] = points[s - 1];
+        const [bx, by] = points[s];
+        const n = Math.round(Math.hypot(bx - ax, by - ay) / (5 / look.width));
+        for (let i = 0; i < n; i++) {
+          const [a, b, c, d, e] = [random(), random(), random(), random(), random()];
+          if (look.effect > a * 0.9) pen.fillRect(ax + ((bx - ax) * i) / n + (b - 0.5) * look.width * 1.2, ay + ((by - ay) * i) / n + (c - 0.5) * look.width * 1.2, d * 2 + 2, e + 1);
+        }
+      }
+    }
+    // The soft edge goes under what is drawn.
+    pen.globalCompositeOperation = "destination-over";
+    pen.shadowColor = look.halo;
+    pen.shadowBlur = HALO_BLUR;
+    pen.strokeStyle = look.halo;
+    pen.globalAlpha = look.haloAlpha;
+    trace(pen, points);
+    pen.stroke();
+    pen.restore();
+  }
+
+  // Whether what is under the ink is light or dark: what the page shows at a place, found from the element
+  // there up through what it lies in, until something solid. Cheap, and never waits for anything.
+  /** One pixel to read colours from. */
+  const dot = document.createElement("canvas");
+  dot.width = dot.height = 1;
+  const dotPen = dot.getContext("2d", { willReadFrequently: true });
+  /** Colours as read, by how they were written. */
+  const readColours = new Map();
+  /** A pixel of a canvas as red, green and blue from 0 to 255 and how solid it is from 0 to 1. */
+  const pixel = (pen) => {
+    const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data;
+    return [r, g, b, a / 255];
+  };
+  /** A colour, however it is written, as red, green, blue and how solid it is. Null when it is no colour. */
+  function colourOf(words) {
+    if (readColours.has(words)) return readColours.get(words);
+    let found = null;
+    if (CSS.supports("color", words)) {
+      dotPen.clearRect(0, 0, 1, 1);
+      dotPen.fillStyle = words;
+      dotPen.fillRect(0, 0, 1, 1);
+      found = pixel(dotPen);
+    }
+    if (readColours.size > 500) readColours.clear();
+    readColours.set(words, found);
+    return found;
+  }
+  /** The pixel of a picture, a canvas or a film at a place of the window, stretched over its box. Null when the page may not read it. */
+  function pixelOf(source, width, height, box, x, y) {
+    if (!width || !height || !box.width || !box.height) return null;
+    try {
+      // A canvas the page may not read stays so: each look is on one of its own.
+      const one = document.createElement("canvas");
+      one.width = one.height = 1;
+      const pen = one.getContext("2d", { willReadFrequently: true });
+      pen.drawImage(source, Math.min(width - 1, Math.max(0, ((x - box.left) / box.width) * width)), Math.min(height - 1, Math.max(0, ((y - box.top) / box.height) * height)), 1, 1, 0, 0, 1, 1);
+      return pixel(pen);
+    } catch {
+      return null;
+    }
+  }
+  /** Pictures of the page's backgrounds, by their address, once they are fetched and decoded; and those being got. */
+  const decoded = new Map();
+  const decoding = new Set();
+  const ONE_ADDRESS = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*\)/;
+  const STOP = /(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|#[0-9a-f]{3,8}\b/gi;
+  /** What an element shows at a place, of its own, from the top down: its picture, its background's picture, and its colour. */
+  function shownAt(element, x, y) {
+    const found = [];
+    const style = getComputedStyle(element);
+    const box = element.getBoundingClientRect();
+    if (element instanceof HTMLImageElement && element.complete) found.push(pixelOf(element, element.naturalWidth, element.naturalHeight, box, x, y));
+    else if (element instanceof HTMLCanvasElement) found.push(pixelOf(element, element.width, element.height, box, x, y));
+    else if (element instanceof HTMLVideoElement && element.readyState >= 2) found.push(pixelOf(element, element.videoWidth, element.videoHeight, box, x, y));
+    const image = style.backgroundImage;
+    if (image && image !== "none") {
+      const address = ONE_ADDRESS.exec(image);
+      if (address) {
+        // A background's picture is read once it is here; until then it is not known, and what is behind it is looked at.
+        const href = (address[1] ?? address[2] ?? address[3] ?? "").trim();
+        const picture = decoded.get(href);
+        if (picture) found.push(pixelOf(picture, picture.naturalWidth, picture.naturalHeight, box, x, y));
+        else if (href && !decoding.has(href)) {
+          decoding.add(href);
+          (href.startsWith("data:") ? Promise.resolve(href) : asData(href)).then((data) => {
+            if (!data) return;
+            const one = new Image();
+            one.src = data;
+            return one.decode().then(() => decoded.set(href, one));
+          }).catch(() => {});
+        }
+      } else {
+        // A gradient is taken as all its colours together.
+        const stops = (image.match(STOP) || []).map(colourOf).filter(Boolean);
+        const solid = stops.reduce((sum, stop) => sum + stop[3], 0);
+        if (solid) found.push([0, 1, 2].map((part) => stops.reduce((sum, stop) => sum + stop[part] * stop[3], 0) / solid).concat(solid / stops.length));
+      }
+    }
+    found.push(colourOf(style.backgroundColor));
+    return found.filter((one) => one && one[3] > 0);
+  }
+  /** What a page shows behind everything: its own colour, which a browser spreads over the whole window. White when it has none. */
+  function groundOf() {
+    const clear = (colour) => !colour || colour === "transparent" || /^rgba\(.*,\s*0\)$/.test(colour);
+    return [getComputedStyle(document.documentElement).backgroundColor, document.body && getComputedStyle(document.body).backgroundColor].find((colour) => !clear(colour)) || "#fff";
+  }
+  /** How light the page is at a place of the window, from 0 to 1, or null when that cannot be told. */
+  function brightAt(x, y) {
+    try {
+      if (!(x >= 0 && y >= 0 && x < innerWidth && y < innerHeight)) return null;
+      const layers = [];
+      let solid = null;
+      for (let element = under(x, y); element && !solid; element = element.parentElement) {
+        for (const one of shownAt(element, x, y)) {
+          if (one[3] >= 0.99) {
+            solid = one;
+            break;
+          }
+          layers.push(one);
+        }
+      }
+      if (!solid) {
+        const ground = colourOf(groundOf()) || [255, 255, 255, 1];
+        solid = ground.slice(0, 3).map((part) => part * ground[3] + 255 * (1 - ground[3]));
+      }
+      // What is not solid lies over what is behind it, the nearest last.
+      let [r, g, b] = solid;
+      for (let i = layers.length - 1; i >= 0; i--) {
+        const [lr, lg, lb, a] = layers[i];
+        [r, g, b] = [lr * a + r * (1 - a), lg * a + g * (1 - a), lb * a + b * (1 - a)];
+      }
+      return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    } catch {
+      return null;
+    }
+  }
+  /** Marker on what is light and chalk on what is dark, by what most of these places show. Null when none of them can be told. */
+  function kindAt(places) {
+    let [light, dark] = [0, 0];
+    for (const [x, y] of places) {
+      const bright = brightAt(x, y);
+      if (bright === null) continue;
+      if (bright > 0.5) light += 1;
+      else dark += 1;
+    }
+    return light + dark ? (light >= dark ? "marker" : "chalk") : null;
+  }
+  /** A place and four around it: what a pen begins on. */
+  const roundAbout = ([x, y]) => [[x, y], [x - 6, y], [x + 6, y], [x, y - 6], [x, y + 6]];
+  /** How many places along a stroke are looked at once it is lifted, and how many of those must say otherwise for it to change. */
+  const LOOKS = 12;
+  const OTHERWISE = 0.65;
+  /** What a stroke lifted is to be: what it was begun as, unless most of the way it went over says the other. */
+  function settled(points, kind) {
+    let [told, other] = [0, 0];
+    for (let i = 0; i < LOOKS; i++) {
+      const bright = brightAt(...points[Math.round((i * (points.length - 1)) / (LOOKS - 1))]);
+      if (bright === null) continue;
+      told += 1;
+      if ((bright > 0.5 ? "marker" : "chalk") !== kind) other += 1;
+    }
+    return told && other / told >= OTHERWISE ? (kind === "chalk" ? "marker" : "chalk") : kind;
+  }
   /** A stroke shorter than this, in pixels, is a slip of the hand and not kept. */
   const SHORTEST = 4;
   /** The longer side of the picture sent, at most, in pixels: more than this a model is not shown anyway. */
@@ -2627,7 +2851,65 @@
   const typed = () => Boolean(entry && entry.input.value.trim());
   const inked = () => markingOn() && (strokes.length > 0 || typed()) && !sending;
   const lengthOf = (points) => points.slice(1).reduce((sum, point, i) => sum + Math.hypot(point[0] - points[i][0], point[1] - points[i][1]), 0);
-  const pathOf = (points) => points.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join("");
+  const liveCanvas = root.querySelector("canvas.live");
+  const livePen = liveCanvas.getContext("2d");
+  let liveFrame = 0;
+  /** Draws the stroke being drawn, over the whole window, at the screen's own sharpness; or nothing when none is. */
+  function drawLive() {
+    liveFrame = 0;
+    const ratio = devicePixelRatio || 1;
+    const [wide, tall] = [Math.round(innerWidth * ratio), Math.round(innerHeight * ratio)];
+    if (liveCanvas.width !== wide || liveCanvas.height !== tall) {
+      [liveCanvas.width, liveCanvas.height] = [wide, tall];
+      liveCanvas.style.width = `${innerWidth}px`;
+      liveCanvas.style.height = `${innerHeight}px`;
+    }
+    livePen.setTransform(1, 0, 0, 1, 0, 0);
+    livePen.clearRect(0, 0, wide, tall);
+    if (!pen) return;
+    livePen.setTransform(ratio, 0, 0, ratio, 0, 0);
+    drawStroke(livePen, pen.points, pen.kind, pen.seed);
+  }
+  /** Room round a stroke's places for its width, its flecks and its soft edge, in pixels. */
+  const STROKE_ROOM = 16;
+  /** Draws a stroke on a canvas of its own, as big as it is, and shows that where the stroke is. */
+  function bake(stroke) {
+    const ratio = devicePixelRatio || 1;
+    const xs = stroke.points.map((point) => point[0]);
+    const ys = stroke.points.map((point) => point[1]);
+    const left = Math.floor(xs.reduce((a, b) => Math.min(a, b)) - STROKE_ROOM);
+    const top = Math.floor(ys.reduce((a, b) => Math.min(a, b)) - STROKE_ROOM);
+    const width = Math.ceil(xs.reduce((a, b) => Math.max(a, b)) + STROKE_ROOM) - left;
+    const height = Math.ceil(ys.reduce((a, b) => Math.max(a, b)) + STROKE_ROOM) - top;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * ratio));
+    canvas.height = Math.max(1, Math.round(height * ratio));
+    const draw = canvas.getContext("2d");
+    draw.setTransform(ratio, 0, 0, ratio, -left * ratio, -top * ratio);
+    drawStroke(draw, stroke.points, stroke.kind, stroke.seed);
+    stroke.baked = canvas;
+    stroke.box = { left, top, width, height };
+    const image = stroke.path;
+    image.setAttribute("href", canvas.toDataURL("image/png"));
+    image.setAttribute("x", left);
+    image.setAttribute("y", top);
+    image.setAttribute("width", width);
+    image.setAttribute("height", height);
+    image.setAttribute("preserveAspectRatio", "none");
+  }
+  /** Writes a note's letters in its colour, with the soft edge under them. */
+  function paintNote(text, kind) {
+    text.style.fill = inkOf(kind);
+    text.style.stroke = PENS[kind].halo;
+    text.style.strokeOpacity = String(PENS[kind].haloAlpha);
+  }
+  /** The note being typed in its colour. */
+  function paintEntry() {
+    if (!entry) return;
+    const { input, kind } = entry;
+    input.style.color = input.style.caretColor = inkOf(kind);
+    input.style.textShadow = `0 0 ${HALO_BLUR}px ${kind === "chalk" ? "rgb(0 0 0 / 0.4)" : "rgb(255 255 255 / 0.6)"}`;
+  }
   function drawInk() {
     // A note still being typed is ink already: said along with something, it goes too.
     const has = strokes.length > 0 || typed();
@@ -2682,7 +2964,7 @@
   /** Keeps the note being typed, as ink: its words written where it was begun. One with no words is no note. */
   function keepNote() {
     if (!entry) return;
-    const { input, x, y, was } = entry;
+    const { input, x, y, was, kind: typedKind } = entry;
     entry = null;
     const words = input.value.replace(/\s+/g, " ").trim();
     input.remove();
@@ -2695,8 +2977,11 @@
       // What it is written on is what a line through the middle of its letters lies on.
       const box = text.getBBox();
       const points = Array.from({ length: 15 }, (_, i) => [box.x + (box.width * i) / 14, box.y + box.height / 2]);
+      // Chalk or marker by what most of the way along it is.
+      const kind = kindAt(Array.from({ length: 5 }, (_, i) => [box.x + (box.width * (i + 0.5)) / 5, box.y + box.height / 2])) ?? typedKind;
+      paintNote(text, kind);
       // A note edited keeps its turn among the rest; a new one is the last.
-      strokes.splice(was ? Math.min(was.index, strokes.length) : strokes.length, 0, { points, path: text, note: words, at: [x, y] });
+      strokes.splice(was ? Math.min(was.index, strokes.length) : strokes.length, 0, { points, path: text, note: words, at: [x, y], kind, box: { x: box.x, y: box.y, width: box.width, height: box.height } });
       undone = [];
     }
     drawInk();
@@ -2714,7 +2999,9 @@
     // The place clicked is where the letters stand: the line they are written on.
     input.style.left = `${x}px`;
     input.style.top = `${y - NOTE_SIZE}px`;
-    entry = { input, x, y, was };
+    // Chalk or marker by what is under the place clicked, until it is kept.
+    entry = { input, x, y, was, kind: kindAt([[x, y]]) ?? "marker" };
+    paintEntry();
     if (was) {
       input.value = was.stroke.note;
       input.size = Math.max(1, input.value.length);
@@ -2746,6 +3033,18 @@
     input.focus();
     drawInk();
   }
+  // Another theme draws the ink there is again in its colours, and Send with it.
+  tinted = () => {
+    for (const stroke of [...strokes, ...undone]) {
+      if (stroke.note === undefined) bake(stroke);
+      else paintNote(stroke.path, stroke.kind);
+    }
+    paintEntry();
+    if (pen) drawLive();
+    sendButton.style.setProperty("--chalk", inkOf("chalk"));
+    sendButton.style.setProperty("--marker", inkOf("marker"));
+  };
+  tinted();
   /** Rubs out all the ink. */
   function wipe() {
     dropNote();
@@ -2769,12 +3068,17 @@
   };
   function lift() {
     if (!pen) return;
-    if (lengthOf(pen.points) < SHORTEST) pen.path.remove();
-    else {
-      strokes.push(pen);
+    const done = pen;
+    pen = null;
+    drawLive();
+    if (lengthOf(done.points) >= SHORTEST) {
+      // Begun on one and gone on mostly over the other, it is the other.
+      done.kind = settled(done.points, done.kind);
+      bake(done);
+      inkLayer.append(done.path);
+      strokes.push(done);
       undone = [];
     }
-    pen = null;
     drawInk();
   }
   // What happens on the ink is the pencil's alone: it is heard first, here, and the page's own code is told nothing of it.
@@ -2791,15 +3095,17 @@
         return startNote(stroke.at[0], stroke.at[1], { stroke, index });
       }
       if (!pencilOn()) return;
-      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      pen = { points: [[event.clientX, event.clientY]], path };
-      inkLayer.append(path);
+      // Drawn, a stroke is shown as a picture of itself. Its seed draws its flecks the same each time.
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "image");
+      const at = [event.clientX, event.clientY];
+      pen = { points: [at], path, seed: Math.floor(Math.random() * 2 ** 31), kind: kindAt(roundAbout(at)) ?? "marker" };
       inkLayer.setPointerCapture(event.pointerId);
+      drawLive();
     },
     pointermove(event) {
       if (!pen) return;
       pen.points.push([event.clientX, event.clientY]);
-      pen.path.setAttribute("d", pathOf(pen.points));
+      if (!liveFrame) liveFrame = requestAnimationFrame(drawLive);
     },
     pointerup: lift,
     pointercancel: lift,
@@ -2855,14 +3161,22 @@
    * words. Any other is a line: the things under its two ends, and whatever a quarter of it or more lies over,
    * but not what one of those lies in.
    */
-  function overOf(points) {
-    const long = lengthOf(points);
+  /** The box a stroke's places lie in. */
+  function boxOf(points) {
     const xs = points.map((point) => point[0]);
     const ys = points.map((point) => point[1]);
-    const box = { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+    return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+  }
+  /** Whether a stroke is a ring: it ends near where it began, round something of a size. */
+  function closed(points) {
+    const box = boxOf(points);
     const gap = Math.hypot(points[0][0] - points.at(-1)[0], points[0][1] - points.at(-1)[1]);
+    return gap < lengthOf(points) * 0.2 && box.right - box.left > 16 && box.bottom - box.top > 16;
+  }
+  function overOf(points) {
+    const box = boxOf(points);
     const found = new Set();
-    if (gap < long * 0.2 && box.right - box.left > 16 && box.bottom - box.top > 16) {
+    if (closed(points)) {
       const step = Math.max(6, Math.min(box.right - box.left, box.bottom - box.top) / 12);
       for (let x = box.left; x <= box.right; x += step) {
         for (let y = box.top; y <= box.bottom; y += step) {
@@ -2981,8 +3295,13 @@
       return null;
     }
   }
-  /** The picture: what the window shows of the page, with the ink on it and nothing of this layer's. Null when it cannot be made. */
-  async function pictureOf() {
+  /** How much smaller than the window the pictures are, and how big they are, in pixels. */
+  function sizeOf() {
+    const scale = Math.min(1, LONGEST / Math.max(innerWidth, innerHeight, 1));
+    return { scale, wide: Math.round(innerWidth * scale), tall: Math.round(innerHeight * scale) };
+  }
+  /** What the window shows of the page, at a scale, on a canvas, with nothing of this layer's. Null when it cannot be made. */
+  async function pageOf({ scale, wide: across, tall: down }) {
     const [wide, tall] = [innerWidth, innerHeight];
     if (!wide || !tall) return null;
     const copy = document.documentElement.cloneNode(true);
@@ -3026,32 +3345,101 @@
     const image = new Image();
     image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${wide}" height="${tall}"><foreignObject x="0" y="0" width="${wide}" height="${tall}">${markup}</foreignObject></svg>`)}`;
     await image.decode();
-    const scale = Math.min(1, LONGEST / Math.max(wide, tall));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.round(wide * scale);
-    canvas.height = Math.round(tall * scale);
+    [canvas.width, canvas.height] = [across, down];
     const draw = canvas.getContext("2d");
     // Behind everything is the page's own colour, which a browser spreads over the whole window.
-    const clear = (colour) => !colour || colour === "transparent" || /^rgba\(.*,\s*0\)$/.test(colour);
-    const ground = [getComputedStyle(document.documentElement).backgroundColor, document.body && getComputedStyle(document.body).backgroundColor].find((colour) => !clear(colour));
-    draw.fillStyle = ground || "#fff";
+    draw.fillStyle = groundOf();
     draw.fillRect(0, 0, canvas.width, canvas.height);
     draw.drawImage(image, 0, 0, canvas.width, canvas.height);
-    draw.strokeStyle = INK;
-    draw.lineWidth = Math.max(2, 3 * scale);
-    draw.lineCap = draw.lineJoin = "round";
-    draw.fillStyle = INK;
-    draw.font = `700 ${NOTE_SIZE * scale}px ${HAND}`;
-    for (const stroke of strokes) {
-      if (stroke.note) {
-        draw.fillText(stroke.note, stroke.at[0] * scale, stroke.at[1] * scale);
-        continue;
+    return canvas;
+  }
+  /** Draws the ink on a canvas at a scale, as it is on the page: each stroke as it was drawn, each note in its letters. */
+  function paintInk(draw, scale, all) {
+    for (const stroke of all) {
+      draw.save();
+      if (stroke.note === undefined) {
+        const { left, top, width, height } = stroke.box;
+        draw.drawImage(stroke.baked, left * scale, top * scale, width * scale, height * scale);
+      } else {
+        const [x, y] = [stroke.at[0] * scale, stroke.at[1] * scale];
+        draw.font = `700 ${NOTE_SIZE * scale}px ${HAND}`;
+        draw.lineJoin = "round";
+        draw.lineWidth = 3 * scale;
+        draw.strokeStyle = PENS[stroke.kind].halo;
+        draw.globalAlpha = PENS[stroke.kind].haloAlpha;
+        draw.strokeText(stroke.note, x, y);
+        draw.globalAlpha = 1;
+        draw.fillStyle = inkOf(stroke.kind);
+        draw.fillText(stroke.note, x, y);
       }
-      draw.beginPath();
-      stroke.points.forEach(([x, y], i) => (i ? draw.lineTo(x * scale, y * scale) : draw.moveTo(x * scale, y * scale)));
-      draw.stroke();
+      draw.restore();
     }
-    return canvas.toDataURL("image/jpeg", 0.8);
+  }
+  /**
+   * The pictures: the page as the window shows it with the ink on it, the same without the ink, and the ink
+   * alone on grey, which both chalk and marker show on. The page is pictured once, for the first two. When it
+   * cannot be, those are null and the ink alone still goes.
+   */
+  async function picturesOf(all) {
+    const size = sizeOf();
+    const page = await waited(pageOf(size).catch(() => null), PICTURE_WAIT);
+    const canvas = () => {
+      const one = document.createElement("canvas");
+      [one.width, one.height] = [size.wide, size.tall];
+      return one;
+    };
+    const ink = canvas();
+    const pen = ink.getContext("2d");
+    pen.fillStyle = "#808080";
+    pen.fillRect(0, 0, ink.width, ink.height);
+    paintInk(pen, size.scale, all);
+    if (!page) return { picture: null, clean: null, ink: ink.toDataURL("image/jpeg", 0.8) };
+    const picture = canvas();
+    const draw = picture.getContext("2d");
+    draw.drawImage(page, 0, 0);
+    paintInk(draw, size.scale, all);
+    return { picture: picture.toDataURL("image/jpeg", 0.8), clean: page.toDataURL("image/jpeg", 0.8), ink: ink.toDataURL("image/jpeg", 0.8) };
+  }
+  /** The most strokes said to be anywhere, and the most places told of one. */
+  const MOST_SHAPES = 40;
+  const MOST_PLACES = 16;
+  /** A stroke's places with those left out that the line goes on through near enough (Ramer, Douglas and Peucker). Both ends stay. */
+  function simplified(points, tolerance) {
+    const keep = new Array(points.length).fill(false);
+    keep[0] = keep[points.length - 1] = true;
+    const spans = [[0, points.length - 1]];
+    while (spans.length) {
+      const [from, to] = spans.pop();
+      const [[ax, ay], [bx, by]] = [points[from], points[to]];
+      const long = Math.hypot(bx - ax, by - ay);
+      let [far, at] = [0, -1];
+      for (let i = from + 1; i < to; i++) {
+        const [x, y] = points[i];
+        const off = long ? Math.abs((bx - ax) * (ay - y) - (ax - x) * (by - ay)) / long : Math.hypot(x - ax, y - ay);
+        if (off > far) [far, at] = [off, i];
+      }
+      if (at >= 0 && far > tolerance) {
+        keep[at] = true;
+        spans.push([from, at], [at, to]);
+      }
+    }
+    return points.filter((_, i) => keep[i]);
+  }
+  /** Where each stroke is, as pi is told: a ring, a line or a note, its colour, and its places in the picture's pixels, a few. */
+  function shapesOf(all) {
+    const { scale, wide, tall } = sizeOf();
+    const at = ([x, y]) => [Math.min(wide - 1, Math.max(0, Math.round(x * scale))), Math.min(tall - 1, Math.max(0, Math.round(y * scale)))];
+    return all.slice(0, MOST_SHAPES).map((stroke) => {
+      const colour = stroke.kind === "chalk" ? "white" : "black";
+      // A note is the line its letters stand on, from end to end.
+      if (stroke.note !== undefined) return { kind: "note", colour, points: [at(stroke.at), at([stroke.box.x + stroke.box.width, stroke.at[1]])], note: stroke.note };
+      // Within a pixel and a half of the line is on it; looser and looser until it is few enough.
+      const drawnThrough = stroke.points.length > 1 ? stroke.points : [stroke.points[0], stroke.points[0]];
+      let points = simplified(drawnThrough, 1.5);
+      for (let tolerance = 2.25; points.length > MOST_PLACES; tolerance *= 1.5) points = simplified(drawnThrough, tolerance);
+      return { kind: closed(stroke.points) ? "ring" : "line", colour, points: points.map(at) };
+    });
   }
   /** Sends what is drawn to pi. Taken, the ink fades away. Not taken, it stays to be sent again, and the button says no. */
   /**
@@ -3063,8 +3451,15 @@
     keepNote();
     if (asked === undefined ? !inked() : !strokes.length || sending) return;
     sending = true;
-    const [marks, picture] = await Promise.all([marksOf().catch(() => []), waited(pictureOf().catch(() => null), PICTURE_WAIT)]);
-    const taken = base !== null && await fetch(`${base}/draw`, { method: "POST", body: JSON.stringify({ picture, marks, asked }) }).then((answer) => answer.ok, () => false);
+    const all = strokes.slice();
+    const [marks, { picture, clean, ink }] = await Promise.all([marksOf().catch(() => []), picturesOf(all).catch(() => ({ picture: null, clean: null, ink: null }))]);
+    let shapes = [];
+    try {
+      shapes = shapesOf(all);
+    } catch {
+      // Where they are goes unsaid.
+    }
+    const taken = base !== null && await fetch(`${base}/draw`, { method: "POST", body: JSON.stringify({ picture, clean, ink, shapes, marks, asked }) }).then((answer) => answer.ok, () => false);
     sending = false;
     // What pi asked for and no longer waits for stays, with nothing said of it.
     if (!taken && asked !== undefined) return drawInk();
