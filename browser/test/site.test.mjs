@@ -121,6 +121,11 @@ test("on a site of the internet, Talkman's toolbar is there, the page is picture
   const { page } = tab;
   // On a site that has kept no place for it, the toolbar rests at the top in the middle: a site's own bars and buttons are more often at the bottom.
   assert.ok(await eventually(() => page.evaluate(() => document.querySelector("talkman-overlay")?.shadowRoot?.querySelector(".toolbar")?.dataset.place === "t")), "the toolbar was not at the top");
+  // The More panel has its tools and Theme, and no DialKit switch yet: a site cannot have dials.
+  assert.deepEqual(await page.evaluate(() => {
+    const more = document.querySelector("talkman-overlay").shadowRoot.querySelector('.menu[data-menu="more"]');
+    return [Boolean(more.querySelector('[data-item="theme"]')), Boolean(more.querySelector('[data-item="dials"]'))];
+  }), [true, false]);
   // The page is pictured for the model, in its site's folder, in the tab's own folder.
   const pictured = join(tab.files, "page.html");
   assert.ok(await eventually(() => existsSync(pictured) && readFileSync(pictured, "utf8").includes("Welcome to the test site")), "the picture of the page was not written");

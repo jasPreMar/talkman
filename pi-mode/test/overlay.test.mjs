@@ -1680,7 +1680,6 @@ test("each tool has a tip with its name and its keys", { skip }, async () => {
     text: ["Text", "T"],
     comment: ["Comment", "C"],
     more: ["More", "."],
-    dials: ["Dials", "Opt D"],
     voice: ["Microphone", "M"],
     voicemenu: null,
     end: ["Pause", "Esc"],
@@ -2023,9 +2022,9 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
   await keepHumanist(page);
   assert.equal((await menu(page, "more")).open, false);
   await tool(page, "more").click();
-  assert.deepEqual(await menu(page, "more"), { open: true, items: ["reset", "undo", "redo", "point*", "inspect", "pencil", "text", "comment", "theme"] });
+  assert.deepEqual(await menu(page, "more"), { open: true, items: ["reset", "undo", "redo", "point*", "inspect", "pencil", "text", "comment", "dials", "theme"] });
   // Each tool has its icon. Its keys are in a tip out to the left of its row, which shows while the pointer is on the row.
-  assert.deepEqual(await ofBar(page, (bar) => [bar.querySelectorAll('.menu[data-menu="more"] .row:not(.theme) > [data-item] svg').length, bar.querySelectorAll('.menu[data-menu="more"] [data-item] kbd').length]), [6, 0]);
+  assert.deepEqual(await ofBar(page, (bar) => [bar.querySelectorAll('.menu[data-menu="more"] .row:not(.theme) > [data-item] svg').length, bar.querySelectorAll('.menu[data-menu="more"] [data-item] kbd').length]), [5, 0]);
   const side = (name) => ofBar(page, `(bar) => {
     const item = bar.querySelector('.menu[data-menu="more"] [data-item="${name}"]');
     const tip = (item.closest(".row") ?? item).querySelector(".side");
@@ -2041,7 +2040,7 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
   assert.equal((await menu(page, "more")).open, false);
   // The tool that is on is lit in the panel as the microphone is: light blue, with its icon filled. Chosen again there, it is off, and the tool is Point.
   await tool(page, "more").click();
-  assert.deepEqual((await menu(page, "more")).items, ["reset", "undo", "redo", "point", "inspect", "pencil*", "text", "comment", "theme"]);
+  assert.deepEqual((await menu(page, "more")).items, ["reset", "undo", "redo", "point", "inspect", "pencil*", "text", "comment", "dials", "theme"]);
   assert.deepEqual(await ofBar(page, (bar) => {
     const row = bar.querySelector('.menu [data-item="pencil"]').closest(".row");
     return [getComputedStyle(row).backgroundColor, getComputedStyle(row.querySelector(".fills")).fill !== "none", getComputedStyle(bar.querySelector('.menu [data-item="text"]').closest(".row")).backgroundColor];
@@ -2076,7 +2075,7 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
 
 test("on a page that has kept nothing, Point is the only tool on the toolbar and the others are in More until pinned", { skip }, async () => {
   const page = await toolbarPage();
-  await page.evaluate(() => { localStorage.removeItem("__talkman_unpinned"); localStorage.removeItem("__talkman_pinned"); });
+  await page.evaluate(() => localStorage.removeItem("__talkman_unpinned"));
   await page.reload();
   await page.mouse.move(...(await nearBottom(page)));
   const bar = await toolbarIs(page, (now) => now?.shown, "the toolbar shows");
@@ -2886,131 +2885,91 @@ const pretendDials = (page) =>
 /** What pi was told of dials, in order. */
 const dialsTold = () => heard.filter((said) => said.type === "dialValues").map((said) => said.values);
 
-test("the dials, not pinned: their button is on the toolbar all the same while they are on, pulsing while dials are made, and gone again when they are off", { skip }, async () => {
-  const page = await toolbarPage();
-  assert.equal((await toolbar(page)).tools.includes("dials"), false);
-  channel.tell({ dials: "making" });
-  const making = await toolbarIs(page, (now) => now.tools.includes("dials"), "the button is on the toolbar while dials are made");
-  assert.equal(making.pressed.includes("dials"), true);
-  assert.equal(await ofBar(page, (bar) => bar.querySelector('[data-tool="dials"]').dataset.dials), "making");
-  assert.notEqual(await ofBar(page, (bar) => getComputedStyle(bar.querySelector('[data-tool="dials"] svg')).animationName), "none");
-  channel.tell({ dials: "on" });
-  await toolbarIs(page, (now) => now.tools.includes("dials"), "and while they are on");
-  assert.equal(await eventually(() => ofBar(page, (bar) => bar.querySelector('[data-tool="dials"]').dataset.dials === undefined)), true);
-  // Still not pinned: the More panel says so, and off they leave the toolbar.
-  await tool(page, "more").click();
-  assert.equal(await ofBar(page, (bar) => bar.querySelector('.menu[data-menu="more"] [data-pin="dials"]').getAttribute("aria-pressed")), "false");
-  await page.mouse.click(200, 100);
-  channel.tell({ dials: undefined });
-  await toolbarIs(page, (now) => !now.tools.includes("dials"), "off the toolbar when the dials are off");
-});
+/** The DialKit switch in the More panel, and the More button, as they look. */
+const dialKit = (page) =>
+  ofBar(page, (bar) => {
+    const item = bar.querySelector('.menu[data-menu="more"] [data-item="dials"]');
+    const more = bar.querySelector('[data-tool="more"]');
+    return {
+      role: item.getAttribute("role"),
+      words: item.firstElementChild.textContent,
+      checked: item.getAttribute("aria-checked"),
+      disabled: item.disabled,
+      making: [item.dataset.dials ?? null, more.dataset.dials ?? null],
+      pulses: [getComputedStyle(item.querySelector(".switch i")).animationName !== "none", getComputedStyle(more.querySelector("svg")).animationName !== "none"],
+      tip: item.querySelector(".side")?.textContent ?? null,
+    };
+  });
 
-test("the dials: a row in the More panel after the tools and before Theme; pinned, a button to the left of More, as the tools are; a click and Option D each say dials", { skip }, async () => {
+test("the dials: a DialKit switch in the More panel, under the tools and above Theme, built as Computer audio's; no button or pin on the toolbar, and no key", { skip }, async () => {
   const page = await toolbarPage();
-  // Unpinned to begin with: not on the toolbar.
-  assert.equal((await toolbar(page)).tools.includes("dials"), false);
+  assert.equal(await ofBar(page, (bar) => Boolean(bar.querySelector('[data-tool="dials"], [data-pin="dials"]'))), false);
   await tool(page, "more").click();
-  assert.deepEqual((await menu(page, "more")).items, ["undo", "redo", "point*", "inspect", "pencil", "text", "comment", "dials", "theme"]);
-  // Its keys are in the tip out to the left of its row, and it has an icon as the tools do.
+  assert.deepEqual((await menu(page, "more")).items, ["reset", "undo", "redo", "point*", "inspect", "pencil", "text", "comment", "dials", "theme"]);
+  // The same markup as Computer audio's switch: a checkbox item, its name, and the switch with its knob.
   assert.deepEqual(await ofBar(page, (bar) => {
     const item = bar.querySelector('.menu[data-menu="more"] [data-item="dials"]');
-    return [item.closest(".row").querySelector(".side").textContent, Boolean(item.querySelector("svg")), item.textContent];
-  }), ["⌥D", true, "Dials"]);
-  // A click on the row says dials, and changes nothing until pi says.
+    return [item.parentElement.classList.contains("menu"), [...item.children].map((child) => child.tagName + (child.className ? `.${child.className}` : "")), Boolean(item.querySelector(".switch > i"))];
+  }), [true, ["SPAN", "SPAN.switch"], true]);
+  let now = await dialKit(page);
+  assert.deepEqual([now.role, now.words, now.checked, now.disabled], ["menuitemcheckbox", "DialKit", "false", false]);
+  // A click says dials, changes nothing until pi says, and leaves the panel open, as Computer audio's does.
   heard.length = 0;
   await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="dials"]').click();
   assert.equal(await eventually(() => kinds().includes("dials")), true);
   assert.deepEqual(kinds(), ["dials"]);
-  // Pinned, it is on the toolbar to the left of More, as the tools are.
-  await tool(page, "more").click();
-  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="dials"]').click();
-  const bar = await toolbarIs(page, (now) => now.tools.includes("dials"), "the dials are on the toolbar");
-  const onBar = bar.tools.filter(Boolean);
-  assert.deepEqual(onBar.slice(onBar.indexOf("dials"), onBar.indexOf("voice") + 1), ["dials", "more", "voice"]);
-  assert.equal(bar.pressed.includes("dials"), false);
+  assert.equal((await dialKit(page)).checked, "false");
+  assert.equal((await menu(page, "more")).open, true);
+  channel.tell({ dials: "on" });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  assert.equal((await dialKit(page)).checked, "true");
+  // On, the switch is drawn as Computer audio's is on.
+  const look = (which) => ofBar(page, `(bar) => getComputedStyle(bar.querySelector('.menu [data-item="${which}"] .switch')).backgroundColor + " " + getComputedStyle(bar.querySelector('.menu [data-item="${which}"] .switch i')).transform`);
+  await page.waitForTimeout(250);
+  const dials = await look("dials");
+  channel.tell({ computer: "on" });
+  await tool(page, "voicemenu").click();
+  await page.waitForTimeout(250);
+  assert.equal(dials, await look("computer"));
   await page.mouse.click(200, 100);
-  heard.length = 0;
-  await tool(page, "dials").click();
-  assert.equal(await eventually(() => kinds().includes("dials")), true);
-  // Its tip has its name and its keys.
-  assert.equal(await ofBar(page, (bar) => bar.querySelector('[data-tool="dials"]').parentElement.querySelector(".hint").textContent), "Dials⌥D");
-  // Option D says it too, and the page's own code is not given the key.
-  await page.evaluate(() => {
-    window.keys = [];
-    document.addEventListener("keydown", (event) => window.keys.push(event.code));
-  });
-  await page.mouse.move(200, 100);
+  // No key: Option D is Draw's, and says nothing of the dials.
+  channel.tell({ dials: undefined, computer: undefined });
+  await page.waitForFunction(() => !window.__talkman.state?.dials);
   heard.length = 0;
   await page.keyboard.press("Alt+KeyD");
-  assert.equal(await eventually(() => kinds().includes("dials")), true);
-  assert.deepEqual(kinds(), ["dials"]);
-  assert.equal((await page.evaluate(() => window.keys)).includes("KeyD"), false);
-  // Kept pinned when the page is loaded again; and unpinned again for the tests after.
-  await page.reload();
-  await page.mouse.move(...(await nearBottom(page)));
-  await toolbarIs(page, (now) => now?.shown && now.tools.includes("dials"), "still pinned after a reload");
-  await tool(page, "more").click();
-  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="dials"]').click();
-  await toolbarIs(page, (now) => !now.tools.includes("dials"), "unpinned again");
+  await page.waitForTimeout(200);
+  assert.equal(kinds().includes("dials"), false);
   await page.close();
 });
 
-test("the dials button is pressed and lit as the microphone is while the dials are on, pulses while a panel is made, and is disabled with the reason where the app cannot have them", { skip }, async () => {
+test("the dials: while a panel is made the DialKit switch and the More button pulse slowly; where the app cannot have them the switch is disabled with why", { skip }, async () => {
   const page = await toolbarPage();
-  await tool(page, "more").click();
-  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="dials"]').click();
-  await page.mouse.click(...(await nearBottom(page)));
-  await toolbarIs(page, (now) => now.tools.includes("dials"), "the dials are on the toolbar");
-  const look = () => ofBar(page, (bar) => {
-    const of = (name) => bar.querySelector(`[data-tool="${name}"]`);
-    const style = (element) => [getComputedStyle(element).color, getComputedStyle(element).backgroundColor, getComputedStyle(element).backgroundImage, getComputedStyle(element).boxShadow].join(" | ");
-    const dials = of("dials");
-    return { pressed: dials.getAttribute("aria-pressed"), disabled: dials.disabled, dials: style(dials), voice: style(of("voice")), pulses: getComputedStyle(dials.querySelector("svg")).animationName !== "none", tip: dials.parentElement.querySelector(".hint").textContent, row: bar.querySelector('.menu [data-item="dials"]').getAttribute("aria-checked") };
-  });
-  // Nothing told: not pressed, and not lit as the listening microphone is.
-  let now = await look();
-  assert.deepEqual([now.pressed, now.disabled, now.pulses], ["false", false, false]);
-  assert.notEqual(now.dials, now.voice);
-  // On: pressed, and lit exactly as the listening microphone, in both themes, light and dark.
-  channel.tell({ dials: "on" });
-  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
-  now = await look();
-  assert.deepEqual([now.pressed, now.pulses, now.row], ["true", false, "true"]);
-  assert.match(now.dials, /^rgb\(29, 78, 216\) \| rgba\(59, 130, 246, 0\.15\)/);
-  for (const [theme, shade] of [["humanist", "dark"], ["cyanic", "light"], ["cyanic", "dark"]]) {
-    await page.evaluate(([theme, shade]) => {
-      localStorage.setItem("__talkman_theme", theme);
-      localStorage.setItem("__talkman_shade", shade);
-    }, [theme, shade]);
-    await page.reload();
-    await page.waitForFunction(() => window.__talkman.state?.dials === "on");
-    await page.mouse.move(...(await nearBottom(page)));
-    await toolbarIs(page, (bar) => bar?.shown, "there again");
-    now = await look();
-    assert.equal(now.dials, now.voice, `${theme} ${shade}`);
-  }
-  await page.evaluate(() => {
-    localStorage.removeItem("__talkman_theme");
-    localStorage.removeItem("__talkman_shade");
-  });
-  // Making: still pressed, and a slow pulse.
+  let now = await dialKit(page);
+  assert.deepEqual([now.making, now.pulses], [[null, null], [false, false]]);
+  // Making: the switch is on, and it and More pulse, so it is seen with the panel shut.
   channel.tell({ dials: "making" });
   await page.waitForFunction(() => window.__talkman.state?.dials === "making");
-  now = await look();
-  assert.deepEqual([now.pressed, now.pulses], ["true", true]);
-  // Where the app cannot have them: disabled, and its tip says why.
+  now = await dialKit(page);
+  assert.deepEqual([now.checked, now.making, now.pulses], ["true", ["making", "making"], [true, true]]);
+  channel.tell({ dials: "on" });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  now = await dialKit(page);
+  assert.deepEqual([now.checked, now.making, now.pulses], ["true", [null, null], [false, false]]);
+  // Where the app cannot have them: disabled, off, and its tip says why.
   channel.tell({ dials: "none", dialsWhy: "DialKit needs React, Solid, Svelte or Vue." });
   await page.waitForFunction(() => window.__talkman.state?.dials === "none");
-  now = await look();
-  assert.deepEqual([now.pressed, now.disabled, now.pulses], ["false", true, false]);
-  assert.match(now.tip, /DialKit needs React, Solid, Svelte or Vue\./);
-  // Off again: back as it was.
+  now = await dialKit(page);
+  assert.deepEqual([now.checked, now.disabled, now.tip], ["false", true, "DialKit needs React, Solid, Svelte or Vue."]);
+  heard.length = 0;
+  await tool(page, "more").click();
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="dials"]').click({ force: true });
+  await page.waitForTimeout(150);
+  assert.equal(kinds().includes("dials"), false);
+  // Off again: back as it was, with no tip.
   channel.tell({ dials: undefined, dialsWhy: undefined });
   await page.waitForFunction(() => !window.__talkman.state?.dials);
-  now = await look();
-  assert.deepEqual([now.pressed, now.disabled, now.tip], ["false", false, "Dials⌥D"]);
-  await tool(page, "more").click();
-  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="dials"]').click();
+  now = await dialKit(page);
+  assert.deepEqual([now.checked, now.disabled, now.tip], ["false", false, null]);
   await page.close();
 });
 

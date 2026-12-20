@@ -53,7 +53,7 @@ Changed on 16 December 2026, after real use: spoken requests come at every pause
 
 ### The tool
 
-- A toggle, like the microphone, not one of the five tools that change what a click does. It is in the More panel with a pin, and on the toolbar when pinned. Option D switches it. (My call: the key and the place.)
+- A toggle, like the microphone, not one of the five tools that change what a click does. It is in the More panel with a pin, and on the toolbar when pinned. Option D switches it. (My call: the key and the place.) Changed on 20 December 2026: see below.
 - What a page is told gains `dials`: not there when off, `"on"`, `"making"` while the side agent works, `"none"` where the app cannot have it, with `dialsWhy` saying why in a few words.
 - On or off is kept with the session, like the mode.
 - Switching it off bakes the panel that is up (below) and leaves the code clean. Off, nothing below happens.
@@ -130,6 +130,8 @@ Added on 17 December 2026, after Jason's first real use, and approved by him tha
 - **Dials stay.** Baking before each request is kept: the main agent never reads dial code. After the request, the dials that were up are laid over the files as they now are by a three-way merge of whole lines, with no model, and are the new step's panel at once, with their values. Where the request changed the lines the dials are on, nothing is laid for that file. The side agent then makes the new panel on plain code, shown the earlier dials to write again, and what it makes takes the place of what was laid. Each dial in it starts at the code's value, so no value has to be carried between two configs. A side agent that fails or adds nothing leaves the laid dials up, so keeping dials does not rest on a model.
 - **Talking to the dials.** The main agent has a `dials` tool while the dials are on, and passes on what is said of the dials themselves. The side agent is then asked for the current step with those words and the dials that are up. No words are matched: the model decides.
 - **Status.** The Dials button is on the toolbar whenever the dials are on, pinned or not.
+
+Changed on 20 December 2026, on Jason's word, when this work was joined with the newer main. D is Draw now, so the dials have no key; `/dials` stays. The Dials button, its row and its pin are gone: the dials are a switch named "DialKit" in the More panel, made as "Computer audio" is, under the tools and above Theme. While dials are made the switch's knob and More pulse, since More is always on the toolbar. Where the app cannot have dials the switch is greyed with why in its tip. On a site the switch is not there yet. Reset takes the panel off first, as undo does; one undo of the reset brings the step back with its panel.
 
 Limits, known and not yet tried: none of this has run on the real DialKit or with a real model; the side agent can still leave an earlier dial out after its one reminder; a dial moved while new dials are made drops the new ones; asking for every dial to go, by voice, leaves them up, since an edit that adds nothing reads as "nothing to add"; the panel is still DialKit's own, with its header and buttons.
 

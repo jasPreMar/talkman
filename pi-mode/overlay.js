@@ -789,9 +789,8 @@
       /* While pi listens the microphone breathes, so that it is seen to be live. */
       .toolbar [data-tool="voice"][aria-pressed="false"] svg { animation: breathe 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
       @keyframes breathe { 50% { opacity: 0.45; } }
-      /* While a panel of dials is made they pulse slowly, so that it is seen to be under way. */
-      .toolbar [data-tool="dials"][data-dials="making"] svg { animation: breathe 3s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
-      .toolbar [data-tool="dials"]:disabled { opacity: 0.4; cursor: default; }
+      /* While a panel of dials is made the DialKit switch's knob and More pulse slowly, so that it is seen to be under way with the panel shut. */
+      .toolbar [data-dials="making"] :is(.switch i, svg) { animation: breathe 3s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
       .toolbar .dots { fill: currentColor; stroke: none; }
       /* The arrow is the only thing in its group, which would be no taller than the arrow: the group is stretched to the toolbar's
          height (its width, where the toolbar stands upright), and the arrow with it, so it is as tall as the buttons beside it. */
@@ -812,7 +811,9 @@
       .toolbar .menu .row.on .fills { fill: currentColor; }
       .toolbar .menu .side { position: absolute; right: calc(100% + 10px); top: 50%; transform: translateY(-50%); padding: 2px 6px; border-radius: 6px; white-space: nowrap; font-size: 11px; line-height: 16px;
         color: #fff; background: oklch(0.205 0 0); box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1); opacity: 0; pointer-events: none; transition: opacity 0.15s; }
-      .toolbar .menu .row:hover > .side, .toolbar .menu .acts button:hover > .side { opacity: 1; }
+      .toolbar .menu .row:hover > .side, .toolbar .menu .acts button:hover > .side, .toolbar .menu > button:hover > .side { opacity: 1; }
+      .toolbar .menu > [data-item="dials"] { position: relative; }
+      .toolbar .menu > button:disabled { opacity: 0.4; cursor: default; background: none; }
       .toolbar .menu .acts { display: flex; gap: 2px; }
       .toolbar .menu .acts button { flex: 1; justify-content: flex-start; gap: 8px; padding: 4px 12px; }
       .toolbar .menu .acts button svg { flex: none; opacity: 0.6; }
@@ -1057,7 +1058,7 @@
           --gr-primary: #f7f7f7; --gr-label: rgb(255 255 255 / 0.7); --gr-tertiary: rgb(255 255 255 / 0.4); --gr-icon: #d9d9d9; --gr-focus: rgb(255 255 255 / 0.6);
           --gr-shadow: 0 4px 16px rgb(0 0 0 / 0.25); --gr-shadow-panel: 0 8px 32px rgb(0 0 0 / 0.5); --gr-shadow-menu: 0 4px 16px rgb(0 0 0 / 0.13); --gr-thumb: none; }
       }
-      @media (prefers-reduced-motion: reduce) { .toolbar .light, .toolbar .cursor, .toolbar [data-tool="voice"] svg, .mark::before { animation: none !important; } .toolbar, .toolbar .tip, .toolbar .hint, .toolbar [data-tool="end"] path, .ink .gone { transition: none; } button.send.refused { animation: none; } }
+      @media (prefers-reduced-motion: reduce) { .toolbar .light, .toolbar .cursor, .toolbar [data-tool="voice"] svg, .toolbar [data-dials="making"] :is(.switch i, svg), .mark::before { animation: none !important; } .toolbar, .toolbar .tip, .toolbar .hint, .toolbar [data-tool="end"] path, .ink .gone { transition: none; } button.send.refused { animation: none; } }
     </style>
     <div class="margin"></div><div class="edge"></div><div class="padding"></div><div class="point"></div>
     <span class="num"></span><span class="chip edgenum"></span><svg class="arc"><path /></svg><span class="chip radius"></span>
@@ -1092,7 +1093,6 @@
         <span class="group"><button type="button" role="radio" data-tool="text" aria-label="Text" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16" /><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" /><path d="M9 20h6" /></svg></button></span>
         <span class="group"><button type="button" role="radio" data-tool="comment" aria-label="Comment" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="fills" d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" /></svg></button></span>
       </span>
-      <span class="group" hidden><button type="button" data-tool="dials" aria-label="Dials" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h3M11 6h9M4 12h9M17 12h3M4 18h1M9 18h11" /><circle class="fills" cx="9" cy="6" r="2" /><circle class="fills" cx="15" cy="12" r="2" /><circle class="fills" cx="7" cy="18" r="2" /></svg></button></span>
       <span class="group"><button type="button" data-tool="more" aria-label="More" aria-haspopup="menu" aria-expanded="false"><svg class="dots" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.75" /><circle cx="12" cy="12" r="1.75" /><circle cx="19" cy="12" r="1.75" /></svg></button><div class="menu" data-menu="more" role="menu" aria-label="All tools" hidden></div></span>
       <span class="group"><span class="rule"></span><button type="button" data-tool="voice" aria-label="Mute" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect class="fills" x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v1a7 7 0 0 0 14 0v-1" /><path d="M12 18v4" /></svg></button></span>
       <span class="group"><button type="button" data-tool="voicemenu" aria-label="Microphone and computer audio" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></button><div class="menu" data-menu="voice" role="menu" aria-label="Microphone" hidden></div></span>
@@ -1741,8 +1741,6 @@
     if (command && !event.altKey && event.code === "KeyZ" && !typing(event)) return event.shiftKey ? "redo" : "undo";
     // A key with another held is something else, the page's or the browser's. But the key held to inspect
     // may itself be Option, and a shortcut pressed while it is held is still a shortcut.
-    // The dials are Option D: a switch, as the microphone is, and not one of the tools' letters.
-    if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.code === "KeyD" && !typing(event)) return "dials";
     if (event.metaKey || event.ctrlKey || event.shiftKey || (event.altKey && !aiming && !matched()) || typing(event)) return null;
     if (event.code === "Escape") {
       // Escape first rubs out the ink or lets go of what is kept, which is done where the key is taken; then
@@ -2136,7 +2134,7 @@
   // Each tool has a tip above it: its name and its keys.
   const COMMAND = mac ? "⌘" : "Ctrl+";
   const SHIFT = mac ? "⇧" : "Shift+";
-  const HINTS = { point: ["Point", "V"], inspect: ["Inspect", "I"], pencil: ["Draw", "D"], text: ["Text", "T"], comment: ["Comment", "C"], more: ["More", "."], voice: ["Microphone", "M"], dials: ["Dials", "⌥D"],
+  const HINTS = { point: ["Point", "V"], inspect: ["Inspect", "I"], pencil: ["Draw", "D"], text: ["Text", "T"], comment: ["Comment", "C"], more: ["More", "."], voice: ["Microphone", "M"],
     undo: ["Undo", `${COMMAND}Z`], redo: ["Redo", `${SHIFT}${COMMAND}Z`], end: ["Pause", "Esc"] };
   for (const [name, [words, keys]] of Object.entries(HINTS)) {
     // Undo and redo have no button on the toolbar: they are in the More panel, and have their keys.
@@ -2236,24 +2234,11 @@
     unpinned.clear();
     for (const name of UNPINNED_AT_FIRST) unpinned.add(name);
   }
-  // The switches that may be put on the toolbar: only the dials. They begin off it, so what is kept of them is which are on.
-  const TOGGLES = ["dials"];
-  const TOGGLES_KEPT = "__talkman_pinned";
-  {
-    let kept = [];
-    try {
-      kept = JSON.parse(localStorage.getItem(TOGGLES_KEPT) || "[]");
-    } catch {
-      // A page that may keep nothing: every switch is off the toolbar.
-    }
-    for (const name of TOGGLES) if (!(Array.isArray(kept) && kept.includes(name))) unpinned.add(name);
-  }
   function pin(name, on) {
     if (on) unpinned.delete(name);
     else unpinned.add(name);
     try {
       localStorage.setItem(PINS_KEPT, JSON.stringify([...unpinned].filter((one) => PINNABLE.includes(one))));
-      localStorage.setItem(TOGGLES_KEPT, JSON.stringify(TOGGLES.filter((one) => !unpinned.has(one))));
     } catch {
       // Not kept.
     }
@@ -2352,53 +2337,37 @@
       row.append(item, pinner);
       moreMenu.append(row);
     }
-    // Then the dials: not a tool, but a switch as the microphone is, with a pin as the tools have.
-    const row = document.createElement("div");
-    row.className = "row toggle";
-    const item = document.createElement("button");
-    item.type = "button";
-    item.setAttribute("role", "menuitemcheckbox");
-    item.setAttribute("aria-checked", "false");
-    item.dataset.item = "dials";
-    const named = document.createElement("span");
-    named.className = "name";
-    named.append(toolOf("dials").querySelector("svg").cloneNode(true), HINTS.dials[0]);
-    item.append(named);
-    item.addEventListener("click", () => {
-      openMenu(null);
-      act("dials");
-    });
-    row.append(sideTip(HINTS.dials[1]));
-    const pinner = document.createElement("button");
-    pinner.type = "button";
-    pinner.dataset.pin = "dials";
-    pinner.innerHTML = PIN_ICON;
-    pinner.addEventListener("click", () => pin("dials", unpinned.has("dials")));
-    row.append(item, pinner);
-    moreMenu.append(row);
-  }
-  /** The dials' button and row, as pi says the dials are: pressed while on, pulsing while a panel is made, and not to be pressed, with why, where the app cannot have them. */
-  function drawDials(state) {
-    const now = state && state.dials;
-    const on = now === "on" || now === "making";
-    const button = toolOf("dials");
-    const item = moreMenu.querySelector('[data-item="dials"]');
-    button.setAttribute("aria-pressed", String(on));
-    button.disabled = item.disabled = now === "none";
-    if (now === "making") button.dataset.dials = "making";
-    else delete button.dataset.dials;
-    item.setAttribute("aria-checked", String(on));
-    item.parentElement.classList.toggle("on", on);
-    // On, the button is on the toolbar; off, it is there only if pinned.
-    button.parentElement.hidden = unpinned.has("dials") && !on;
-    const hint = button.parentElement.querySelector(".hint");
-    const why = now === "none" && typeof state.dialsWhy === "string" && state.dialsWhy ? state.dialsWhy : "";
-    if (why) hint.replaceChildren(why);
-    else if (!hint.querySelector("kbd")) {
-      const key = document.createElement("kbd");
-      key.textContent = HINTS.dials[1];
-      hint.replaceChildren(HINTS.dials[0], key);
+    // Then DialKit: not a tool, but a switch as Computer audio is, under a rule. Not on a site yet.
+    if (!forSites) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.setAttribute("role", "menuitemcheckbox");
+      item.setAttribute("aria-checked", "false");
+      item.dataset.item = "dials";
+      item.insertAdjacentHTML("beforeend", '<span>DialKit</span><span class="switch"><i></i></span>');
+      item.addEventListener("click", () => act("dials"));
+      moreMenu.append(document.createElement("hr"), item);
     }
+  }
+  /**
+   * The DialKit switch, as pi says the dials are: on while on, and not to be pressed, with why in its tip, where
+   * the app cannot have them. While a panel is made it and More pulse, so that it is seen with the panel shut.
+   */
+  function drawDials(state) {
+    const item = moreMenu.querySelector('[data-item="dials"]');
+    if (!item) return;
+    const now = state && state.dials;
+    item.setAttribute("aria-checked", String(now === "on" || now === "making"));
+    item.disabled = now === "none";
+    for (const one of [item, toolOf("more")]) {
+      if (now === "making") one.dataset.dials = "making";
+      else delete one.dataset.dials;
+    }
+    const why = now === "none" && typeof state.dialsWhy === "string" && state.dialsWhy ? state.dialsWhy : "";
+    const tip = item.querySelector(".side");
+    if (!why) tip?.remove();
+    else if (tip) tip.textContent = why;
+    else item.append(sideTip(why));
   }
   // Last, Theme: the toolbar's look, and whether it is light, dark or as the system is. Both are the page's own,
   // kept for the app. Its choices are in a menu that stands out beside the row while the pointer is on it.
@@ -2555,7 +2524,6 @@
   }
   for (const name of TOOLS) toolOf(name).addEventListener("click", () => turn(name));
   toolOf("voice").addEventListener("click", () => talkman.say("voice"));
-  toolOf("dials").addEventListener("click", () => act("dials"));
 
   // The dials. The app's dial layer gives the page DialKit's store. While the dials are on the page follows it:
   // it tells pi a panel's values as soon as the panel appears, which pi takes as where it starts, and again a
