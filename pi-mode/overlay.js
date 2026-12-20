@@ -915,7 +915,7 @@
         .toolbar .menu .row [data-pin][aria-pressed="true"] { color: #d4d4d4; }
         .toolbar .menu kbd { color: rgb(255 255 255 / 0.5); background: rgb(255 255 255 / 0.1); }
         .toolbar .menu hr { background: rgb(255 255 255 / 0.1); }
-        .toolbar:not([data-theme="cyanic"]) .menu .sub { color: #fff; background: oklch(0.205 0 0); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 8px 16px rgb(0 0 0 / 0.1); }
+        .toolbar:not([data-theme="cyanic"], [data-theme="obsidian"]) .menu .sub { color: #fff; background: oklch(0.205 0 0); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 8px 16px rgb(0 0 0 / 0.1); }
         .toolbar .menu .sub button:hover { background: rgb(255 255 255 / 0.1); }
         /* Cyanic with the lights off: the same gel and steel, unlit. The shine from above is nearly gone, the body is
            deep and dark, and what light there is gathers low in the gel, where it always did. */
@@ -947,6 +947,79 @@
         .toolbar .menu .switch { background: rgb(255 255 255 / 0.25); }
         .toolbar .hint { color: oklch(0.205 0 0); background: #fff; }
         .toolbar .hint kbd { color: oklch(0.205 0 0 / 0.6); background: rgb(0 0 0 / 0.1); }
+      }
+      /* The Obsidian theme: the look of DialKit (the dialkit package by Josh Puckett, MIT, joshpuckett/dialkit), from the values in its
+         stylesheet. The toolbar is its panel, the menus its dropdowns, the buttons its controls, the tool that is on its chosen option, the
+         switch its toggle. Quiet neutral surfaces and no colour on the chrome: only the light, the ring and the ink keep theirs, as they say
+         something. Light here, and dark in the rules for a dark page below; a page that has kept nothing is dark. Written after the other
+         looks, so that each rule here wins where it says the same as theirs. Its edge is drawn inside, as DialKit draws its panel's while it
+         opens and closes, so the toolbar is the size it is in the other looks. */
+      .toolbar[data-theme="obsidian"] {
+        --ob-glass: #f0f0f1; --ob-border: rgb(0 0 0 / 0.1); --ob-border-hover: rgb(0 0 0 / 0.15); --ob-surface: rgb(0 0 0 / 0.075); --ob-hover: rgb(0 0 0 / 0.1); --ob-active: rgb(0 0 0 / 0.12); --ob-subtle: rgb(0 0 0 / 0.06);
+        --ob-primary: rgb(0 0 0 / 0.9); --ob-label: rgb(0 0 0 / 0.6); --ob-tertiary: rgb(0 0 0 / 0.35); --ob-icon: #262626; --ob-focus: rgb(0 0 0 / 0.55);
+        --ob-shadow: 0 2px 10px rgb(0 0 0 / 0.06); --ob-shadow-panel: 0 4px 20px rgb(0 0 0 / 0.08); --ob-shadow-menu: 0 4px 16px rgb(0 0 0 / 0.13); --ob-thumb: 0 0 0 1px rgb(0 0 0 / 0.06), 0 1px 2px rgb(0 0 0 / 0.08);
+        color: var(--ob-primary); background: var(--ob-glass); border-radius: 14px; box-shadow: inset 0 0 0 1px var(--ob-border), var(--ob-shadow);
+        backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+        font: 500 13px/18px system-ui, sans-serif; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+      .toolbar[data-theme="obsidian"] > button, .toolbar[data-theme="obsidian"] > .group > button, .toolbar[data-theme="obsidian"] .tools button {
+        color: var(--ob-icon); border-radius: 8px; transition: background-color 0.15s, color 0.15s; }
+      .toolbar[data-theme="obsidian"] > button:hover, .toolbar[data-theme="obsidian"] > .group > button:hover, .toolbar[data-theme="obsidian"] .tools button:hover { color: var(--ob-icon); background: var(--ob-hover); }
+      .toolbar[data-theme="obsidian"] > button:active, .toolbar[data-theme="obsidian"] > .group > button:active, .toolbar[data-theme="obsidian"] .tools button:active { background: var(--ob-active); }
+      .toolbar[data-theme="obsidian"] button:focus-visible { outline: 2px solid var(--ob-focus); outline-offset: -2px; }
+      /* On: the tool that is on, the microphone while pi listens, More while the tool that is on is in it, and whatever is open. */
+      .toolbar[data-theme="obsidian"] :is(.tools [role="radio"][aria-checked="true"], [data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit),
+      .toolbar[data-theme="obsidian"] :is(.tools [role="radio"][aria-checked="true"], [data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit):hover { color: var(--ob-primary); background: var(--ob-active); }
+      .toolbar[data-theme="obsidian"] :is(.status, [data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"] { background: var(--ob-active); }
+      .toolbar[data-theme="obsidian"] [data-tool="end"] { background: var(--ob-surface); }
+      .toolbar[data-theme="obsidian"] .handle { color: var(--ob-tertiary); }
+      .toolbar[data-theme="obsidian"] .handle:hover { color: var(--ob-label); }
+      .toolbar[data-theme="obsidian"] .rule { background: var(--ob-border); }
+      .toolbar[data-theme="obsidian"] .ring .track { stroke: var(--ob-border-hover); }
+      /* Tips: a small panel of its own. Keys: DialKit's shortcut pill. */
+      .toolbar[data-theme="obsidian"] :is(.hint, .menu .side) { border-radius: 8px; font-weight: 500; color: var(--ob-primary); background: var(--ob-glass); box-shadow: inset 0 0 0 1px var(--ob-border), var(--ob-shadow-menu); }
+      .toolbar[data-theme="obsidian"] kbd { padding: 0 5px; font: 600 10px/16px system-ui, sans-serif; letter-spacing: 0.02em; color: var(--ob-tertiary); background: var(--ob-subtle); }
+      /* Menus: DialKit's dropdown, its options a row tall. */
+      .toolbar[data-theme="obsidian"] :is(.menu, .menu .sub) { padding: 6px; border-radius: 15px; color: var(--ob-label); background: var(--ob-glass); box-shadow: inset 0 0 0 1px var(--ob-border), var(--ob-shadow-menu); }
+      .toolbar[data-theme="obsidian"] .menu :is(.row, > button, .acts button, .sub button) { min-height: 36px; border-radius: 8px; }
+      .toolbar[data-theme="obsidian"] .menu :is(> button, .row [data-item], .acts button, .sub button) { padding: 8px 10px; border-radius: 8px; color: inherit; transition: background-color 0.15s, color 0.15s; }
+      .toolbar[data-theme="obsidian"] .menu :is(.row:hover, > button:hover, .acts button:hover:not(:disabled), .sub button:hover) { background: var(--ob-hover); }
+      .toolbar[data-theme="obsidian"] .menu :is(.row.on, .row.on:hover) { color: var(--ob-primary); background: var(--ob-active); }
+      .toolbar[data-theme="obsidian"] .menu [aria-checked="true"] { color: var(--ob-primary); }
+      .toolbar[data-theme="obsidian"] .menu :is(.name svg, .acts button svg, .chevron, .tick) { color: var(--ob-icon); opacity: 1; }
+      .toolbar[data-theme="obsidian"] .menu .row.on .name svg { color: var(--ob-primary); }
+      .toolbar[data-theme="obsidian"] .menu .title { padding: 8px 10px 4px; font-size: 12px; font-weight: 550; line-height: 16px; letter-spacing: 0; text-transform: none; color: var(--ob-tertiary); }
+      .toolbar[data-theme="obsidian"] .menu hr { margin: 4px 6px; background: var(--ob-border); }
+      .toolbar[data-theme="obsidian"] .menu .row [data-pin] { margin-right: 4px; padding: 4px; border-radius: 6px; color: var(--ob-tertiary); }
+      .toolbar[data-theme="obsidian"] .menu .row [data-pin]:hover { color: var(--ob-label); }
+      .toolbar[data-theme="obsidian"] .menu .row [data-pin][aria-pressed="true"] { color: var(--ob-icon); }
+      .toolbar[data-theme="obsidian"] .menu .row.theme .now { font-size: 13px; color: var(--ob-label); opacity: 1; }
+      .toolbar[data-theme="obsidian"] .menu .row.theme .chevron { width: 16px; height: 16px; }
+      /* The Theme menu stands out from its row, over the panel's edge, with a strip that keeps the row under the pointer on the way to it. */
+      .toolbar[data-theme="obsidian"] .menu .row.theme .sub { left: calc(100% + 3px); bottom: -6px; }
+      .toolbar[data-theme="obsidian"] .menu .row.theme.flip .sub { left: auto; right: calc(100% + 3px); }
+      .toolbar[data-theme="obsidian"] .menu .row.theme::after { content: ""; position: absolute; top: 0; bottom: 0; left: 100%; width: 4px; }
+      .toolbar[data-theme="obsidian"] .menu .row.theme.flip::after { left: auto; right: 100%; }
+      .toolbar[data-theme="obsidian"] .menu .switch { border-radius: 10px; background: var(--ob-active); transition: background 0.2s; }
+      .toolbar[data-theme="obsidian"] .menu [aria-checked="true"] .switch { background: var(--ob-border-hover); }
+      .toolbar[data-theme="obsidian"] .menu .switch i { background: var(--ob-primary); box-shadow: var(--ob-thumb); }
+      /* The status panel: DialKit's panel. What its lines say keeps its colours. */
+      .toolbar[data-theme="obsidian"] .panel { border-radius: 14px; color: var(--ob-label); background: var(--ob-glass); border: 1px solid var(--ob-border); box-shadow: var(--ob-shadow-panel);
+        --rule: var(--ob-border); --dim: var(--ob-tertiary); --plain: var(--ob-label); --strong: var(--ob-primary); --hover: var(--ob-hover); --picked: var(--ob-active); --on-picked: var(--ob-primary); }
+      .toolbar[data-theme="obsidian"] .panel button.shut { color: var(--ob-icon); }
+      /* Icons: DialKit draws on a 16 grid, 1.25 wide, and its plain line icons (chevron, close, check, reset) 1.5 wide, all in one solid
+         colour. These are drawn on a 24 grid, so at 16px a stroke of 1.875 is DialKit's 1.25 and one of 2.25 its 1.5; at 12px and 14px,
+         more again. Its chevron and close are these, at half as large again; its check is drawn below. */
+      .toolbar[data-theme="obsidian"] svg { stroke-width: 1.875; }
+      .toolbar[data-theme="obsidian"] :is(.tick, .chevron, .acts svg, [data-tool="end"] svg) { stroke-width: 2.25; }
+      .toolbar[data-theme="obsidian"] :is([data-tool="voicemenu"] svg, .panel .shut svg) { stroke-width: 3; }
+      .toolbar[data-theme="obsidian"] .menu [data-pin] svg { stroke-width: 2.143; }
+      /* DialKit's check (ICON_CHECK in its icons.ts, MIT, joshpuckett/dialkit: M3 8.5L6.5 12L13 4.5), half as large again for this grid. */
+      .toolbar[data-theme="obsidian"] .tick path { d: path("M4.5 12.75L9.75 18L19.5 6.75"); }
+      @media (prefers-color-scheme: dark) {
+        .toolbar[data-theme="obsidian"] {
+          --ob-glass: #202021; --ob-border: #ffffff1b; --ob-border-hover: rgb(255 255 255 / 0.15); --ob-surface: #ffffff0e; --ob-hover: rgb(255 255 255 / 0.1); --ob-active: rgb(255 255 255 / 0.11); --ob-subtle: rgb(255 255 255 / 0.06);
+          --ob-primary: #f7f7f7; --ob-label: rgb(255 255 255 / 0.7); --ob-tertiary: rgb(255 255 255 / 0.4); --ob-icon: #d9d9d9; --ob-focus: rgb(255 255 255 / 0.6);
+          --ob-shadow: 0 4px 16px rgb(0 0 0 / 0.25); --ob-shadow-panel: 0 8px 32px rgb(0 0 0 / 0.5); --ob-shadow-menu: 0 4px 16px rgb(0 0 0 / 0.13); --ob-thumb: none; }
       }
       @media (prefers-reduced-motion: reduce) { .toolbar .light, .toolbar .cursor, .toolbar [data-tool="voice"] svg, .mark::before { animation: none !important; } .toolbar, .toolbar .tip, .toolbar .hint, .toolbar [data-tool="end"] path, .ink .gone { transition: none; } button.send.refused { animation: none; } }
     </style>
@@ -2205,7 +2278,7 @@
   }
   // Last, Theme: the toolbar's look, and whether it is light, dark or as the system is. Both are the page's own,
   // kept for the app. Its choices are in a menu that stands out beside the row while the pointer is on it.
-  const THEMES = [["humanist", "Humanist"], ["cyanic", "Cyanic"]];
+  const THEMES = [["obsidian", "Obsidian"], ["humanist", "Humanist"], ["cyanic", "Cyanic"]];
   const SHADES = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
   const keptChoice = (key, among, otherwise) => {
     try {
@@ -2215,8 +2288,11 @@
       return otherwise;
     }
   };
-  let theme = keptChoice("__talkman_theme", THEMES, "humanist");
-  let shade = keptChoice("__talkman_shade", SHADES, "system");
+  // A page that has kept nothing begins in Obsidian, dark whatever the system is, as DialKit does. A page that kept a
+  // look and no shade, as every page did before Obsidian, goes on as the system is.
+  let theme = keptChoice("__talkman_theme", THEMES, null);
+  let shade = keptChoice("__talkman_shade", SHADES, theme ? "system" : "dark");
+  theme ??= "obsidian";
   const sheet = root.querySelector("style");
   const SHEET = sheet.textContent;
   const themeRow = document.createElement("div");
@@ -2239,6 +2315,7 @@
     const sub = document.createElement("div");
     sub.className = "sub";
     sub.setAttribute("role", "menu");
+    // A choice keeps both, so that the shade it is seen in is the one it has after a reload.
     const choice = (name, words, set) => {
       const one = document.createElement("button");
       one.type = "button";
@@ -2247,9 +2324,10 @@
       one.innerHTML = TICK_ICON;
       one.append(words);
       one.addEventListener("click", () => {
-        const key = set(name);
+        set(name);
         try {
-          localStorage.setItem(key, name);
+          localStorage.setItem("__talkman_theme", theme);
+          localStorage.setItem("__talkman_shade", shade);
         } catch {
           // Not kept.
         }
@@ -2257,9 +2335,9 @@
       });
       return one;
     };
-    for (const [name, words] of THEMES) sub.append(choice(name, words, (to) => ((theme = to), "__talkman_theme")));
+    for (const [name, words] of THEMES) sub.append(choice(name, words, (to) => (theme = to)));
     sub.append(document.createElement("hr"));
-    for (const [name, words] of SHADES) sub.append(choice(name, words, (to) => ((shade = to), "__talkman_shade")));
+    for (const [name, words] of SHADES) sub.append(choice(name, words, (to) => (shade = to)));
     // It stands out to the right, or to the left where there is no room on the right.
     const side = () => {
       themeRow.classList.remove("flip");
