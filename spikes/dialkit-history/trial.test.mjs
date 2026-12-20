@@ -593,18 +593,16 @@ test("'clear out the dials': the folders go, their values stay in the design; th
   assert.deepEqual(dialsOf(await version("V2")), V1.dials);
 });
 
-test("the 'All versions' grid; Escape there is taken by Talkman's toolbar, not DialKit (a fight, kept as found)", async () => {
+test("the 'All versions' grid; Escape there is DialKit's: the grid closes and Talkman hears no end", async () => {
   const ends = heard("end");
   await page.click(`${STRIP} .dialkit-versions-button[data-icon]`);
   await page.waitForSelector(".dialkit-version-overlay");
   await page.waitForTimeout(900);
   await page.screenshot({ path: join(SHOTS, "versions-grid.png") });
   await page.keyboard.press("Escape");
-  assert.ok(await eventually(async () => heard("end") === ends + 1), "Escape did not reach Talkman");
-  await page.waitForTimeout(300);
-  assert.equal(await page.locator(".dialkit-version-overlay").count(), 1, "DialKit's grid closed on Escape: the fight is gone, update the README");
-  await page.click(".dialkit-version-overlay-close");
   await page.waitForSelector(".dialkit-version-overlay", { state: "detached" });
+  await page.waitForTimeout(300);
+  assert.equal(heard("end"), ends, "Escape with the grid open reached Talkman");
   await settled();
 });
 

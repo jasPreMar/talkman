@@ -140,11 +140,11 @@ What it misses, and how brittle:
 - It takes Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z itself and says `undo`/`redo` to the channel. The page does not handle the keys a second time (tested: one undo heard per press). Undo and Redo in its More panel work too. Its light shows the outcome line; its Redo is enabled when a redo waits.
 - The toolbar (bottom middle) and the panel (top right) do not overlap.
 
-**Where the toolbar and DialKit fight** (not fixed here; each needs a change in `pi-mode/overlay.js`)
+**Where the toolbar and DialKit fought** (fixed in `pi-mode/overlay.js`, 2026-12-20)
 
-- Escape. With the "All versions" grid open, Escape goes to Talkman as "end" (in pi that switches Talkman mode off) and is stopped there. DialKit's grid stays open. Its own close button still works. `shots/versions-grid.png`. The test keeps this as found.
-- Option. Holding Option is Talkman's key for pointing. DialKit uses Option for fine dragging of a slider. Holding it over a DialKit slider switches Talkman's pointing on. Seen by hand before, not in the tests.
-- Single letters. With focus on a DialKit control, P turns on Talkman's pencil; V, I, T, C, ".", M, H, L likewise.
+- Escape. With the "All versions" grid open, Escape used to go to Talkman as "end" and DialKit's grid stayed open. Now the page leaves it to DialKit: the grid closes and Talkman hears nothing. `shots/versions-grid.png`. The test checks this.
+- Option. Holding Option is Talkman's key for pointing; DialKit uses it for fine dragging of a slider. With the pointer over DialKit's panel or grid, Option no longer starts pointing.
+- Single letters. With focus in DialKit's panel or grid, P, V, I, T, C, ".", M, H, L are DialKit's, not Talkman's tools. Cmd/Ctrl+Z is still Talkman's undo there, except in DialKit's text fields.
 
 **Version pictures**
 
