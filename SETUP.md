@@ -78,7 +78,7 @@ Talkman's toolbar is at the bottom of the page: move the pointer to the bottom e
 | Draw | D draws on the page, in black on light and white on dark, T types a note on the page, C leaves a comment. Enter sends them. |
 | Undo, redo | Command Z and Shift Command Z on the page, or `/undo` and `/redo` in the terminal. |
 | See what it is doing | Press L, or click the light on the toolbar. Grey is ready, blue is hearing you, amber is working, green is done. |
-| DialKit | A switch in the toolbar's More menu. After each change you get a small panel of sliders for it. What you dial is written into the code at your next request. Needs a React app. |
+| DialKit | A switch in the toolbar's More menu. One DialKit panel, "Talkman", gets a folder of sliders for a change when they would help. DialKit's "+" makes a version, its reset arrow goes back to where the version started, and its Copy gives the full handoff. Undo and redo stay Talkman's. What you dial is written into the code at your next request. Needs a React app. |
 | Microphone | Off when Talkman starts. M, the microphone on the toolbar, or `/voice` turns it on and off. |
 | Stop | Escape stops what Talkman is doing. Escape again puts Talkman away. |
 

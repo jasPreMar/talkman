@@ -170,6 +170,40 @@ What building taught, and changed above:
 - The handoff names each panel by its title, as DialKit shows it, and "for" the request in the selected version's line whose step first had it. A panel whose values no page has told yet has none to list.
 - The page put off its telling each time it looked at the store, even with nothing new, so a move could wait past the start of a run. It now counts only a change since it last looked.
 
+## The page side: one Talkman panel in the app's DialKit
+
+Built on 20 December 2026, to Jason's model: nothing of ours inside DialKit's panel, and DialKit's own buttons do the work.
+
+**One panel.** The app shows one DialKit panel, "Talkman". Each change's dials are a folder of it, named by the change's title, and only when the dial agent adds them; folders accumulate as he works. With the dials on and no dials yet, the panel is there with only DialKit's own header, Copy and version strip.
+
+**Talkman's own `useDialKit`.** The mount file (`talkman-dials.tsx`) exports a `useDialKit(title, config, { id })` that works as DialKit's does, on DialKit's store. Each call is a folder of the one panel, registered with `registerPanel` and `updatePanel`; its values are read with `getValues` through `useSyncExternalStore` and resolved with `resolveDialValues`. A folder goes a moment after its component unmounts (so StrictMode and a hot update do not make it blink). The side agent is given, for each file, the exact line to import it with (`Import line for this file: ...`); the check accepts only that line, and a file that already imports `useDialKit` from `"dialkit"` gets no dials. The bake still takes out an import from `"dialkit"`, so an old session's dials still bake. Setup rewrites a mount file older than this one, as a step undo takes back.
+
+**Translation at the page's edge.** pi still knows a panel per id (`talkman:x`). The page's `dialStore` turns that into the one panel's paths (`<folder>.<key>`) and back, so nothing in pi changed for it.
+
+**DialKit's controls, and what the page says for each:**
+
+- "+" (New version): `version`, with DialKit's name. Thumbnail: `select`. Its x: `remove`. A double-click rename: `rename`. Each is said once. pi's own versions are made DialKit's presets (after a reload too); the selected one is loaded, and pi's `dialSet` values are set over it, never told back as moves.
+- The reset arrow: DialKit greys it while the panel is at its start. A hidden root slider, `talkmanChanges`, is 1 while pi says a reset could be made, so the arrow is alive after a Talkman change with no dials. Pressing it is said as `reset`; DialKit's own writes from it are no move.
+- Copy: DialKit's prompt for the Talkman panel is swapped on the clipboard for `GET /handoff`. Other text, and DialKit's prompt when pi has no handoff, go through as they came.
+- Undo and redo stay Talkman's (Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z).
+- With the dials off, the panel goes.
+
+**Keys and the pointer.** With DialKit's grid open, Escape is DialKit's: the grid closes, Talkman hears no end. With focus in DialKit's panel or grid, single letters are DialKit's, not Talkman's tools. Option with the pointer over DialKit is not pointing (DialKit uses it for fine dragging). Cmd/Ctrl+Z on a slider is still Talkman's undo; in DialKit's text fields it is the field's.
+
+**Undocumented DialKit things this leans on** (each tried on DialKit 3.0.1 in `spikes/dials` and `spikes/dialkit-history`):
+
+- Store calls outside the README: `registerPanel`, `updatePanel`, `unregisterPanel`, `getPresets`, `getActivePresetId`, `getBaseName`, `savePreset`, `loadPreset`, `clearActivePreset`, `deletePreset`, `renamePreset`; and `resolveDialValues` from `dialkit/store`.
+- That `getValues` gives the same object until a value changes (needed by `useSyncExternalStore`).
+- A folder's title from its key: a space before each capital, the first letter a capital; dots divide paths.
+- Classes and attributes: `.dialkit-root`, `.dialkit-version-overlay` (on the body), `.dialkit-versions[data-panel]`, `.dialkit-version-thumb`, `.dialkit-versions-button`, `button[aria-label="New version"]`, `button[aria-label="Reset Talkman to original values"]`, `button.dialkit-action[data-action="copy"]`, `.dialkit-lock-row`, a slider's `aria-label` made from its key, `.dialkit-folder-title`.
+- The hidden row is hidden with CSS: `.dialkit-lock-row:has([role="slider"][aria-label="Talkman Changes"])`.
+- The Copy prompt's wording: `Update the <hook> configuration for "<panel>" with these values:`.
+- The grid's Escape is a window listener in the capture phase, added when it opens; the page steps aside for it.
+
+**Seen in the screenshots** (`spikes/dials/shots/`): the panel with no dials (title, greyed arrow, Copy, the strip with V1, no hidden row); two folders; two versions with V2 selected. A sub-folder is drawn at the same indent as a folder's title, so a change's inner folder can read as a change of its own.
+
+Not done: `persist` is not used, so DialKit's presets are rebuilt from pi after a reload; `keepEdits` is not called; when DialKit selects the version before one removed, that selection is not said (pi does the same itself).
+
 ## Tests
 
 Tests first, with the stand-in for both agents. No real model without Jason's say.
