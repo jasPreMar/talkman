@@ -12,8 +12,8 @@
 //
 // This file is only the wiring to pi. The history is in steps.ts, the words in outcome.ts, the rules in
 // rules.ts, how a tool's path is read in paths.ts, where in a file an edit is in where.ts, the channel
-// to the page in page.ts, what writes a change while it is still being typed in stream/, and what is asked
-// of the model's reasoning in quiet.ts.
+// to the page in page.ts, what writes a change while it is still being typed in stream/, what is asked
+// of the model's reasoning in quiet.ts, and what asks a model for its fast mode in fast.ts.
 import { createEditToolDefinition, createReadToolDefinition, createWriteToolDefinition, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { constants, readFileSync, writeFileSync } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -30,6 +30,7 @@ import { lineTools } from "./linetools.ts";
 import { shown } from "./shown.ts";
 import { changed, found, pathOf } from "./where.ts";
 import { RULES, RULES_BY_LINE } from "./rules.ts";
+import { fast, modelOf, takes } from "./fast.ts";
 import { quiet } from "./quiet.ts";
 import { runningDir } from "./running.ts";
 import { copyNotes, sitesDir } from "./site.ts";
@@ -76,6 +77,11 @@ const HOLD = 400;
  * it is asked as pi asks.
  */
 const QUIET = process.env.TALKMAN_QUIET !== "0";
+/**
+ * While the mode is on a model that has a fast mode is asked for it (see fast.ts): the same model and the
+ * same reasoning, typed faster, at a higher price. Off unless TALKMAN_FAST=1, and `/fast` switches it.
+ */
+const FAST = process.env.TALKMAN_FAST === "1";
 const STATUS = "talkman";
 /** Where pi's footer says which page is listening. */
 const PAGE_STATUS = "talkman-page";
@@ -326,6 +332,9 @@ export default function talkman(pi: ExtensionAPI): void {
   let asked = false;
   /** Asked for by name, it has said that no page is there to draw a change on while it is typed. */
   let saidNoPage = false;
+  /** Fast mode is asked for (fast.ts), and the models already said to have none. */
+  let quick = FAST;
+  const saidNotFast = new Set<string>();
   /** A folder beside the app's files that no dev server watches. */
   const beside = join(process.cwd(), "node_modules", ".cache", "talkman");
   /** Each write is made there and put in the file's place whole. */
@@ -862,8 +871,32 @@ export default function talkman(pi: ExtensionAPI): void {
   // of a run it stops before it closes, so this is also what puts a file back when pi is closed mid-edit.
   pi.on("turn_end", async () => void early?.takeBack());
 
-  // While the mode is on the model is asked for no summary of its reasoning. With the mode off the request is pi's own.
-  pi.on("before_provider_request", (event) => (on && QUIET ? quiet(event.payload) : undefined));
+  // While the mode is on the model is asked for no summary of its reasoning, and for its fast mode when that
+  // is switched on and the model has one. With the mode off the request is pi's own.
+  pi.on("before_provider_request", (event, ctx) => {
+    if (!on) return undefined;
+    let payload = event.payload;
+    if (QUIET) payload = quiet(payload) ?? payload;
+    if (quick) {
+      const model = modelOf(payload);
+      const faster = fast(payload);
+      if (faster) payload = faster;
+      else if (model && !takes(model) && !saidNotFast.has(model)) {
+        saidNotFast.add(model);
+        ctx.ui.notify(`${model} has no fast mode that Talkman can ask for, so it answers at its usual speed.`, "warning");
+      }
+    }
+    return payload === event.payload ? undefined : payload;
+  });
+
+  pi.registerCommand("fast", {
+    description: "Switch fast mode on or off (Talkman mode): the same model and reasoning, typed faster, at a higher price",
+    handler: async (args, ctx) => {
+      const asked = args.trim().toLowerCase();
+      quick = asked === "on" ? true : asked === "off" ? false : !quick;
+      ctx.ui.notify(quick ? "Fast mode is on: a model that has one types faster and costs more. It reasons the same." : "Fast mode is off.", "info");
+    },
+  });
   // What a reply's headers say of the model's limit is told to the page, for the ring round its light.
   pi.on("after_provider_response", (event) => {
     const used = usedOf(event.headers ?? {});
