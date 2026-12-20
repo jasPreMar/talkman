@@ -4,6 +4,9 @@
 // source: so it is copied in here, whole, with what it uses in place of fetch and EventSource put around it,
 // and what the extension adds after it. The page script starts once the page knows which tab it is in.
 //
+// DialKit, for the dials, is vendored in vendor/dialkit (its script-tag build and its stylesheet, MIT): copied
+// in as it is, as a content script of its own before content.js, and a stylesheet of the extension's.
+//
 //   node browser/build.mjs [--out DIR] [--door PORT]
 //
 // `--door` is the port of Talkman's hub for websites (pi-mode/site/hub.ts), 3419 unless TALKMAN_HUB_PORT names another.
@@ -18,7 +21,7 @@ export function build({ out = join(here, "dist"), door = Number(process.env.TALK
   if (!Number.isInteger(door) || door <= 0 || door > 65535) throw new Error(`No such port: ${door}`);
   const read = (path) => readFileSync(join(here, path), "utf8");
   mkdirSync(out, { recursive: true });
-  const content = `// Built by browser/build.mjs from browser/bridge.js, pi-mode/overlay.js, browser/tweaks.js and browser/here.js. Do not edit.
+  const content = `// Built by browser/build.mjs from browser/bridge.js, pi-mode/overlay.js, browser/tweaks.js, browser/dials.js and browser/here.js. Do not edit.
 (() => {
   // Pages of this machine bring the page script in with their own tag. Frames are left alone.
   if (!/^https?:$/.test(location.protocol) || /^(localhost|127\\.0\\.0\\.1|\\[::1\\])$/.test(location.hostname) || window.top !== window) return;
@@ -32,6 +35,7 @@ ${read("bridge.js")}
 ${read("../pi-mode/overlay.js")}
     })(bridgeFetch, BridgeSource);
 ${read("tweaks.js")}
+${read("dials.js")}
 ${read("here.js")}
   };
   // Which tab this is, asked of the extension's own part (background.js). Without an answer, no Talkman is found for the page.
@@ -44,6 +48,10 @@ ${read("here.js")}
   writeFileSync(join(out, "content.js"), content);
   writeFileSync(join(out, "background.js"), `// Built by browser/build.mjs from browser/background.js. Do not edit.\nconst DOOR = "http://127.0.0.1:${door}";\n${read("background.js")}`);
   copyFileSync(join(here, "manifest.json"), join(out, "manifest.json"));
+  copyFileSync(join(here, "vendor", "dialkit", "dialkit.js"), join(out, "dialkit.js"));
+  copyFileSync(join(here, "vendor", "dialkit", "dialkit.css"), join(out, "dialkit.css"));
+  copyFileSync(join(here, "vendor", "dialkit", "LICENSE"), join(out, "DIALKIT-LICENSE"));
+  copyFileSync(join(here, "talkman-dials.css"), join(out, "talkman-dials.css"));
   return out;
 }
 

@@ -50,6 +50,10 @@ To move an element, take it away with `remove` and `add` its HTML where it is to
 
 Beside the two files, `page.html` is the page as the browser now draws it, with your tweaks on, one element to a line. Talkman writes it again as the page changes: never edit it. It is long; search it for the words or the names you need with grep, and read only the lines around them, rather than reading it whole. Use it to find selectors that are sure to find the element meant.
 
+## dials.json and var(--tm-…)
+
+There may also be `dials.json`, the dials the designer moves to tune what was changed. Talkman writes it: never edit it. A rule in `tweaks.css` may read a dial's value as `var(--tm-NAME)`. When you edit such a rule, keep the `var(--tm-NAME)` as it is. When the designer asks for a value of their own for it, write the plain value in its place, and Talkman takes away the dial that is no longer read.
+
 ## Saying nothing of files
 
 The designer never hears of these files or folders. Say nothing about them, as with any code.

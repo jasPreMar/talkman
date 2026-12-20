@@ -2362,8 +2362,8 @@
       row.append(item, pinner);
       moreMenu.append(row);
     }
-    // Then DialKit: not a tool, but a switch as Computer audio is, under a rule. Not on a site yet.
-    if (!forSites) {
+    // Then DialKit: not a tool, but a switch as Computer audio is, under a rule. On a site too, where the extension draws the panel.
+    {
       const item = document.createElement("button");
       item.type = "button";
       item.setAttribute("role", "menuitemcheckbox");
@@ -3043,8 +3043,9 @@
       selectSaid = chosen[0];
       did = true;
     }
-    // The reset arrow: the hidden row put to 0 while pi said a reset could take something back.
-    if (state.reset && hiddenFollowed === 1 && dialStore.hidden() === 0 && !resetSaid) {
+    // The reset arrow: the hidden row put to 0 while pi said a reset could take something back. A thumbnail
+    // puts back what DialKit kept for its version, the hidden row's value among it: that is no reset.
+    if (state.reset && hiddenFollowed === 1 && dialStore.hidden() === 0 && !resetSaid && active === activeFollowed) {
       resetSaid = true;
       // What pi sets after it is set, though it be what it set before: the arrow wrote over it.
       dialSetSeen = "";
