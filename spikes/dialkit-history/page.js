@@ -9,7 +9,8 @@
 //     the version started ("talkmanChanges", default 0): the arrow is live when only files changed, and when
 //     it sets that row to 0 the page asks the server to take the files back.
 // Undo and redo are Talkman's own toolbar's (its More panel, and Cmd/Ctrl+Z), told to the server by the
-// channel. Nothing of ours is drawn in the panel.
+// channel. A dial move is a step of the same line: one gesture of his in DialKit (see "One move", below) is
+// sent to the server as one move, which makes it one step. Nothing of ours is drawn in the panel.
 const { createDialRoot, createDialKit, DialStore } = window.DialKit;
 /** The panel's name, which DialKit shows as its title and writes in its Copy prompt. */
 const PANEL = "Talkman";
@@ -63,6 +64,8 @@ const steer = (fn) => {
 };
 /** True from a move of his in DialKit until the page has read it: the server's values must not overwrite it. */
 let pending = false;
+/** Counts what he did in DialKit, so a read knows whether something came after what it read. */
+let touched = 0;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /** A dial's DialKit config with another default: the value the version started with. */
@@ -169,8 +172,7 @@ const apply = async (next) => {
 };
 
 /** The dial values he moved in DialKit that the server does not have yet: { groupId: { key: value } }. */
-function dialEdits() {
-  const values = DialStore.getValues(ID);
+function dialEdits(values = DialStore.getValues(ID)) {
   const edits = {};
   for (const group of selectedVersion()?.dials ?? []) {
     if (!group.shown) continue;
@@ -182,10 +184,13 @@ function dialEdits() {
   return Object.keys(edits).length ? edits : null;
 }
 
-/** He did something in DialKit itself ("+", a thumbnail, delete, rename, a dial, the reset arrow): tell the server. */
-async function sync() {
+/**
+ * He did something in DialKit itself ("+", a thumbnail, delete, rename, a dial, the reset arrow): tell the
+ * server. `read` is DialKit's values as they were when the move was over, and the version they were on.
+ */
+async function sync(read) {
   if (!pending) return;
-  pending = false;
+  pending = touched !== read.touched;
   const presets = DialStore.getPresets(ID);
   const ids = new Set(presets.map((p) => p.id));
   let versions = false;
@@ -201,7 +206,7 @@ async function sync() {
   // the server for the version he was on, so it is kept exactly as it was at the press.
   for (const preset of presets) {
     if (versionOf(preset.id) !== undefined) continue;
-    state = await post("/version", { for: state.selected, name: preset.name, tag: preset.id, dials: dialEdits() });
+    state = await post("/version", { for: state.selected, name: preset.name, tag: preset.id, dials: dialEdits(read.values) });
     versions = true;
   }
   // Renamed with a double-click.
@@ -218,18 +223,111 @@ async function sync() {
     state = await post("/select", { version: active });
     versions = true;
   }
-  if (!versions) {
+  if (!versions && read.version === state.selected) {
     const version = selectedVersion();
-    const values = DialStore.getValues(ID);
     // The hidden row went to 0 while Talkman had changed something: the reset arrow. Back to the start.
-    if (version && version.marks > 0 && values[MARKS] === 0) state = await post("/reset", { for: version.id });
+    if (version && version.marks > 0 && read.values[MARKS] === 0) state = await post("/reset", { for: version.id });
     else {
-      const edits = dialEdits();
+      // One move: every dial that differs, as one step.
+      const edits = dialEdits(read.values);
       if (edits) state = await post("/dials", { for: version.id, values: edits });
     }
   }
   await apply(state);
 }
+
+/*
+ * One move. DialKit tells of every value as it changes (many during a drag) and has no "let go". So the page
+ * takes a move as over:
+ *   - when the pointer is let go (pointerup or pointercancel, seen in the capture phase on the window, so a
+ *     control that stops the event cannot hide it), and a short settle after it, since DialKit writes a click
+ *     on a slider's track in its own pointerup listener, after ours;
+ *   - for what is done with no pointer held (arrow keys on a focused slider, Enter in a typed value, a value
+ *     set from outside), when nothing more has changed for SETTLE_MS;
+ *   - at once when a new press starts, when Cmd/Ctrl+Z is pressed (before the toolbar hears it, below), and
+ *     for the version strip and the reset arrow, which are not dial moves.
+ * While a press is held nothing is sent, whatever DialKit tells.
+ */
+const SETTLE_MS = 350;
+const RELEASE_MS = 80;
+let holding = false;
+let timer = null;
+/** The move jobs sent and not yet answered. */
+let sending = 0;
+const later = (ms) => {
+  clearTimeout(timer);
+  timer = setTimeout(flush, ms);
+};
+/** The move is over: read DialKit now and send it, after anything already on its way. */
+function flush() {
+  clearTimeout(timer);
+  timer = null;
+  if (!pending) return queue;
+  const read = { values: DialStore.getValues(ID), version: state.selected, touched };
+  sending += 1;
+  return run(async () => {
+    try {
+      await sync(read);
+    } finally {
+      sending -= 1;
+    }
+  });
+}
+/** Whether DialKit's versions moved ("+", a thumbnail, delete, rename): sent at once, not as a dial move. */
+function versionsMoved() {
+  const presets = DialStore.getPresets(ID);
+  if (presets.some((p) => versionOf(p.id) === undefined)) return true;
+  if ([...presetOf.values()].some((p) => p !== null && !presets.some((q) => q.id === p))) return true;
+  if (DialStore.getActivePresetId(ID) !== presetOf.get(state.selected)) return true;
+  return state.versions.some((v) => {
+    const preset = presetOf.get(v.id);
+    return preset !== undefined && (preset === null ? DialStore.getBaseName(ID) : presets.find((p) => p.id === preset)?.name) !== v.name;
+  });
+}
+const resetPressed = () => (selectedVersion()?.marks ?? 0) > 0 && DialStore.getValues(ID)[MARKS] === 0;
+
+addEventListener(
+  "pointerdown",
+  (event) => {
+    if (!event.isPrimary) return;
+    if (pending) flush();
+    holding = true;
+  },
+  true,
+);
+const letGo = (event) => {
+  // An element's blur comes here too, in the capture phase (a slider takes focus as it is pressed): only the
+  // window's own blur (the page left) lets go.
+  if (!holding || (event.type === "blur" && event.target !== window)) return;
+  holding = false;
+  if (pending) later(RELEASE_MS);
+};
+for (const type of ["pointerup", "pointercancel", "blur"]) addEventListener(type, letGo, true);
+
+/*
+ * Talkman's toolbar takes Cmd/Ctrl+Z itself and says it to the channel, which is another way to the server
+ * than the page's. With a move not yet sent or not yet answered (keys on a focused slider, within SETTLE_MS),
+ * that undo would land before the move, take back the step before it, and the move would then drop the redo.
+ * So then the page holds the key until the move is in, and gives the toolbar the same key after: the toolbar
+ * still takes it, once. In a text field the key is the field's (as the toolbar has it), and the page leaves
+ * it alone. A click on the More panel's Undo is not held: its press has already sent the move, a moment
+ * before the click. The two could still cross on the way; that was not seen.
+ */
+const replayed = new WeakSet();
+const typingIn = (event) => {
+  const at = event.composedPath()[0];
+  return at instanceof Element && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
+};
+// Added by index.html before the toolbar's script, so it is seen before the toolbar takes the key.
+window.talkmanKeyGate = (event) => {
+  if (replayed.has(event) || event.code !== "KeyZ" || !(event.metaKey || event.ctrlKey) || event.altKey || typingIn(event)) return;
+  if (!pending && !sending) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const again = new KeyboardEvent("keydown", { key: event.key, code: event.code, metaKey: event.metaKey, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, bubbles: true, cancelable: true });
+  replayed.add(again);
+  flush().then(() => dispatchEvent(again));
+};
 
 /** The dial part of the handoff, from DialKit's live values (the same words as server.mjs's dialSection). */
 function liveDials() {
@@ -276,8 +374,17 @@ shownConfig = JSON.stringify(configOf(null));
 DialStore.subscribe(ID, () => {
   applyDials();
   if (steering) return;
+  if (versionsMoved() || resetPressed()) {
+    pending = true;
+    touched += 1;
+    return flush();
+  }
+  // DialKit tells of other things too (a folder opened, focus). Only a dial that differs from what the page
+  // last drew is his move; anything else must not hold the server's values off the panel.
+  if (!pending && !dialEdits()) return;
   pending = true;
-  run(sync);
+  touched += 1;
+  if (!holding) later(SETTLE_MS);
 });
 
 for (const button of document.querySelectorAll("[data-change]")) {
@@ -286,4 +393,8 @@ for (const button of document.querySelectorAll("[data-change]")) {
 // Stand-in for saying "clear out the dials": the dial agent takes the dials out of the panel.
 document.getElementById("clear-dials").addEventListener("click", () => run(async () => apply(await post("/clear", { for: state.selected }))));
 new EventSource("/events").onmessage = (event) => run(() => apply(JSON.parse(event.data)));
-window.ready = () => queue;
+/** For the tests: resolves when no move waits to be sent and everything sent is in. */
+window.ready = async () => {
+  while (timer !== null || sending) await new Promise((done) => setTimeout(done, 20));
+  return queue;
+};

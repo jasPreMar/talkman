@@ -18,6 +18,9 @@
          from the key. Neither is documented. */
       .dialkit-root .dialkit-lock-row:has([role="slider"][aria-label="Talkman Changes"]) { display: none; }
     </style>
+    <!-- Before Talkman's toolbar: it takes Cmd/Ctrl+Z on the window in the capture phase and stops it there, so a
+         listener that must see the key first has to be added before the toolbar's script runs (page.js says why). -->
+    <script>addEventListener("keydown", (event) => window.talkmanKeyGate?.(event), true);</script>
     <!-- Talkman's own toolbar, from the trial's channel (server.mjs). The real Talkman's tag names port 3418. -->
     <script src="http://127.0.0.1:3481/talkman.js" async></script>
   </head>

@@ -130,7 +130,7 @@ const slide = async (p, label, fraction) => {
 test("the panel draws from a content script's isolated world: one Talkman panel, the dial agent's folder, no rows or buttons of ours", async () => {
   page = await open("/");
   const report = await trial(page);
-  assert.deepEqual(report.versions, [{ name: "V1", at: 2, line: ["make the title red", "add a third link"], dials: { "Add a third link": { colour: "#0969da", style: "plain" } } }]);
+  assert.deepEqual(report.versions, [{ name: "V1", at: 2, line: ["make the title red", "add a third link"], kinds: ["change", "change"], dials: { "Add a third link": { colour: "#0969da", style: "plain" } } }]);
   // The page's own world does not see DialKit: it lives in the isolated world.
   assert.equal(await page.evaluate(() => typeof window.DialKit), "undefined");
   const drawn = await page.evaluate(() => {
@@ -162,10 +162,12 @@ test("from the isolated world: dials only from the dial agent, Cmd/Ctrl+Z takes 
   assert.deepEqual(await folders(page), ["Add a third link", "Make the corners rounder"]);
   const radius = await slide(page, "Radius", 0.8);
   assert.ok(await eventually(async () => (await trial(page)).versions[0].dials["Make the corners rounder"].radius === radius));
-  // Undo takes the change and its folder; redo brings both, with the value.
+  // Undo takes the dial move first, then the change and its folder; redo brings both, with the value.
   await page.mouse.click(300, 500);
   await page.keyboard.press("ControlOrMeta+z");
+  await page.keyboard.press("ControlOrMeta+z");
   assert.ok(await eventually(async () => (await folders(page)).length === 1));
+  await page.keyboard.press("ControlOrMeta+Shift+z");
   await page.keyboard.press("ControlOrMeta+Shift+z");
   assert.ok(await eventually(async () => (await folders(page)).length === 2));
   assert.equal((await trial(page)).versions[0].dials["Make the corners rounder"].radius, radius);
@@ -206,6 +208,39 @@ test("from the isolated world: dials only from the dial agent, Cmd/Ctrl+Z takes 
   await page.keyboard.press("ControlOrMeta+Shift+z");
   assert.ok(await eventually(async () => (await folders(page)).length === 2));
   assert.deepEqual(await ours(page), NONE);
+});
+
+test("in the fake too, a dial move is one step of the line: a real drag is one step, Cmd/Ctrl+Z puts the dial back, redo forward, a change after an undo drops it", async () => {
+  const fresh = await open("/");
+  await agent(fresh, "make the corners rounder");
+  assert.ok(await eventually(async () => (await folders(fresh)).length === 2), "the dial agent's folder never came");
+  const slider = fresh.locator('.dialkit-root [role="slider"][aria-label="Radius"]');
+  const box = await slider.boundingBox();
+  const y = box.y + box.height / 2;
+  await fresh.mouse.move(box.x + box.width * 0.2, y);
+  await fresh.mouse.down();
+  for (let k = 1; k <= 20; k++) await fresh.mouse.move(box.x + box.width * (0.2 + (0.6 * k) / 20), y);
+  await fresh.mouse.up();
+  await fresh.mouse.move(200, 600);
+  const radius = Number(await slider.getAttribute("aria-valuenow"));
+  assert.ok(await eventually(async () => (await trial(fresh)).versions[0].at === 4), "the drag did not become a step");
+  await fresh.waitForTimeout(500);
+  const after = (await trial(fresh)).versions[0];
+  assert.deepEqual(after.kinds, ["change", "change", "change", "dials"], "one drag, one step");
+  assert.equal(after.line[3], `radius 12 → ${radius}`);
+  assert.equal(after.dials["Make the corners rounder"].radius, radius);
+  await fresh.mouse.click(300, 500);
+  await fresh.keyboard.press("ControlOrMeta+z");
+  assert.ok(await eventually(async () => Number(await slider.getAttribute("aria-valuenow")) === 12), "the dial did not go back");
+  assert.deepEqual(await folders(fresh), ["Add a third link", "Make the corners rounder"], "the undo took the change too");
+  await fresh.keyboard.press("ControlOrMeta+Shift+z");
+  assert.ok(await eventually(async () => Number(await slider.getAttribute("aria-valuenow")) === radius));
+  await fresh.keyboard.press("ControlOrMeta+z");
+  assert.ok(await eventually(async () => (await trial(fresh)).versions[0].at === 3));
+  await agent(fresh, "make the lead bigger");
+  assert.ok(await eventually(async () => (await trial(fresh)).versions[0].at === 4));
+  assert.deepEqual((await trial(fresh)).versions[0].kinds, ["change", "change", "change", "change"], "the change after the undo kept the move's redo");
+  await fresh.close();
 });
 
 test("DialKit's own Copy, from the content script: the Talkman panel's gives the handoff; the page's world is untouched", async () => {

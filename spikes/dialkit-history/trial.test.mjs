@@ -1,7 +1,8 @@
 // The trial, in a real headless Chromium. One DialKit panel, "Talkman", for everything: no row per change;
 // dial folders only when the stand-in dial agent adds them, accumulating; one Copy (Talkman's handoff), one
 // version strip, one reset arrow (back to where the selected version started: files and dials). Talkman's own
-// toolbar, from a real channel, undoes and redoes. Nothing asks a model.
+// toolbar, from a real channel, undoes and redoes, and a dial move (one gesture) is a step of the same line
+// as the agent changes. Nothing asks a model.
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -135,6 +136,30 @@ const undoKey = async (redo = false) => {
   await page.keyboard.press(redo ? "ControlOrMeta+Shift+z" : "ControlOrMeta+z");
 };
 const heard = (type) => server.heard.filter((said) => said.type === type).length;
+/**
+ * Drags a DialKit slider for real: pressed at one point, moved in many small steps, let go at another. With
+ * `rest`, it stops halfway for that long, still held, as a hand does to look.
+ */
+const drag = async (label, from, to, moves = 24, rest = 0) => {
+  const slider = page.locator(`.dialkit-root [role="slider"][aria-label="${label}"]`);
+  const box = await slider.boundingBox();
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width * from, y);
+  await page.mouse.down();
+  for (let k = 1; k <= moves; k++) {
+    await page.mouse.move(box.x + box.width * (from + ((to - from) * k) / moves), y);
+    if (rest && k === Math.floor(moves / 2)) await page.waitForTimeout(rest);
+  }
+  await page.mouse.up();
+  await page.mouse.move(640, 700);
+  await settled();
+  return Number(await slider.getAttribute("aria-valuenow"));
+};
+const sliderAt = async (label) => Number(await page.locator(`.dialkit-root [role="slider"][aria-label="${label}"]`).getAttribute("aria-valuenow"));
+/** The kinds of the steps in a version's line, and how many of them are in effect. */
+const line = (v) => ({ kinds: v.steps.map((s) => s.kind), at: v.at });
+/** What Talkman's toolbar was last told (its light). */
+const told = () => page.evaluate(() => window.__talkman.state.line);
 const RGB = (hex) => `rgb(${[1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16)).join(", ")})`;
 
 test("as it starts: one panel titled Talkman with Copy and the version strip, no dials, the reset arrow drawn and greyed, the toolbar on the page", async () => {
@@ -170,7 +195,7 @@ test("a change with no dials adds nothing to the panel, but the reset arrow come
   assert.equal((await drawn()).length, 1, "a change never makes a version");
 });
 
-test("a change with dials: its folder comes a moment later, named by the words, and its dial drives the card", async () => {
+test("a change with dials: its folder comes a moment later, named by the words, and its dial drives the card; a typed colour is one step", async () => {
   await page.click('[data-change="3"]');
   assert.deepEqual(await folders(), [], "the dials come from the dial agent, a moment after the change, not with it");
   await dialsFor("Make the card background dark");
@@ -178,30 +203,36 @@ test("a change with dials: its folder comes a moment later, named by the words, 
   await setColour("Background", "#0b3d91");
   assert.equal(await card("backgroundColor"), RGB("#0b3d91"));
   assert.ok(await eventually(async () => dialsOf(await version("V1"))["Make the card background dark"].background === "#0b3d91"), "the server did not get the dial value");
+  // The typed value, committed with Enter and then the field left: one step, after the two changes.
+  assert.deepEqual(line(await version("V1")), { kinds: ["change", "change", "dials"], at: 3 });
+  assert.equal(await told(), "Background #1f2328 → #0b3d91");
   assert.deepEqual(await ours(), NONE);
   await page.waitForTimeout(400);
   await page.screenshot({ path: join(SHOTS, "first-dials.png") });
 });
 
-test("dials accumulate across changes, each driving the card; the toolbar and the panel do not overlap", async () => {
+test("dials accumulate across changes, each driving the card; each move is one step; the toolbar and the panel do not overlap", async () => {
   await agent(6);
   await dialsFor("Make the card corners rounder");
   await agent(4); // no dials
   await agent(2);
   await dialsFor("Add a button that says Buy now");
   assert.deepEqual(await folders(), ["Make the card background dark", "Make the card corners rounder", "Add a button that says Buy now"]);
-  const radius = await setSlider("Radius", 0.75);
+  const radius = await drag("Radius", 0.3, 0.75);
   assert.equal(await card("borderRadius"), `${radius}px`);
   await setColour("Colour", "#1a7f37");
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".buy")).backgroundColor), RGB("#1a7f37"));
-  // The select: DialKit's own dropdown.
+  // The select: DialKit's own dropdown. Opening it and choosing is one step.
   await page.locator(".dialkit-root .dialkit-select-trigger").click();
   await page.locator(".dialkit-select-dropdown").getByText("Square", { exact: true }).click();
   await settled();
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".buy")).borderTopLeftRadius), "0px");
   assert.ok(await eventually(async () => dialsOf(await version("V1"))["Add a button that says Buy now"].shape === "square"));
+  assert.equal(await told(), "Shape pill → square");
   assert.deepEqual(await ours(), NONE);
-  assert.equal((await version("V1")).steps.length, 5, "dial moves are not steps");
+  // Changes and dial moves in one line, in the order they were made: one step for each.
+  assert.deepEqual(line(await version("V1")), { kinds: ["change", "change", "dials", "change", "change", "change", "dials", "dials", "dials"], at: 9 });
+  assert.equal(dialsOf(await version("V1"))["Make the card corners rounder"].radius, radius);
   await showToolbar();
   const apart = await page.evaluate(() => {
     const a = document.querySelector("talkman-overlay").shadowRoot.querySelector(".toolbar").getBoundingClientRect();
@@ -213,43 +244,213 @@ test("dials accumulate across changes, each driving the card; the toolbar and th
   await page.screenshot({ path: join(SHOTS, "dials-accumulated.png") });
 });
 
-test("Cmd/Ctrl+Z through the toolbar takes back a change and its dial folder; redo returns both, with the dial values", async () => {
-  const before = heard("undo");
+test("a real slider drag is ONE step, though DialKit told of dozens of values; Cmd/Ctrl+Z through the toolbar puts the dial, the card and the server back; redo sets it forward", async () => {
+  const n = (await version("V1")).steps.length;
+  const was = await sliderAt("Radius");
+  await page.evaluate(() => {
+    window.ticks = 0;
+    window.DialKit.DialStore.subscribe("talkman", () => (window.ticks += 1));
+  });
+  // Something else has focus, as after a press of a button on the page: the slider takes it as it is pressed.
+  await page.locator('[data-change="1"]').focus();
+  // Held still halfway for longer than the settle after a key (SETTLE_MS in page.js): still one move.
+  const now = await drag("Radius", 0.75, 0.15, 30, 800);
+  assert.notEqual(now, was);
+  const ticks = await page.evaluate(() => window.ticks);
+  assert.ok(ticks >= 10, `DialKit told of only ${ticks} values during the drag`);
+  const v = await version("V1");
+  assert.equal(v.steps.length, n + 1, `one drag made ${v.steps.length - n} steps`);
+  assert.deepEqual([v.steps.at(-1).kind, v.steps.at(-1).asked], ["dials", `Radius ${was} → ${now}`]);
+  assert.equal(dialsOf(v)["Make the card corners rounder"].radius, now);
+  assert.equal(await told(), `Radius ${was} → ${now}`);
+  const undos = heard("undo");
   await undoKey();
-  assert.ok(await eventually(async () => !/Buy now/.test(html())), "the undo key did not take the button back");
+  assert.ok(await eventually(async () => dialsOf(await version("V1"))["Make the card corners rounder"].radius === was), "the server's value did not go back");
   await settled();
-  assert.equal(heard("undo"), before + 1, "one undo, said once");
-  assert.deepEqual(await folders(), ["Make the card background dark", "Make the card corners rounder"]);
+  assert.equal(heard("undo"), undos + 1, "one undo, said once");
+  assert.equal(await sliderAt("Radius"), was, "the dial did not go back");
+  assert.equal(await dial("Make the card corners rounder", "radius"), was);
+  assert.equal(await card("borderRadius"), `${was}px`, "the card did not go back");
+  assert.equal(await told(), `Took back: Radius ${now} → ${was}`);
   assert.equal(await page.evaluate(() => window.__talkman.state.redo), true, "the toolbar is told a redo waits");
+  assert.match(html(), /Buy now/, "the undo took back more than the move");
   await undoKey(true);
-  assert.ok(await eventually(async () => /Buy now/.test(html())));
+  assert.ok(await eventually(async () => dialsOf(await version("V1"))["Make the card corners rounder"].radius === now));
   await settled();
-  assert.deepEqual(await folders(), ["Make the card background dark", "Make the card corners rounder", "Add a button that says Buy now"]);
-  assert.equal(await dial("Add a button that says Buy now", "colour"), "#1a7f37");
-  assert.equal(await dial("Add a button that says Buy now", "shape"), "square");
-  // The toolbar's own Undo, in its More panel, does the same.
+  assert.equal(await sliderAt("Radius"), now);
+  assert.equal(await card("borderRadius"), `${now}px`);
+  assert.equal(await told(), `Put back: Radius ${was} → ${now}`);
+  assert.equal((await version("V1")).steps.length, n + 1);
+});
+
+test("arrow keys on a focused slider: a quick run of presses is one step; Cmd/Ctrl+Z pressed straight after a press waits for the move, then the toolbar takes it back", async () => {
+  const slider = page.locator('.dialkit-root [role="slider"][aria-label="Radius"]');
+  await slider.focus();
+  const a = await sliderAt("Radius");
+  const n = (await version("V1")).steps.length;
+  // Tapped at a person's pace: a press, a pause of 150ms, a press, ...
+  for (let k = 0; k < 3; k++) {
+    await page.keyboard.press("ArrowRight");
+    await page.waitForTimeout(150);
+  }
+  await settled();
+  assert.equal(await sliderAt("Radius"), a + 3);
+  assert.equal((await version("V1")).steps.length, n + 1, "three quick presses are one move");
+  assert.equal(await told(), `Radius ${a} → ${a + 3}`);
+  // One more press, and the undo key at once, before the page could have sent it.
+  const undos = heard("undo");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ControlOrMeta+z");
+  assert.ok(await eventually(async () => heard("undo") === undos + 1), "the toolbar never said undo");
+  await settled();
+  const v = await version("V1");
+  assert.deepEqual([v.steps.length, v.at], [n + 2, n + 1], "the press was not a step of its own, taken back");
+  assert.equal(dialsOf(v)["Make the card corners rounder"].radius, a + 3);
+  assert.equal(await sliderAt("Radius"), a + 3);
+  assert.equal(heard("undo"), undos + 1, "the undo was said twice");
+  await undoKey(true);
+  assert.ok(await eventually(async () => dialsOf(await version("V1"))["Make the card corners rounder"].radius === a + 4));
+  await settled();
+  assert.equal(await card("borderRadius"), `${a + 4}px`);
+});
+
+test("DialKit's own Randomize dice and a folder's reset arrow: one step each, taken back whole", async () => {
+  const BUY = "Add a button that says Buy now";
+  const n = (await version("V1")).steps.length;
+  await page.locator(".dialkit-root .dialkit-folder-title", { hasText: BUY }).hover();
+  await page.locator(`.dialkit-root button[aria-label="Randomize ${BUY}"]`).click();
+  await settled();
+  const rolled = dialsOf(await version("V1"))[BUY];
+  assert.notDeepEqual(rolled, { colour: "#1a7f37", shape: "square" }, "the dice moved nothing");
+  assert.equal((await version("V1")).steps.length, n + 1, "the dice is one step");
+  await undoKey();
+  assert.ok(await eventually(async () => same(dialsOf(await version("V1"))[BUY], { colour: "#1a7f37", shape: "square" })), "the dice was not taken back whole");
+  await settled();
+  assert.equal(await dial(BUY, "colour"), "#1a7f37");
+  await page.locator(".dialkit-root .dialkit-folder-title", { hasText: BUY }).hover();
+  await page.locator(`.dialkit-root button[aria-label="Reset ${BUY} to original values"]`).click();
+  await settled();
+  assert.deepEqual(dialsOf(await version("V1"))[BUY], { colour: "#8250df", shape: "pill" });
+  assert.equal((await version("V1")).steps.length, n + 1, "the folder's reset is one step (and dropped the dice's redo)");
+  assert.equal(await told(), "Colour #1a7f37 → #8250df, Shape square → pill");
+  await undoKey();
+  assert.ok(await eventually(async () => same(dialsOf(await version("V1"))[BUY], { colour: "#1a7f37", shape: "square" })));
+  await settled();
+  assert.equal(await told(), "Took back: Colour #8250df → #1a7f37, Shape pill → square");
+});
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+test("change → dial move → change, undone in reverse and redone in order; a new step after an undo drops the redo; the More panel's Undo and Redo do the same", async () => {
+  await agent(7);
+  await dialsFor("Give the card a soft shadow");
+  const blur = await drag("Blur", 0.4, 0.8);
+  assert.notEqual(blur, 32);
+  await agent(5);
+  const n = (await version("V1")).steps.length;
+  assert.deepEqual(line(await version("V1")).kinds.slice(-3), ["change", "dials", "change"]);
+  await undoKey();
+  assert.ok(await eventually(async () => !/Today only/.test(html())), "the last change was not taken first");
+  await settled();
+  assert.equal(await dial("Give the card a soft shadow", "blur"), blur, "the move went with the change");
+  await undoKey();
+  assert.ok(await eventually(async () => dialsOf(await version("V1"))["Give the card a soft shadow"].blur === 32), "the move was not taken next");
+  await settled();
+  assert.ok(SHADOW.test(css()), "the change before the move went with it");
+  assert.equal(await sliderAt("Blur"), 32);
+  await undoKey();
+  assert.ok(await eventually(async () => !SHADOW.test(css())));
+  await settled();
+  assert.ok(!(await folders()).includes("Give the card a soft shadow"), "the change's folder stayed");
+  // Redo, in order: the change with its folder (at the dial's first value), then the move, then the change.
+  await undoKey(true);
+  await dialsFor("Give the card a soft shadow");
+  assert.ok(SHADOW.test(css()));
+  assert.equal(await dial("Give the card a soft shadow", "blur"), 32);
+  await undoKey(true);
+  assert.ok(await eventually(async () => dialsOf(await version("V1"))["Give the card a soft shadow"].blur === blur));
+  await settled();
+  assert.equal(await sliderAt("Blur"), blur);
+  assert.match(await page.evaluate(() => getComputedStyle(document.querySelector(".card")).boxShadow), new RegExp(` ${blur}px`));
+  await undoKey(true);
+  assert.ok(await eventually(async () => /Today only/.test(html())));
+  await settled();
+  assert.equal((await version("V1")).at, n);
+  // Back three again, then a dial move: the redo is gone, the shadow and its dials with it.
+  for (let k = 0; k < 3; k++) {
+    const at = (await version("V1")).at;
+    await undoKey();
+    assert.ok(await eventually(async () => (await version("V1")).at === at - 1));
+  }
+  await settled();
+  const radius = await setSlider("Radius", 0.6);
+  const v = await version("V1");
+  assert.equal(v.canRedo, false, "a dial move after an undo kept the redo");
+  assert.deepEqual([v.steps.length, v.at, v.steps.at(-1).kind], [n - 2, n - 2, "dials"]);
+  await undoKey(true);
+  await page.waitForTimeout(300);
+  await settled();
+  assert.equal(await told(), "Nothing to redo.");
+  assert.ok(!SHADOW.test(css()));
+  assert.ok(!(await folders()).includes("Give the card a soft shadow"));
+  // The toolbar's own Undo and Redo, in its More panel.
   await showToolbar();
   await page.locator("talkman-overlay").locator('[data-tool="more"]').click();
   await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="undo"]').click();
-  assert.ok(await eventually(async () => !/Buy now/.test(html())));
+  assert.ok(await eventually(async () => dialsOf(await version("V1"))["Make the card corners rounder"].radius !== radius));
   await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="redo"]').click();
-  assert.ok(await eventually(async () => /Buy now/.test(html())));
+  assert.ok(await eventually(async () => dialsOf(await version("V1"))["Make the card corners rounder"].radius === radius));
+  await settled();
+  // A key on a focused slider and, at once, the More panel's Undo: the click waits for the move, then takes it back.
+  const k = (await version("V1")).steps.length;
+  await page.locator('.dialkit-root [role="slider"][aria-label="Radius"]').focus();
+  await page.keyboard.press("ArrowRight");
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="undo"]').click();
+  assert.ok(await eventually(async () => (await version("V1")).at === k), "the click's undo did not come");
+  await settled();
+  assert.deepEqual([(await version("V1")).steps.length, (await version("V1")).at], [k + 1, k], "the key's move was not a step of its own, taken back");
+  assert.equal(await sliderAt("Radius"), radius);
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="redo"]').click();
+  assert.ok(await eventually(async () => dialsOf(await version("V1"))["Make the card corners rounder"].radius === radius + 1), `the redo did not come: ${await told()} ${JSON.stringify(line(await version("V1")))} ${heard("redo")}`);
+  await page.mouse.click(640, 700);
+  await settled();
+  assert.equal(await sliderAt("Radius"), radius + 1);
+  await showToolbar();
+  await page.locator("talkman-overlay").locator('[data-tool="more"]').click();
   await page.keyboard.press("Period"); // closes the More panel
   await settled();
+  assert.equal(await sliderAt("Radius"), radius + 1);
   assert.equal((await folders()).length, 3);
-  // In a DialKit text field the key is the field's.
+});
+
+test("Cmd/Ctrl+Z in DialKit's colour text field is the field's own; the value it leaves, once committed, is one step that Talkman's undo takes back", async () => {
+  await setColour("Background", "#123456");
   const was = heard("undo");
+  const n = (await version("V1")).steps.length;
+  assert.equal(await told(), "Background #0b3d91 → #123456");
   await page.locator('.dialkit-root input[aria-label="Background color value"]').click();
   await page.keyboard.press("ControlOrMeta+z");
   await page.waitForTimeout(300);
   assert.equal(heard("undo"), was, "an undo in a DialKit text field reached Talkman");
+  assert.equal((await version("V1")).steps.length, n, "the field's own undo, not yet committed, was a step");
   await page.keyboard.press("Tab");
   await page.mouse.click(640, 700);
   await settled();
-  // The field's own undo took its text back to before the colour was typed, and DialKit took that as a move
-  // of the dial: the background is back at the dial's first colour. A dial move, not a Talkman step.
-  assert.equal(await dial("Make the card background dark", "background"), "#1f2328");
-  assert.ok(await eventually(async () => dialsOf(await version("V1"))["Make the card background dark"].background === "#1f2328"));
+  // The field's own undo took its text back to before the colour was typed; leaving the field committed it:
+  // one step, as if he had typed the old colour.
+  assert.equal(await dial("Make the card background dark", "background"), "#0b3d91");
+  const v = await version("V1");
+  assert.equal(v.steps.length, n + 1);
+  assert.equal(await told(), "Background #123456 → #0b3d91");
+  // Talkman's undo, outside the field, takes that step back; once more, the typed colour too.
+  await undoKey();
+  assert.ok(await eventually(async () => dialsOf(await version("V1"))["Make the card background dark"].background === "#123456"));
+  await settled();
+  assert.equal(heard("undo"), was + 1);
+  assert.equal(await card("backgroundColor"), RGB("#123456"));
+  await undoKey();
+  assert.ok(await eventually(async () => dialsOf(await version("V1"))["Make the card background dark"].background === "#0b3d91"));
+  await settled();
+  assert.equal(await card("backgroundColor"), RGB("#0b3d91"));
 });
 
 let V1;
@@ -276,13 +477,15 @@ test("DialKit's real '+': V2 selected with the same files and dials at the same 
   assert.equal(now.selected, V2.id);
   assert.equal(dialsOf(V1)["Make the card corners rounder"].radius, radius, "V1 kept the edit made just before '+'");
   assert.equal(dialsOf(V1)["Add a button that says Buy now"].shape, "rounded", "V1 kept the move made at the press");
+  assert.deepEqual(line(V1).kinds.slice(-2), ["dials", "dials"], "both were steps of V1's line");
+  assert.equal(V1.at, V1.steps.length);
   assert.deepEqual(dialsOf(V2), dialsOf(V1), "V2 starts with the same dial values");
   assert.deepEqual([V2.at, V2.steps.length, V2.marks], [0, 0, 0], "V2 starts with an empty line");
   assert.deepEqual(await folders(), ["Make the card background dark", "Make the card corners rounder", "Add a button that says Buy now"]);
   assert.equal(await card("borderRadius"), `${radius}px`);
   // Its start is its defaults: nothing differs, so the reset arrow is greyed.
   assert.equal(await reset().isDisabled(), true);
-  V1 = { files: { html: html(), css: css() }, dials: dialsOf(V1), at: V1.at };
+  V1 = { files: { html: html(), css: css() }, dials: dialsOf(V1), at: V1.at, steps: V1.steps.length };
   await page.waitForTimeout(1500); // DialKit flies a picture of the page into the new slot
   assert.deepEqual((await drawn()).map((v) => [v.label, v.active]), [["V1", false], ["V2", true]]);
   await page.screenshot({ path: join(SHOTS, "saved-second-version.png") });
@@ -290,6 +493,7 @@ test("DialKit's real '+': V2 selected with the same files and dials at the same 
   // In V2: a dial moved and a change, then back to V1 by its real thumbnail.
   await setColour("Background", "#6e2b00");
   await agent(5);
+  assert.deepEqual(line(await version("V2")), { kinds: ["dials", "change"], at: 2 });
   await thumb("base").click();
   assert.ok(await eventually(async () => (await state()).selected === "base"));
   await settled();
@@ -297,48 +501,63 @@ test("DialKit's real '+': V2 selected with the same files and dials at the same 
   assert.deepEqual(dialsOf(await version("V1")), V1.dials);
   for (const [folder, set] of Object.entries(V1.dials)) for (const [key, value] of Object.entries(set)) assert.deepEqual(await dial(folder, key), value, `${folder}.${key} in DialKit`);
   assert.equal(await card("backgroundColor"), RGB(V1.dials["Make the card background dark"].background));
-  // V1's own undo: takes back its last change and that change's folder.
+  // V1's own undo: takes back its last step, the move made at the press.
   await undoKey();
-  assert.ok(await eventually(async () => !/Buy now/.test(html())));
+  assert.ok(await eventually(async () => dialsOf(await version("V1"))["Add a button that says Buy now"].shape === "square"));
   await settled();
-  assert.deepEqual(await folders(), ["Make the card background dark", "Make the card corners rounder"]);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".buy")).borderTopLeftRadius), "0px");
   await undoKey(true);
-  assert.ok(await eventually(async () => /Buy now/.test(html())));
+  assert.ok(await eventually(async () => dialsOf(await version("V1"))["Add a button that says Buy now"].shape === "rounded"));
   await settled();
-  // And back to V2: its files and dials both.
+  // And back to V2: its files, dials and line.
   await thumb(V2.tag).click();
   assert.ok(await eventually(async () => (await state()).selected === V2.id));
   await settled();
   assert.match(html(), /Today only/);
   assert.equal(await card("backgroundColor"), RGB("#6e2b00"));
-  assert.equal((await dial("Make the card background dark", "background")), "#6e2b00");
+  assert.equal(await dial("Make the card background dark", "background"), "#6e2b00");
+  assert.deepEqual(line(await version("V2")), { kinds: ["dials", "change"], at: 2 });
 });
 
-test("in V2, a dial moved and a change with dials made, then DialKit's real reset arrow: files and dials as V2 started", async () => {
+test("in V2, a dial moved and a change with dials made, then DialKit's real reset arrow: files and dials as V2 started; redo brings back every step, dial moves of carried dials too", async () => {
   const start = V1; // V2 started as V1 was left
   await agent(7);
   await dialsFor("Give the card a soft shadow");
   const blur = await setSlider("Blur", 0.9);
-  await setSlider("Radius", 0.1);
+  const radius = await setSlider("Radius", 0.1);
   assert.equal(await reset().isDisabled(), false);
   await reset().click();
   assert.ok(await eventually(async () => html() === start.files.html && css() === start.files.css), "the files are not as V2 started");
   await settled();
   const v2 = await version("V2");
   assert.deepEqual(dialsOf(v2), start.dials, "the dials are not as V2 started");
-  assert.deepEqual([v2.at, v2.marks], [0, 0]);
+  // The reset is no step of its own: a jump to the line's start, with every step waiting to be redone.
+  assert.deepEqual([v2.at, v2.marks, v2.steps.length, v2.canRedo], [0, 0, 5, true]);
   assert.deepEqual(await folders(), ["Make the card background dark", "Make the card corners rounder", "Add a button that says Buy now"], "the shadow's dials went with its change");
   assert.equal(await card("backgroundColor"), RGB(start.dials["Make the card background dark"].background));
   assert.equal(await reset().isDisabled(), true);
+  assert.equal(await told(), `Back to where "V2" started`);
   await page.screenshot({ path: join(SHOTS, "after-reset.png") });
-  // Getting back: Talkman's redo brings the file changes back one by one, the shadow with its dial value.
-  await undoKey(true);
-  await undoKey(true);
-  assert.ok(await eventually(async () => SHADOW.test(css()) && /Today only/.test(html())), "redo did not bring the changes back");
+  // Getting back: Talkman's redo, one step at a time, in the order they were made.
+  const redone = async (at) => {
+    await undoKey(true);
+    assert.ok(await eventually(async () => (await version("V2")).at === at), `redo ${at} did not come`);
+    await settled();
+  };
+  await redone(1);
+  assert.equal(await dial("Make the card background dark", "background"), "#6e2b00", "the move of a carried dial was not got back");
+  assert.equal(await card("backgroundColor"), RGB("#6e2b00"));
+  await redone(2);
+  assert.match(html(), /Today only/);
+  await redone(3);
   await dialsFor("Give the card a soft shadow");
-  assert.equal((await dial("Give the card a soft shadow", "blur")), blur);
-  // The carried dials moved before the reset are not got back: they stay where V2 started.
-  assert.equal((await dial("Make the card background dark", "background")), start.dials["Make the card background dark"].background);
+  assert.equal(await dial("Give the card a soft shadow", "blur"), 32);
+  await redone(4);
+  assert.equal(await dial("Give the card a soft shadow", "blur"), blur);
+  await redone(5);
+  assert.equal(await dial("Make the card corners rounder", "radius"), radius);
+  assert.equal(await card("borderRadius"), `${radius}px`);
+  assert.equal(await reset().isDisabled(), false);
 });
 
 test("the reset arrow with only Talkman file changes (no dial moved): the files go back to the version's start", async () => {
@@ -348,7 +567,7 @@ test("the reset arrow with only Talkman file changes (no dial moved): the files 
   assert.equal(await reset().isDisabled(), true);
   await agent(5); // a change with no dials: only the files differ from V2's start
   const v2 = await version("V2");
-  assert.ok(v2.at > 0);
+  assert.deepEqual(line(v2), { kinds: ["change"], at: 1 }, "the change after the reset dropped the redo");
   const moved = await live();
   assert.deepEqual(dialsOf(v2), V1.dials, "no dial moved");
   assert.equal(moved.talkmanChanges, v2.marks);
@@ -389,14 +608,14 @@ test("the 'All versions' grid; Escape there is taken by Talkman's toolbar, not D
   await settled();
 });
 
-test("DialKit's real Copy writes Talkman's full handoff: version, words along the way, taken back, file diff, dial values by change", async () => {
+test("DialKit's real Copy writes Talkman's full handoff: version, words along the way, taken back, file diff, dial values by change (not each move)", async () => {
   await agent(5);
+  await setColour("Background", "#3b0764");
   await agent(7);
   await dialsFor("Give the card a soft shadow");
   await undoKey();
   assert.ok(await eventually(async () => !SHADOW.test(css())));
   await settled();
-  await setColour("Background", "#3b0764");
   await copy().click();
   assert.ok(await eventually(() => page.evaluate(() => window.copied?.from === "talkman")), "the Copy was not swapped");
   const text = await page.evaluate(() => document.getElementById("handoff").textContent);
@@ -404,11 +623,12 @@ test("DialKit's real Copy writes Talkman's full handoff: version, words along th
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), text);
   assert.match(text, /handoff for version "V2"/);
   assert.match(text, /In "V1":\n {4}1\. "change the title to Spring sale"\n {4}2\. "make the card background dark"\n {4}3\. "make the card corners rounder"\n {4}4\. "make the words a bit bigger"\n {4}5\. "add a button that says Buy now"\n/);
-  assert.match(text, /In "V2" \(this version\):\n {4}6\. "change the kicker to Today only"\n/);
-  assert.match(text, /Taken back in "V2" and left out: "give the card a soft shadow"/);
+  assert.match(text, /In "V2" \(this version\):\n {4}6\. "change the kicker to Today only"\n\s+\(Taken back/);
+  assert.match(text, /Taken back in "V2" and left out: "give the card a soft shadow"\.\)/);
   assert.match(text, /-\s+<h2 class="title">Autumn sale<\/h2>/);
   assert.match(text, /\+\s+<p class="kicker">Today only/);
   assert.doesNotMatch(text, /\+.*box-shadow/);
+  assert.doesNotMatch(text, /→|dials\.json/, "the handoff lists the dial moves one by one, or the values file");
   assert.match(text, /"make the card background dark":\n {4}background: "#3b0764"\n/);
   assert.match(text, /"add a button that says Buy now":\n {4}colour: "#1a7f37"\n {4}shape: "rounded"\n/);
   assert.match(text, /"make the card corners rounder":\n {4}radius: \d+\n/);
@@ -418,26 +638,36 @@ test("DialKit's real Copy writes Talkman's full handoff: version, words along th
   await page.evaluate(() => (document.getElementById("handoff").textContent = ""));
 });
 
-test("after a reload the versions, lines, dials and values come back from the server", async () => {
+test("after a reload the versions, lines (with their dial moves), dials and values come back from the server, and undo walks the line", async () => {
   const before = await state();
   await page.reload();
   await page.waitForFunction(() => document.querySelector(".card"));
   await settled();
   assert.deepEqual((await drawn()).map((v) => [v.label, v.active]), [["V1", false], ["V2", true]]);
   assert.deepEqual(await folders(), ["Make the card background dark", "Make the card corners rounder", "Add a button that says Buy now"]);
-  assert.equal((await dial("Make the card background dark", "background")), "#3b0764");
+  assert.equal(await dial("Make the card background dark", "background"), "#3b0764");
   assert.equal(await card("backgroundColor"), RGB("#3b0764"));
   const now = await state();
   assert.deepEqual(now, before, "a reload changed what the server holds");
+  assert.deepEqual(line(await version("V2")), { kinds: ["change", "dials", "change"], at: 2 });
   assert.deepEqual(await ours(), NONE);
+  // The dial move is still a step: undo takes it back, redo puts it forward.
+  await undoKey();
+  assert.ok(await eventually(async () => dialsOf(await version("V2"))["Make the card background dark"].background === V1.dials["Make the card background dark"].background));
+  await settled();
+  assert.equal(await dial("Make the card background dark", "background"), V1.dials["Make the card background dark"].background);
+  await undoKey(true);
+  assert.ok(await eventually(async () => dialsOf(await version("V2"))["Make the card background dark"].background === "#3b0764"));
+  await settled();
+  assert.equal(await card("backgroundColor"), RGB("#3b0764"));
   await page.waitForTimeout(1500);
   await thumb("base").click();
   assert.ok(await eventually(async () => (await state()).selected === "base"));
   await settled();
-  assert.equal((await dial("Make the card background dark", "background")), V1.dials["Make the card background dark"].background);
+  assert.equal(await dial("Make the card background dark", "background"), V1.dials["Make the card background dark"].background);
   await undoKey(true); // V2's redo is not V1's: V1 has none
   await page.waitForTimeout(300);
-  assert.equal((await version("V1")).at, 5);
+  assert.deepEqual([(await version("V1")).at, (await version("V1")).steps.length], [V1.at, V1.steps]);
 });
 
 test("no errors on the page", () => {

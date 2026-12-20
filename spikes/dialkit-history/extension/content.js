@@ -5,8 +5,9 @@
 // become its defaults); each version keeps its own line and dial values. DialKit's reset arrow takes the
 // version back to where it started (a hidden row counts the changes since, so the arrow is live when only
 // "files" changed). DialKit's Copy copies a handoff. No buttons of ours. There is no Talkman toolbar here, so
-// the script takes Cmd/Ctrl+Z itself. Nothing talks to Talkman: the "files" are the list of the words asked
-// that are in effect. What happened is written on <html> for the test.
+// the script takes Cmd/Ctrl+Z itself. A dial move (one gesture: from a press to its letting go, or a run of
+// keys with no pause) is a step of the same line as the changes. Nothing talks to Talkman: the "files" are
+// the list of the words asked that are in effect. What happened is written on <html> for the test.
 (() => {
   const { createDialRoot, createDialKit, DialStore } = window.DialKit;
   const ID = "talkman";
@@ -50,10 +51,10 @@
   const keyOf = (asked) => asked.replace(/\./g, "").replace(/^./, (c) => c.toUpperCase());
 
   let stepSerial = 0;
-  const step = (asked) => ({ id: ++stepSerial, asked });
+  const step = (asked) => ({ id: ++stepSerial, kind: "change", asked });
   const group = (s) => {
     const defaults = Object.fromEntries(Object.entries(DIALS[s.asked]).map(([k, c]) => [k, clone(defaultOf(c))]));
-    return { key: keyOf(s.asked), asked: s.asked, step: s.id, dials: DIALS[s.asked], defaults, values: clone(defaults), cleared: false, startCleared: false };
+    return { key: keyOf(s.asked), asked: s.asked, step: s.id, dials: DIALS[s.asked], defaults, cleared: false, startCleared: false };
   };
   /** Each version: its DialKit preset id (null for the base), its line of steps, how many are in effect, its dial groups. */
   const first = [step("make the title red"), step("add a third link")];
@@ -61,7 +62,20 @@
   let selected = versions[0];
   const inEffect = (v, g) => g.step === null || v.line.findIndex((s) => s.id === g.step) < v.at && v.line.some((s) => s.id === g.step);
   const shownGroups = (v) => v.groups.filter((g) => inEffect(v, g) && !g.cleared);
-  const files = (v) => [...v.base, ...v.line.slice(0, v.at).map((s) => s.asked)];
+  const files = (v) => [...v.base, ...v.line.slice(0, v.at).filter((s) => s.kind === "change").map((s) => s.asked)];
+  /** A group's values: its defaults, with the dial moves in effect laid over them in order. */
+  const groupValues = (v, g) => {
+    const values = clone(g.defaults);
+    for (const s of v.line.slice(0, v.at)) if (s.kind === "dials") Object.assign(values, clone(s.to[g.key] ?? {}));
+    return values;
+  };
+  /** A step joins the line where it is: the steps undone are dropped, and the dials of the changes dropped. */
+  const add = (v, made) => {
+    const dropped = new Set(v.line.slice(v.at).map((s) => s.id));
+    v.groups = v.groups.filter((g) => !dropped.has(g.step));
+    v.line = [...v.line.slice(0, v.at), made];
+    v.at = v.line.length;
+  };
 
   let steering = false;
   const steer = (fn) => {
@@ -80,16 +94,29 @@
   };
   const valuesOf = (v) => {
     const values = { [MARKS]: v.at + v.clears };
-    for (const g of shownGroups(v)) for (const k of Object.keys(g.dials)) values[`${g.key}.${k}`] = g.values[k];
+    for (const g of shownGroups(v)) for (const [k, value] of Object.entries(groupValues(v, g))) values[`${g.key}.${k}`] = value;
     return values;
   };
-  /** The dial values moved in DialKit, written to the selected version. */
+  /** The dial values moved in DialKit since the last step: one step of the selected version's line, if any differ. */
   const takeDials = () => {
     const values = DialStore.getValues(ID);
-    for (const g of shownGroups(selected)) for (const k of Object.keys(g.dials)) if (`${g.key}.${k}` in values) g.values[k] = clone(values[`${g.key}.${k}`]);
+    const to = {};
+    const said = [];
+    for (const g of shownGroups(selected)) {
+      const was = groupValues(selected, g);
+      for (const k of Object.keys(g.dials)) {
+        const path = `${g.key}.${k}`;
+        if (!(path in values) || same(values[path], was[k])) continue;
+        (to[g.key] ??= {})[k] = clone(values[path]);
+        said.push(`${k} ${was[k]} → ${values[path]}`);
+      }
+    }
+    if (said.length) add(selected, { id: ++stepSerial, kind: "dials", asked: said.join(", "), to });
   };
 
   let shownConfig = "";
+  /** True from a move of his until it is a step: what is shown must not overwrite it. */
+  let pending = false;
   const show = () => {
     steer(() => {
       const config = configOf(selected);
@@ -97,10 +124,12 @@
         panel.updateConfig(config);
         shownConfig = JSON.stringify(config);
       }
-      DialStore.updateValues(ID, valuesOf(selected));
-      DialStore.keepEdits(ID);
+      if (!pending) {
+        DialStore.updateValues(ID, valuesOf(selected));
+        DialStore.keepEdits(ID);
+      }
     });
-    report.versions = versions.map((v) => ({ name: nameOf(v), at: v.at, line: v.line.map((s) => s.asked), dials: Object.fromEntries(shownGroups(v).map((g) => [g.key, g.values])) }));
+    report.versions = versions.map((v) => ({ name: nameOf(v), at: v.at, line: v.line.map((s) => s.asked), kinds: v.line.map((s) => s.kind), dials: Object.fromEntries(shownGroups(v).map((g) => [g.key, groupValues(v, g)])) }));
     report.selected = nameOf(selected);
     report.files = files(selected);
     report.folders = shownGroups(selected).map((g) => g.key);
@@ -109,10 +138,51 @@
 
   const panel = createDialKit(PANEL, configOf(selected), { id: ID });
 
+  // One move: from a press to its letting go (seen in the capture phase), or, with no press held, until
+  // nothing has changed for SETTLE_MS. A new press, an undo key or a version change ends it at once.
+  const SETTLE_MS = 300;
+  let holding = false;
+  let timer = null;
+  const flush = () => {
+    clearTimeout(timer);
+    timer = null;
+    if (!pending) return;
+    pending = false;
+    takeDials();
+    show();
+  };
+  const later = (ms) => {
+    clearTimeout(timer);
+    timer = setTimeout(flush, ms);
+  };
+  addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary) return;
+    flush();
+    holding = true;
+  }, true);
+  for (const type of ["pointerup", "pointercancel", "blur"]) {
+    addEventListener(type, (event) => {
+      // An element's blur comes here too (a slider takes focus as it is pressed): only the window's lets go.
+      if (!holding || (event.type === "blur" && event.target !== window)) return;
+      holding = false;
+      if (pending) later(80);
+    }, true);
+  }
+
   /** He did something in DialKit itself: "+", a thumbnail, delete, a dial, or the reset arrow. */
   DialStore.subscribe(ID, () => {
     if (steering) return;
     const ids = new Set(DialStore.getPresets(ID).map((p) => p.id));
+    const versionsMoved = versions.some((v) => v.preset !== null && !ids.has(v.preset)) || [...ids].some((id) => !versions.some((v) => v.preset === id)) || DialStore.getActivePresetId(ID) !== selected.preset;
+    const resetPressed = DialStore.getValues(ID)[MARKS] === 0 && selected.at + selected.clears > 0;
+    if (!versionsMoved && !resetPressed) {
+      // A dial: a step once the move is over.
+      pending = true;
+      if (!holding) later(SETTLE_MS);
+      return;
+    }
+    clearTimeout(timer);
+    timer = null;
     let moved = false;
     for (const v of [...versions]) if (v.preset !== null && !ids.has(v.preset)) versions.splice(versions.indexOf(v), 1);
     for (const id of ids) {
@@ -120,8 +190,8 @@
       // "+": the version he was on keeps every dial value it had at the press (DialKit would give the
       // unsaved ones to the new version only); the new one starts from the same "files" with no line, and
       // with the dial groups in effect carried at their values, which become its defaults.
-      takeDials();
-      const groups = selected.groups.filter((g) => inEffect(selected, g)).map((g) => ({ ...g, step: null, defaults: clone(g.values), values: clone(g.values), startCleared: g.cleared }));
+      if (pending) takeDials();
+      const groups = selected.groups.filter((g) => inEffect(selected, g)).map((g) => ({ ...g, step: null, defaults: groupValues(selected, g), startCleared: g.cleared }));
       const made = { preset: id, line: [], at: 0, base: files(selected), groups, clears: 0 };
       versions.push(made);
       selected = made;
@@ -134,17 +204,13 @@
       moved = true;
     }
     if (!moved) {
-      const values = DialStore.getValues(ID);
-      if (values[MARKS] === 0 && selected.at + selected.clears > 0) {
-        // The reset arrow: back to where the version started. Its own steps' dials go with them (redo brings them back).
-        selected.at = 0;
-        selected.clears = 0;
-        for (const g of selected.groups) {
-          g.cleared = g.startCleared;
-          if (g.step === null) g.values = clone(g.defaults);
-        }
-      } else takeDials();
+      // The reset arrow: back to where the version started, every step (dial moves too) waiting to be
+      // redone. Its own changes' dials go with them (redo brings them back).
+      selected.at = 0;
+      selected.clears = 0;
+      for (const g of selected.groups) g.cleared = g.startCleared;
     }
+    pending = false;
     report.picked = (report.picked ?? 0) + 1;
     show();
   });
@@ -154,6 +220,7 @@
   // { talkmanTrial: "clear" } is what saying "clear out the dials" would do.
   window.addEventListener("message", (event) => {
     if (event.source !== window) return;
+    flush();
     if (event.data?.talkmanTrial === "clear") {
       const shown = shownGroups(selected);
       if (!shown.length) return;
@@ -163,11 +230,8 @@
     }
     if (event.data?.talkmanTrial !== "change") return;
     const version = selected;
-    const dropped = new Set(version.line.slice(version.at).map((s) => s.id));
-    version.groups = version.groups.filter((g) => !dropped.has(g.step));
     const made = step(String(event.data.asked));
-    version.line = [...version.line.slice(0, version.at), made];
-    version.at = version.line.length;
+    add(version, made);
     show();
     if (DIALS[made.asked]) {
       setTimeout(() => {
@@ -184,6 +248,7 @@
     if (field instanceof Element && (field.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(field.tagName))) return;
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.code !== "KeyZ") return;
     event.preventDefault();
+    flush(); // a move not yet a step becomes one first, so the undo takes it back
     selected.at = Math.max(0, Math.min(selected.line.length, selected.at + (event.shiftKey ? 1 : -1)));
     show();
   });
@@ -199,7 +264,8 @@
     lines.push("Dial values, by the change they belong to:");
     for (const g of selected.groups.filter((g) => inEffect(selected, g))) {
       lines.push(`  "${g.asked}"${g.cleared ? " (cleared from the panel)" : ""}:`);
-      for (const k of Object.keys(g.dials)) lines.push(`    ${k}: ${JSON.stringify(!g.cleared && `${g.key}.${k}` in values ? values[`${g.key}.${k}`] : g.values[k])}`);
+      const kept = groupValues(selected, g);
+      for (const k of Object.keys(g.dials)) lines.push(`    ${k}: ${JSON.stringify(!g.cleared && `${g.key}.${k}` in values ? values[`${g.key}.${k}`] : kept[k])}`);
     }
     return lines.join("\n") + "\n";
   };

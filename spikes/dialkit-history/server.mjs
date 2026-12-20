@@ -73,6 +73,12 @@ export const CHANGES = {
     dials: { blur: { config: [32, 0, 80, 1], css: "--dial-card-shadow", unit: "px" } },
   },
 };
+/**
+ * The file in the working folder that holds the selected version's dial values, as the real product would
+ * hold them in code: { groupId: { key: value } }, only the values moved off their defaults. History tracks it,
+ * so a dial move is an ordinary step whose change is this file, and undo and redo of any step move it too.
+ */
+export const DIALS_FILE = "dials.json";
 /** What a dial's config holds as its default. */
 const defaultOf = (config) => (Array.isArray(config) ? config[0] : config.default);
 const clone = (value) => structuredClone(value);
@@ -126,7 +132,7 @@ export async function startServer({ port = 0, dir, talkmanPort = 0, dialDelay = 
   disk.write(file("card.css"), START_CSS);
 
   /** Every file any version has written, so a version's files can be put back whole. */
-  const tracked = new Set(["card.html", "card.css"]);
+  const tracked = new Set(["card.html", "card.css", DIALS_FILE]);
   const snapshot = () => Object.fromEntries([...tracked].map((name) => [name, disk.read(file(name))]));
   /** Puts the files back as a snapshot holds them. A file it does not name did not exist then. */
   const restore = (files) => {
@@ -145,12 +151,16 @@ export async function startServer({ port = 0, dir, talkmanPort = 0, dialDelay = 
    * while it is not the selected one, its files as it was left. `trail` is the way here: the words asked in
    * each version before this one was made from it, frozen when it was made.
    *
+   * The steps are of two kinds: an agent change (`kind: "change"`, with the words asked) and a dial move
+   * (`kind: "dials"`, with the line that says what moved). Both are steps of the one History, in the order
+   * they were made.
+   *
    * `dials` are the dial groups of the version, one per change the dial agent added dials for. A group either
    * came with the version ("carried": made in a version before, its values then are its defaults here, as
    * if baked into the code) or belongs to one of this version's own steps (`step`). A group is in effect while
-   * it is carried or its step is in the files; it is shown in DialKit while in effect and not cleared.
-   * `clears` counts "Clear the dials" since the version started: with `at`, what the reset arrow takes back
-   * besides dial values.
+   * it is carried or its step is in the files; it is shown in DialKit while in effect and not cleared. A
+   * group's values are its defaults with what DIALS_FILE holds for it laid over them.
+   * `clears` counts "Clear the dials" since the version started: with `at`, what the reset arrow takes back.
    */
   const versions = [];
   let serial = 0;
@@ -170,6 +180,12 @@ export async function startServer({ port = 0, dir, talkmanPort = 0, dialDelay = 
     if (!version) throw new Error(`No version ${id}`);
     return version;
   };
+  /** What DIALS_FILE holds for a version: the selected one's is on disk, another's as it was left. */
+  const moved = (version) => {
+    const text = version === selected ? disk.read(file(DIALS_FILE)) : version.left?.[DIALS_FILE];
+    return text ? JSON.parse(text) : {};
+  };
+  const valuesOf = (version, group, held = moved(version)) => ({ ...clone(group.defaults), ...clone(held[group.id] ?? {}) });
   const inEffect = (version, group) => group.step === null || version.steps.findIndex((s) => s.id === group.step) < version.at && version.steps.some((s) => s.id === group.step);
   const listeners = new Set();
   const tell = () => {
@@ -185,11 +201,14 @@ export async function startServer({ port = 0, dir, talkmanPort = 0, dialDelay = 
       canRedo: v.history.canRedo,
       // What the hidden row of the panel counts: what the reset arrow would take back besides dial values.
       marks: v.at + v.clears,
-      steps: v.steps.map((step, k) => ({ n: k + 1, id: step.id, asked: step.asked, files: step.changes.map((c) => basename(c.path)) })),
+      steps: v.steps.map((step, k) => ({ n: k + 1, id: step.id, kind: step.kind, asked: step.asked, files: step.changes.map((c) => basename(c.path)) })),
       // The dial groups in effect, in the order they came: shown ones are drawn as DialKit folders.
-      dials: v.dials
-        .filter((group) => inEffect(v, group))
-        .map((group) => ({ id: group.id, key: group.key, asked: group.asked, carried: group.step === null, shown: !group.cleared, dials: group.dials, defaults: group.defaults, values: group.values })),
+      dials: (() => {
+        const held = moved(v);
+        return v.dials
+          .filter((group) => inEffect(v, group))
+          .map((group) => ({ id: group.id, key: group.key, asked: group.asked, carried: group.step === null, shown: !group.cleared, dials: group.dials, defaults: group.defaults, values: valuesOf(v, group, held) }));
+      })(),
     })),
   });
 
@@ -216,7 +235,7 @@ export async function startServer({ port = 0, dir, talkmanPort = 0, dialDelay = 
       // The step may have been dropped (a change after an undo) or its version deleted in the meantime.
       if (!versions.includes(version) || !version.steps.some((s) => s.id === step.id)) return;
       const defaults = Object.fromEntries(Object.entries(made.dials).map(([key, dial]) => [key, clone(defaultOf(dial.config))]));
-      version.dials.push({ id: `dials-${++groupSerial}`, key: folderKey(version, made.asked), asked: made.asked, step: step.id, dials: made.dials, defaults, values: clone(defaults), cleared: false, startCleared: false });
+      version.dials.push({ id: `dials-${++groupSerial}`, key: folderKey(version, made.asked), asked: made.asked, step: step.id, dials: made.dials, defaults, cleared: false, startCleared: false });
       channel.log("outcome", `Dials added for "${made.asked}": ${Object.keys(made.dials).join(", ")}`, { ok: true });
       tell();
     }, dialDelay);
@@ -236,27 +255,36 @@ export async function startServer({ port = 0, dir, talkmanPort = 0, dialDelay = 
     channel.log("asked", made.asked);
     const done = history.end();
     if (!done) return outcome("Nothing changed.", false);
-    // A change after an undo drops this version's redo, as History does, and the dials of the steps dropped.
-    const dropped = new Set(selected.steps.slice(selected.at).map((s) => s.id));
-    selected.dials = selected.dials.filter((group) => !dropped.has(group.step));
-    const step = { id: ++stepSerial, asked: made.asked, changes: done.changes };
-    selected.steps = [...selected.steps.slice(0, selected.at), step];
-    selected.at = selected.steps.length;
+    const step = add({ kind: "change", asked: made.asked, changes: done.changes });
     if (made.dials) dialAgent(selected, step, made);
     return outcome(`Changed: "${made.asked}"`);
   }
+  /**
+   * A step joins the selected version's line where it is. A step after an undo drops this version's redo, as
+   * History does, and the dials of the changes dropped.
+   */
+  function add(step) {
+    const dropped = new Set(selected.steps.slice(selected.at).map((s) => s.id));
+    selected.dials = selected.dials.filter((group) => !dropped.has(group.step));
+    step.id = ++stepSerial;
+    selected.steps = [...selected.steps.slice(0, selected.at), step];
+    selected.at = selected.steps.length;
+    return step;
+  }
+  /** How a step reads in the toolbar's line: an agent change by its words, a dial move by what moved. */
+  const said = (step, back) => (step.kind === "dials" ? (back ? step.back : step.asked) : `"${step.asked}"`);
   /** One step back or on in the selected version's line, as History moves it. Dial groups follow their step. */
   function undo() {
-    const asked = selected.steps[selected.at - 1]?.asked;
+    const step = selected.steps[selected.at - 1];
     if (!selected.history.undo()) return outcome("Nothing to undo.", false);
     selected.at -= 1;
-    return outcome(`Took back: "${asked}"`);
+    return outcome(`Took back: ${said(step, true)}`);
   }
   function redo() {
-    const asked = selected.steps[selected.at]?.asked;
+    const step = selected.steps[selected.at];
     if (!selected.history.redo()) return outcome("Nothing to redo.", false);
     selected.at += 1;
-    return outcome(`Put back: "${asked}"`);
+    return outcome(`Put back: ${said(step, false)}`);
   }
   /** What the toolbar's light says after each move, and whether its Redo can be pressed: as extension.ts tells it. */
   function outcome(line, ok = true) {
@@ -265,13 +293,41 @@ export async function startServer({ port = 0, dir, talkmanPort = 0, dialDelay = 
     return ok;
   }
 
-  /** Dial values he set in DialKit, for the selected version: { groupId: { key: value } }. Not undo steps. */
+  /** A dial's name as DialKit shows it (its formatLabel), for the toolbar's line. */
+  const label = (key) => key.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase()).trim();
+  /**
+   * One dial move (one gesture of his in DialKit: a drag, a typed value, a choice, a folder's reset or dice),
+   * for the selected version: { groupId: { key: value } }. It is one step of the version's line: DIALS_FILE
+   * touched, written and ended, as an agent change writes its files. Nothing that differs, no step.
+   */
   function setDials(values) {
+    const held = moved(selected);
+    const next = clone(held);
+    const went = [];
+    const back = [];
     for (const [id, set] of Object.entries(values ?? {})) {
       const group = selected.dials.find((g) => g.id === id);
-      if (!group || !inEffect(selected, group)) continue;
-      for (const [key, value] of Object.entries(set ?? {})) if (key in group.dials) group.values[key] = clone(value);
+      if (!group || !inEffect(selected, group) || group.cleared) continue;
+      const was = valuesOf(selected, group, held);
+      for (const [key, value] of Object.entries(set ?? {})) {
+        if (!(key in group.dials) || JSON.stringify(was[key]) === JSON.stringify(value)) continue;
+        const own = (next[group.id] ??= {});
+        if (JSON.stringify(value) === JSON.stringify(group.defaults[key])) delete own[key];
+        else own[key] = clone(value);
+        if (!Object.keys(own).length) delete next[group.id];
+        went.push(`${label(key)} ${was[key]} → ${value}`);
+        back.push(`${label(key)} ${value} → ${was[key]}`);
+      }
     }
+    if (!went.length) return false;
+    const { history } = selected;
+    history.touch(file(DIALS_FILE));
+    disk.write(file(DIALS_FILE), JSON.stringify(next, null, 2) + "\n");
+    const done = history.end();
+    if (!done) return false;
+    add({ kind: "dials", asked: went.join(", "), back: back.join(", "), changes: done.changes });
+    channel.log("asked", `moved a dial: ${went.join(", ")}`);
+    return outcome(went.join(", "));
   }
   /** What saying "clear out the dials" would do: the dials go from the panel; their values stay in the design. */
   function clearDials() {
@@ -283,16 +339,14 @@ export async function startServer({ port = 0, dir, talkmanPort = 0, dialDelay = 
     return outcome(`Cleared the dials: ${shown.map((g) => `"${g.asked}"`).join(", ")}`);
   }
   /**
-   * DialKit's reset arrow: back to where the selected version started. The files by Talkman's undo, step by
-   * step, so a redo can bring them back; carried dials to the values the version started with; clears taken
-   * back. The dials of this version's own steps go with their steps (and come back, with their values, on redo).
+   * DialKit's reset arrow: back to where the selected version started. Not a step of its own: a jump to the
+   * line's start, every step (changes and dial moves) taken back by Talkman's undo, one at a time, so redo
+   * brings each back in turn. The dial values go back with their moves; clears are taken back (and not
+   * redone). The dials of this version's own changes go with their changes.
    */
   function reset() {
     while (selected.at > 0 && selected.history.undo()) selected.at -= 1;
-    for (const group of selected.dials) {
-      group.cleared = group.startCleared;
-      if (group.step === null) group.values = clone(group.defaults);
-    }
+    for (const group of selected.dials) group.cleared = group.startCleared;
     selected.clears = 0;
     return outcome(`Back to where "${selected.name}" started`);
   }
@@ -307,10 +361,12 @@ export async function startServer({ port = 0, dir, talkmanPort = 0, dialDelay = 
     if (dials) setDials(dials);
     from.left = snapshot();
     const highest = versions.reduce((max, v) => Math.max(max, Number(/^(?:V|Version )(\d+)$/.exec(v.name)?.[1] ?? 0)), 1);
-    const trail = [...from.trail, { id: from.id, name: from.name, asked: from.steps.slice(0, from.at).map((s) => s.asked) }];
+    const trail = [...from.trail, { id: from.id, name: from.name, asked: from.steps.slice(0, from.at).filter((s) => s.kind === "change").map((s) => s.asked) }];
+    // DIALS_FILE is left as it is: it holds the values moved off the old defaults, which are now the defaults.
+    const held = moved(from);
     const carried = from.dials
       .filter((group) => inEffect(from, group))
-      .map((group) => ({ ...group, step: null, defaults: clone(group.values), values: clone(group.values), startCleared: group.cleared }));
+      .map((group) => ({ ...group, step: null, defaults: valuesOf(from, group, held), startCleared: group.cleared }));
     selected = make(typeof name === "string" && name.trim() ? name.trim() : `V${highest + 1}`, trail, tag ?? null, carried);
     channel.tell({ line: `New version "${selected.name}"`, redo: undefined });
     return selected;
@@ -338,12 +394,13 @@ export async function startServer({ port = 0, dir, talkmanPort = 0, dialDelay = 
   }
 
   /** The dial groups in effect in the selected version, for the handoff. */
-  const dialGroups = () => selected.dials.filter((g) => inEffect(selected, g)).map((g) => ({ asked: g.asked, cleared: g.cleared, values: g.values }));
+  const dialGroups = () => selected.dials.filter((g) => inEffect(selected, g)).map((g) => ({ asked: g.asked, cleared: g.cleared, values: valuesOf(selected, g) }));
   /** Talkman's handoff for the selected version. With `dials: false`, without the dial values (the page adds them, live). */
   function handoff({ dials = true } = {}) {
     const named = (seg) => versions.find((v) => v.id === seg.id)?.name ?? `${seg.name} (since deleted)`;
-    const done = selected.steps.slice(0, selected.at);
-    const undone = selected.steps.slice(selected.at);
+    // The words asked: the agent changes. Dial moves are not listed one by one; their values are, below.
+    const done = selected.steps.slice(0, selected.at).filter((s) => s.kind === "change");
+    const undone = selected.steps.slice(selected.at).filter((s) => s.kind === "change");
     const lines = [`Talkman's handoff for version "${selected.name}". Make the real code match the design as it is in this version.`];
     lines.push("", "What was asked, along the versions that led here:");
     let k = 0;
@@ -365,6 +422,7 @@ export async function startServer({ port = 0, dir, talkmanPort = 0, dialDelay = 
     const now = snapshot();
     let changed = false;
     for (const name of tracked) {
+      if (name === DIALS_FILE) continue; // the dial values are their own part of the handoff
       const before = origin[name] ?? null;
       const after = now[name] ?? null;
       if (before === after) continue;
