@@ -43,7 +43,7 @@ import { asked as askedFor, type Choice, choicesFrom, offered } from "./picker.t
 
 /** What the model may use while the mode is on: reading, searching, editing, and going back. */
 const READ_AND_EDIT = ["read", "grep", "find", "edit", "write"];
-const BACK = ["undo", "redo"];
+const BACK = ["undo", "redo", "reset"];
 /** pi's own, for when what was active before the mode is not known. */
 const USUAL = ["read", "bash", "edit", "write"];
 const WRITES = new Set(["edit", "write"]);
@@ -190,8 +190,8 @@ export default function talkman(pi: ExtensionAPI): void {
       // Pointing may be switched from the page or from another tool: pi shows how it stands either way.
       if (said.type === "point") ui?.setStatus(POINT_STATUS, said.on ? "pointing" : undefined);
       if (said.type === "keys" && Array.isArray(said.keys) && ui) notice(ui, `Hold to point: ${(said.keys as string[][]).map((one) => one.join(" + ")).join(", or ")}. Saved.`, "info");
-      // A page may ask for the last change to be taken back or put back, as `/undo` and `/redo` do.
-      if ((said.type === "undo" || said.type === "redo") && on && last) void go(said.type, last);
+      // A page may ask for the last change to be taken back or put back, or for every change to be, as `/undo`, `/redo` and `/reset` do.
+      if ((said.type === "undo" || said.type === "redo" || said.type === "reset") && on && last) void go(said.type, last);
       // A page may pick the model, from those offered.
       if (said.type === "model" && on && last) void pick(said.id, last).catch((error) => ui?.notify(`The model could not be changed: ${error}`, "warning"));
       // A page may send what was drawn on it with the pencil.
@@ -265,8 +265,9 @@ export default function talkman(pi: ExtensionAPI): void {
     if (now !== heardAs && (hears || heardAs)) channel.log("notice", now);
     heardAs = now;
   });
-  /** What a page is told of whether a change can be put back. */
+  /** What a page is told of whether a change can be put back, and whether there is any change to reset. */
   const redo = () => (history.canRedo ? (true as const) : undefined);
+  const reset = () => (history.canReset ? (true as const) : undefined);
 
   pi.registerFlag("talkman", { description: "Start in Talkman mode", type: "boolean", default: false });
 
@@ -438,7 +439,7 @@ export default function talkman(pi: ExtensionAPI): void {
   /** The mode's line in pi's footer. A line that says what happened is also told to the page. */
   const show = (ctx: ExtensionContext, line?: string) => {
     ctx.ui.setStatus(STATUS, on ? (line ? `talkman · ${line}` : "talkman") : undefined);
-    if (on && line) channel.tell({ line, redo: redo() });
+    if (on && line) channel.tell({ line, redo: redo(), reset: reset() });
   };
 
   /** Tells other extensions the mode was switched, and waits for what they do about it. */
@@ -510,7 +511,7 @@ export default function talkman(pi: ExtensionAPI): void {
       }
     }
     history = new History(disk, entries, (entry) => pi.appendEntry(HISTORY, entry));
-    channel.tell({ redo: redo() });
+    channel.tell({ redo: redo(), reset: reset() });
     run = fresh();
     const flag = pi.getFlag("talkman") === true;
     // The flag is for the start of pi. After that the session says, so moving in its tree does not switch the mode back on.
@@ -584,23 +585,24 @@ export default function talkman(pi: ExtensionAPI): void {
     // The page is told the run is over and what it did at once, so it never sees one without the other.
     const said = step || !run.back;
     if (said || run.tried.size) channel.log("outcome", line, step && !failed.length ? { ok: true } : {});
-    channel.tell({ file: null, at: null, redo: redo(), ...(over ? { working: false } : {}), ...(said ? { line } : {}) });
+    channel.tell({ file: null, at: null, redo: redo(), reset: reset(), ...(over ? { working: false } : {}), ...(said ? { line } : {}) });
     if (said) show(ctx, line);
     run = fresh();
     return step;
   }
 
-  async function go(kind: "undo" | "redo", ctx: ExtensionContext) {
+  async function go(kind: "undo" | "redo" | "reset", ctx: ExtensionContext) {
     if (!ctx.isIdle()) {
-      // Only an undo, in the mode, stops a run: it takes back what that run wrote, and nothing before it.
-      if (kind !== "undo" || !on || !running) {
+      // Only an undo or a reset, in the mode, stops a run. An undo takes back what that run wrote, and nothing
+      // before it; a reset takes back that and every change before it.
+      if (kind === "redo" || !on || !running) {
         notice(ctx.ui, "pi is working. Try again when it has finished.", "warning");
         return;
       }
       const settled = new Promise<Step | null>((done) => settling.push(done));
       ctx.abort();
       const step = await Promise.race([settled, new Promise<null>((done) => setTimeout(() => done(null), STOP_WAIT_MS).unref())]);
-      if (!step) {
+      if (!step && kind === "undo") {
         const line = "Stopped before it changed anything.";
         ctx.ui.notify(line, "info");
         channel.log("outcome", line);
@@ -608,7 +610,7 @@ export default function talkman(pi: ExtensionAPI): void {
         return;
       }
     }
-    const moved = kind === "undo" ? history.undo() : history.redo();
+    const moved = kind === "undo" ? history.undo() : kind === "redo" ? history.redo() : history.reset();
     const line = went(kind, moved, ctx.cwd);
     ctx.ui.notify(line, moved?.moved ? "info" : "warning");
     channel.log("outcome", line, moved?.moved ? { ok: true } : {});
@@ -744,6 +746,7 @@ export default function talkman(pi: ExtensionAPI): void {
 
   pi.registerCommand("undo", { description: "Take back the last change Talkman mode made, without asking the model", handler: async (_args, ctx) => go("undo", ctx) });
   pi.registerCommand("redo", { description: "Put back the change last taken back, without asking the model", handler: async (_args, ctx) => go("redo", ctx) });
+  pi.registerCommand("reset", { description: "Put every file back as it was before Talkman mode's first change, in one step that /undo takes back", handler: async (_args, ctx) => go("reset", ctx) });
   pi.registerShortcut("alt+z", { description: "Take back the last change (Talkman mode)", handler: async (ctx) => go("undo", ctx) });
   pi.registerShortcut("alt+shift+z", { description: "Put the change back (Talkman mode)", handler: async (ctx) => go("redo", ctx) });
 
@@ -812,17 +815,27 @@ export default function talkman(pi: ExtensionAPI): void {
   }
 
   // The model goes back with a tool, so that going back is one undo and never old code typed in again.
-  for (const kind of ["undo", "redo"] as const) {
+  const TOOL_WORDS = {
+    undo: ["Undo", "Take back the last change made to the files, whole, as it was before that change.", "Take back the last change to the files"],
+    redo: ["Redo", "Put back the change that was last taken back.", "Put back the change last taken back"],
+    reset: [
+      "Reset",
+      "Put every file back as it was before the first change, taking back every change at once. Only when asked to start over or to take everything back; to take back one change, use undo.",
+      "Take back every change, only when asked to start over",
+    ],
+  } as const;
+  for (const kind of ["undo", "redo", "reset"] as const) {
+    const [label, description, promptSnippet] = TOOL_WORDS[kind];
     pi.registerTool({
       name: kind,
-      label: kind === "undo" ? "Undo" : "Redo",
-      description: kind === "undo" ? "Take back the last change made to the files, whole, as it was before that change." : "Put back the change that was last taken back.",
-      promptSnippet: kind === "undo" ? "Take back the last change to the files" : "Put back the change last taken back",
+      label,
+      description,
+      promptSnippet,
       defaultActive: false,
       parameters: Type.Object({}),
       async execute(_id, _params, _signal, _onUpdate, ctx) {
         if (history.writing) throw new Error(`You have already edited files in this reply, so ${kind} cannot be used now. Put them right with the edit tool.`);
-        const moved = kind === "undo" ? history.undo() : history.redo();
+        const moved = kind === "undo" ? history.undo() : kind === "redo" ? history.redo() : history.reset();
         const line = went(kind, moved, ctx.cwd);
         run.back = true;
         ctx.ui.notify(line, moved?.moved ? "info" : "warning");

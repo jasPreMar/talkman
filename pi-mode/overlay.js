@@ -816,6 +816,8 @@
       .toolbar .menu .acts button:hover { background: rgb(0 0 0 / 0.05); }
       .toolbar .menu .acts button:disabled { opacity: 0.35; cursor: default; background: none; }
       .toolbar .menu .acts [data-item="redo"] svg { transform: scaleX(-1); }
+      /* Reset has its word; Undo and Redo beside it are their arrows alone, square, with their names in their tips. */
+      .toolbar .menu .acts :is([data-item="undo"], [data-item="redo"]) { flex: none; justify-content: center; padding: 4px 8px; }
       .toolbar .menu .title { padding: 6px 12px 4px; font-size: 10px; line-height: 15px; letter-spacing: 0.025em; text-transform: uppercase; color: oklch(0.205 0 0 / 0.5); }
       .toolbar .menu .row { display: flex; align-items: center; border-radius: 10px; }
       .toolbar .menu .row:hover, .toolbar .menu > button:hover { background: rgb(0 0 0 / 0.05); }
@@ -1009,6 +1011,7 @@
       .toolbar[data-theme="graphite"] :is(.menu, .menu .sub) { padding: 6px; border-radius: 15px; color: var(--gr-label); background: var(--gr-glass); box-shadow: inset 0 0 0 1px var(--gr-border), var(--gr-shadow-menu); }
       .toolbar[data-theme="graphite"] .menu :is(.row, > button, .acts button, .sub button) { min-height: 36px; border-radius: 8px; }
       .toolbar[data-theme="graphite"] .menu :is(> button, .row [data-item], .acts button, .sub button) { padding: 8px 10px; border-radius: 8px; color: inherit; transition: background-color 0.15s, color 0.15s; }
+      .toolbar[data-theme="graphite"] .menu .acts :is([data-item="undo"], [data-item="redo"]) { width: 36px; padding: 8px; }
       .toolbar[data-theme="graphite"] .menu :is(.row:hover, > button:hover, .acts button:hover:not(:disabled), .sub button:hover) { background: var(--gr-hover); }
       .toolbar[data-theme="graphite"] .menu :is(.row.on, .row.on:hover) { color: var(--gr-primary); background: var(--gr-active); }
       .toolbar[data-theme="graphite"] .menu [aria-checked="true"] { color: var(--gr-primary); }
@@ -1042,6 +1045,9 @@
       .toolbar[data-theme="graphite"] .menu [data-pin] svg { stroke-width: 2.143; }
       /* DialKit's check (ICON_CHECK in its icons.ts, MIT, joshpuckett/dialkit: M3 8.5L6.5 12L13 4.5), half as large again for this grid. */
       .toolbar[data-theme="graphite"] .tick path { d: path("M4.5 12.75L9.75 18L19.5 6.75"); }
+      /* DialKit's reset (ICON_RESET in its icons.ts, MIT, joshpuckett/dialkit), half as large again for this grid. */
+      .toolbar[data-theme="graphite"] .restart path:first-child { d: path("M4.125 11.906C4.125 16.307 7.586 19.875 11.958 19.875C16.331 19.875 19.875 16.307 19.875 11.906C19.875 7.505 16.331 4.125 11.958 4.125C9.467 4.125 7.12 5.237 5.625 7.125"); }
+      .toolbar[data-theme="graphite"] .restart path:last-child { d: path("M5.625 3.375V7.125H9.583"); }
       @media (prefers-color-scheme: dark) {
         .toolbar[data-theme="graphite"] {
           --gr-glass: #202021; --gr-border: #ffffff1b; --gr-border-hover: rgb(255 255 255 / 0.15); --gr-surface: #ffffff0e; --gr-hover: rgb(255 255 255 / 0.1); --gr-active: rgb(255 255 255 / 0.11); --gr-subtle: rgb(255 255 255 / 0.06);
@@ -2180,6 +2186,8 @@
     toolOf("voice").setAttribute("aria-label", state.hearing === "off" ? "Unmute" : "Mute");
     drawVoiceMenu(state);
     moreMenu.querySelector('[data-item="redo"]').disabled = !state.redo && !unstroked();
+    // Reset is pi's alone: the ink on the page is not a change to the files, and stays.
+    moreMenu.querySelector('[data-item="reset"]').disabled = !state.reset;
   });
   /** The switch and Text, as the tool now is and as they are pinned. */
   function drawTools() {
@@ -2266,17 +2274,28 @@
     return tip;
   };
   const UNDO_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>';
+  // An arrow round a circle, the other way from a clock's.
+  const RESET_ICON = '<svg class="restart" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg>';
   {
-    // First, Undo and Redo, as the keys have them: the panel stays open, to take back more than one.
+    // First, Reset, then Undo and Redo, as the keys have them: the panel stays open, to take back more than one.
+    // Reset takes back every change at once, and is itself one change, so one Undo brings it all back: it asks nothing first.
     const acts = document.createElement("div");
     acts.className = "acts";
-    for (const name of ["undo", "redo"]) {
+    for (const name of ["reset", "undo", "redo"]) {
       const item = document.createElement("button");
       item.type = "button";
       item.setAttribute("role", "menuitem");
       item.dataset.item = name;
-      item.innerHTML = UNDO_ICON;
-      item.append(HINTS[name][0], sideTip(HINTS[name][1]));
+      if (name === "reset") {
+        item.setAttribute("aria-label", "Reset");
+        item.innerHTML = RESET_ICON;
+        item.append("Reset", sideTip("Take back every change"));
+        item.disabled = true;
+      } else {
+        item.setAttribute("aria-label", HINTS[name][0]);
+        item.innerHTML = UNDO_ICON;
+        item.append(sideTip(`${HINTS[name][0]} ${HINTS[name][1]}`));
+      }
       item.addEventListener("click", () => act(name));
       acts.append(item);
     }
