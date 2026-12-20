@@ -1,73 +1,137 @@
-# Talkman's changes in DialKit, a trial
+# Talkman and DialKit, a trial
 
-Can the DialKit panel (npm `dialkit@3`) be the face of Talkman's change history? Talkman's own history (`History` in `pi-mode/steps.ts`) still moves the files. DialKit only shows it and steers it. Nothing here asks a model; the "agent changes" are four made-up edits.
+Can DialKit's own panel (npm `dialkit@3`) hold Talkman's versions, handoff and reset, and the dials the dial agent adds, with DialKit's own buttons and nothing of ours added? Talkman's own `History` (`pi-mode/steps.ts`, unchanged) still moves the files. Talkman's real toolbar (`pi-mode/overlay.js`, from a real `Channel` of `pi-mode/page.ts`) is on the page and keeps undo and redo. Nothing here asks a model: the "agent changes" are seven made-up edits, and the "dial agent" is a timer.
 
 ```bash
 cd spikes/dialkit-history
 npm install          # once: dialkit is the only package
 node server.mjs      # then open http://127.0.0.1:3480/ (PORT=… for another)
-node --test          # both tests, headless Chromium, about 15 seconds
+node --test          # both tests, headless Chromium, about 20 seconds
 ```
 
-The tests need Playwright with Chromium installed globally (it is not a dependency here).
+The server opens Talkman's channel on port 3481 (`TALKMAN_PORT=…` for another), never 3418, which the real Talkman uses. The page's one tag, `<script src="http://127.0.0.1:3481/talkman.js" async>`, brings the toolbar in. The tests need Playwright with Chromium installed globally.
 
-On the page: the four "Agent change" buttons stand in for speaking to Talkman. DialKit's panel is on the right. Clicking a version there moves the files. Add `?tidy=1` to hide DialKit's "+" and delete buttons on the Changes panel, `?hidecopy=1` to hide DialKit's own Copy buttons, `?panels=none` to mount the root with no panel at all.
+On the page: the buttons at the left stand in for speaking to Talkman. The ones marked ◦ get dials from the dial agent about half a second later. "clear out the dials" stands in for saying that. DialKit is on the right. Talkman's toolbar shows at the bottom when the pointer is near it.
 
-For the extension: `node extension/build.mjs` makes `built-extension/`, which can be loaded unpacked in Chrome. It draws a "Changes" panel with two made-up versions on every page.
+For the extension: `node extension/build.mjs` makes `built-extension/`, to load unpacked in Chrome. It draws the same kind of panel on every page, with made-up changes.
+
+## The model, in Jason's words
+
+- "we keep undo and redo inside Talkman." Cmd Z and Shift Cmd Z, and Undo and Redo in the toolbar's More panel, walk the selected version's line. No row per change in DialKit.
+- "I only want panels to show up in DialKit when the DialKit agent decides it would actually help for me to tweak a change there. Those can accumulate as I work." Each batch of dials is a folder named by the words asked, in one panel.
+- "DialKit copy gets the full handoff."
+- "Reset takes you back to where the version you first started", and "that version … is all of the changes we've made in DialKit and in Talkman": the files and the dial values.
+- "Plus saves a version only when I press it. Or really what it's doing is that version stays in the version I was in, and it starts a new version, where all of our Talkman and DialKit changes are now applied to that."
 
 ## What is here
 
-- `server.mjs`: a design (`card.html`, `card.css`) in a temp folder, the real `History` over it (imported straight from `../../pi-mode/steps.ts`; Node 22 strips the types), and `POST /change {n}`, `/undo`, `/redo`, `/goto {step}`, `GET /state`, `GET /handoff`, `GET /events` (server-sent events).
-- `/goto` moves by repeated undo and redo. The real thing needs a proper "go to step N" in `History`.
-- `index.html`, `page.js`: the page. A "Changes" panel (`talkman:changes`) with Undo, Redo and Copy handoff actions. Each history step is a DialKit version of that panel, named with the words asked. A "Card" panel (radius slider, accent colour) stands in for the dial agent's dials and changes the card through CSS variables.
-- `trial.test.mjs`: the page, end to end. `extension.test.mjs`: the extension, on a site with a strict CSP and Trusted Types.
-- `extension/`: a minimal MV3 extension (manifest, content script). `build.mjs` copies DialKit's script-tag build and styles in.
+- `server.mjs`: the design (`card.html`, `card.css`) in a temp folder; one real `History` per version, each version's files as left, and each version's dial groups and values; Talkman's `Channel`; the stand-in dial agent. `POST /change {n}`, `/undo`, `/redo`, `/dials {values}`, `/clear`, `/reset`, `/version`, `/select`, `/delete`, `/rename`; `GET /state`, `/handoff`, `/events`. A POST can name the version it is for (`for`); one for a version no longer selected is refused.
+- `index.html`, `page.js`: the page. One DialKit panel, "Talkman". Each server version is a DialKit version of it.
+- `trial.test.mjs`: the page, end to end, clicking DialKit's real sliders, colour fields, select, reset arrow, Copy, "+" and thumbnails, and the toolbar's keys and More panel. `extension.test.mjs`: the extension, on a site with a strict CSP and Trusted Types.
+- `extension/`: a minimal MV3 extension; `content.js` is a small fake of the same model, all in the content script; `talkman.css` hides the panel's hidden row.
 - `shots/`: the pictures the tests take.
 
 ## What was found
 
-**DialKit as history**
+**One panel**
 
-- Empty start: with no panel registered, DialKit's root draws nothing at all (`display: none`, no box). `shots/empty.png`. So "start empty" means: show a Changes panel with only its base version. `shots/empty-changes.png`.
-- A panel with only action controls (no values) can hold versions. `savePreset` works, `loadPreset`/`clearActivePreset` select, `subscribe` + `getActivePresetId` tell which one the user picked. No hidden "step" value is needed: the page keeps a map from step to preset id. Each preset then "holds" the action configs as its values (`{undo: {type: "action"}, …}`), which is harmless noise.
-- The base version can stand for "before any change": `renamePreset(panelId, null, "Before any change")` works and shows in the strip and the grid.
-- Selecting a version moves the files: by the store (`loadPreset`) and by clicking the real thumbnail. Yes, tested both ways.
-- Undo/Redo actions in the panel move history, and the page moves the selected version with it. Yes. No loops: a flag is set while the page itself selects.
-- A new change after going back deletes the cut-off versions (`deletePreset`). Yes.
-- After a reload the page builds the versions again from the server's history. DialKit keeps nothing (no `persist`). The pictures are lost.
-- Two panels in one root: the card gets a "DialKit" title bar with "Changes" and "Card" as sections, each with its own Copy button, its own version strip and its own "+". The Card panel's versions are dial values only; they do not move with the Changes versions, and going back in Changes does not undo dial moves. `shots/three-changes.png`.
+- One panel, named "Talkman", works. DialKit shows the name as the panel's title. It is the word in the reset arrow's label ("Reset Talkman to original values") and in DialKit's Copy prompt.
+- With no dials it shows the title, the reset arrow (greyed), Copy and the version strip. Nothing else. `shots/start.png`.
+- That is only because of the hidden row (below). A panel with no controls at all still draws Copy and the strip, but no reset arrow.
+- Each batch of dials is a folder added with `updateConfig`. Folders in one panel read fine: a title with the words, the dials under it. `shots/first-dials.png`, `shots/dials-accumulated.png`.
+- DialKit makes a folder's title from its key: first letter capital, and a space put before every capital. "says Buy now" would read "says  Buy now". So the key leaves out the space before a capital and DialKit puts it back. Dots in a key mean a folder path, so they are taken out. There is no label option for a folder.
+- Every folder gets DialKit's own small reset arrow (that folder's dials only) and a "Randomize" dice, shown on hover. They are DialKit's, and they only move dials, so they are left as they are.
+- Long words make a long title. Three folders (five dials) take the panel to about 500 pixels high on an 800-pixel screen (`shots/dials-accumulated.png`). More than that has not been looked at; the panel scrolls inside itself.
 
-**Version pictures (thumbnails)**
+**Dials**
 
-- DialKit draws its own pictures: it copies the whole page into an SVG (`foreignObject`), draws it to a canvas and keeps a webp data URL. The panel itself is left out. It is the whole viewport, so a small card is tiny in the strip; it reads better in the "All versions" grid. `shots/versions-open.png`, `shots/thumb-0.webp`, `shots/thumb-3.webp`.
-- A picture is only taken when a version has stayed selected for 0.9 s. Changes that come quicker than that leave the versions between them blank until someone selects one and waits. Tested: three quick changes give pictures for the base and the last only.
-- A picture is taken once. A dial moved later is not in the old pictures.
+- A change with no dials adds nothing to the panel. A change with dials adds its folder about half a second later. Each dial drives the card through a CSS variable that the change's CSS reads.
+- Dial moves are not undo steps.
+- Undo of a change takes its folder away. Redo brings it back with the values it had.
+- "clear out the dials" takes every folder away. Their values stay in the design (the CSS variables stay set), as if baked into the code, and the handoff still lists them, marked as cleared.
+- In a DialKit colour field, Cmd/Ctrl+Z is the field's own: it takes the text back, and DialKit takes that as a dial move. Talkman does not hear it.
 
-**What shows that we would rather it didn't**
+**Versions: files and dial values**
 
-- DialKit's own Copy button, big and first in each panel. For Changes it copies "Update the createDialKit configuration for "Changes" with these values:" and the action configs, plus a note about DialKit's save helpers. Useless for us. It cannot be replaced by an option.
-- Hiding it with CSS works: `.dialkit-root button.dialkit-action[data-action="copy"]`. It hangs on a `data-action="copy"` attribute and the class `dialkit-action`, neither documented. It could break with any DialKit update. `shots/copy-hidden.png`.
-- DialKit's "+" (New version) in the Changes panel makes a version that stands for no step. The page ignores it (the files stay), but it sits in the strip, selected. Tested.
-- Each version's delete (x): deleting a step's version leaves the step in history, but going to that step then cannot select anything; `loadPreset` of a deleted id does nothing, and the strip keeps showing the next step as selected. Tested.
-- Both can be hidden for the Changes panel only: `.dialkit-versions[data-panel="talkman:changes"] .dialkit-versions-button[data-primary]` and `… .dialkit-version-thumb-delete`. Same brittleness: undocumented classes.
-- Labels are cut to about 9 letters in the strip ("change t…"). The full words show on hover and in the grid.
-- Double-click renames a version. The page does not care (it maps by id), but the name stops being the words asked.
+- DialKit's own per-version values cannot be trusted for this. All versions share one config, and every `updateConfig` reconciles every stored version to it:
+  - a folder added later gets its default in every version, including versions made before it existed;
+  - a folder taken out of the config is dropped from every version; put back, it is at its default everywhere;
+  - a new default rewrites every stored value that held the old default, in every version (tried: V1 at 8, V2's default made 30, V1 became 30).
+- So the server keeps each version's dial values, with its files and its undo line. On every switch the page rebuilds the config for that version and sets the values from the server. What DialKit stores for other versions is a mirror that may be wrong; it is never read.
+- Switching by thumbnail moves the files and the dials, both ways. Each version's undo walks its own line. Tested.
+- After a reload, versions, names, lines, folders and values come back from the server. The pictures are lost (no `persist`).
 
-**Copy handoff**
+**"+"**
 
-- Works: the server writes the words asked and a line diff of each file for the steps up to where history is; the page adds the dial values and writes it to the clipboard. Cut-off steps are left out. `shots/handoff.png`.
+- DialKit's real "+" makes "V2", selected. The files are untouched. V2 has the same folders at the same values and an empty line. `shots/saved-second-version.png`.
+- Natively, edits not yet kept go to the new version and the old one keeps what it held before them. Here every dial move is sent to the server at once, and the edits still unsent at the press are sent for the old version first. So V1 stays exactly as it was at the press. Tested by switching back to V1: files, dial values and its undo.
+- The carried values become V2's defaults (the config is rebuilt with them). That is the moment the real Talkman would bake dial values into the code. Because the page rebuilds the config on every switch, each version's reset goes to its own start. The rewrite this does to other versions' stored values in DialKit does not matter, because they are never read.
+- There is no `keepEdits` before "+" here: DialKit gives no hook before its "+" acts, so the page cannot run anything first. Sending the edits with the new version's notice does the same job.
+- In practice that guard is rarely needed: DialKit's "+" first takes a picture of the page (async), and only then makes the version, so the page has already sent any move. Taking the guard out does not make a test fail, because a real click cannot get a move into that gap.
+- `DialStore.markApplied(id, values, otherVersionId)` changes only the defaults and no version's values. It could set defaults without `updateConfig`. Not used.
+
+**The reset arrow**
+
+- It is DialKit's own arrow on the panel. It sets each dial to its config default, which here is where the selected version started.
+- To make it live when only Talkman changed files, the panel has one hidden row: a slider `talkmanChanges`, default 0, set to the number of Talkman changes in the selected version's line plus "clear" presses since it started. The reset arrow sets it to 0; the page sees that and asks the server to take the version back to its start.
+- The server takes the files back with Talkman's undo, one step at a time, so redo can bring them back. Carried dials go to their start values. A clear is taken back.
+- Dials added during the version go with the change that made them. Redo brings the change and its folder back, with the values it had.
+- Not got back after a reset: moves of dials that were there when the version started. A reset is not an undo step.
+- Tested both ways: a dial moved plus a change with dials, then reset (`shots/after-reset.png`); only a file change, no dial moved, then reset.
+- It is greyed when nothing differs: at the start, and in a new version right after "+".
+- A locked dial (DialKit draws a lock on hover) is skipped by the reset arrow. Not tested.
+- When no Talkman change is in the line, the arrow only moves dials, which is the same as the version's start.
+
+**What the hidden row costs**
+
+- It is hidden by one CSS rule: `.dialkit-lock-row:has([role="slider"][aria-label="Talkman Changes"]) { display: none; }`. Both the class and the label are DialKit's, not documented. If either changes, the row shows as "Talkman Changes 3". The tests catch that (no row may show at the panel's top level).
+- Its value is in DialKit's own Copy prompt, which is replaced. It shows in no other place.
+- It costs one row in DialKit's mirror of each version, and a slider in the root reset group.
+
+**Copy**
+
+- DialKit's Copy on the one panel now copies Talkman's handoff: the version, the words asked in each version along the way, the ones taken back named, the file diffs from the very first state, and the current dial values grouped by the change they belong to. Cleared dials are marked. `shots/handoff.png`.
+- How: the page wraps `navigator.clipboard.writeText`. Text that starts "Update the " and has `configuration for "Talkman"` or `"talkmanChanges":` in it is replaced with the handoff. Anything else goes through as it came. The file part is fetched after every move. The dial part is read from DialKit at the moment of the click, so it is never stale.
+- Brittle: it depends on DialKit's wording of its prompt starting "Update the ". If DialKit rewords it, Copy gives DialKit's prompt again. The test catches that.
+
+**Talkman's toolbar**
+
+- It is on the page: the real overlay from a real `Channel`. Its root is `<talkman-overlay>`; the bar shows when the pointer is near the bottom. `shots/dials-accumulated.png`.
+- It takes Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z itself and says `undo`/`redo` to the channel. The page does not handle the keys a second time (tested: one undo heard per press). Undo and Redo in its More panel work too. Its light shows the outcome line; its Redo is enabled when a redo waits.
+- The toolbar (bottom middle) and the panel (top right) do not overlap.
+
+**Where the toolbar and DialKit fight** (not fixed here; each needs a change in `pi-mode/overlay.js`)
+
+- Escape. With the "All versions" grid open, Escape goes to Talkman as "end" (in pi that switches Talkman mode off) and is stopped there. DialKit's grid stays open. Its own close button still works. `shots/versions-grid.png`. The test keeps this as found.
+- Option. Holding Option is Talkman's key for pointing. DialKit uses Option for fine dragging of a slider. Holding it over a DialKit slider switches Talkman's pointing on. Seen by hand before, not in the tests.
+- Single letters. With focus on a DialKit control, P turns on Talkman's pencil; V, I, T, C, ".", M, H, L likewise.
+
+**Version pictures**
+
+- DialKit takes a picture of the whole page when a version is made, and again when one is left if its values changed. The selected version's picture is stale while he works in it. A file change alone does not retake it.
+
+**Undocumented things we depend on**
+
+- The class `.dialkit-lock-row` and the slider's `aria-label` (made from the key): to hide the row.
+- DialKit's title-from-key rule (`formatLabel`): to get folder titles that read as the words.
+- The Copy prompt's first words, "Update the … configuration for "…" with these values:": to swap in the handoff.
+- That DialKit's Copy writes with `navigator.clipboard.writeText`.
+- That the panel's reset arrow writes every control's config default with `DialStore.updateValues` (the page sees the hidden row go to 0).
+- `DialStore.keepEdits`, `savePreset`, `loadPreset`, `clearActivePreset`, `renamePreset`, `deletePreset`, `getPresets`, `getActivePresetId`, `getBaseName`: public on `DialStore`, but not in DialKit's README.
+- The tests also use DialKit's classes and labels (`.dialkit-versions[data-panel]`, `.dialkit-version-thumb`, `.dialkit-folder-title`, `"Reset Talkman to original values"`, `"<label> color value"`).
 
 **In a browser extension (content script)**
 
-- Draws from the isolated world: yes. The page's own world does not see `window.DialKit`. `shots/site-panel.png`.
-- DialKit's styles apply when injected by the manifest's `css`: yes.
-- Strict CSP (`default-src 'self'; style-src 'self'; script-src 'self'`) and `require-trusted-types-for 'script'`: no console errors, no CSP violations, and the version pictures (data: images) still work, because they are made by the content script.
-- DialKit's stylesheet does not change the host page: every computed property of `html`, `body`, `h1`, `p`, `a`, `button`, `input`, `ul`, `li`, `aside` is the same with and without the extension. Every selector in `styles.css` is scoped to a `dialkit-` class; there is no `:root`, `html`, `body` or `*` rule.
-- Clipboard from the content script: yes, both our Copy handoff and DialKit's Copy, on a click. The test site is plain http, which has no clipboard API, so the test counts it as secure (`--unsafely-treat-insecure-origin-as-secure`); real sites are https.
-- Staying on top: no, not by itself. DialKit's panel is `position: fixed; z-index: 9999`. On a page with a fixed header at z-index 100000 and a chat bubble at 2147483000 it is covered. `shots/site-busy-covered.png`.
-- Fix tried: mount the root inside our own `popover="manual"` element shown with `showPopover()`. That is the browser's top layer, above any z-index. The panel is then on top and works, and the rest of the page still takes clicks. `shots/site-busy-top-layer.png`. Not tried: DialKit's dropdowns and colour picker are put on `document.body`, so they would be under the top layer.
+- The same model works from the isolated world: one panel, a folder from the fake dial agent a moment after a change, Cmd/Ctrl+Z takes a change and its folder (the fake has no toolbar, so it takes the keys itself), "+" carries the words and dials into V2, reset goes back to the version's start, thumbnails switch, "clear" takes folders away. No buttons of ours. `shots/site-panel.png`.
+- DialKit's Copy gives the handoff through the same wrapping. In an isolated world `navigator.clipboard` is the content script's own; the page's world still has the browser's own `writeText`. Tested both.
+- The hidden row's rule is a CSS file of the extension (`extension/talkman.css`, in the manifest), so the page's strict CSP does not block it.
+- Strict CSP and Trusted Types: no console errors, no CSP violations, version pictures still work. DialKit's stylesheet changes nothing of the host page.
+- DialKit alone (`z-index: 9999`) is covered by a page's fixed elements above that. Inside our own `popover="manual"` (the top layer) it is on top. Its colour picker and select dropdown go with it. The "All versions" grid does not: DialKit puts it on `document.body` at `z-index: 9998`. `shots/site-top-layer-picker.png`, `shots/site-top-layer-grid.png`.
 
-**Surprises**
+## What the real `History` would need
 
-- DialKit's Copy prompt for an actions-only panel includes the action configs and a paragraph asking the agent to install DialKit's save helper.
-- Nothing in DialKit needs a value for versions to work; versions are just named snapshots, and the strip is happy to be driven entirely from outside.
+- A set of lines, one per version, and which is selected, kept with the session. Here: one `History` per version plus a snapshot of the files when a version is left.
+- The words asked with each step. `History` keeps only file changes; the trial keeps the words beside it.
+- Dial groups tied to the step that made them, so undo and redo can take them away and bring them back.
+- Each version's dial values and the values it started with.
+- For the handoff: the state before any change, and each version's path (the words asked in its parent when it was made).

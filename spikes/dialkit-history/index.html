@@ -2,27 +2,38 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Talkman changes in DialKit, a trial</title>
+    <title>Talkman and DialKit, a trial</title>
     <link rel="stylesheet" href="/dialkit/styles.css" />
     <link rel="stylesheet" id="design-css" href="/design/card.css" />
     <style>
       body { margin: 0; min-height: 100vh; background: #f3f4f6; font-family: system-ui, sans-serif; color: #1f2328; }
       .stage { display: flex; align-items: center; justify-content: center; height: 520px; }
-      .talk { position: fixed; left: 24px; bottom: 24px; display: flex; gap: 8px; flex-wrap: wrap; max-width: 560px; }
+      .talk { position: fixed; left: 24px; bottom: 96px; display: flex; gap: 6px; flex-wrap: wrap; max-width: 460px; }
       .talk p { width: 100%; margin: 0 0 4px; font-size: 13px; color: #57606a; }
-      .talk button { padding: 8px 12px; border: 1px solid #d0d7de; border-radius: 8px; background: #fff; font: inherit; font-size: 13px; cursor: pointer; }
+      .talk button { padding: 7px 10px; border: 1px solid #d0d7de; border-radius: 8px; background: #fff; font: inherit; font-size: 12px; cursor: pointer; }
       #handoff { position: fixed; left: 24px; top: 16px; width: 620px; max-height: 300px; overflow: auto; margin: 0; padding: 10px; font-size: 11px; background: #fff; border: 1px solid #d0d7de; border-radius: 8px; }
       #handoff:empty { display: none; }
+      /* The panel's hidden row (page.js: MARKS): what Talkman changed since the version started, which only the
+         reset arrow reads. Found by DialKit's own class for a row and the aria-label it gives the slider, made
+         from the key. Neither is documented. */
+      .dialkit-root .dialkit-lock-row:has([role="slider"][aria-label="Talkman Changes"]) { display: none; }
     </style>
+    <!-- Talkman's own toolbar, from the trial's channel (server.mjs). The real Talkman's tag names port 3418. -->
+    <script src="http://127.0.0.1:3481/talkman.js" async></script>
   </head>
   <body>
     <main class="stage" id="stage"></main>
     <div class="talk">
-      <p>Stand-in for speaking to Talkman:</p>
-      <button data-change="1">Agent change 1</button>
-      <button data-change="2">Agent change 2</button>
-      <button data-change="3">Agent change 3</button>
-      <button data-change="4">Agent change 4</button>
+      <p>Stand-in for speaking to Talkman (the ones marked ◦ get dials from the dial agent a moment later):</p>
+      <button data-change="1">change the title to Spring sale</button>
+      <button data-change="2">add a button that says Buy now ◦</button>
+      <button data-change="3">make the card background dark ◦</button>
+      <button data-change="4">make the words a bit bigger</button>
+      <button data-change="5">change the kicker to Today only</button>
+      <button data-change="6">make the card corners rounder ◦</button>
+      <button data-change="7">give the card a soft shadow ◦</button>
+      <p>Stand-in for saying it to the dial agent:</p>
+      <button id="clear-dials">clear out the dials</button>
     </div>
     <pre id="handoff"></pre>
     <script src="/dialkit/browser.global.js"></script>
