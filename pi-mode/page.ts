@@ -61,6 +61,8 @@ export type State = {
   keysSaved?: number;
   /** A change was taken back and can be put back. Not there when none can. */
   redo?: true;
+  /** There is a change in the files that a reset would take back: the page's Reset can be pressed. Not there when there is none. */
+  reset?: true;
   /** Talkman rests: a page put it away, the mode is off, and the page may start it again. Not there otherwise. */
   resting?: true;
   /** How much of the model's limit is used, from 0 to 1, as the service last said. Not there until it has said. */

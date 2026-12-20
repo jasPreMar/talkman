@@ -51,7 +51,7 @@ before(async () => {
 
 // Each test starts with pi at rest and nothing heard.
 beforeEach(() => {
-  channel?.tell({ working: false, file: null, line: null, at: null, redo: undefined, hearing: undefined, computer: undefined, model: undefined });
+  channel?.tell({ working: false, file: null, line: null, at: null, redo: undefined, reset: undefined, hearing: undefined, computer: undefined, model: undefined });
   channel?.setTool("point");
   channel?.record(false);
   channel?.setKeys([["AltLeft"]]);
@@ -1715,6 +1715,84 @@ test("undo and redo are in the More panel, not on the toolbar: undo asks pi to t
   await page.close();
 });
 
+/** Opens the More panel, which the pointer passing onto More may already have opened. */
+async function menuOpens(page) {
+  if ((await menu(page, "more")).open) return;
+  await tool(page, "more").click();
+  await page.waitForFunction(() => !document.querySelector("talkman-overlay").shadowRoot.querySelector('.menu[data-menu="more"]').hidden);
+}
+
+/** The More panel's Undo, Redo and Reset, as a designer meets them: in their order, by the name each is known by, and whether each can be pressed. */
+const acts = (page) =>
+  page.evaluate(() =>
+    [...document.querySelector("talkman-overlay").shadowRoot.querySelectorAll('.menu[data-menu="more"] .acts [role="menuitem"]')].map((item) => ({ item: item.dataset.item, name: item.getAttribute("aria-label"), on: !item.disabled, tip: item.querySelector(".side")?.textContent ?? null })),
+  );
+
+test("Reset is in the More panel, to the left of Undo and Redo: it can be pressed only when pi says there is a change to reset, asks pi to reset, and the panel stays open", { skip }, async () => {
+  const page = await toolbarPage();
+  const now = await acts(page);
+  assert.deepEqual(now.map(({ item, name, on }) => [item, name, on]), [["reset", "Reset", false], ["undo", "Undo", true], ["redo", "Redo", false]]);
+  // Each has its tip: Undo and Redo with their keys, Reset with what it does.
+  assert.match(now[0].tip, /every change/);
+  assert.match(now[1].tip, /^Undo .*Z$/);
+  assert.match(now[2].tip, /^Redo .*Z$/);
+  await menuOpens(page);
+  // Pressed while there is nothing to reset, it asks nothing.
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="reset"]').click({ force: true });
+  await page.waitForTimeout(150);
+  assert.deepEqual(heard.filter((said) => said.type !== "hello"), []);
+  channel.tell({ reset: true });
+  await page.waitForFunction(() => window.__talkman.state?.reset === true);
+  assert.equal((await acts(page))[0].on, true);
+  await fromMore(page, "reset");
+  await page.waitForTimeout(150);
+  assert.deepEqual(heard.filter((said) => said.type !== "hello"), [{ type: "reset" }]);
+  // The panel stays open, as it does after Undo: one Undo brings it all back.
+  assert.equal((await menu(page, "more")).open, true);
+  channel.tell({ reset: undefined });
+  await page.waitForFunction(() => !window.__talkman.state?.reset);
+  assert.equal((await acts(page))[0].on, false);
+  await page.close();
+});
+
+test("Reset, Undo and Redo sit side by side within the More panel in every theme and shade, whole and in order, wherever the toolbar is", { skip }, async () => {
+  const page = await toolbarPage();
+  for (const [theme, shade] of [["graphite", "light"], ["graphite", "dark"], ["humanist", "light"], ["cyanic", "dark"]]) {
+    for (const place of ["b", "l", "t"]) {
+      await page.evaluate(([theme, shade, place]) => {
+        localStorage.setItem("__talkman_theme", theme);
+        localStorage.setItem("__talkman_shade", shade);
+        localStorage.setItem("__talkman_place", place);
+      }, [theme, shade, place]);
+      await page.reload();
+      await page.waitForFunction(() => window.__talkman?.state);
+      channel.tell({ reset: true, redo: true });
+      await page.waitForFunction(() => window.__talkman.state?.reset === true);
+      await page.mouse.move(...(place === "l" ? [10, 300] : place === "t" ? [640, 10] : await nearBottom(page)));
+      await tool(page, "more").hover();
+      await menuOpens(page);
+      const laid = await ofBar(page, (bar) => {
+        const panel = bar.querySelector('.menu[data-menu="more"]').getBoundingClientRect();
+        const items = [...bar.querySelectorAll('.menu[data-menu="more"] .acts [role="menuitem"]')];
+        return {
+          order: items.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map((item) => item.dataset.item),
+          inside: items.every((item) => {
+            const box = item.getBoundingClientRect();
+            return box.left >= panel.left && box.right <= panel.right && box.top >= panel.top && box.bottom <= panel.bottom && box.left >= 0 && box.right <= innerWidth;
+          }),
+          oneRow: new Set(items.map((item) => Math.round(item.getBoundingClientRect().top))).size === 1,
+          whole: items.every((item) => item.scrollWidth <= item.clientWidth),
+          words: items[0].textContent.startsWith("Reset"),
+        };
+      });
+      assert.deepEqual(laid, { order: ["reset", "undo", "redo"], inside: true, oneRow: true, whole: true, words: true }, `${theme} ${shade} at ${place}`);
+      await page.keyboard.press("Escape");
+    }
+  }
+  await page.evaluate(() => ["__talkman_theme", "__talkman_shade", "__talkman_place"].forEach((key) => localStorage.removeItem(key)));
+  await page.close();
+});
+
 test("the toolbar keeps out of the way of work on the page, and shows by itself when there is something to see", { skip }, async () => {
   const page = await marksPage();
   // A page that has just found pi shows it for a moment, so that it is known to be there.
@@ -1944,7 +2022,7 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
   await keepHumanist(page);
   assert.equal((await menu(page, "more")).open, false);
   await tool(page, "more").click();
-  assert.deepEqual(await menu(page, "more"), { open: true, items: ["undo", "redo", "point*", "inspect", "pencil", "text", "comment", "theme"] });
+  assert.deepEqual(await menu(page, "more"), { open: true, items: ["reset", "undo", "redo", "point*", "inspect", "pencil", "text", "comment", "theme"] });
   // Each tool has its icon. Its keys are in a tip out to the left of its row, which shows while the pointer is on the row.
   assert.deepEqual(await ofBar(page, (bar) => [bar.querySelectorAll('.menu[data-menu="more"] .row:not(.theme) > [data-item] svg').length, bar.querySelectorAll('.menu[data-menu="more"] [data-item] kbd').length]), [5, 0]);
   const side = (name) => ofBar(page, `(bar) => {
@@ -1962,7 +2040,7 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
   assert.equal((await menu(page, "more")).open, false);
   // The tool that is on is lit in the panel as the microphone is: light blue, with its icon filled. Chosen again there, it is off, and the tool is Point.
   await tool(page, "more").click();
-  assert.deepEqual((await menu(page, "more")).items, ["undo", "redo", "point", "inspect", "pencil*", "text", "comment", "theme"]);
+  assert.deepEqual((await menu(page, "more")).items, ["reset", "undo", "redo", "point", "inspect", "pencil*", "text", "comment", "theme"]);
   assert.deepEqual(await ofBar(page, (bar) => {
     const row = bar.querySelector('.menu [data-item="pencil"]').closest(".row");
     return [getComputedStyle(row).backgroundColor, getComputedStyle(row.querySelector(".fills")).fill !== "none", getComputedStyle(bar.querySelector('.menu [data-item="text"]').closest(".row")).backgroundColor];
@@ -3171,6 +3249,22 @@ test("with ink on the page undo takes back the last stroke, by the key and by th
   const until = Date.now() + 2000;
   while (!heard.some((said) => said.type === "undo") && Date.now() < until) await new Promise((done) => setTimeout(done, 25));
   assert.equal(heard.filter((said) => said.type === "undo").length, 1);
+  await page.close();
+});
+
+test("Reset leaves the ink on the page alone: it asks pi, and the strokes not sent stay", { skip }, async () => {
+  const page = await pencilPage();
+  await stroke(page, line([100, 300], [300, 340]));
+  await stroke(page, line([100, 400], [300, 440]));
+  await inkIs(page, (now) => now.strokes === 2, "two strokes");
+  channel.tell({ reset: true });
+  await page.waitForFunction(() => window.__talkman.state?.reset === true);
+  await fromMore(page, "reset");
+  const until = Date.now() + 2000;
+  while (!heard.some((said) => said.type === "reset") && Date.now() < until) await new Promise((done) => setTimeout(done, 25));
+  assert.equal(heard.filter((said) => said.type === "reset").length, 1);
+  assert.equal(heard.some((said) => said.type === "undo" || said.type === "drawing"), false);
+  assert.equal((await ink(page)).strokes, 2);
   await page.close();
 });
 

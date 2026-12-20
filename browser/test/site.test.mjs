@@ -152,6 +152,31 @@ test("on a site of the internet, Talkman's toolbar is there, the page is picture
   await page.close();
 });
 
+test("on a site, Reset puts the page back as the site serves it after two asks, and one Undo brings both back", { skip }, async () => {
+  const tab = await opened();
+  const { page } = tab;
+  assert.deepEqual(await looks(page), PLAIN);
+  await ask(tab, "make it red");
+  assert.ok(await eventually(async () => same(await looks(page), TWEAKED)), `the first ask did not change the page: ${JSON.stringify(await looks(page))}`);
+  await ask(tab, "make it blue");
+  assert.ok(await eventually(async () => same(await looks(page), BLUE)), `the second ask did not change the page: ${JSON.stringify(await looks(page))}`);
+
+  // The page's Reset, as the More panel's button says it.
+  await post(`${tab.at}/say`, { type: "reset" });
+  assert.ok(await eventually(async () => same(await looks(page), PLAIN)), `reset did not put the page back: ${JSON.stringify(await looks(page))}`);
+  await page.reload();
+  await toolbar(page);
+  await page.waitForTimeout(500);
+  assert.deepEqual(await looks(page), PLAIN, "a reload after the reset shows the site as it serves it");
+
+  await post(`${tab.at}/say`, { type: "undo" });
+  assert.ok(await eventually(async () => same(await looks(page), BLUE)), `undo did not bring the changes back: ${JSON.stringify(await looks(page))}`);
+  // Under it, the first change is still a step of its own.
+  await post(`${tab.at}/say`, { type: "undo" });
+  assert.ok(await eventually(async () => same(await looks(page), TWEAKED)), `the next undo did not go back to the first change: ${JSON.stringify(await looks(page))}`);
+  await page.close();
+});
+
 test("two tabs on the same site are two Talkmans: what is asked in one changes that tab alone, and closing one ends only its own", { skip }, async () => {
   const a = await opened();
   const b = await opened();
