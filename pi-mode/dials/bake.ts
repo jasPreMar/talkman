@@ -12,7 +12,8 @@
 export type Value = number | string | boolean | { [key: string]: Value };
 /** By panel id, then by path ("key" or "folder.key"). */
 export type Values = Record<string, Record<string, Value>>;
-export type Dial = { id: string; name: string; paths: string[] };
+/** A panel of dials: its id, the name its values are read by, the title DialKit shows, and its dials' paths. */
+export type Dial = { id: string; name: string; title: string; paths: string[] };
 /**
  * What check found. A refusal says why in a few words, and `where` says it in full, where there is more: what
  * was found and its line. `line` is the line of the dialled text where it gave up, when it gave up at one.
@@ -616,7 +617,7 @@ function shape(plain: string, dialled: string, stop: Stop = {}): Shape | string 
     }
 
     cuts.push(cut);
-    panels.push({ dial: { id, name, paths: dials.map((leaf) => leaf.path) }, leaves: dials, block: [ts[open].s, ts[end].e] });
+    panels.push({ dial: { id, name, title: title.v, paths: dials.map((leaf) => leaf.path) }, leaves: dials, block: [ts[open].s, ts[end].e] });
   }
 
   // The import goes when no call is left to use it; only useDialKit is taken out of it.

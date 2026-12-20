@@ -4242,3 +4242,61 @@ test("ink takes its colours from the toolbar's theme: Cyanic's marker, and its S
   assert.deepEqual(pink, []);
   await page.close();
 });
+
+// One move: one movement of the designer's hand is told to pi once, since pi makes each telling a step.
+
+test("the dials: nothing is told while a press is held, however still; the move is told once, after it is let go", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  heard.length = 0;
+  await page.mouse.move(10, 10);
+  await page.mouse.down();
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 14 }));
+  await page.waitForTimeout(600);
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 18 }));
+  await page.waitForTimeout(600);
+  assert.deepEqual(dialsTold(), [], "held: nothing told");
+  await page.mouse.up();
+  await page.waitForTimeout(250);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 18 } }]);
+  await page.close();
+});
+
+test("the dials: with no press held, a move is told when nothing has changed for 350 ms", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  heard.length = 0;
+  await page.evaluate(async () => {
+    window.dialPanels.move("talkman:card", { radius: 13 });
+    await new Promise((done) => setTimeout(done, 250));
+    window.dialPanels.move("talkman:card", { radius: 14 });
+  });
+  await page.waitForTimeout(250);
+  assert.deepEqual(dialsTold(), [], "a pause shorter than 350 ms is the same move");
+  await page.waitForTimeout(300);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 14 } }]);
+  await page.close();
+});
+
+test("the dials: a move waiting to be told is told before anything the page says next, and a new press tells it at once", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  heard.length = 0;
+  await page.evaluate(() => {
+    window.dialPanels.move("talkman:card", { radius: 20 });
+    window.__talkman.say("undo");
+  });
+  await eventually(() => heard.some((said) => said.type === "undo"));
+  assert.deepEqual(heard.filter((said) => said.type === "dialValues" || said.type === "undo").map((said) => said.type), ["dialValues", "undo"]);
+  heard.length = 0;
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30 }));
+  await page.mouse.move(10, 10);
+  await page.mouse.down();
+  await page.waitForTimeout(100);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 30 } }], "the press began another move");
+  await page.mouse.up();
+  await page.close();
+});

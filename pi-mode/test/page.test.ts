@@ -707,3 +707,17 @@ test("a page switches the dials with what it says, as anything else it says", as
   assert.equal((await post(`${at}/say`, { type: "dials" })).status, 200);
   assert.deepEqual(heard, [{ type: "dials" }]);
 });
+
+test("the handoff is given as plain text to this machine's pages, and is not there when pi has none", async () => {
+  let text: string | null = "Talkman's handoff.";
+  const made = new Channel({ heard: () => {}, pages: () => {}, handoff: () => text });
+  open.push(made);
+  const at = `http://127.0.0.1:${await made.open(0)}`;
+  const given = await fetch(`${at}/handoff`, { headers: { Origin: PAGE } });
+  assert.equal(given.status, 200);
+  assert.match(given.headers.get("content-type") ?? "", /text\/plain/);
+  assert.equal(await given.text(), "Talkman's handoff.");
+  assert.equal((await fetch(`${at}/handoff`, { headers: { Origin: "https://example.com" } })).status, 403);
+  text = null;
+  assert.equal((await fetch(`${at}/handoff`, { headers: { Origin: PAGE } })).status, 404);
+});

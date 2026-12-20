@@ -10,7 +10,7 @@
 // agent's process, said, and kept with the session.
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
-import { type Baked, disk, type History, type Layer, type LayerFile, movedOf, type Step, type Values } from "../steps.ts";
+import { type Baked, disk, type History, type Layer, type LayerFile, type Move, movedOf, type Step, type Values } from "../steps.ts";
 import { fileOf } from "../paths.ts";
 import { bake, check, type Dial, heard, lineIn, type Values as Dialled } from "./bake.ts";
 import { merge } from "./carry.ts";
@@ -74,6 +74,8 @@ export type Needs = {
   keep: (kept: Kept) => void;
   /** Says a step made outside a run, as a run's outcome is said. */
   stepped: (step: Step) => void;
+  /** Says a dial move, as a run's outcome is said. */
+  moved: (move: Move) => void;
   /** Keeps how a side agent ended with the session. */
   record: (outcome: Outcome) => void;
   /** The app's folder: where pi was started. */
@@ -462,20 +464,61 @@ export class DialTool {
   }
 
   /**
-   * Values a page tells for its panels. Those of a panel heard of for the first time are where it starts:
-   * nothing is moved until they change. Only Talkman's own panels are kept.
+   * Values a page tells for its panels, once for each move of the designer's. Those of a panel heard of for
+   * the first time are where it starts: nothing is moved until they change. A telling that changes the others
+   * is one move, a step of the line. Only Talkman's own panels are kept.
    */
   values(told: Values): void {
     const history = this.needs.history();
-    const layer = history.current?.layer;
+    let layer = history.current?.layer;
     if (!this.kept.on || !history.layerOn || !layer) return;
     const own = heard(told, dialsOf(layer.files)) as Values;
-    const fresh = Object.keys(own).filter((id) => !(id in layer.first));
+    const fresh = Object.keys(own).filter((id) => !(id in layer!.first));
     const was = history.moved;
-    if (fresh.length) history.setLayer({ ...layer, first: { ...layer.first, ...Object.fromEntries(fresh.map((id) => [id, own[id]])) }, latest: { ...layer.latest, ...own } });
-    else history.tellValues({ ...layer.latest, ...own });
+    if (fresh.length) {
+      const started = Object.fromEntries(fresh.map((id) => [id, own[id]]));
+      history.setLayer({ ...layer, first: { ...layer.first, ...started }, latest: { ...layer.latest, ...started } });
+      layer = history.current!.layer!;
+    }
+    const rest = Object.fromEntries(Object.entries(own).filter(([id]) => !fresh.includes(id)));
+    const move = history.move({ ...layer.latest, ...rest });
     // The record keeps the values moved, for a pi killed with the panel up.
     if (history.moved || was) this.hold();
+    if (!move) return;
+    // What was last asked to be set is not to be set again: the page has moved on from it.
+    this.needs.tell({ dialSet: undefined });
+    this.needs.moved(move);
+  }
+
+  /**
+   * The layer that is up, for a new version to start with: its plain text baked with the values in effect, so
+   * that they are where the new version starts. `null` when no panel is up.
+   */
+  base(): Layer | null {
+    const history = this.needs.history();
+    const layer = history.current?.layer;
+    if (!this.kept.on || !history.layerOn || !layer) return null;
+    if (!history.moved) return { files: layer.files, first: layer.first, baked: layer.baked ?? layer.first, latest: layer.latest };
+    const files = layer.files.map((file) => ({ ...file, plain: bake(file.plain, file.dialled, layer.latest as Dialled) }));
+    // A file whose values cannot be written in keeps its plain text, and its values are still to be baked.
+    const whole = files.every((file) => file.plain !== null);
+    return { files: files.map((file, i) => ({ ...file, plain: file.plain ?? layer.files[i].plain })), first: layer.first, baked: whole ? layer.latest : (layer.baked ?? layer.first), latest: layer.latest };
+  }
+
+  /**
+   * The dials in effect, for the handoff: each panel that is up, its values, and what was asked in the
+   * request that first had it, in the line that is selected.
+   */
+  inEffect(): { id: string; name: string; asked?: string; values: Record<string, unknown> }[] {
+    const history = this.needs.history();
+    const layer = history.current?.layer;
+    if (!this.kept.on || !history.layerOn || !layer) return [];
+    const { steps, at } = history.line;
+    return dialsOf(layer.files).map((dial) => {
+      const from = steps.slice(0, at).find((step) => step.layer && dialsOf(step.layer.files).some((one) => one.id === dial.id));
+      const values = { ...layer.first[dial.id], ...layer.latest[dial.id] };
+      return { id: dial.id, name: dial.title, ...(from?.asked ? { asked: from.asked } : {}), values };
+    });
   }
 
   /**
@@ -535,6 +578,11 @@ export class DialTool {
     history.takeOff();
     this.hold();
     if (moved) this.needs.notice(NOT_KEPT, "warning");
+  }
+
+  /** While a side agent makes a panel: what is over when it is done. `null` otherwise. */
+  making(): Promise<void> | null {
+    return this.side?.done ?? null;
   }
 
   /** The tool has something under way: a panel being set up, made, up, or to be given back. */
@@ -776,28 +824,21 @@ export class DialTool {
   }
 
   /**
-   * Before an undo, a redo or a reset: a side agent at work is stopped. Gives whether the move loses values: a redo
-   * from a panel that undo brought back, with a dial moved on it since. The redo goes ahead all the same.
+   * Before an undo, a redo, a reset, or a version made, selected or removed: a side agent at work is stopped.
+   * A moved dial no longer loses its values to a redo: the move itself dropped what could be redone.
    */
-  async beforeMove(kind: "undo" | "redo" | "reset"): Promise<boolean> {
+  async beforeMove(kind: "undo" | "redo" | "reset" | "version" | "select" | "remove"): Promise<void> {
     await this.stopSide(kind);
     // A bake waiting to be given back is final: it was recorded so.
     this.giving = null;
     this.carry = null;
-    const history = this.needs.history();
-    const lost = kind === "redo" && history.canRedo && history.layerOn && history.moved;
-    // What is said not kept is not kept: the panel left behind goes back to what its plain text holds.
-    const layer = history.current?.layer;
-    if (lost && layer) history.tellValues(layer.baked ?? layer.first);
-    return lost;
   }
 
   /**
-   * After an undo or a redo. The step now current has its panel put back, with the values last told, when
-   * the tool is on. The tool goes off with Talkman's file, when that was what was taken back.
+   * After an undo or a redo, or another version selected. The step now current has its panel put back, with
+   * the values in effect, when the tool is on. The tool goes off with Talkman's file, when that was what was taken back.
    */
-  afterMove(lost: boolean): void {
-    if (lost) this.needs.notice(NOT_KEPT, "warning");
+  afterMove(): void {
     if (!this.kept.on || !this.needs.live()) return this.hold();
     if (this.mount === null) {
       const app = look(this.needs.cwd);

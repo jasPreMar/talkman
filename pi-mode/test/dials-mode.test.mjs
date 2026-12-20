@@ -806,7 +806,7 @@ test("closing pi bakes what was dialled", async () => {
 const BAKED_40_HI = BAKED_40.replace(">Hello<", ">Hi<");
 const DIALLED_HI = DIALLED.replace("[32, 8, 96]", "[40, 8, 96]").replace(">Hello<", ">Hi<");
 
-test("undo brings back the panel the step before had, with its values; a redo after a dial moved there says the values were not kept", async () => {
+test("undo brings back the panel the step before had, with its values; a dial moved there drops the redo, and its own undo takes it back", async () => {
   const { pi, dials, read, seen } = await panelUp([dialsIn("smaller", BAKED_40_HI, DIALLED_HI), run("smaller", "fontSize: 40 }}>Hello", "fontSize: 40 }}>Hi")]);
   await dials({ "talkman:page": { size: 32 } });
   await dials({ "talkman:page": { size: 40 } });
@@ -820,13 +820,13 @@ test("undo brings back the panel the step before had, with its values; a redo af
   assert.deepEqual(set.dialSet, { "talkman:page": { size: 40 } });
   await dials({ "talkman:page": { size: 40 } });
   await dials({ "talkman:page": { size: 50 } });
+  await seen.until((state) => state.line === "Size 40 → 50" && !("redo" in state));
   await pi.prompt("/redo");
-  assert.equal(read("src/page.jsx"), DIALLED_HI, "the second request's dials are back");
-  await seen.line(NOT_KEPT_LINE);
-  // What was said not kept is not kept: the panel undo brings back again has the values it started with.
+  await seen.line("Nothing to redo.");
+  assert.equal(read("src/page.jsx"), DIALLED);
+  assert.ok(!seen.lines().includes(NOT_KEPT_LINE));
   await pi.prompt("/undo");
-  const again = await seen.until((state) => state.line === "Took back the last change: src/page.jsx." && state.dialSet?.["talkman:page"] !== undefined);
-  assert.deepEqual(again.dialSet, { "talkman:page": { size: 40 } });
+  await seen.until((state) => state.line === "Took back: Size 50 → 40" && state.dialSet?.["talkman:page"]?.size === 40);
 });
 
 test("reset takes the panel off without baking, then every change back; one undo brings the request back with its panel and the values moved on it", async () => {
@@ -946,11 +946,14 @@ test("two dials, one moved and the other's start changed by hand: the next reque
   assert.equal(read("src/page.jsx"), TWO_BAKED);
 });
 
-test("two dials, one moved and the other's start changed by hand: undo gives each its own value", async () => {
-  const { pi, read, cwd } = await twoUp();
+test("two dials, one moved and the other's start changed by hand: undo takes the move back, then the change with each dial at its own value", async () => {
+  const { pi, read, cwd, seen } = await twoUp();
   writeFileSync(join(cwd, "src/page.jsx"), TWO_EDITED);
   await pi.prompt("/undo");
-  assert.equal(read("src/page.jsx"), TWO_BAKED);
+  await seen.line("Took back: Size 40 → 32");
+  assert.equal(read("src/page.jsx"), TWO_EDITED, "a move taken back writes no file");
+  await pi.prompt("/undo");
+  assert.equal(read("src/page.jsx"), TWO_BAKED.replace("fontSize: 40", "fontSize: 32"));
 });
 
 test("two dials, one moved and the other's start changed by hand, then pi killed: the next pi gives each its own value", async () => {
@@ -1318,4 +1321,121 @@ test("something said of the dials before any change was made: said, and no side 
   await pi.prompt("give me a slider");
   await seen.line("No dials: there is no change yet to make them for.");
   assert.equal(sidesAsked(pi), 0);
+});
+
+// A dial move is a step, and versions: what the page will say, through pi.
+
+test("a dial move is a step: said from its values, undo sets the dial back, redo forward, then undo takes the change", async () => {
+  const { pi, dials, read, seen } = await panelUp();
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
+  await seen.line("Size 32 → 40");
+  await pi.prompt("/undo");
+  await seen.until((state) => state.line === "Took back: Size 40 → 32" && state.redo === true);
+  await seen.until((state) => state.dialSet?.["talkman:page"]?.size === 32);
+  assert.equal(read("src/page.jsx"), DIALLED, "a move writes no file");
+  await pi.prompt("/redo");
+  await seen.until((state) => state.line === "Put back: Size 32 → 40");
+  await seen.until((state) => state.dialSet?.["talkman:page"]?.size === 40);
+  await pi.prompt("/undo");
+  await pi.prompt("/undo");
+  assert.equal(read("src/page.jsx"), PAGE, "the second undo takes back the change");
+});
+
+test("a dial move after an undo drops what could be redone", async () => {
+  const { pi, dials, seen } = await panelUp();
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
+  await pi.prompt("/undo");
+  await seen.until((state) => state.redo === true);
+  // The page sets what it was told: that is no move.
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 50 } });
+  await seen.until((state) => state.line === "Size 32 → 50" && !("redo" in state));
+  await pi.prompt("/redo");
+  await seen.line("Nothing to redo.");
+});
+
+/** A panel up for "greet", a dial moved to 40, and a second version made with "+". */
+async function twoVersions(more = []) {
+  const made = await panelUp([dialsIn("smaller", BAKED_40_HI, DIALLED_HI), run("smaller", "fontSize: 40 }}>Hello", "fontSize: 40 }}>Hi"), ...more]);
+  await made.dials({ "talkman:page": { size: 32 } });
+  await made.dials({ "talkman:page": { size: 40 } });
+  await made.seen.until((state) => state.version === 1 && state.versions?.length === 1);
+  await made.say({ type: "version", name: "V2" });
+  await made.seen.until((state) => state.version === 2 && JSON.stringify(state.versions) === JSON.stringify([{ id: 1, name: "V1" }, { id: 2, name: "V2" }]));
+  assert.equal(made.read("src/page.jsx"), DIALLED, "+ writes nothing");
+  return made;
+}
+
+test("+ then a request, then the first version again, then undo there: each version's files, dials and line", async () => {
+  const { pi, read, seen, say } = await twoVersions();
+  await pi.prompt("smaller");
+  await seen.until((state) => state.dials === "making");
+  await seen.until((state) => state.dials === "on");
+  assert.equal(read("src/page.jsx"), DIALLED_HI);
+  await say({ type: "select", id: 1 });
+  await seen.until((state) => state.version === 1 && state.line === "Went to V1: src/page.jsx." && state.dialSet?.["talkman:page"]?.size === 40);
+  assert.equal(read("src/page.jsx"), DIALLED, "the first version's panel, as it was left");
+  await pi.prompt("/undo");
+  await seen.until((state) => state.line === "Took back: Size 40 → 32");
+  await say({ type: "select", id: 2 });
+  await seen.until((state) => state.version === 2);
+  assert.equal(read("src/page.jsx"), DIALLED_HI, "the second version as it was left");
+  await pi.prompt("/undo");
+  assert.equal(read("src/page.jsx"), DIALLED, "its undo takes back its own request, and its dials as it started are up");
+  await seen.until((state) => state.dialSet?.["talkman:page"]?.size === 40);
+  await pi.prompt("/undo");
+  await seen.line("Nothing to undo.");
+  assert.equal(read("src/page.jsx"), DIALLED);
+});
+
+test("reset in the second version goes back to where it started, with its dials", async () => {
+  const { pi, read, seen } = await twoVersions();
+  await pi.prompt("smaller");
+  await seen.until((state) => state.dials === "making");
+  await seen.until((state) => state.dials === "on");
+  await pi.prompt("/reset");
+  assert.equal(read("src/page.jsx"), DIALLED, "the files as it started, and its dials put on");
+  await seen.until((state) => state.dialSet?.["talkman:page"]?.size === 40);
+  await pi.prompt("/undo");
+  assert.equal(read("src/page.jsx"), DIALLED_HI);
+});
+
+test("a version removed, and renamed: the one before it is selected, and the names told", async () => {
+  const { read, seen, say } = await twoVersions();
+  await say({ type: "rename", id: 2, name: "Bigger" });
+  await seen.until((state) => state.versions?.[1]?.name === "Bigger");
+  await say({ type: "remove", id: 1 });
+  await seen.line("The first version cannot be removed.");
+  await say({ type: "remove", id: 2 });
+  await seen.until((state) => state.version === 1 && state.versions?.length === 1);
+  assert.equal(read("src/page.jsx"), DIALLED);
+});
+
+test("versions are told only while the dials are on, and are there again when they are", async () => {
+  const { pi, seen } = await twoVersions();
+  await pi.prompt("/dials");
+  await seen.until((state) => !("dials" in state) && !("versions" in state) && !("version" in state));
+  await pi.prompt("/dials");
+  await seen.until((state) => state.dials === "on" && state.version === 2 && state.versions?.length === 2);
+});
+
+test("the handoff: what was asked along the versions, the files from the very first state, and the dials in effect", async () => {
+  const { pi, at, seen, dials } = await twoVersions();
+  await pi.prompt("smaller");
+  await seen.until((state) => state.dials === "making");
+  await seen.until((state) => state.dials === "on");
+  // The new panel appears on the page, which tells where it starts.
+  await dials({ "talkman:page": { size: 40 } });
+  const answer = await fetch(`${at}/handoff`, { headers: { Origin: ORIGIN } });
+  assert.equal(answer.status, 200);
+  const text = await answer.text();
+  assert.ok(text.startsWith(`Talkman's handoff for version "V2".`), text);
+  assert.ok(text.includes(`  In "V1":\n    1. "greet"\n  In "V2" (this version):\n    2. "smaller"`), text);
+  assert.ok(text.includes("  src/page.jsx:\n"), text);
+  assert.ok(text.includes(`- export default function Page() {`) || text.includes(`-   return <main className="page"><h1>Welcome</h1></main>;`), text);
+  assert.ok(text.includes(`+   return <main className="page"><h1 style={{ fontSize: 40 }}>Hi</h1></main>;`), text);
+  assert.ok(!text.includes("useDialKit"), "the dials are baked into the file part");
+  assert.ok(text.endsWith(`  Page (talkman:page), for "smaller":\n    size: 40\n`), text);
 });

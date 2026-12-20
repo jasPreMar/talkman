@@ -1,7 +1,8 @@
 // The words: what is said when a run ends, when a change is taken back or put forward, and what the model
 // is told about that. All of it is worked out from files, never from what the model said.
 import { isAbsolute, relative } from "node:path";
-import type { Moved, Step } from "./steps.ts";
+import { isDeepStrictEqual } from "node:util";
+import type { Move, Moved, Step } from "./steps.ts";
 
 /** A file as it is said: from the project's folder when it is inside it. */
 function named(path: string, cwd: string) {
@@ -42,13 +43,36 @@ export function ended(run: { step: Step | null; failed: string[]; aborted: boole
   return said.join(" ");
 }
 
+/** A dial's name as DialKit shows it: its key, a space before each capital, the first letter capital. */
+const label = (path: string) => (path.split(".").at(-1) ?? path).replace(/([A-Z])/g, " $1").replace(/^./, (first) => first.toUpperCase()).trim();
+const shownValue = (value: unknown) => (typeof value === "boolean" ? (value ? "on" : "off") : typeof value === "object" && value !== null ? JSON.stringify(value) : String(value));
+
+/** The line for a dial move, from its values only: each dial that changed, from and to. */
+export function dialled(move: Move): string {
+  const said: string[] = [];
+  for (const [id, values] of Object.entries(move.to)) {
+    for (const [path, value] of Object.entries(values ?? {})) {
+      const was = move.from[id]?.[path];
+      if (!isDeepStrictEqual(was, value)) said.push(`${label(path)} ${shownValue(was)} → ${shownValue(value)}`);
+    }
+  }
+  return said.join(", ");
+}
+
 /** The line for an undo, a redo or a reset. */
 export function went(kind: "undo" | "redo" | "reset", moved: Moved | null, cwd: string): string {
   if (!moved) return `Nothing to ${kind}.`;
+  if (moved.dial) return `${kind === "undo" ? "Took back" : kind === "redo" ? "Put back" : "Put the dials back as they were at the start"}: ${dialled(moved.dial)}`;
   const left = moved.left.length ? `Left ${listed(moved.left, cwd)} alone: ${moved.left.length > 1 ? "they were" : "it was"} changed since.` : "";
   if (!moved.moved) return `Nothing was ${kind === "undo" ? "taken back" : kind === "redo" ? "put back" : "reset"}. ${left}`;
   const did = kind === "undo" ? "Took back the last change" : kind === "redo" ? "Put the change back" : "Put everything back as it was at the start";
   return `${did}: ${listed(moved.restored, cwd)}.${left ? ` ${left}` : ""}`;
+}
+
+/** The line when another version is selected: the files it moved, and any left alone. */
+export function selected(name: string, moved: Moved, cwd: string): string {
+  const left = moved.left.length ? ` Left ${listed(moved.left, cwd)} alone: ${moved.left.length > 1 ? "they were" : "it was"} changed since.` : "";
+  return `Went to ${name}${moved.restored.length ? `: ${listed(moved.restored, cwd)}` : ""}.${left}`;
 }
 
 /**
@@ -65,9 +89,10 @@ export function recovered(found: { back: string[]; left: string[] }, cwd: string
 }
 
 /** What the model is told at its next turn, so it is at the same point as the designer. */
-export function note(kind: "undo" | "redo" | "reset", moved: Moved, cwd: string): string {
+export function note(kind: "undo" | "redo" | "reset" | "select", moved: Moved, cwd: string): string {
   const files = moved.restored.map((path) => named(path, cwd)).join(", ");
   const left = moved.left.length ? ` ${moved.left.map((path) => named(path, cwd)).join(", ")} was left as it is, because something else changed it since.` : "";
+  if (kind === "select") return `The designer went to another version of the design. These files are as that version has them: ${files}.${left} Read a file again before you edit it.`;
   const what =
     kind === "undo"
       ? `The designer took back your last change. These files are as they were before it: ${files}.${left} Do not make that change again unless they ask.`

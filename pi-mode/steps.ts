@@ -81,6 +81,9 @@ export type Baker = (plain: string, now: string, values: Values, path: string) =
  */
 export type Moved = { moved: boolean; restored: string[]; left: string[]; dial?: Move };
 
+/** Turns are counted across every line, so that no two lines are ever at the same turn. */
+let turned = 0;
+
 const movesOf = (layer: Layer) => layer.moves ?? [];
 const doneOf = (layer: Layer) => Math.min(layer.done ?? movesOf(layer).length, movesOf(layer).length);
 
@@ -120,8 +123,8 @@ export class History {
   private kept = new Map<string, string | null>();
   /** The current step's dialled files are in the files now. Never true after a rebuild. */
   private on = false;
-  /** How many times the current step became another: a step made, taken back or put forward. */
-  private turns = 0;
+  /** Which turn of all lines' the current step is: a new one each time it becomes another, made, taken back or put forward. */
+  private turns = ++turned;
   /** What is current before the first step: the base, as it is now and as it was given. */
   private base: Step | null;
   private readonly origin: Step | null;
@@ -159,7 +162,7 @@ export class History {
     this.steps = [...this.steps.slice(0, this.at), step];
     this.at = this.steps.length;
     this.on = false;
-    this.turns += 1;
+    this.turns = ++turned;
   }
 
   /** Steps and layers are replaced, never changed in place, so what was recorded stays as it was. */
@@ -247,8 +250,8 @@ export class History {
   }
 
   /**
-   * A number that changes whenever the current step becomes another one. A layer given to the step, values
-   * told and a bake leave it as it is: the step is still the same change.
+   * A number that changes whenever the current step becomes another one, and that no other line has. A layer
+   * given to the step, values told, a dial moved and a bake leave it as it is: the step is still the same change.
    */
   get turn() {
     return this.turns;
@@ -445,7 +448,7 @@ export class History {
     const off = this.current?.layer ? this.takeOff() : null;
     const moved = joined(off, this.cross(this.steps[this.at - 1], "after", "before"));
     this.at -= 1;
-    this.turns += 1;
+    this.turns = ++turned;
     this.record({ kind: "undo" });
     return moved;
   }
@@ -463,7 +466,7 @@ export class History {
     const off = this.current?.layer ? this.takeOff() : null;
     const moved = joined(off, this.cross(this.steps[this.at], "before", "after"));
     this.at += 1;
-    this.turns += 1;
+    this.turns = ++turned;
     this.record({ kind: "redo" });
     return moved;
   }

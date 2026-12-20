@@ -58,7 +58,7 @@ test("check accepts the strict shape and lists each dial's paths in the order of
   assert.deepEqual(check(PLAIN, DIALLED), {
     ok: true,
     client: false,
-    dials: [{ id: "talkman:card", name: "p", paths: ["radius", "tint", "on", "motion", "shadow.blur"] }],
+    dials: [{ id: "talkman:card", name: "p", title: "Card", paths: ["radius", "tint", "on", "motion", "shadow.blur"] }],
   });
 });
 

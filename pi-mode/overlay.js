@@ -104,8 +104,13 @@
     say(type, more = {}) {
       // Sent as plain text so the browser asks no leave first; pi reads it as JSON.
       if (!base) return Promise.resolve(false);
-      return fetch(`${base}/say`, { method: "POST", body: JSON.stringify({ ...more, type }) }).then((response) => response.ok, () => false);
+      // A dial move not yet told is told first, and what is said waits for it, so pi hears them in order.
+      const first = talkman.before ? talkman.before() : null;
+      const send = () => fetch(`${base}/say`, { method: "POST", body: JSON.stringify({ ...more, type }) }).then((response) => response.ok, () => false);
+      return first ? first.then(send, send) : send();
     },
+    /** What must reach pi before anything said: a promise, or null. */
+    before: null,
   };
   window.__talkman = talkman;
 
@@ -2554,8 +2559,14 @@
     /** Calls `listener` when one panel's values change; gives a function that stops it. */
     followPanel: (id, listener) => window.__talkmanDials.subscribe(id, listener),
   };
-  /** How long the dials are still before pi is told, and how often the store is looked for, in milliseconds. */
-  const DIALS_QUIET = 150;
+  /**
+   * pi makes each telling of a move one step, so one movement of the hand is told once: from a press to its
+   * letting go, and a little after, since DialKit writes a click on a slider's track after its own pointerup;
+   * with no press held, once nothing has changed for DIALS_QUIET; at once when a new press starts; and before
+   * anything else the page says. How often the store is looked for, too, in milliseconds.
+   */
+  const DIALS_QUIET = 350;
+  const DIALS_RELEASE = 80;
   const DIALS_LOOK = 500;
   /** Talkman's own panels: those whose id begins so. */
   const OUR_PANEL = /^talkman:/;
@@ -2569,6 +2580,8 @@
   const dialsSaid = new Map();
   /** Panels changed since they were last told. */
   const dialsMoved = new Set();
+  /** What each panel held when last looked at: only a change since then is a movement, which puts off its telling. */
+  const dialsSeen = new Map();
   /** Values pi asked to be set, by panel, until the panel is there to take them; and what pi last asked, so that it is set once. */
   const dialsToSet = new Map();
   let dialSetSeen = "";
@@ -2604,6 +2617,10 @@
       return null;
     }
   }
+  /** What was last told, until pi has it: what is said next waits for it. */
+  let dialsSending = Promise.resolve();
+  /** A press is held: a move is not over until it is let go. */
+  let dialsHeld = false;
   /** Tells pi these panels' values as they are now. */
   function tellDials(ids) {
     if (!base) return;
@@ -2613,10 +2630,49 @@
       if (!now) continue;
       values[id] = now;
       dialsSaid.set(id, JSON.stringify(now));
+      dialsSeen.set(id, JSON.stringify(now));
     }
     if (!Object.keys(values).length) return;
-    fetch(`${base}/dials`, { method: "POST", body: JSON.stringify({ values }) }).catch(() => {});
+    const told = dialsSending.then(() => fetch(`${base}/dials`, { method: "POST", body: JSON.stringify({ values }) })).catch(() => {});
+    dialsSending = told;
   }
+  /** The move is over: it is told now, if one waits. Gives what is over once pi has it. */
+  function endMove() {
+    if (dialsQuiet) {
+      clearTimeout(dialsQuiet);
+      dialsQuiet = 0;
+    }
+    const ids = [...dialsMoved].filter((id) => dialsSaid.has(id));
+    dialsMoved.clear();
+    if (ids.length && dialsOn()) tellDials(ids);
+    return dialsSending;
+  }
+  /** Waits for the move to end: after `ms` of quiet, or after a press is let go. */
+  function moveSoon(ms) {
+    clearTimeout(dialsQuiet);
+    dialsQuiet = setTimeout(() => {
+      dialsQuiet = 0;
+      endMove();
+    }, ms);
+  }
+  talkman.before = () => (dialsMoved.size || dialsQuiet ? endMove() : dialsSending);
+  // Seen in the capture phase on the window, so a control that stops the press cannot hide it.
+  addEventListener(
+    "pointerdown",
+    (event) => {
+      if (!event.isPrimary) return;
+      if (dialsMoved.size) endMove();
+      dialsHeld = true;
+    },
+    true,
+  );
+  const letGo = (event) => {
+    // An element's blur comes here too: only the window's own blur lets go.
+    if (!dialsHeld || (event.type === "blur" && event.target !== window)) return;
+    dialsHeld = false;
+    if (dialsMoved.size) moveSoon(DIALS_RELEASE);
+  };
+  for (const type of ["pointerup", "pointercancel", "blur"]) addEventListener(type, letGo, true);
   /** Sets values into a panel, and keeps what it then has. A move of it waiting to be told is not: pi knows what it gave. */
   function setDials(id, values) {
     dialsSetting = true;
@@ -2700,31 +2756,34 @@
         const now = told && dialsOf(id);
         if (now) {
           dialsSaid.set(id, JSON.stringify(now));
+          dialsSeen.set(id, JSON.stringify(now));
           continue;
         }
       }
       if (!told) fresh.push(id);
       else {
         const now = dialsOf(id);
-        if (now && JSON.stringify(now) !== dialsSaid.get(id)) {
+        const seen = now && JSON.stringify(now);
+        if (now && seen !== dialsSaid.get(id)) {
           dialsMoved.add(id);
-          if (!dialsWorked) dialsKept.set(id, now);
-          moved = true;
+          if (seen !== dialsSeen.get(id)) {
+            if (!dialsWorked) dialsKept.set(id, now);
+            moved = true;
+          }
         }
+        if (seen) dialsSeen.set(id, seen);
       }
     }
     // A panel that has gone is forgotten, so that one that comes back is told afresh.
     for (const id of [...dialsSaid.keys()]) if (!ids.includes(id)) dialsSaid.delete(id);
+    for (const id of [...dialsSeen.keys()]) if (!ids.includes(id)) dialsSeen.delete(id);
     if (fresh.length) tellDials(fresh);
     if (!moved) return;
-    clearTimeout(dialsQuiet);
-    dialsQuiet = setTimeout(() => {
+    // While a press is held nothing is told. A panel gone since it moved is told when it comes back.
+    if (dialsHeld) {
+      clearTimeout(dialsQuiet);
       dialsQuiet = 0;
-      // A panel gone since it moved is told when it comes back.
-      const ids = [...dialsMoved].filter((id) => dialsSaid.has(id));
-      dialsMoved.clear();
-      if (dialsOn()) tellDials(ids);
-    }, DIALS_QUIET);
+    } else moveSoon(DIALS_QUIET);
   }
   /** Follows the store while the dials are on, looking for it when it is not there yet; off, follows nothing. */
   function followDials() {
@@ -2742,6 +2801,7 @@
       clearTimeout(dialsQuiet);
       dialsLooking = dialsQuiet = 0;
       dialsSaid.clear();
+      dialsSeen.clear();
       dialsMoved.clear();
       dialsKept.clear();
       return;

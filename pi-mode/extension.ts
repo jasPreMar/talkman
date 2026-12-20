@@ -19,7 +19,7 @@ import { constants, readFileSync, writeFileSync } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { Type } from "typebox";
 import { join, relative, resolve } from "node:path";
-import { ended, note, recovered, went } from "./outcome.ts";
+import { dialled, ended, note, recovered, selected, went } from "./outcome.ts";
 import { settingsFile } from "./keys.ts";
 import { usedOf } from "./usage.ts";
 import { Channel, type Drawing, type Picture, PORT, type Said } from "./page.ts";
@@ -33,7 +33,9 @@ import { RULES, RULES_BY_LINE } from "./rules.ts";
 import { quiet } from "./quiet.ts";
 import { runningDir } from "./running.ts";
 import { copyNotes, inside, sitesDir } from "./site.ts";
-import { disk, type Entry, History, type Step, type Values } from "./steps.ts";
+import { disk, type Step, type Values } from "./steps.ts";
+import { type Kept as HistoryKept, Versions } from "./versions.ts";
+import { handoff } from "./handoff.ts";
 import { Records } from "./stream/record.ts";
 import { type Early, Speculator } from "./stream/speculate.ts";
 import { swapping } from "./stream/swap.ts";
@@ -106,6 +108,8 @@ const MODEL_NAMED = process.argv.some((arg) => /^--(model|models|provider)(=|$)/
 const HISTORY = "talkman-history";
 const MODE = "talkman-mode";
 const NOTE = "talkman-note";
+/** What a page says of DialKit's versions. */
+const VERSION_SAID = new Set(["version", "select", "remove", "rename"]);
 /** How long an undo waits for a run it stopped to be over. */
 const STOP_WAIT_MS = 10_000;
 
@@ -128,7 +132,11 @@ export default function talkman(pi: ExtensionAPI): void {
   let on = false;
   /** The tools pi had before the mode was switched on, to give back when it is switched off. */
   let own: string[] | undefined;
-  let history = new History(disk, [], undefined, outOf);
+  /** The versions, each a line of the history; `history()` is the selected one's, which undo and redo walk. */
+  let versions = new Versions(disk, [], undefined, outOf);
+  const history = () => versions.line;
+  /** What was asked since the last step was made, for the next step to keep. */
+  let askedSince: string[] = [];
   /** What the model is to be told at its next turn about changes taken back or put forward. */
   let notes: string[] = [];
   /** For each file, whether its last edit could not be made ("" is an edit that never had a file). */
@@ -137,6 +145,8 @@ export default function talkman(pi: ExtensionAPI): void {
   let running = false;
   /** Those waiting for a run that was stopped to be over, to be given the step it left. */
   let settling: ((step: Step | null) => void)[] = [];
+  /** Those waiting for the run under way to be over, to do what was asked of the versions meanwhile. */
+  let idle: (() => void)[] = [];
 
   /** pi's footer and notices, as last given: what a page says arrives outside any of pi's own events. */
   let ui: ExtensionContext["ui"] | undefined;
@@ -208,6 +218,8 @@ export default function talkman(pi: ExtensionAPI): void {
       // A page may switch the dials tool, as `/dials` does.
       if (said.type === "dials" && on && last) void dials.toggle(last.model);
       if (said.type === "dialValues" && on) dials.values(said.values as Values);
+      // A page may make, select, remove and rename versions, while the dials are on: they are DialKit's.
+      if (VERSION_SAID.has(said.type) && on && last && dials.on) void versioned(said, last);
       // What is typed on the status panel's line is asked as if typed here. While pi works it is what it does next.
       if (said.type === "ask" && on && last && typeof said.text === "string" && said.text.trim()) pi.sendUserMessage(said.text.trim(), last.isIdle() ? undefined : { deliverAs: "followUp" });
       // And the comments left on it.
@@ -235,6 +247,7 @@ export default function talkman(pi: ExtensionAPI): void {
       if (count === 0) ui?.setStatus(PAGE_STATUS, undefined);
       watch();
     },
+    handoff: () => (on ? handoffText() : null),
     }, { keysFile: settingsFile(), running: { dir: runningDir(), cwd: process.cwd() }, ...(SITE ? { site: { dir: sitesDir() } } : {}) });
   // The notes that tell the model what a site's files are, where pi finds a project's notes.
   if (SITE) copyNotes(sitesDir());
@@ -278,23 +291,40 @@ export default function talkman(pi: ExtensionAPI): void {
     heardAs = now;
   });
   /** What a page is told of whether a change can be put back, and whether there is any change to reset. */
-  const redo = () => (history.canRedo ? (true as const) : undefined);
-  const reset = () => (history.canReset ? (true as const) : undefined);
+  const redo = () => (history().canRedo ? (true as const) : undefined);
+  const reset = () => (history().canReset ? (true as const) : undefined);
+
+  /** What a page is told of the versions: only while the dials are on, since they are DialKit's. */
+  const tellVersions = () => channel.tell(on && dials.on ? { versions: versions.list, version: versions.selected } : { versions: undefined, version: undefined });
+  /** The handoff for the version selected: the files with the dials that are up written in as plain values. */
+  function handoffText(): string {
+    const base = dials.base();
+    const now = (path: string) => base?.files.find((file) => file.path === path)?.plain ?? disk.read(path);
+    const name = versions.list.find((one) => one.id === versions.selected)?.name ?? "";
+    return handoff({ name, trail: versions.trail(), first: versions.first, now, dials: dials.inEffect(), cwd: process.cwd() });
+  }
 
   /** The tools the model has while the mode is on. */
   const modeToolNames = () => [...READ_AND_EDIT, ...BACK, ...(dials.on ? [TO_DIALS] : [])];
   // The dials tool (see dials/tool.ts). Here it is only given what it needs and told when things happen.
   const dials: DialTool = new DialTool({
-    history: () => history,
+    history,
     live: () => on,
     tell: (told) => channel.tell(told),
     notice: (text, level) => (ui ? notice(ui, text, level) : channel.log("notice", text, { level })),
     keep(kept) {
       pi.appendEntry(DIALS, kept);
+      tellVersions();
       // The model can pass on what is said of the dials only while they are on.
       if (on && pi.getActiveTools().includes(TO_DIALS) !== kept.on) pi.setActiveTools(modeToolNames());
     },
     record: (outcome) => pi.appendEntry(MADE, outcome),
+    moved(move) {
+      const said = dialled(move);
+      ui?.notify(said, "info");
+      channel.log("outcome", said, { ok: true });
+      if (last) show(last, said);
+    },
     stepped(step) {
       const line = ended({ step, failed: [], aborted: false, cwd: process.cwd() });
       ui?.notify(line, "info");
@@ -535,13 +565,13 @@ export default function talkman(pi: ExtensionAPI): void {
   async function restore(ctx: ExtensionContext, reason: string) {
     // A panel of the history being left is taken down before the history is read again.
     if (dials.busy) await dials.drop();
-    const entries: Entry[] = [];
+    const entries: HistoryKept[] = [];
     let mode: Mode | undefined;
     let dialsKept: DialsKept | undefined;
     notes = [];
     for (const entry of ctx.sessionManager.getBranch()) {
       if (entry.type !== "custom") continue;
-      if (entry.customType === HISTORY) entries.push(entry.data as Entry);
+      if (entry.customType === HISTORY) entries.push(entry.data as HistoryKept);
       if (entry.customType === MODE) mode = entry.data as Mode;
       if (entry.customType === DIALS) dialsKept = entry.data as DialsKept;
       if (entry.customType === NOTE) {
@@ -550,7 +580,8 @@ export default function talkman(pi: ExtensionAPI): void {
         else if (kept.text) notes.push(kept.text);
       }
     }
-    history = new History(disk, entries, (entry) => pi.appendEntry(HISTORY, entry), outOf);
+    versions = new Versions(disk, entries, (entry) => pi.appendEntry(HISTORY, entry), outOf);
+    askedSince = [];
     dials.restore(dialsKept);
     channel.tell({ redo: redo(), reset: reset() });
     run = fresh();
@@ -567,6 +598,7 @@ export default function talkman(pi: ExtensionAPI): void {
     if (on || was) show(ctx);
     await page(ctx);
     dials.show();
+    tellVersions();
     // A new session started in the mode begins on the model that plays the standard tier, unless one was
     // named. A session carried on has the mode on record, and keeps the model it had.
     if (on) await findUsable(ctx);
@@ -615,6 +647,7 @@ export default function talkman(pi: ExtensionAPI): void {
         ctx.ui.setStatus(STATUS, on ? "talkman" : undefined);
         await page(ctx);
         dials.show();
+        tellVersions();
         if (on) await findUsable(ctx);
         tellModel(ctx);
         await announce(ctx);
@@ -624,7 +657,8 @@ export default function talkman(pi: ExtensionAPI): void {
 
   /** What was written since the last thing asked is one step, and one line says what changed. */
   function close(ctx: ExtensionContext, aborted: boolean, over = true): Step | null {
-    const step = history.end();
+    const step = history().end(askedSince.join("\n") || undefined);
+    askedSince = [];
     // The dials tool is told of every step, partway through a run or at its end.
     if (step) dials.stepped(step);
     const failed = [...run.tried].filter(([, bad]) => bad).map(([path]) => path);
@@ -659,18 +693,75 @@ export default function talkman(pi: ExtensionAPI): void {
         return;
       }
     }
-    const lost = await dials.beforeMove(kind);
-    const moved = kind === "undo" ? history.undo() : kind === "redo" ? history.redo() : history.reset();
-    const line = went(kind, moved, ctx.cwd);
-    ctx.ui.notify(line, moved?.moved ? "info" : "warning");
-    channel.log("outcome", line, moved?.moved ? { ok: true } : {});
-    show(ctx, line);
-    dials.afterMove(lost);
-    if (moved?.moved) {
+    await dials.beforeMove(kind);
+    const moved = kind === "undo" ? history().undo() : kind === "redo" ? history().redo() : history().reset();
+    const said = went(kind, moved, ctx.cwd);
+    ctx.ui.notify(said, moved?.moved ? "info" : "warning");
+    channel.log("outcome", said, moved?.moved ? { ok: true } : {});
+    show(ctx, said);
+    dials.afterMove();
+    // A dial moved back or forward changes nothing the model reads.
+    if (moved?.moved && !moved.dial) {
       const text = note(kind, moved, ctx.cwd);
       notes.push(text);
       pi.appendEntry(NOTE, { text } satisfies Note);
     }
+  }
+
+  /** What a page says of the versions is done one at a time, in the order it was said. */
+  let versioning: Promise<void> = Promise.resolve();
+  function versioned(said: Said, ctx: ExtensionContext): Promise<void> {
+    versioning = versioning.then(() => version(said, ctx)).catch((error) => notice(ctx.ui, `The versions could not be changed: ${error}`, "warning"));
+    return versioning;
+  }
+  /**
+   * A version made ("+"), selected, removed or renamed. A new one waits for the run under way and a panel being
+   * made, so that they go with the version they were asked in. Selecting and removing stop the run, as undo does.
+   */
+  async function version(said: Said, ctx: ExtensionContext) {
+    const id = Number(said.id);
+    if (said.type === "rename") {
+      if (typeof said.name === "string" && versions.rename(id, said.name)) tellVersions();
+      return;
+    }
+    if (said.type === "version") {
+      for (;;) {
+        const making = dials.making();
+        if (!ctx.isIdle()) await new Promise<void>((done) => idle.push(done));
+        else if (making) await making;
+        else break;
+      }
+    } else if (!ctx.isIdle()) {
+      if (!running) return notice(ctx.ui, "pi is working. Try again when it has finished.", "warning");
+      const settled = new Promise<Step | null>((done) => settling.push(done));
+      ctx.abort();
+      await Promise.race([settled, new Promise<null>((done) => setTimeout(() => done(null), STOP_WAIT_MS).unref())]);
+    }
+    if (!on || !dials.on) return;
+    if (said.type === "remove" && versions.list[0]?.id === id) return notice(ctx.ui, "The first version cannot be removed.", "warning");
+    await dials.beforeMove(said.type as "version" | "select" | "remove");
+    if (said.type === "version") {
+      const made = versions.add(typeof said.name === "string" ? said.name : undefined, dials.base());
+      dials.afterMove();
+      channel.log("notice", `Started ${versions.list.find((one) => one.id === made)?.name}.`);
+    } else {
+      const moved = said.type === "select" ? versions.select(id) : versions.remove(id);
+      if (moved && (said.type === "select" || moved.moved || moved.left.length)) {
+        dials.afterMove();
+        const now = versions.list.find((one) => one.id === versions.selected)?.name ?? "";
+        const text = selected(now, moved, ctx.cwd);
+        ctx.ui.notify(text, moved.left.length ? "warning" : "info");
+        channel.log("outcome", text, moved.moved ? { ok: true } : {});
+        show(ctx, text);
+        if (moved.moved) {
+          const told = note("select", moved, ctx.cwd);
+          notes.push(told);
+          pi.appendEntry(NOTE, { text: told } satisfies Note);
+        }
+      }
+    }
+    tellVersions();
+    channel.tell({ redo: redo(), reset: reset() });
   }
 
   pi.registerCommand("dials", {
@@ -806,6 +897,7 @@ export default function talkman(pi: ExtensionAPI): void {
     // The status panel is sent what was asked, as pi was given it, and what was pointed at with it.
     if (on && words) channel.log("asked", event.text);
     if (on && words) dials.asked(event.text);
+    if (on && words) askedSince.push(event.text);
     if (!on || !words) return { action: "continue" as const };
     const sketch = await sketchFor(event.text.trim());
     const drawn = sketch ? moved(describeMarks(sketch.marks)) : null;
@@ -912,14 +1004,14 @@ export default function talkman(pi: ExtensionAPI): void {
       defaultActive: false,
       parameters: Type.Object({}),
       async execute(_id, _params, _signal, _onUpdate, ctx) {
-        if (history.writing) throw new Error(`You have already edited files in this reply, so ${kind} cannot be used now. Put them right with the edit tool.`);
-        const moved = kind === "undo" ? history.undo() : kind === "redo" ? history.redo() : history.reset();
-        const line = went(kind, moved, ctx.cwd);
+        if (history().writing) throw new Error(`You have already edited files in this reply, so ${kind} cannot be used now. Put them right with the edit tool.`);
+        const moved = kind === "undo" ? history().undo() : kind === "redo" ? history().redo() : history().reset();
+        const said = went(kind, moved, ctx.cwd);
         run.back = true;
-        ctx.ui.notify(line, moved?.moved ? "info" : "warning");
-        channel.log("outcome", line, moved?.moved ? { ok: true } : {});
-        show(ctx, line);
-        return { content: [{ type: "text", text: line }], details: {} };
+        ctx.ui.notify(said, moved?.moved ? "info" : "warning");
+        channel.log("outcome", said, moved?.moved ? { ok: true } : {});
+        show(ctx, said);
+        return { content: [{ type: "text", text: said }], details: {} };
       },
     });
   }
@@ -969,7 +1061,12 @@ export default function talkman(pi: ExtensionAPI): void {
   // Something else asked while a run is under way joins that run. What was written before it is a step of
   // its own, so each thing asked can be taken back by itself.
   pi.on("message_start", async (event, ctx) => {
-    if (on && event.message.role === "user" && (history.writing || run.tried.size)) close(ctx, false, false);
+    if (on && event.message.role === "user" && (history().writing || run.tried.size)) {
+      // What was asked last is what joins the run: it goes with the step after this one.
+      const joining = askedSince.pop();
+      close(ctx, false, false);
+      if (joining !== undefined) askedSince = [joining];
+    }
   });
 
   // While the model is still typing an edit, the text it means to replace says where the edit will be. The
@@ -1020,7 +1117,7 @@ export default function talkman(pi: ExtensionAPI): void {
     if (outside(file)) return { block: true, reason: `This is outside the site's folder. A site's files are in ${siteFolder() ?? resolve(sitesDir())}/: make the change there.` };
     input.path = file;
     // What is kept is the file as it truly is, not as it is drawn.
-    history.touch(file, truly(file));
+    history().touch(file, truly(file));
     return undefined;
   });
 
@@ -1072,18 +1169,21 @@ export default function talkman(pi: ExtensionAPI): void {
     // A run stopped only to be started again on a larger model is not over: it changed nothing, and
     // nothing is said of it, here or on the page.
     if (route.moving()) {
-      history.end();
+      history().end();
       run = fresh();
       dials.settled(ctx.model, { again: true });
       for (const done of waiting) done(null);
       return;
     }
-    const step = on || history.writing ? close(ctx, event.aborted) : null;
+    const step = on || history().writing ? close(ctx, event.aborted) : null;
     // The dials tool follows the step with a panel, once the outcome is said. Not a run that was stopped,
     // nor one an undo is waiting to take back.
     dials.settled(ctx.model, { panel: on && !event.aborted && !waiting.length, keep: on && !waiting.length });
     for (const done of waiting) done(step);
     channel.tell({ working: false, file: null, at: null });
+    const after = idle;
+    idle = [];
+    for (const done of after) done();
   });
 
   // Nothing drawn early outlives the session it was drawn in.

@@ -5,7 +5,8 @@
 // (overlay.js), tells every page that listens how things stand, and takes what a page says. The app's page
 // brings the script in with one tag, and the script finds its way back from its own address.
 //
-// It is plain HTTP: a page listens with EventSource and speaks with a POST, so nothing is installed.
+// It is plain HTTP: a page listens with EventSource and speaks with a POST, so nothing is installed. It can
+// also ask for the handoff (GET /handoff), the text that DialKit's Copy gives.
 // This file knows nothing of pi. extension.ts opens it with the mode and tells it what pi is doing.
 //
 // It also keeps the one switch for pointing, and what is pointed at. Anything on this machine may flip the
@@ -83,8 +84,11 @@ export type State = {
   dials?: "on" | "making" | "none";
   /** Why the dials cannot be had here, in a few words, with "none". */
   dialsWhy?: string;
-  /** Values a page is to put into its dials, for a panel that came back. Not there otherwise. */
+  /** Values a page is to put into its dials, for a panel that came back or a dial move taken back or put back. Not there otherwise. */
   dialSet?: Values;
+  /** The versions, each by its id and name, in order, and the id of the one selected. Only while the dials are on. */
+  versions?: { id: number; name: string }[];
+  version?: number;
 };
 
 /** Whether what was sent is values for dials: an object of panels, each an object of dials. */
@@ -186,7 +190,7 @@ export class Channel {
   /** In site mode, the page of a site last said to be looked at: its address, its host, and its folder from the sites' folder. */
   sitePage: { url: string; host: string; folder: string } | null = null;
   private state: State = { working: false, file: null, line: null, at: null };
-  private on: { heard: (said: Said) => void; pages: (count: number) => void };
+  private on: { heard: (said: Said) => void; pages: (count: number) => void; handoff?: () => string | null };
 
   /** `heard` is given what a page says. `pages` is given how many pages are listening, each time that changes. */
   /** The settings file the keys held to point are kept in, or none: they are then kept only while this lives. */
@@ -196,7 +200,7 @@ export class Channel {
   /** The keys held to point: each one key, or several held together. */
   keys: Keys[];
 
-  constructor(on: { heard: (said: Said) => void; pages: (count: number) => void }, options: { keysFile?: string; linger?: number; running?: { dir: string; cwd: string }; site?: { dir: string } } = {}) {
+  constructor(on: { heard: (said: Said) => void; pages: (count: number) => void; handoff?: () => string | null }, options: { keysFile?: string; linger?: number; running?: { dir: string; cwd: string }; site?: { dir: string } } = {}) {
     this.on = on;
     if (options.site) this.sites = new Sites(options.site.dir);
     this.running = options.running;
@@ -415,7 +419,7 @@ export class Channel {
     this.left = null;
     this.inked = false;
     for (const give of [...this.asked.values()]) give(null);
-    this.tell({ pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined, working: false, file: null, at: null, resting: true });
+    this.tell({ pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined, versions: undefined, version: undefined, working: false, file: null, at: null, resting: true });
   }
 
   /** Talkman is started again. */
@@ -440,7 +444,7 @@ export class Channel {
     this.left = null;
     this.inked = false;
     for (const give of [...this.asked.values()]) give(null);
-    this.state = { ...this.state, pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, resting: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined };
+    this.state = { ...this.state, pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, resting: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined, versions: undefined, version: undefined };
     if (had) this.on.pages(0);
   }
 
@@ -489,6 +493,11 @@ export class Channel {
       return;
     }
     if (request.method === "GET" && url.pathname === "/pointed") return end(200, JSON.stringify({ pointing: this.pointing, pointed: this.pointed, line: this.told() }), "application/json; charset=utf-8");
+    // The handoff for the version selected, for DialKit's Copy: plain text, or nothing when pi has none to give.
+    if (request.method === "GET" && url.pathname === "/handoff") {
+      const text = this.on.handoff?.() ?? null;
+      return text === null ? end(404, "No handoff.") : end(200, text);
+    }
     if (request.method === "GET" && url.pathname === "/keys") return end(200, JSON.stringify({ keys: this.keys }), "application/json; charset=utf-8");
     if (request.method === "POST" && ["/point", "/tool", "/record", "/keys"].includes(url.pathname)) {
       let raw = "";
