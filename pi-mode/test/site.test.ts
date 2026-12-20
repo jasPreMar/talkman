@@ -1,10 +1,10 @@
 // Talkman on any website: the folder each site's tweaks are kept in, read back, and watched.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { copyNotes, folderFor, MOST_PICTURE, NOTES, Sites, sitesDir } from "../site.ts";
+import { copyNotes, folderFor, inside, MOST_PICTURE, NOTES, NOTES_HEADINGS, removeOwnNotes, Sites, sitesDir } from "../site.ts";
 
 const made: string[] = [];
 const closing: (() => void)[] = [];
@@ -131,4 +131,42 @@ test("the notes for the model are copied into the sites' folder, over what was t
   assert.match(notes, /tweaks\.css/);
   assert.match(notes, /changes\.json/);
   assert.match(notes, /page\.html/);
+});
+
+test("a file is inside the sites' folder only where it truly is: not by `..`, not through a link out, not beside it", () => {
+  const root = folder();
+  const sites = join(root, "tabs", "tab0000001");
+  mkdirSync(join(sites, "www.example.com"), { recursive: true });
+  mkdirSync(join(root, "www.example.com"), { recursive: true });
+  assert.equal(inside(join(sites, "www.example.com", "tweaks.css"), sites), true);
+  // One not made yet, in a folder not made yet.
+  assert.equal(inside(join(sites, "new.example.com", "tweaks.css"), sites), true);
+  assert.equal(inside(join(sites, "..", "..", "www.example.com", "tweaks.css"), sites), false);
+  assert.equal(inside(join(root, "www.example.com", "tweaks.css"), sites), false);
+  assert.equal(inside(`${sites}-other/tweaks.css`, sites), false);
+  assert.equal(inside(sites, sites), false);
+  symlinkSync(join(root, "www.example.com"), join(sites, "linked"));
+  assert.equal(inside(join(sites, "linked", "tweaks.css"), sites), false);
+  // A link that leads nowhere yet could lead anywhere.
+  symlinkSync(join(root, "nowhere.css"), join(sites, "dangling.css"));
+  assert.equal(inside(join(sites, "dangling.css"), sites), false);
+  // The sites' folder named through a link is the same folder.
+  symlinkSync(sites, join(root, "sites-link"));
+  assert.equal(inside(join(sites, "www.example.com", "tweaks.css"), join(root, "sites-link")), true);
+});
+
+test("Talkman's own notes are known by their first line, as this Talkman writes them and as one before did", () => {
+  assert.equal(NOTES_HEADINGS.includes(readFileSync(NOTES, "utf8").split("\n")[0]), true);
+  const dir = folder();
+  writeFileSync(join(dir, "AGENTS.md"), "# Talkman on a live website\n\nold\n");
+  assert.equal(removeOwnNotes(dir), true);
+  assert.equal(existsSync(join(dir, "AGENTS.md")), false);
+  copyNotes(dir);
+  assert.equal(removeOwnNotes(dir), true);
+  assert.equal(existsSync(join(dir, "AGENTS.md")), false);
+  writeFileSync(join(dir, "AGENTS.md"), "# Notes of someone's own\n# Talkman on a live website\n");
+  assert.equal(removeOwnNotes(dir), false);
+  assert.equal(existsSync(join(dir, "AGENTS.md")), true);
+  // No notes at all is nothing to take away.
+  assert.equal(removeOwnNotes(folder()), false);
 });
