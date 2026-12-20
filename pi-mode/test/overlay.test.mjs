@@ -1495,13 +1495,13 @@ test("a letter by itself chooses a tool, and the page's own code is not given it
   await page.waitForFunction(() => window.__talkman.state?.pointing === true);
   assert.equal(channel.tool, "inspect");
   assert.equal((await toolbar(page)).on, "inspect");
-  await page.keyboard.press("KeyP");
+  await page.keyboard.press("KeyD");
   await page.waitForFunction(() => window.__talkman.state?.pencil === true);
   assert.equal(channel.tool, "pencil");
   await page.keyboard.press("KeyV");
   await page.waitForFunction(() => !window.__talkman.state?.pointing && !window.__talkman.state?.pencil);
   assert.equal(channel.tool, "point");
-  assert.equal((await page.evaluate(() => window.keys)).some((code) => ["KeyI", "KeyP", "KeyV"].includes(code)), false);
+  assert.equal((await page.evaluate(() => window.keys)).some((code) => ["KeyI", "KeyD", "KeyV"].includes(code)), false);
   // With Shift, Command or Control it is the page's own.
   await page.keyboard.press("Shift+KeyI");
   await page.keyboard.press("ControlOrMeta+KeyI");
@@ -1509,12 +1509,12 @@ test("a letter by itself chooses a tool, and the page's own code is not given it
   for (const field of ["#field", "#rich"]) {
     await page.focus(field);
     await page.keyboard.press("KeyI");
-    await page.keyboard.press("KeyP");
+    await page.keyboard.press("KeyD");
   }
   await page.waitForTimeout(200);
   assert.equal(channel.tool, "point");
-  assert.equal(await page.inputValue("#field"), "ip");
-  assert.deepEqual((await page.evaluate(() => window.keys)).filter((code) => code === "KeyI" || code === "KeyP"), ["KeyI", "KeyI", "KeyI", "KeyP", "KeyI", "KeyP"]);
+  assert.equal(await page.inputValue("#field"), "id");
+  assert.deepEqual((await page.evaluate(() => window.keys)).filter((code) => code === "KeyI" || code === "KeyD"), ["KeyI", "KeyI", "KeyI", "KeyD", "KeyI", "KeyD"]);
   await page.close();
 });
 
@@ -1676,7 +1676,7 @@ test("each tool has a tip with its name and its keys", { skip }, async () => {
   assert.deepEqual(tips, {
     point: ["Point", "V"],
     inspect: ["Inspect", "I"],
-    pencil: ["Pencil", "P"],
+    pencil: ["Draw", "D"],
     text: ["Text", "T"],
     comment: ["Comment", "C"],
     more: ["More", "."],
@@ -1952,10 +1952,10 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
     const tip = (item.closest(".row") ?? item).querySelector(".side");
     return { keys: tip.textContent, shows: getComputedStyle(tip).opacity === "1", left: tip.getBoundingClientRect().right <= bar.querySelector('.menu[data-menu="more"]').getBoundingClientRect().left };
   }`);
-  assert.deepEqual(await side("pencil"), { keys: "P", shows: false, left: true });
+  assert.deepEqual(await side("pencil"), { keys: "D", shows: false, left: true });
   await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="pencil"]').hover();
   await page.waitForTimeout(250);
-  assert.deepEqual(await side("pencil"), { keys: "P", shows: true, left: true });
+  assert.deepEqual(await side("pencil"), { keys: "D", shows: true, left: true });
   assert.match((await side("undo")).keys, /Z$/);
   await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="pencil"]').click();
   await page.waitForFunction(() => window.__talkman.state?.pencil === true);
@@ -2027,7 +2027,7 @@ test("a page that kept its pins keeps exactly them: all five, or none at all wit
   assert.equal(await ofBar(page, (bar) => bar.querySelector(".tools").hidden), true);
   // A tool turned on shows by itself, drawn as the one on, until it is off again.
   await page.mouse.move(200, 100);
-  await page.keyboard.press("KeyP");
+  await page.keyboard.press("KeyD");
   bar = await toolbarIs(page, (now) => now.on === "pencil" && now.tools.includes("pencil"), "the pencil shows while it is on");
   assert.equal(bar.lit, true);
   assert.deepEqual(bar.tools.slice(0, 3), ["status", "pencil", "more"]);
@@ -2555,7 +2555,7 @@ test("put away, Talkman is one button that is always there: its X has turned to 
   assert.notDeepEqual(folded, open);
   // Its keys are the app's again.
   heard.length = 0;
-  await page.keyboard.press("KeyP");
+  await page.keyboard.press("KeyD");
   await page.keyboard.press("Escape");
   await page.waitForTimeout(150);
   assert.deepEqual(await page.evaluate(() => window.keys.length), 2);
@@ -2938,7 +2938,10 @@ test("the panel's footer offers the models pi offers, with the one in use filled
 
 // The pencil: notes drawn on the page, and sent with a picture of it.
 
-const PINK = [236, 72, 153];
+/** The colours ink is drawn in with the toolbar's theme as it begins, Graphite: chalk on what is dark, marker on what is light. */
+const CHALK = [247, 247, 245];
+const MARKER = [28, 28, 30];
+const rgb = (colour) => `rgb(${colour.join(", ")})`;
 /** The ink there is: how many strokes, whether it can be drawn on, and the Send button. */
 const ink = (page) =>
   page.evaluate(() => {
@@ -2950,11 +2953,11 @@ const ink = (page) =>
     const box = seen ? send.getBoundingClientRect() : null;
     return {
       // Ink that was sent and is fading away is there no longer.
-      strokes: layer ? layer.querySelectorAll("path:not(.gone)").length : 0,
-      colour: layer?.querySelector("path") ? getComputedStyle(layer.querySelector("path")).stroke : null,
+      strokes: layer ? layer.querySelectorAll("image:not(.gone)").length : 0,
       open: Boolean(layer) && getComputedStyle(layer).pointerEvents !== "none",
       send: seen ? send.textContent.trim() : null,
       sendColour: seen ? getComputedStyle(send).backgroundColor : null,
+      sendWords: seen ? getComputedStyle(send).color : null,
       sendMiddle: box ? Math.abs(box.left + box.width / 2 - innerWidth / 2) <= 1 : null,
       sendBelow: box ? Math.round(innerHeight - box.bottom) : null,
       // The toolbar lies wholly above the Send button.
@@ -3022,13 +3025,48 @@ const colours = (page, picture, places) =>
     return { size: [image.naturalWidth, image.naturalHeight], window: [innerWidth, innerHeight], at: places.map(([x, y]) => [...pen.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data].slice(0, 3)) };
   }, { picture, places });
 const near = (colour, other, by = 45) => colour.every((part, i) => Math.abs(part - other[i]) <= by);
+/** Each stroke kept, as it is drawn: the colour of what is solid in it, its picture, and where it is. */
+const strokesDrawn = (page) =>
+  page.evaluate(async () => {
+    const images = [...document.querySelector("talkman-overlay").shadowRoot.querySelectorAll(".ink image:not(.gone)")];
+    return Promise.all(images.map(async (element) => {
+      const href = element.getAttribute("href");
+      const image = new Image();
+      image.src = href;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      [canvas.width, canvas.height] = [image.naturalWidth, image.naturalHeight];
+      const pen = canvas.getContext("2d");
+      pen.drawImage(image, 0, 0);
+      const data = pen.getImageData(0, 0, canvas.width, canvas.height).data;
+      const sum = [0, 0, 0];
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] < 220) continue;
+        for (let part = 0; part < 3; part++) sum[part] += data[i + part];
+        count += 1;
+      }
+      return { colour: sum.map((part) => Math.round(part / Math.max(1, count))), solid: count, href, box: ["x", "y", "width", "height"].map((name) => Number(element.getAttribute(name))) };
+    }));
+  });
+/** A page of one colour, or of two side by side: what is at the left, and what is at the right. */
+async function groundPage(left, right = left) {
+  const page = await browser.newPage();
+  await page.goto(`http://localhost:${app.address().port}/plain`);
+  await page.waitForFunction(() => window.__talkman?.state);
+  await page.evaluate(([left, right]) => {
+    document.body.style.cssText = `margin:0;height:100vh;background:${left}`;
+    document.body.insertAdjacentHTML("beforeend", `<div style="position:fixed;left:50%;top:0;width:50%;height:100%;background:${right}"></div>`);
+  }, [left, right]);
+  return page;
+}
 
 test("the pencil is the third tool of the switch, with Option P, and the toolbar does not stay for it", { skip }, async () => {
   const page = await toolbarPage();
   // The tools on the toolbar as a page had them before only Point was: all but Comment.
   await keepPins(page);
   assert.deepEqual((await toolbar(page)).tools.slice(0, 4), ["status", "point", "inspect", "pencil"]);
-  assert.match(await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('[data-tool="pencil"]').previousElementSibling.textContent), /^Pencil.*P$/);
+  assert.match(await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('[data-tool="pencil"]').previousElementSibling.textContent), /^Draw.*D$/);
   await tool(page, "pencil").click();
   await page.waitForFunction(() => window.__talkman.state?.pencil === true);
   assert.equal(channel.tool, "pencil");
@@ -3040,7 +3078,7 @@ test("the pencil is the third tool of the switch, with Option P, and the toolbar
   await page.waitForFunction(() => !window.__talkman.state?.pencil);
   await page.waitForTimeout(1800);
   await toolbarIs(page, (bar) => bar.on === "point" && !bar.shown, "with Point it goes again");
-  await page.keyboard.press("Alt+KeyP");
+  await page.keyboard.press("Alt+KeyD");
   await page.waitForFunction(() => window.__talkman.state?.pencil === true);
   assert.equal(channel.tool, "pencil");
   // The key held slides to Inspect, and back to the pencil.
@@ -3051,14 +3089,17 @@ test("the pencil is the third tool of the switch, with Option P, and the toolbar
   await page.close();
 });
 
-test("with the pencil a drag draws a pink stroke that stays, and the app is given none of it", { skip }, async () => {
+test("with the pencil a drag draws a stroke in black marker on a light page, that stays, and the app is given none of it", { skip }, async () => {
   const page = await pencilPage();
-  assert.deepEqual(await inkIs(page, (now) => now.open, "the page can be drawn on"), { strokes: 0, colour: null, open: true, send: null, sendColour: null, sendMiddle: null, sendBelow: null, barAbove: null });
+  assert.deepEqual(await inkIs(page, (now) => now.open, "the page can be drawn on"), { strokes: 0, open: true, send: null, sendColour: null, sendWords: null, sendMiddle: null, sendBelow: null, barAbove: null });
   await toolbarIs(page, (bar) => bar.shown && bar.below === 16, "the toolbar is where it always is");
   await stroke(page, line([100, 300], [300, 340]));
   const now = await inkIs(page, (now) => now.strokes === 1 && now.send, "one stroke, and Send");
-  assert.equal(now.colour, `rgb(${PINK.join(", ")})`);
-  assert.equal(now.sendColour, `rgb(${PINK.join(", ")})`);
+  const [drawnNow] = await strokesDrawn(page);
+  assert.ok(near(drawnNow.colour, MARKER, 12), `the stroke is in marker: ${drawnNow.colour}`);
+  // Send is in the ink's colours: with the toolbar dark, as Graphite begins, chalk with words in marker.
+  assert.equal(now.sendColour, rgb(CHALK));
+  assert.equal(now.sendWords, rgb(MARKER));
   assert.equal(now.send, "Send");
   assert.equal(now.sendMiddle, true);
   assert.equal(now.sendBelow, 16);
@@ -3287,7 +3328,7 @@ test("a click on a note already written edits it where it is: Enter keeps what i
   await page.close();
 });
 
-test("text is a tool of the switch, with T: a click starts a note, what is typed is written in pink in a hand's letters, and Enter keeps it", { skip }, async () => {
+test("text is a tool of the switch, with T: a click starts a note, what is typed is written in marker on a light page in a hand's letters, and Enter keeps it", { skip }, async () => {
   // The tools on the toolbar as a page had them before only Point was: all but Comment.
   const page = await pencilPage(async () => {
     const page = await marksPage();
@@ -3306,7 +3347,7 @@ test("text is a tool of the switch, with T: a click starts a note, what is typed
   await page.waitForFunction(() => document.querySelector("talkman-overlay").shadowRoot.querySelector("input.note"));
   let now = await notes(page);
   assert.equal(now.entry.focused, true);
-  assert.equal(now.entry.colour, `rgb(${PINK.join(", ")})`);
+  assert.equal(now.entry.colour, rgb(MARKER));
   assert.match(now.entry.font, HAND);
   // What is typed is the note's: the letters that are shortcuts change no tool, and the app is given none.
   await page.keyboard.type("vip make bigger");
@@ -3315,7 +3356,7 @@ test("text is a tool of the switch, with T: a click starts a note, what is typed
   await page.keyboard.press("Enter");
   now = await notes(page);
   assert.equal(now.entry, null);
-  assert.deepEqual(now.texts, [{ words: "vip make bigger", colour: `rgb(${PINK.join(", ")})`, weight: "700", font: now.texts[0].font }]);
+  assert.deepEqual(now.texts, [{ words: "vip make bigger", colour: rgb(MARKER), weight: "700", font: now.texts[0].font }]);
   assert.match(now.texts[0].font, HAND);
   await inkIs(page, (ink) => ink.send === "Send", "there is something to send");
   assert.equal(await eventually(() => channel.inked === true), true);
@@ -3380,7 +3421,7 @@ test("ink that was sent fades away slowly, and what is drawn meanwhile does not 
     page.evaluate(() => {
       const layer = document.querySelector("talkman-overlay").shadowRoot.querySelector(".ink");
       const look = (path) => ({ seconds: parseFloat(getComputedStyle(path).transitionDuration), to: path.classList.contains("gone") ? 0 : 1, opacity: Number(getComputedStyle(path).opacity) });
-      return { layer: Number(getComputedStyle(layer).opacity), gone: [...layer.querySelectorAll(".gone")].map(look), kept: [...layer.querySelectorAll("path:not(.gone)")].map(look) };
+      return { layer: Number(getComputedStyle(layer).opacity), gone: [...layer.querySelectorAll(".gone")].map(look), kept: [...layer.querySelectorAll("image:not(.gone)")].map(look) };
     });
   await inkIs(page, (now) => now.strokes === 0 && now.send === null, "nothing is left to send");
   let now = await fading();
@@ -3453,7 +3494,7 @@ test("the drawing goes with a picture of the page as the window shows it, with t
   assert.equal(sent.picture.mimeType, "image/jpeg");
   const seen = await colours(page, sent.picture, [[card.x + 120, card.y + 90], [card.x + 120, card.y + 60], [card.x - 30, card.y + 60], [card.x + 600, card.y + 60], await page.evaluate(() => [innerWidth / 2 - 60, innerHeight - 76])]);
   assert.deepEqual(seen.size, seen.window);
-  assert.ok(near(seen.at[0], PINK), `pink where the stroke was: ${seen.at[0]}`);
+  assert.ok(near(seen.at[0], MARKER, 60), `marker where the stroke was: ${seen.at[0]}`);
   assert.ok(near(seen.at[1], [255, 255, 255], 12), `the card is white: ${seen.at[1]}`);
   assert.ok(near(seen.at[2], [238, 238, 238], 12), `what it lies in is grey: ${seen.at[2]}`);
   // The toolbar, which shows while the pencil is on, is not in the picture: the page is white there.
@@ -3480,7 +3521,7 @@ test("a window larger than a model takes is sent smaller, and one scrolled is dr
   assert.ok(near(seen.at[0], [0, 128, 0], 20), `what is far down the page is where it is scrolled to: ${seen.at[0]}`);
   assert.ok(!near(seen.at[1], [0, 128, 0], 20), `and not above that: ${seen.at[1]}`);
   assert.ok(near(seen.at[2], [0, 0, 200], 20), `what is fixed to the window stays where it is: ${seen.at[2]}`);
-  assert.ok(near(seen.at[3], PINK), `the ink is where it was drawn: ${seen.at[3]}`);
+  assert.ok(near(seen.at[3], MARKER, 70), `the ink is where it was drawn: ${seen.at[3]}`);
   await page.close();
 });
 
@@ -3496,5 +3537,165 @@ test("when pi does not take the drawing the ink stays, to be sent again", { skip
   await page.keyboard.press("Enter");
   assert.deepEqual(shortMarks(await drawn()), ["around: h1 Welcome"]);
   await inkIs(page, (now) => now.strokes === 0, "sent the second time");
+  await page.close();
+});
+
+// Ink is black marker on what is light and white chalk on what is dark, picked for each stroke from the page under it.
+
+/** A page with the pencil on, made by `open`. */
+const pencilOn = (open) => pencilPage(open);
+/** Places along a line drawn from one place to another, for looking at a picture where the line went. */
+const along = (from, to, count = 7) => Array.from({ length: count }, (_, i) => [from[0] + ((to[0] - from[0]) * (i + 1)) / (count + 1), from[1] + ((to[1] - from[1]) * (i + 1)) / (count + 1)]);
+/** Whether enough of the places seen pass: a place at the very edge of a line may not. */
+const most = (seen, test, share = 0.7) => seen.filter(test).length >= Math.ceil(seen.length * share);
+
+test("a stroke is black marker on a light page and white chalk on a dark one, and on a page half of each, each half's own; both go in one drawing", { skip }, async () => {
+  let page = await pencilOn(() => groundPage("#ffffff"));
+  await stroke(page, line([100, 300], [400, 340]));
+  await inkIs(page, (now) => now.strokes === 1, "one stroke");
+  assert.ok(near((await strokesDrawn(page))[0].colour, MARKER, 12), "marker on white");
+  await page.close();
+  page = await pencilOn(() => groundPage("#111111"));
+  await stroke(page, line([100, 300], [400, 340]));
+  await inkIs(page, (now) => now.strokes === 1, "one stroke");
+  assert.ok(near((await strokesDrawn(page))[0].colour, CHALK, 12), `chalk on black: ${(await strokesDrawn(page))[0].colour}`);
+  await page.close();
+  page = await pencilOn(() => groundPage("#ffffff", "#111111"));
+  await stroke(page, line([100, 300], [400, 340]));
+  await stroke(page, line([800, 300], [1100, 340]));
+  await inkIs(page, (now) => now.strokes === 2, "two strokes");
+  const [left, right] = await strokesDrawn(page);
+  assert.ok(near(left.colour, MARKER, 12), `marker on the light half: ${left.colour}`);
+  assert.ok(near(right.colour, CHALK, 12), `chalk on the dark half: ${right.colour}`);
+  await page.keyboard.press("Enter");
+  const sent = await drawn();
+  assert.deepEqual(sent.shapes.map((shape) => [shape.kind, shape.colour]), [["line", "black"], ["line", "white"]]);
+  await page.close();
+});
+
+test("a stroke begun on what is light that goes on mostly over what is dark is chalk once it is lifted", { skip }, async () => {
+  const page = await pencilOn(() => groundPage("#ffffff", "#111111"));
+  await stroke(page, line([600, 300], [1200, 300]));
+  await inkIs(page, (now) => now.strokes === 1, "one stroke");
+  assert.ok(near((await strokesDrawn(page))[0].colour, CHALK, 12), `chalk: ${(await strokesDrawn(page))[0].colour}`);
+  // One that goes over a little of what is dark stays as it was begun.
+  await stroke(page, line([200, 400], [700, 400]));
+  await inkIs(page, (now) => now.strokes === 2, "two strokes");
+  assert.ok(near((await strokesDrawn(page))[1].colour, MARKER, 12), `marker: ${(await strokesDrawn(page))[1].colour}`);
+  await page.close();
+});
+
+test("a drawing goes with the page with its notes, the page without them, and the notes alone on grey, all of one size", { skip }, async () => {
+  for (const [ground, ink, pageColour] of [["#ffffff", MARKER, [255, 255, 255]], ["#111111", CHALK, [17, 17, 17]]]) {
+    const page = await pencilOn(() => groundPage(ground));
+    const [from, to] = [[200, 300], [600, 300]];
+    await stroke(page, line(from, to));
+    await page.keyboard.press("Enter");
+    const sent = await drawn(heard.filter((said) => said.type === "drawing").length + 1);
+    for (const name of ["picture", "clean", "ink"]) assert.equal(sent[name]?.mimeType, "image/jpeg", name);
+    // Each place along the line is looked at with the pixels just above and below it: a line is a few pixels wide.
+    const places = along(from, to, 21).flatMap(([x, y]) => [[x, y - 1], [x, y], [x, y + 1]]);
+    // Black and white are both solid along the line.
+    const share = ink === CHALK ? 0.5 : 0.8;
+    const [withNotes, without, alone] = await Promise.all([sent.picture, sent.clean, sent.ink].map((picture) => colours(page, picture, [...places, [400, 500], [900, 200]])));
+    assert.deepEqual(without.size, withNotes.size);
+    assert.deepEqual(alone.size, withNotes.size);
+    const on = (seen) => seen.at.slice(0, places.length);
+    /** For each place along the line, of the three pixels looked at, the one nearest the ink's colour. */
+    const nearest = (seen) => Array.from({ length: places.length / 3 }, (_, i) => on(seen).slice(i * 3, i * 3 + 3).sort((a, b) => Math.abs(a[0] - ink[0]) - Math.abs(b[0] - ink[0]))[0]);
+    assert.ok(most(nearest(withNotes), (colour) => near(colour, ink, 70), share), `the ink is on the page: ${JSON.stringify(nearest(withNotes))}`);
+    assert.ok(on(without).every((colour) => near(colour, pageColour, 12)), `the page without it: ${JSON.stringify(on(without))}`);
+    assert.ok(most(nearest(alone), (colour) => near(colour, ink, 70), share), `the ink alone: ${JSON.stringify(nearest(alone))}`);
+    assert.ok(alone.at.slice(places.length).every((colour) => near(colour, [128, 128, 128], 12)), `grey away from it: ${JSON.stringify(alone.at.slice(places.length))}`);
+    await page.close();
+  }
+});
+
+test("each stroke goes as a shape in the picture's pixels: a closed one a ring, an open one a line, a note its words; none of more than sixteen places", { skip }, async () => {
+  const page = await pencilPage();
+  await stroke(page, ring(await boxOf(page, "Welcome")));
+  await stroke(page, line([100, 400], [500, 460]));
+  await page.keyboard.press("KeyT");
+  await page.waitForFunction(() => window.__talkman.state?.text === true);
+  await page.mouse.click(600, 500);
+  await page.keyboard.type("make this bigger");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  const sent = await drawn();
+  const { size } = await colours(page, sent.picture, []);
+  assert.deepEqual(sent.shapes.map((shape) => [shape.kind, shape.colour, shape.note]), [["ring", "black", undefined], ["line", "black", undefined], ["note", "black", "make this bigger"]]);
+  for (const shape of sent.shapes) {
+    assert.ok(shape.points.length >= 2 && shape.points.length <= 16, `${shape.points.length} places`);
+    assert.ok(shape.points.every(([x, y]) => Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < size[0] && y < size[1]), JSON.stringify(shape.points));
+  }
+  // A line keeps both its ends, and a note is its line of letters from end to end.
+  assert.deepEqual([sent.shapes[1].points[0], sent.shapes[1].points.at(-1)], [[100, 400], [500, 460]]);
+  const [a, b] = sent.shapes[2].points;
+  assert.deepEqual([sent.shapes[2].points.length, a[0], a[1] === b[1], b[0] > a[0] + 50], [2, 600, true, true]);
+  await page.close();
+});
+
+test("a stroke is drawn the same each time it is drawn: in another theme's colours it is drawn again, and back again it is as it was", { skip }, async () => {
+  const page = await pencilPage();
+  await stroke(page, line([100, 300], [400, 340]));
+  await inkIs(page, (now) => now.strokes === 1, "one stroke");
+  const [first] = await strokesDrawn(page);
+  await page.mouse.move(...(await nearBottom(page)));
+  await toolbarIs(page, (bar) => bar?.shown, "the toolbar shows");
+  const pick = async (item) => {
+    if (await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('.menu[data-menu="more"]').hidden)) await tool(page, "more").click();
+    await page.locator("talkman-overlay").locator('.menu [data-item="theme"]').hover();
+    await page.locator("talkman-overlay").locator(`.menu .sub [data-item="${item}"]`).click();
+  };
+  await pick("cyanic");
+  const [cyanic] = await strokesDrawn(page);
+  assert.notEqual(cyanic.href, first.href);
+  assert.ok(near(cyanic.colour, [10, 37, 64], 12), `in Cyanic's marker: ${cyanic.colour}`);
+  await pick("graphite");
+  const [again] = await strokesDrawn(page);
+  assert.equal(again.href, first.href);
+  await page.close();
+});
+
+test("ink takes its colours from the toolbar's theme: Cyanic's marker, and its Send; nothing of the overlay is pink", { skip }, async () => {
+  const page = await pencilOn(async () => {
+    const page = await groundPage("#ffffff", "#111111");
+    await page.evaluate(() => {
+      localStorage.setItem("__talkman_theme", "cyanic");
+      localStorage.setItem("__talkman_shade", "light");
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.__talkman?.state);
+    await page.evaluate(() => {
+      document.body.style.cssText = "margin:0;height:100vh;background:#fff";
+      document.body.insertAdjacentHTML("beforeend", '<div style="position:fixed;left:50%;top:0;width:50%;height:100%;background:#111"></div>');
+    });
+    return page;
+  });
+  await stroke(page, line([100, 300], [400, 340]));
+  await stroke(page, line([800, 300], [1100, 340]));
+  const now = await inkIs(page, (now) => now.strokes === 2 && now.send, "two strokes, and Send");
+  const [marker, chalk] = await strokesDrawn(page);
+  assert.ok(near(marker.colour, [10, 37, 64], 12), `Cyanic's marker: ${marker.colour}`);
+  assert.ok(near(chalk.colour, [233, 247, 255], 12), `Cyanic's chalk: ${chalk.colour}`);
+  // With the toolbar light, Send is marker with words in chalk.
+  assert.equal(now.sendColour, "rgb(10, 37, 64)");
+  assert.equal(now.sendWords, "rgb(233, 247, 255)");
+  await page.keyboard.press("KeyT");
+  await page.waitForFunction(() => window.__talkman.state?.text === true);
+  await page.mouse.click(900, 500);
+  await page.keyboard.type("dark");
+  assert.equal((await notes(page)).entry.colour, "rgb(233, 247, 255)");
+  await page.keyboard.press("Enter");
+  assert.equal((await notes(page)).texts[0].colour, "rgb(233, 247, 255)");
+  const pink = await page.evaluate(() => {
+    const found = [];
+    for (const element of document.querySelector("talkman-overlay").shadowRoot.querySelectorAll("*")) {
+      const style = getComputedStyle(element);
+      for (const name of ["color", "backgroundColor", "fill", "stroke", "caretColor", "borderColor", "outlineColor"]) if (style[name] === "rgb(236, 72, 153)") found.push(`${element.tagName} ${name}`);
+    }
+    return found;
+  });
+  assert.deepEqual(pink, []);
   await page.close();
 });

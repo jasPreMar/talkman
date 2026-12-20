@@ -33,7 +33,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checked, DEFAULT_KEYS, type Keys, load, save } from "./keys.ts";
-import { describeAll, takenAll, takenComments, type Mark, takenMarks, type Pointed } from "./pointed.ts";
+import { describeAll, type Shape, takenAll, takenComments, type Mark, takenMarks, takenShapes, type Pointed } from "./pointed.ts";
 import { all, folderOf, forSites, nearest, portOf, remove, write } from "./running.ts";
 import { folderFor, Sites, type Tweaks } from "./site.ts";
 
@@ -88,8 +88,13 @@ export type State = {
  */
 export type At = { path: string; lines: [from: number, to: number][]; written: boolean; early?: boolean; piece?: number };
 
-/** What a page drew: a picture of itself with the notes on it, when one could be taken, and what each note was drawn round or on. */
-export type Drawing = { picture: { data: string; mimeType: string } | null; marks: Mark[] };
+/** A picture a page sends: the picture itself in base64, and what kind it is. */
+export type Picture = { data: string; mimeType: string };
+/**
+ * What a page drew: a picture of itself with the notes on it, the same without them, and the notes alone,
+ * each when it could be taken; where each stroke is; and what each note was drawn round or on.
+ */
+export type Drawing = { picture: Picture | null; clean: Picture | null; ink: Picture | null; shapes: Shape[]; marks: Mark[] };
 /** The tools, of which one is on at a time. With "point" nothing of the mode's is over the page; "inspect" is pointing; "pencil" draws notes. */
 export const TOOLS = ["point", "inspect", "pencil", "text", "comment"] as const;
 export type Tool = (typeof TOOLS)[number];
@@ -125,8 +130,8 @@ const MOST_LINES = 200;
 const MOST_LINE = 400;
 /** The most a page may say at once. */
 const MAX_BYTES = 100_000;
-/** The most a drawing may be: it carries a picture of the page. */
-const MAX_DRAWN = 4_000_000;
+/** The most a drawing may be: it carries three pictures of the page. */
+const MAX_DRAWN = 8_000_000;
 /** A picture as a page sends it: what kind, and the picture itself in base64. */
 const PICTURE = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
 /** The most a page of a site may send of itself: its picture is the whole page. */
@@ -524,14 +529,18 @@ export class Channel {
         }
       }
       if (long) return end(400, "Too long.");
-      let sent: { picture?: unknown; marks?: unknown; asked?: unknown } | null = null;
+      let sent: { picture?: unknown; clean?: unknown; ink?: unknown; shapes?: unknown; marks?: unknown; asked?: unknown } | null = null;
       try {
         sent = JSON.parse(raw);
       } catch {}
       if (!sent || typeof sent !== "object") return end(400, "Not understood.");
-      // What is no picture is left out, and the rest still goes: what was drawn over says the most.
-      const found = typeof sent.picture === "string" ? PICTURE.exec(sent.picture) : null;
-      const drawing: Drawing = { picture: found ? { data: found[2], mimeType: found[1] } : null, marks: takenMarks(sent.marks) };
+      // What is no picture is left out, and the rest still goes: what was drawn over says the most. A page
+      // from before there were three pictures sends only the first, and no shapes.
+      const pictureOf = (given: unknown): Picture | null => {
+        const found = typeof given === "string" ? PICTURE.exec(given) : null;
+        return found ? { data: found[2], mimeType: found[1] } : null;
+      };
+      const drawing: Drawing = { picture: pictureOf(sent.picture), clean: pictureOf(sent.clean), ink: pictureOf(sent.ink), shapes: takenShapes(sent.shapes), marks: takenMarks(sent.marks) };
       // A drawing that was asked for goes to whoever asked, with what was said. One nobody waits for any
       // longer is not taken, and the page keeps its ink.
       if (sent.asked !== undefined) {

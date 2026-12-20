@@ -22,8 +22,8 @@ import { join, relative } from "node:path";
 import { ended, note, recovered, went } from "./outcome.ts";
 import { settingsFile } from "./keys.ts";
 import { usedOf } from "./usage.ts";
-import { Channel, type Drawing, PORT, type Said } from "./page.ts";
-import { type Comment, describeComments, describeMarks, type Mark } from "./pointed.ts";
+import { Channel, type Drawing, type Picture, PORT, type Said } from "./page.ts";
+import { type Comment, describeComments, describeMarks, describeShapes, type Mark, type Shape } from "./pointed.ts";
 import { fileOf } from "./paths.ts";
 import { rangesOf } from "./lines.ts";
 import { lineTools } from "./linetools.ts";
@@ -641,26 +641,40 @@ export default function talkman(pi: ExtensionAPI): void {
       notice(ctx.ui, `Press the keys to hold for pointing on the page, then Save there. Now: ${now}.`, "info");
     },
   });
-  // The pencil: a page sends a picture of itself with notes drawn on it, and what each note was drawn round
-  // or on. The model is given them as one message, and the drawing is itself what is asked. The picture goes
-  // only when there is one and the model in use is listed as taking pictures: what was drawn over, which says
-  // where each thing is written, goes either way.
-  const DRAWN_WITH = "Notes are drawn on the page in pink. Do what they ask.";
+  // The pencil: a page sends pictures of itself, with the notes drawn on it, without them, and the notes
+  // alone; where each stroke is; and what each note was drawn round or on. The model is given them as one
+  // message, and the drawing is itself what is asked. The pictures go only when there are some and the model
+  // in use is listed as taking pictures: where each stroke is, and what was drawn over, which says where each
+  // thing is written, go either way. Ink is white on what is dark and black on what is light, so
+  // its colour alone does not pick it out of the page: the page without it, and it alone, do.
+  const DRAWN_WITH = "Notes are drawn on the page by hand, in white on what is dark and black on what is light. Do what they ask.";
   const DRAWN_WITHOUT = "Notes were drawn on the page.";
+  /** The pictures of a drawing, in the order they are given, each with the words that say what it is. */
+  const PICTURES = [["picture", "the page with the notes"], ["clean", "the page without them"], ["ink", "the notes alone"]] as const;
+  /** The pictures of a drawing there are, in their order, and the line that says what they are. */
+  function picturesOf(sketch: Partial<Drawing>): { images: Picture[]; line: string | null } {
+    const there = PICTURES.filter(([name]) => sketch[name]);
+    const images = there.map(([name]) => sketch[name] as Picture);
+    const words = there.map(([, words]) => words);
+    const line = !words.length ? null : words.length === 1 ? `The picture is ${words[0]}.` : `Pictures, in order: ${words.join(", ")}.`;
+    return { images, line };
+  }
   /** The words of the drawing last given to pi: they are said to the panel here, and not again as something asked. */
   let drawnWords: string | null = null;
   function sendDrawing(said: Said, ctx: ExtensionContext) {
     const lines = describeMarks((said.marks ?? []) as Mark[]);
-    const given = said.picture as { data: string; mimeType: string } | null;
+    const shapes = describeShapes(((said.shapes ?? []) as Shape[]));
+    const given = picturesOf(said as Partial<Drawing>);
     const takes = ctx.model?.input?.includes("image") === true;
-    const picture = given && takes ? given : null;
-    if (!picture && !lines) return notice(ctx.ui, given ? "This model takes no pictures, and nothing on the page was drawn over. Nothing was sent." : "The picture could not be taken, and nothing on the page was drawn over. Nothing was sent.", "warning");
+    const { images, line } = takes ? given : { images: [], line: null };
+    const had = given.images.length > 0;
+    if (!images.length && !lines && !shapes) return notice(ctx.ui, had ? "This model takes no pictures, and nothing on the page was drawn over. Nothing was sent." : "The picture could not be taken, and nothing on the page was drawn over. Nothing was sent.", "warning");
     channel.log("asked", "Sent a drawing.");
-    if (!picture) notice(ctx.ui, `${given ? "This model takes no pictures." : "The picture could not be taken."} pi was told what was drawn over.`, "warning");
+    if (!images.length) notice(ctx.ui, `${had ? "This model takes no pictures." : "The picture could not be taken."} pi was told what was drawn over.`, "warning");
     for (const one of lines?.split("\n") ?? []) channel.log("pointed", one);
-    const words = [picture ? DRAWN_WITH : DRAWN_WITHOUT, ...(lines ? [lines] : [])].join("\n");
+    const words = [...(images.length ? [DRAWN_WITH, line!] : [DRAWN_WITHOUT]), ...(shapes ? [shapes] : []), ...(lines ? [lines] : [])].join("\n");
     drawnWords = words;
-    const content = picture ? [{ type: "text" as const, text: words }, { type: "image" as const, data: picture.data, mimeType: picture.mimeType }] : words;
+    const content = images.length ? [{ type: "text" as const, text: words }, ...images.map((one) => ({ type: "image" as const, data: one.data, mimeType: one.mimeType }))] : words;
     // While pi works, the drawing is what it does next.
     pi.sendUserMessage(content, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
   }
@@ -679,7 +693,7 @@ export default function talkman(pi: ExtensionAPI): void {
   // What is pointed at is put ahead of what is asked, typed or spoken, at the start of a run or within one.
   // Ink on the page goes with what is asked next, typed or spoken, as one message, and the page then rubs it
   // out: nobody has to press Send. What was drawn over goes always, the picture when the model takes pictures.
-  const ALONG_WITH = "Notes are drawn on the page in pink, and go with what is asked.";
+  const ALONG_WITH = "Notes are drawn on the page by hand, in white on what is dark and black on what is light, and go with what is asked.";
   const ALONG_WITHOUT = "Notes were drawn on the page, and go with what is asked.";
   /**
    * The drawing that last went with something asked, and those words. A voice that goes on speaking asks the
@@ -706,14 +720,17 @@ export default function talkman(pi: ExtensionAPI): void {
     if (!on || !words) return { action: "continue" as const };
     const sketch = await sketchFor(event.text.trim());
     const drawn = sketch ? describeMarks(sketch.marks) : null;
-    const picture = sketch?.picture && ctx.model?.input?.includes("image") === true ? sketch.picture : null;
-    if (sketch?.picture && !picture) notice(ctx.ui, "This model takes no pictures. pi was told what was drawn over.", "warning");
+    const shapes = sketch ? describeShapes(sketch.shapes ?? []) : null;
+    const given = sketch ? picturesOf(sketch) : { images: [], line: null };
+    const takes = ctx.model?.input?.includes("image") === true;
+    const { images, line: told } = takes ? given : { images: [], line: null };
+    if (given.images.length && !takes) notice(ctx.ui, "This model takes no pictures. pi was told what was drawn over.", "warning");
     const page = pageLine();
-    if (!page && !line && !drawn && !picture) return { action: "continue" as const };
+    if (!page && !line && !drawn && !shapes && !images.length) return { action: "continue" as const };
     for (const one of [...(line?.split("\n") ?? []), ...(drawn?.split("\n") ?? [])]) channel.log("pointed", one);
-    const along = drawn || picture ? [picture ? ALONG_WITH : ALONG_WITHOUT, ...(drawn ? [drawn] : [])] : [];
+    const along = drawn || shapes || images.length ? [...(images.length ? [ALONG_WITH, told!] : [ALONG_WITHOUT]), ...(shapes ? [shapes] : []), ...(drawn ? [drawn] : [])] : [];
     const text = [...(page ? [page] : []), ...(line ? [line] : []), ...along, event.text].join("\n");
-    return { action: "transform" as const, text, ...(picture ? { images: [...(event.images ?? []), { type: "image" as const, data: picture.data, mimeType: picture.mimeType }] } : {}) };
+    return { action: "transform" as const, text, ...(images.length ? { images: [...(event.images ?? []), ...images.map((one) => ({ type: "image" as const, data: one.data, mimeType: one.mimeType }))] } : {}) };
   });
 
   pi.registerCommand("undo", { description: "Take back the last change Talkman mode made, without asking the model", handler: async (_args, ctx) => go("undo", ctx) });
