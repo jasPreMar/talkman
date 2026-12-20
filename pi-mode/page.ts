@@ -396,6 +396,10 @@ export class Channel {
     if (tweaks.bad && this.bad.get(tweaks.host) !== tweaks.bad) this.log("trouble", `${tweaks.host}/changes.json cannot be read: ${tweaks.bad}`);
     if (tweaks.bad) this.bad.set(tweaks.host, tweaks.bad);
     else this.bad.delete(tweaks.host);
+    const dials = `${tweaks.host}/dials.json`;
+    if (tweaks.dialsBad && this.bad.get(dials) !== tweaks.dialsBad) this.log("trouble", `${dials} cannot be read: ${tweaks.dialsBad}`);
+    if (tweaks.dialsBad) this.bad.set(dials, tweaks.dialsBad);
+    else this.bad.delete(dials);
     for (const page of this.listening) page.write(`event: tweaks\ndata: ${JSON.stringify(tweaks)}\n\n`);
   }
 

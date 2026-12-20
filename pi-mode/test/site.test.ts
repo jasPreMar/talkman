@@ -66,9 +66,9 @@ test("a site's tweaks are read: its stylesheet and its changes", () => {
   sites.ensure("example.com");
   writeFileSync(join(dir, "example.com", "tweaks.css"), "h1 { color: red; }");
   writeFileSync(join(dir, "example.com", "changes.json"), JSON.stringify([{ select: "h1", text: "Hi" }]));
-  assert.deepEqual(sites.tweaks("example.com"), { host: "example.com", css: "h1 { color: red; }", changes: [{ select: "h1", text: "Hi" }] });
+  assert.deepEqual(sites.tweaks("example.com"), { host: "example.com", css: "h1 { color: red; }", changes: [{ select: "h1", text: "Hi" }], dials: [] });
   // A site with no folder has none.
-  assert.deepEqual(sites.tweaks("other.com"), { host: "other.com", css: "", changes: [] });
+  assert.deepEqual(sites.tweaks("other.com"), { host: "other.com", css: "", changes: [], dials: [] });
 });
 
 test("changes that cannot be read keep the last that could, and say why", () => {
@@ -87,6 +87,23 @@ test("changes that cannot be read keep the last that could, and say why", () => 
   const mended = sites.tweaks("example.com");
   assert.deepEqual(mended.changes, []);
   assert.equal("bad" in mended, false);
+});
+
+test("a site's dials are read with its tweaks; dials that cannot be read keep the last that could, and say why", () => {
+  const dir = folder();
+  const sites = new Sites(dir);
+  sites.ensure("example.com");
+  // No dials file is made with the others: until there are dials there is none.
+  assert.equal(existsSync(join(dir, "example.com", "dials.json")), false);
+  const group = { id: "title", title: "Title", controls: { size: { type: "slider", var: "--tm-title-size", value: 40, min: 16, max: 96, unit: "px" } } };
+  writeFileSync(join(dir, "example.com", "dials.json"), JSON.stringify([group]));
+  assert.deepEqual(sites.tweaks("example.com").dials, [group]);
+  writeFileSync(join(dir, "example.com", "dials.json"), JSON.stringify([{ ...group, id: "Bad Id" }]));
+  const broken = sites.tweaks("example.com");
+  assert.deepEqual(broken.dials, [group]);
+  assert.match(broken.dialsBad ?? "", /id/);
+  writeFileSync(join(dir, "example.com", "dials.json"), "[]");
+  assert.equal("dialsBad" in sites.tweaks("example.com"), false);
 });
 
 test("the picture of a page is written into its site's folder, and cut short when long", () => {
@@ -115,7 +132,10 @@ test("a change to a site's stylesheet or changes is heard, once, with the site's
   writeFileSync(join(dir, "example.com", "changes.json"), "[]");
   await eventually(() => heard.length);
   await new Promise((done) => setTimeout(done, 150));
-  assert.deepEqual(heard, [{ host: "example.com", css: "h1 { color: red; }", changes: [] }]);
+  assert.deepEqual(heard, [{ host: "example.com", css: "h1 { color: red; }", changes: [], dials: [] }]);
+  // Its dials too.
+  writeFileSync(join(dir, "example.com", "dials.json"), "[]\n");
+  assert.ok(await eventually(() => heard.length === 2));
   // A site whose folder is made after the watching began is heard too.
   sites.ensure("new.example");
   writeFileSync(join(dir, "new.example", "tweaks.css"), "p { margin: 0; }");
