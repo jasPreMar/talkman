@@ -553,3 +553,18 @@ test("a parent with its own SIGINT handler: the child is ended and its folder re
 test("a parent killed with SIGKILL leaves a child that ends by itself and takes its folder with it", async () => {
   await parentSignalled("SIGKILL");
 });
+
+test("each file is shown with the one line that imports Talkman's useDialKit into it, changed or not", () => {
+  const ask = askOf({
+    cwd: "/app",
+    words: "w",
+    files: [
+      { path: "/app/app/card.tsx", before: "a\n", after: "b\n", from: "../talkman-dials" },
+      { path: "/app/talkman-page.tsx", before: "c\n", after: "c\n", from: "./talkman-dials" },
+    ],
+  });
+  assert.match(ask, /File: app\/card\.tsx\n\nImport line for this file: import \{ useDialKit \} from "\.\.\/talkman-dials";\n\nBefore:/);
+  assert.match(ask, /File: talkman-page\.tsx\n\nImport line for this file: import \{ useDialKit \} from "\.\/talkman-dials";\n\n```\nc\n```/);
+  assert.match(DIAL_RULES, /with the import line given for that file, exactly as given/);
+  assert.doesNotMatch(DIAL_RULES, /from "dialkit";/);
+});

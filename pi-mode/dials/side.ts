@@ -33,14 +33,16 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Change } from "../steps.ts";
 import type { Handed } from "./agent.ts";
+import { importLine } from "./setup.ts";
 
 /**
  * What a side agent is asked. `files` are the files it may add dials to, each as it was before the request and
- * as it is now; one the request did not change has the same text for both. `earlier` is each file that had
+ * as it is now; one the request did not change has the same text for both. `from` is where the file imports
+ * Talkman's useDialKit from, given to the model as the line to write. `earlier` is each file that had
  * dials up before, with them in, for the agent to carry over. `about` is what the designer said of the dials
  * themselves.
  */
-export type Asked = { cwd: string; words: string; files: { path: string; before: string | null; after: string }[]; earlier?: { path: string; text: string }[]; about?: string; root?: string; provider?: string; model?: string };
+export type Asked = { cwd: string; words: string; files: { path: string; before: string | null; after: string; from?: string }[]; earlier?: { path: string; text: string }[]; about?: string; root?: string; provider?: string; model?: string };
 /**
  * What happened. `started` is whether pi answered the prompt; `exit` its exit code, null when it was ended by
  * a signal or never ran. `timedOut` is whether it was ended for taking too long. `edits` counts the edits it
@@ -101,10 +103,11 @@ export function askOf(asked: Asked): string {
   }
   const changed = asked.files.filter((file) => file.before !== file.after);
   const kept = asked.files.filter((file) => file.before === file.after);
-  const files = changed.map((file) => [`File: ${name(file.path)}`, file.before === null ? "Before: the file did not exist." : `Before:\n${fenced(file.before)}`, `After:\n${fenced(file.after)}`].join("\n\n"));
+  const line = (file: Asked["files"][number]) => (file.from ? [`Import line for this file: ${importLine(file.from)}`] : []);
+  const files = changed.map((file) => [`File: ${name(file.path)}`, ...line(file), file.before === null ? "Before: the file did not exist." : `Before:\n${fenced(file.before)}`, `After:\n${fenced(file.after)}`].join("\n\n"));
   const parts = [`The designer asked: ${asked.words}`];
   parts.push(changed.length ? `The change made for it touched these files:\n\n${files.join("\n\n")}` : "No file was changed for it.");
-  if (kept.length) parts.push(`${changed.length ? "These files were not changed by it" : "The files as they are"}:\n\n${kept.map((file) => `File: ${name(file.path)}\n\n${fenced(file.after)}`).join("\n\n")}`);
+  if (kept.length) parts.push(`${changed.length ? "These files were not changed by it" : "The files as they are"}:\n\n${kept.map((file) => [`File: ${name(file.path)}`, ...line(file), fenced(file.after)].join("\n\n")).join("\n\n")}`);
   if (asked.earlier?.length) parts.push(`Dials the designer already has, from earlier requests. Each file is shown as it was with those dials in it:\n\n${asked.earlier.map((file) => `File: ${name(file.path)}\n\n${fenced(file.text)}`).join("\n\n")}`);
   if (asked.about) parts.push(`About the dials themselves, the designer said: ${asked.about}`);
   return parts.join("\n\n");

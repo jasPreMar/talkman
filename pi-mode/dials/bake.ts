@@ -1,8 +1,8 @@
 // Dials in one strict shape, checked and baked by reading the text, never by asking a model.
 //
 // The side agent may add one `const NAME = useDialKit("Title", { ... }, { id: "talkman:..." })` to a component,
-// read each value as `NAME.key` or `NAME.folder.key`, import `useDialKit` from dialkit, and give the file
-// "use client" as its first line. `check` says whether a file kept to that. `bake` puts the dialled values in
+// read each value as `NAME.key` or `NAME.folder.key`, import `useDialKit` from Talkman's mount file by the one
+// line it is given for the file, and give the file "use client" as its first line. `check` says whether a file kept to that. `bake` puts the dialled values in
 // place of the reads and takes the rest away again, so nothing of DialKit is left.
 //
 // The text is read by one small scanner that knows code, strings, a template's text and what is inside its
@@ -466,6 +466,14 @@ function imports(ts: Token[]): Import[] {
 }
 
 const fromDialkit = (imp: Import) => imp.module === "dialkit" || imp.module.startsWith("dialkit/");
+/** A relative path to Talkman's mount file, by its name, with or without its ending. */
+const toMount = (module: string) => module.startsWith(".") && /(^|\/)talkman-dials(\.[cm]?[jt]sx?)?$/.test(module);
+/**
+ * Where Talkman's useDialKit may come from. With `from`, only from there: the import the side agent was given
+ * for the file. Without, from the mount by any path, or from DialKit itself, as a session before the mount had
+ * its own hook wrote it: a file already up is read so, to be baked whatever it was.
+ */
+const sourceOf = (from: string | undefined) => (imp: Import) => (from === undefined ? fromDialkit(imp) || toMount(imp.module) : imp.module === from);
 
 /** The calls `useDialKit(...)` in code, as the index of the name and of the parenthesis that closes the call. */
 function callsOf(ts: Token[]): { k: number; close: number }[] {
@@ -489,7 +497,7 @@ function directive(ts: Token[], text: string): [number, number] | null {
  * Reads the dialled file against the strict shape. The cuts are what baking takes away whatever the values.
  * A refusal puts in `stop` where in the dialled text it gave up, and the cause when that is not the refusal.
  */
-function shape(plain: string, dialled: string, stop: Stop = {}): Shape | string {
+function shape(plain: string, dialled: string, stop: Stop = {}, from?: string): Shape | string {
   const templates: Template[] = [];
   // A file that cannot be read says where reading stopped even in the few words: what was found is in `stop`.
   const ts = tokenize(dialled, templates, stop);
@@ -513,7 +521,11 @@ function shape(plain: string, dialled: string, stop: Stop = {}): Shape | string 
   if (names(ts, "useDialKitController") > names(pts, "useDialKitController")) return no("useDialKitController was used", ts.find((tok) => word(tok, "useDialKitController")));
 
   // The import of useDialKit, and that every other useDialKit in the code is a call.
-  const dialImports = imports(ts).filter(fromDialkit);
+  const ours = sourceOf(from);
+  const named = (imp: Import) => imp.specs.some((spec) => spec.imported === "useDialKit" || spec.local === "useDialKit");
+  // Talkman's useDialKit and DialKit's own cannot both be in one file under the one name.
+  if (from !== undefined && imports(pts).some((imp) => fromDialkit(imp) && named(imp))) return no("the file already uses DialKit's own useDialKit");
+  const dialImports = imports(ts).filter(named);
   const specAt = new Map<number, { imp: Import; spec: Spec }>();
   for (const imp of dialImports) for (const spec of imp.specs) if (spec.imported === "useDialKit" || spec.local === "useDialKit") specAt.set(spec.end, { imp, spec });
   const calls = callsOf(ts);
@@ -524,9 +536,11 @@ function shape(plain: string, dialled: string, stop: Stop = {}): Shape | string 
     if (!named) return no("useDialKit is used other than as useDialKit(...)", ts[k]);
   }
   const own = [...specAt.values()];
-  if (own.length !== 1) return own.length ? no("useDialKit is imported more than once", ts[own[1].imp.at]) : no("useDialKit is not imported from dialkit", ts[calls[0]?.k ?? -1]);
+  const where = from === undefined ? "Talkman's file" : `"${from}"`;
+  if (own.length !== 1) return own.length ? no("useDialKit is imported more than once", ts[own[1].imp.at]) : no(`useDialKit is not imported from ${where}`, ts[calls[0]?.k ?? -1]);
   const [{ imp, spec }] = own;
-  if (spec.imported !== "useDialKit" || spec.local !== "useDialKit" || spec.typed || imp.typeOnly) return no("useDialKit is not imported from dialkit under its own name", ts[imp.at]);
+  if (!ours(imp)) return no(`useDialKit is imported from "${imp.module}", not from ${where}`, ts[imp.at]);
+  if (spec.imported !== "useDialKit" || spec.local !== "useDialKit" || spec.typed || imp.typeOnly) return no(`useDialKit is not imported from ${where} under its own name`, ts[imp.at]);
 
   // The calls written by hand are the ones the step's file already had, read as code.
   const handwritten = new Map<string, number>();
@@ -534,16 +548,16 @@ function shape(plain: string, dialled: string, stop: Stop = {}): Shape | string 
     const text = plain.slice(pts[call.k].s, pts[call.close].e);
     handwritten.set(text, (handwritten.get(text) ?? 0) + 1);
   }
-  const ours: typeof calls = [];
+  const added: typeof calls = [];
   for (const call of calls) {
     const text = dialled.slice(ts[call.k].s, ts[call.close].e);
     const left = handwritten.get(text) ?? 0;
     if (left > 0) handwritten.set(text, left - 1);
-    else ours.push(call);
+    else added.push(call);
   }
-  if (!ours.length) return no("no useDialKit with a talkman: id was added");
+  if (!added.length) return no("no useDialKit with a talkman: id was added");
 
-  for (const { k, close } of ours) {
+  for (const { k, close } of added) {
     if (is(ts[k - 2], "}") || is(ts[k - 2], "]")) return no("the values of useDialKit are destructured", ts[k]);
     const nameTok = ts[k - 2];
     if (!is(ts[k - 1], "=") || nameTok?.t !== "name" || !word(ts[k - 3], "const")) return no("useDialKit is not kept as const NAME = useDialKit(...)", ts[k]);
@@ -621,7 +635,7 @@ function shape(plain: string, dialled: string, stop: Stop = {}): Shape | string 
   }
 
   // The import goes when no call is left to use it; only useDialKit is taken out of it.
-  if (calls.length === ours.length) {
+  if (calls.length === added.length) {
     const at = imp.specs.indexOf(spec);
     if (imp.specs.length === 1 && imp.defaultAt >= 0) cuts.push({ s: ts[imp.defaultAt].e, e: ts[imp.close].e, text: "" });
     else if (imp.specs.length === 1) cuts.push(wholeLines(dialled, ts[imp.at].s, ts[imp.end].e));
@@ -631,12 +645,12 @@ function shape(plain: string, dialled: string, stop: Stop = {}): Shape | string 
 
   // "use client" may be added only as the first statement, and only to a file the server does not need.
   const said = (tokens: Token[]) => tokens.filter((tok) => tok.t === "str" && tok.v === "use client").length;
-  const added = said(ts) - said(pts);
+  const saidMore = said(ts) - said(pts);
   const first = directive(ts, dialled);
-  const client = added > 0;
+  const client = saidMore > 0;
   if (client) {
     const saying = ts.filter((tok) => tok.t === "str" && tok.v === "use client").at(-1);
-    if (added > 1 || !first || directive(pts, plain)) return no(`"use client" was added somewhere other than the first statement`, saying);
+    if (saidMore > 1 || !first || directive(pts, plain)) return no(`"use client" was added somewhere other than the first statement`, saying);
     const server = ts.find((tok, k) => tok.t === "str" && SERVER_ONLY.has(tok.v) && (word(ts[k - 1], "from") || word(ts[k - 1], "import")));
     if (server) return no(`"use client" was added to a file that imports ${server.v}`, server);
     if (asyncDefault(ts)) return no(`"use client" was added to a file whose default export is async`, saying);
@@ -706,7 +720,7 @@ function clean(out: string, panels: Panel[], edits: Edit[]): boolean {
   if (!ts) return false;
   const calls = callsOf(ts);
   if (calls.some(({ k, close }) => ts.slice(k, close).some((tok) => tok.t === "str" && tok.v.startsWith("talkman:")))) return false;
-  const imported = imports(ts).some((imp) => fromDialkit(imp) && imp.specs.some((spec) => spec.local === "useDialKit" && !spec.typed));
+  const imported = imports(ts).some((imp) => (fromDialkit(imp) || toMount(imp.module)) && imp.specs.some((spec) => spec.local === "useDialKit" && !spec.typed));
   if (!imported && ts.some((tok) => word(tok, "useDialKit"))) return false;
   const moved = (pos: number) => pos + edits.filter((edit) => edit.e <= pos).reduce((sum, edit) => sum + edit.text.length - (edit.e - edit.s), 0);
   for (const { dial, block } of panels) {
@@ -721,10 +735,14 @@ function lineAt(text: string, at: number): number {
   return text.slice(0, at).split("\n").length;
 }
 
-export function check(plain: string, dialled: string): Checked {
+/**
+ * Whether a file the side agent dialled keeps to the strict shape. `from` is where its useDialKit must be
+ * imported from: the line it was given for the file. Without it, a file already up is read as `bake` reads it.
+ */
+export function check(plain: string, dialled: string, from?: string): Checked {
   try {
     const stop: Stop = {};
-    const got = shape(plain, dialled, stop);
+    const got = shape(plain, dialled, stop, from);
     if (typeof got === "string") {
       // Reading stopped: its line is in the reason already, and what was found is added. Otherwise the line is.
       const line = stop.at === undefined || stop.inStep ? undefined : lineAt(dialled, stop.at);

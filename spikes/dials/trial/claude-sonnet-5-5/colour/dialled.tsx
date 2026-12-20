@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useDialKit } from "dialkit";
+import { useDialKit } from "../talkman-dials";
 
 export function Buy({ label }: { label: string }) {
   const dials = useDialKit("Buy Button", {

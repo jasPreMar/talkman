@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bake, check } from "../../pi-mode/dials/bake.ts";
+import { importOf } from "../../pi-mode/dials/setup.ts";
 import { makeDials } from "../../pi-mode/dials/side.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -131,7 +132,7 @@ for (const one of CASES) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, after);
   const began = Date.now();
-  await makeDials({ cwd, words: one.words, files: [{ path: one.path, before: one.before, after }], provider, model }, new AbortController().signal);
+  await makeDials({ cwd, words: one.words, files: [{ path: one.path, before: one.before, after, from: importOf(join(cwd, one.path), join(cwd, "talkman-dials.tsx")) }], provider, model }, new AbortController().signal);
   const seconds = Math.round((Date.now() - began) / 100) / 10;
   const dialled = readFileSync(file, "utf8");
   rmSync(cwd, { recursive: true, force: true });
@@ -144,7 +145,7 @@ for (const one of CASES) {
 
   const result = { case: one.name, words: one.words, seconds, edited: dialled !== after };
   if (result.edited) {
-    const checked = check(after, dialled);
+    const checked = check(after, dialled, importOf(join(cwd, one.path), join(cwd, "talkman-dials.tsx")));
     result.shape = checked.ok ? "kept" : `broken: ${checked.why}`;
     if (checked.ok) {
       result.dials = checked.dials.map((dial) => `${dial.id}: ${dial.paths.join(", ")}`);

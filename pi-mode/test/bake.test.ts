@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bake, check, heard, lineIn } from "../dials/bake.ts";
+import { bake, check as checkAny, heard, lineIn } from "../dials/bake.ts";
+
+/** The one import line the side agent is given for these files: they sit beside Talkman's mount file. */
+const FROM = "./talkman-dials";
+/** The check as the side agent's work is judged: with the import the file was given. */
+const check = (plain: string, dialled: string, from = FROM) => checkAny(plain, dialled, from);
 
 // A file as a step left it, and the same file with a panel of dials added by the side agent.
 const PLAIN = `import { Shell } from "./shell";
@@ -16,7 +21,7 @@ export function Card() {
 
 const CALL = `const p = useDialKit("Card", { radius: [16, 0, 64], tint: "#ff5500", on: true, motion: { type: "spring", visualDuration: 0.3, bounce: 0.2 }, shadow: { blur: [24, 0, 100] } }, { id: "talkman:card" });`;
 
-const DIALLED = `import { useDialKit } from "dialkit";
+const DIALLED = `import { useDialKit } from "./talkman-dials";
 import { Shell } from "./shell";
 
 export function Card() {
@@ -125,7 +130,7 @@ test("bake changes only whole reads in code, never a longer key or text that loo
   return <div>p.radius</div>;
 }
 `;
-  const dialled = `import { useDialKit } from "dialkit";
+  const dialled = `import { useDialKit } from "./talkman-dials";
 export function Tile() {
   const p = useDialKit("Tile", { radius: 8, radiusLarge: 24 }, { id: "talkman:tile" });
   // p.radius is the small one
@@ -146,9 +151,10 @@ export function Tile() {
   assert.equal(bake(plain, dialled, { "talkman:tile": { radius: 12, radiusLarge: 40 } }), baked);
 });
 
-test("bake keeps the other names imported from dialkit", () => {
+test("bake keeps what else the file imports from dialkit", () => {
   const plain = PLAIN.replace(`import { Shell }`, `import { DialRoot } from "dialkit";\nimport { Shell }`);
-  const dialled = DIALLED.replace(`import { useDialKit } from "dialkit";`, `import { DialRoot, useDialKit } from "dialkit";`);
+  const dialled = DIALLED.replace(`import { Shell }`, `import { DialRoot } from "dialkit";\nimport { Shell }`);
+  assert.equal(check(plain, dialled).ok, true);
   const baked = BAKED.replace(`import { Shell }`, `import { DialRoot } from "dialkit";\nimport { Shell }`);
   assert.equal(bake(plain, dialled, VALUES), baked);
 });
@@ -170,7 +176,7 @@ test("a panel, or a dial, with no value told bakes with the value its own config
 test("text, colour and select start at their default; a select with none written and no value cannot be baked", () => {
   const plain = `export function Tag() {\n  return <b title="b" data-c="#000">Hi</b>;\n}\n`;
   const config = (select: string) => `{ label: { type: "text", default: "Hi" }, ink: { type: "color", default: "#000" }, pick: ${select} }`;
-  const dialled = (select: string) => `import { useDialKit } from "dialkit";\nexport function Tag() {\n  const t = useDialKit("Tag", ${config(select)}, { id: "talkman:tag" });\n  return <b title={t.pick} data-c={t.ink}>{t.label}</b>;\n}\n`;
+  const dialled = (select: string) => `import { useDialKit } from "./talkman-dials";\nexport function Tag() {\n  const t = useDialKit("Tag", ${config(select)}, { id: "talkman:tag" });\n  return <b title={t.pick} data-c={t.ink}>{t.label}</b>;\n}\n`;
   assert.equal(bake(plain, dialled(`{ type: "select", options: ["a", "b"], default: "b" }`), {}), `export function Tag() {\n  return <b title={"b"} data-c={"#000"}>{"Hi"}</b>;\n}\n`);
   assert.equal(bake(plain, dialled(`{ type: "select", options: ["a", "b"] }`), {}), null);
   assert.notEqual(bake(plain, dialled(`{ type: "select", options: ["a", "b"] }`), { "talkman:tag": { pick: "a" } }), null);
@@ -191,7 +197,7 @@ test("bake gives null when the file is not in shape", () => {
 });
 
 test("bake keeps a negative number or a spring a valid expression where it lands", () => {
-  const dialled = `import { useDialKit } from "dialkit";
+  const dialled = `import { useDialKit } from "./talkman-dials";
 
 export function Move() {
   const p = useDialKit("Move", { x: [0, -50, 50], spring: { type: "spring", visualDuration: 0.3, bounce: 0.2 } }, { id: "talkman:move" });
@@ -205,18 +211,42 @@ export function Move() {
   assert.match(out, /left: 2 \*\* \(-5\), width: \(-5\)\.toFixed\(1\)/);
 });
 
-test("a useDialKit written by hand is not counted, not checked and left in place", () => {
+test("a file that uses DialKit's own useDialKit is refused, since Talkman's would have its name", () => {
   const mine = `export function Mine() {
   const m = useDialKit("Mine", { size: 3 });
   return <i>{m.size}</i>;
 }
 `;
   const plain = `import { useDialKit } from "dialkit";\n${PLAIN}\n${mine}`;
-  const dialled = `import { useDialKit } from "dialkit";\n${DIALLED.replace(`import { useDialKit } from "dialkit";\n`, "")}\n${mine}`;
-  const got = check(plain, dialled);
+  refused(`import { useDialKit } from "dialkit";\n${DIALLED}\n${mine}`, /already uses DialKit's own useDialKit/, plain);
+});
+
+test("a file from a session before the mount had its hook, its useDialKit from dialkit, still bakes; one written by hand beside it is left in place", () => {
+  const mine = `export function Mine() {
+  const m = useDialKit("Mine", { size: 3 });
+  return <i>{m.size}</i>;
+}
+`;
+  const old = DIALLED.replace(`from "./talkman-dials"`, `from "dialkit"`);
+  assert.equal(bake(PLAIN, old, VALUES), BAKED);
+  assert.deepEqual(checkAny(PLAIN, old).ok, true, "read as a file already up");
+  assert.equal(check(PLAIN, old).ok, false, "never taken from the side agent");
+  const plain = `import { useDialKit } from "dialkit";\n${PLAIN}\n${mine}`;
+  const dialled = `import { useDialKit } from "dialkit";\n${old.replace(`import { useDialKit } from "dialkit";\n`, "")}\n${mine}`;
+  const got = checkAny(plain, dialled);
   assert.equal(got.ok, true, JSON.stringify(got));
   assert.deepEqual(got.ok && got.dials.map((dial) => dial.id), ["talkman:card"]);
   assert.equal(bake(plain, dialled, VALUES), `import { useDialKit } from "dialkit";\n${BAKED}\n${mine}`);
+});
+
+test("check takes Talkman's useDialKit only from the line given for the file", () => {
+  const from = (line: string) => swap(`import { useDialKit } from "./talkman-dials";`, line);
+  assert.equal(check(PLAIN, from(`import { useDialKit } from "../talkman-dials";`), "../talkman-dials").ok, true);
+  refused(DIALLED.replace("./talkman-dials", "../talkman-dials"), /useDialKit is imported from "\.\.\/talkman-dials", not from "\.\/talkman-dials"/);
+  refused(from(`import { useDialKit } from "dialkit";`), /useDialKit is imported from "dialkit", not from "\.\/talkman-dials"/);
+  refused(from(`import { useDialKit } from "@/talkman-dials";`), /useDialKit is imported from "@\/talkman-dials", not from "\.\/talkman-dials"/);
+  refused(from(""), /useDialKit is not imported from "\.\/talkman-dials"/);
+  assert.equal(whereOf(from(`import { useDialKit } from "dialkit";`)), `useDialKit is imported from "dialkit", not from "./talkman-dials", line 1`);
 });
 
 test("check refuses a file it cannot read surely", () => {
@@ -288,15 +318,17 @@ test("every useDialKit in the code is accounted for", () => {
 });
 
 test("each shape of import bakes to a valid import with only useDialKit gone, or is refused", () => {
-  const imported = (line: string) => swap(`import { useDialKit } from "dialkit";`, line);
+  // As a session before the mount had its hook wrote them, with useDialKit from dialkit beside other names.
+  const imported = (line: string) => swap(`import { useDialKit } from "./talkman-dials";`, line);
   const baked = (line: string) => BAKED.replace(`import { Shell }`, `${line}\nimport { Shell }`);
   assert.equal(bake(PLAIN, imported(`import { type DialConfig, useDialKit } from "dialkit";`), VALUES), baked(`import { type DialConfig } from "dialkit";`));
   assert.equal(bake(PLAIN, imported(`import DK, { useDialKit } from "dialkit";`), VALUES), baked(`import DK from "dialkit";`));
   assert.equal(bake(PLAIN, imported(`import {\n  DialRoot,\n  useDialKit,\n} from "dialkit";`), VALUES), baked(`import {\n  DialRoot,\n} from "dialkit";`));
   assert.equal(bake(PLAIN, imported(`import { useDialKit, DialRoot } from "dialkit";`), VALUES), baked(`import { DialRoot } from "dialkit";`));
-  refused(imported(`import { useDialKit as useKit } from "dialkit";`), /useDialKit/);
-  refused(imported(`import { type useDialKit } from "dialkit";`), /useDialKit/);
-  refused(imported(`import * as D from "dialkit";`), /useDialKit/);
+  refused(imported(`import { useDialKit as useKit } from "./talkman-dials";`), /useDialKit/);
+  refused(imported(`import { type useDialKit } from "./talkman-dials";`), /useDialKit/);
+  refused(imported(`import * as D from "./talkman-dials";`), /useDialKit/);
+  assert.equal(bake(PLAIN, imported(`import { useDialKit as useKit } from "./talkman-dials";`), VALUES), null);
 });
 
 test("check and bake never throw, whatever they are given", () => {
@@ -389,7 +421,7 @@ test("a line of the dialled file is found in the baked one: a line kept or chang
   assert.equal(lineIn(DIALLED, BAKED, lineOf(DIALLED, "useDialKit(")), lineOf(BAKED, "return ("));
   assert.equal(lineIn(DIALLED, DIALLED, 7), 7);
   // A line taken out just above a line changed in place.
-  const before = "import { useDialKit } from \"dialkit\";\nexport function P() {\n  const d = useDialKit(\"P\", { s: 32 }, { id: \"talkman:p\" });\n  return <h1 style={{ fontSize: d.s }}>Hi</h1>;\n}\n";
+  const before = "import { useDialKit } from \"./talkman-dials\";\nexport function P() {\n  const d = useDialKit(\"P\", { s: 32 }, { id: \"talkman:p\" });\n  return <h1 style={{ fontSize: d.s }}>Hi</h1>;\n}\n";
   const after = "export function P() {\n  return <h1 style={{ fontSize: 40 }}>Hi</h1>;\n}\n";
   assert.equal(lineIn(before, after, 4), 2);
   assert.equal(lineIn(before, after, 3), 2);
@@ -399,7 +431,7 @@ test("a line of the dialled file is found in the baked one: a line kept or chang
 
 test("an import taken out from the first line, with a blank line after it, leaves no blank first line", () => {
   const plain = "export function Card() {\n  return <div style={{ borderRadius: 16 }} />;\n}\n";
-  const dialled = 'import { useDialKit } from "dialkit";\n\nexport function Card() {\n  const d = useDialKit("Card", { radius: [16, 0, 64] }, { id: "talkman:card" });\n  return <div style={{ borderRadius: d.radius }} />;\n}\n';
+  const dialled = 'import { useDialKit } from "./talkman-dials";\n\nexport function Card() {\n  const d = useDialKit("Card", { radius: [16, 0, 64] }, { id: "talkman:card" });\n  return <div style={{ borderRadius: d.radius }} />;\n}\n';
   assert.equal(bake(plain, dialled, { "talkman:card": { radius: 30 } }), plain.replace("16", "30"));
   // A file that began with a blank line of its own keeps it.
   assert.equal(bake(`\n${plain}`, `\n${dialled}`, { "talkman:card": { radius: 30 } }), `\n\n${plain.replace("16", "30")}`);
@@ -408,7 +440,7 @@ test("an import taken out from the first line, with a blank line after it, leave
 // A template that holds only values the bake writes is written as an ordinary string.
 const BOX_PLAIN = `export function Box() {\n  return <div style={{ padding: "10px 18px", gap: "24px" }} />;\n}\n`;
 const boxDialled = (padding: string, gap = "`${b.gap}px`", config = "{ paddingY: [10, 0, 40], paddingX: [18, 0, 40], gap: [24, 0, 64] }") =>
-  `import { useDialKit } from "dialkit";\nexport function Box() {\n  const b = useDialKit("Box", ${config}, { id: "talkman:box" });\n  return <div style={{ padding: ${padding}, gap: ${gap} }} />;\n}\n`;
+  `import { useDialKit } from "./talkman-dials";\nexport function Box() {\n  const b = useDialKit("Box", ${config}, { id: "talkman:box" });\n  return <div style={{ padding: ${padding}, gap: ${gap} }} />;\n}\n`;
 
 test("a template that holds only baked numbers is written as a double-quoted string", () => {
   assert.equal(bake(BOX_PLAIN, boxDialled("`${b.paddingY}px ${b.paddingX}px`"), {}), BOX_PLAIN);
@@ -421,19 +453,19 @@ test("a template with an expression the bake did not write is left a template, w
 
 test("a tagged template is left as it is, with the value put in", () => {
   const plain = "export function Box() {\n  return <div className={css`gap: 24px;`} />;\n}\n";
-  const dialled = `import { useDialKit } from "dialkit";\nexport function Box() {\n  const b = useDialKit("Box", { gap: [24, 0, 64] }, { id: "talkman:box" });\n  return <div className={css\`gap: \${b.gap}px;\`} />;\n}\n`;
+  const dialled = `import { useDialKit } from "./talkman-dials";\nexport function Box() {\n  const b = useDialKit("Box", { gap: [24, 0, 64] }, { id: "talkman:box" });\n  return <div className={css\`gap: \${b.gap}px;\`} />;\n}\n`;
   assert.equal(bake(plain, dialled, {}), plain.replace("gap: 24px;", "gap: ${24}px;"));
 });
 
 test("a template whose text has a double quote or a backslash folds with them escaped, and so does a baked string", () => {
   const plain = 'export function Box() {\n  return <div title="x" />;\n}\n';
-  const dialled = `import { useDialKit } from "dialkit";\nexport function Box() {\n  const b = useDialKit("Box", { word: { type: "text", default: "hi" } }, { id: "talkman:box" });\n  return <div title={\`say "\${b.word}" \\\\ \\\`ok\\\`\`} />;\n}\n`;
+  const dialled = `import { useDialKit } from "./talkman-dials";\nexport function Box() {\n  const b = useDialKit("Box", { word: { type: "text", default: "hi" } }, { id: "talkman:box" });\n  return <div title={\`say "\${b.word}" \\\\ \\\`ok\\\`\`} />;\n}\n`;
   assert.equal(bake(plain, dialled, { "talkman:box": { word: 'a"b' } }), 'export function Box() {\n  return <div title={"say \\"a\\"b\\" \\\\ `ok`"} />;\n}\n');
 });
 
 test("a template with a line break in its text is left a template", () => {
   const plain = 'export function Box() {\n  return <div title="x" />;\n}\n';
-  const dialled = `import { useDialKit } from "dialkit";\nexport function Box() {\n  const b = useDialKit("Box", { gap: [24, 0, 64] }, { id: "talkman:box" });\n  return <div title={\`\${b.gap}\npx\`} />;\n}\n`;
+  const dialled = `import { useDialKit } from "./talkman-dials";\nexport function Box() {\n  const b = useDialKit("Box", { gap: [24, 0, 64] }, { id: "talkman:box" });\n  return <div title={\`\${b.gap}\npx\`} />;\n}\n`;
   assert.equal(bake(plain, dialled, {}), 'export function Box() {\n  return <div title={`${24}\npx`} />;\n}\n');
 });
 
@@ -444,6 +476,6 @@ test("a template is folded when the dials are taken out of a file something else
 
 test("a template holding a baked boolean is left a template, with the value put in", () => {
   const plain = 'export function Box() {\n  return <div title="x" />;\n}\n';
-  const dialled = `import { useDialKit } from "dialkit";\nexport function Box() {\n  const b = useDialKit("Box", { on: true }, { id: "talkman:box" });\n  return <div title={\`is \${b.on}\`} />;\n}\n`;
+  const dialled = `import { useDialKit } from "./talkman-dials";\nexport function Box() {\n  const b = useDialKit("Box", { on: true }, { id: "talkman:box" });\n  return <div title={\`is \${b.on}\`} />;\n}\n`;
   assert.equal(bake(plain, dialled, {}), 'export function Box() {\n  return <div title={`is ${true}`} />;\n}\n');
 });

@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, symlinkSync, mkdtempSync, readFileSync, realpathS
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
-import { command, install, look, MOUNT, MOUNT_STORE_ONLY, mountPath, mountText, sources } from "../dials/setup.ts";
+import { command, current, importLine, importOf, install, look, MOUNT, MOUNT_STORE_ONLY, mountOf, mountPath, mountText, sources } from "../dials/setup.ts";
 
 const made: string[] = [];
 afterEach(() => {
@@ -122,7 +122,7 @@ test("the mount hands the store over and renders DialRoot; an app with its own D
   for (const text of [MOUNT, MOUNT_STORE_ONLY]) {
     assert.match(text, /^"use client";/);
     assert.match(text, /export default function TalkmanDials/);
-    assert.match(text, /import \{ DialStore \} from "dialkit\/store";/);
+    assert.match(text, /import \{ DialStore, resolveDialValues \} from "dialkit\/store";/);
     assert.match(text, /__talkmanDials/);
     assert.match(text, /useEffect/);
   }
@@ -131,6 +131,7 @@ test("the mount hands the store over and renders DialRoot; an app with its own D
   assert.doesNotMatch(MOUNT_STORE_ONLY, /DialRoot/);
 
   const dir = reactApp();
+  put(join(dir, "tsconfig.json"), "{}");
   assert.equal(mountText(ok(look(dir))), MOUNT);
   put(mountPath(ok(look(dir))), MOUNT);
   assert.equal(mountText(ok(look(dir))), MOUNT, "the mount's own DialRoot is not the app's");
@@ -199,7 +200,7 @@ test("the walk over the app's files does not follow a link back up, and does not
     put(join(dir, built, "index.js"), `import { DialRoot } from "dialkit";\nimport P from "../talkman-dials";`);
   }
   assert.equal(ok(look(dir)).rooted, false);
-  assert.equal(mountText(ok(look(dir))), MOUNT);
+  assert.equal(mountText(ok(look(dir))), mountOf(true, false));
 });
 
 test("the walk stops twelve folders down", () => {
@@ -263,4 +264,47 @@ test("sources gives the app's own source files, and not what was installed or bu
   put(join(dir, ".next", "server.js"), "");
   put(join(dir, "src", "style.css"), "");
   assert.deepEqual([...sources(dir)].sort(), [join(dir, "app", "layout.tsx"), join(dir, "src", "page.jsx")]);
+});
+
+test("the import of Talkman's useDialKit is a relative path from each file to the mount, without its ending", () => {
+  assert.equal(importOf("/app/app/page.tsx", "/app/talkman-dials.tsx"), "../talkman-dials");
+  assert.equal(importOf("/app/src/a/b/card.jsx", "/app/src/talkman-dials.jsx"), "../../talkman-dials");
+  assert.equal(importOf("/app/src/card.tsx", "/app/src/talkman-dials.tsx"), "./talkman-dials");
+  assert.equal(importOf("/other/x.tsx", "/app/talkman-dials.tsx"), "../app/talkman-dials");
+  assert.equal(importLine("./talkman-dials"), `import { useDialKit } from "./talkman-dials";`);
+});
+
+test("the mount gives Talkman's useDialKit and the one Talkman panel; typed in a TypeScript app, plain JavaScript otherwise", () => {
+  for (const text of [MOUNT, MOUNT_STORE_ONLY, mountOf(true, false), mountOf(false, false)]) {
+    assert.match(text, /export function useDialKit/);
+    assert.match(text, /import \{ DialStore, resolveDialValues \} from "dialkit\/store";/);
+    assert.match(text, /const NAME = "Talkman";/);
+    assert.match(text, /__talkmanPanel/);
+    assert.match(text, /\.dialkit-lock-row:has\(\[role="slider"\]\[aria-label="Talkman Changes"\]\) \{ display: none; \}/);
+  }
+  assert.match(MOUNT, /export function useDialKit<T extends DialConfig>\(title: string, config: T, options: \{ id: string \}\): ResolvedValues<T>/);
+  assert.doesNotMatch(mountOf(true, false), /: string|<T|import type/);
+  const dir = reactApp();
+  assert.equal(mountText(ok(look(dir))), mountOf(true, false), "a JavaScript app gets the plain mount");
+  put(join(dir, "tsconfig.json"), "{}");
+  assert.equal(mountText(ok(look(dir))), MOUNT);
+});
+
+test("a mount of an older Talkman is not current; either kind of this one is", () => {
+  const old = '"use client";\nimport { DialRoot } from "dialkit";\nexport default function TalkmanDials() {\n  return <DialRoot />;\n}\n';
+  assert.equal(current("/app/talkman-dials.tsx", old), false);
+  assert.equal(current("/app/talkman-dials.tsx", null), false);
+  assert.equal(current("/app/talkman-dials.tsx", MOUNT), true);
+  assert.equal(current("/app/talkman-dials.tsx", MOUNT_STORE_ONLY), true);
+  assert.equal(current("/app/talkman-dials.jsx", mountOf(true, false)), true);
+  assert.equal(current("/app/talkman-dials.jsx", MOUNT), false);
+});
+
+test("a file that only takes Talkman's useDialKit from the mount does not make it rooted", () => {
+  const dir = reactApp();
+  put(mountPath(ok(look(dir))), mountOf(true, false));
+  put(join(dir, "app", "card.jsx"), `import { useDialKit } from "../talkman-dials";\nexport default 1;`);
+  assert.equal(ok(look(dir)).rooted, false);
+  put(join(dir, "app", "layout.jsx"), `import TalkmanDials, { useDialKit } from "../talkman-dials";\nexport default 1;`);
+  assert.equal(ok(look(dir)).rooted, true);
 });

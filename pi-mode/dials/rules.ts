@@ -19,7 +19,7 @@ The shape, exactly:
   NAME is a short name of your choice. "Title" is a few words a designer would recognise. One call per component, at most.
 - The call is a statement on its own lines: nothing before it on its first line but the indent, nothing after its closing ); and no comment on any of its lines.
 - The id is written out as a string and starts with talkman: followed by a short name for the panel. Each call has its own id.
-- Import it at the top of the file as: import { useDialKit } from "dialkit"; under its own name, never renamed. If the file already imports from "dialkit", add useDialKit to that import.
+- Import it at the top of the file with the import line given for that file, exactly as given, on a line of its own. It is Talkman's own useDialKit, which works as DialKit's does. Never import useDialKit from anywhere else, and never rename it. A file that already imports useDialKit from "dialkit" gets no dials.
 - Every value in the config is written out in place: numbers, strings, true or false, arrays of numbers, and objects of those. Never a variable, a call or a computed value.
 - Each value is read where it is used as NAME.key, or NAME.folder.key for a key inside a folder, and only as that. Never destructure the call, never pass NAME or NAME.folder whole to anything, never spread it, and never read a key the config does not have.
 - Never use useDialKitController, and never add an action control.

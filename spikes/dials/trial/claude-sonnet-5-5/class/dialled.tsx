@@ -1,5 +1,5 @@
 "use client";
-import { useDialKit } from "dialkit";
+import { useDialKit } from "../talkman-dials";
 
 export function List({ items }: { items: string[] }) {
   const dial = useDialKit("List", { gap: [24, 0, 64, 1] }, { id: "talkman:list-spacing" });

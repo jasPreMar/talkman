@@ -8,13 +8,16 @@ import { basename, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { freePort, listen } from "./listen.mjs";
 import { notices, start } from "./rpc.mjs";
+import { mountOf } from "../dials/setup.ts";
 
 const ORIGIN = "http://localhost:3400";
 const NOT_KEPT_LINE = "The dialled values were not kept.";
 const PAGE = 'export default function Page() {\n  return <main className="page"><h1>Welcome</h1></main>;\n}\n';
 const LAYOUT = 'import TalkmanDials from "./talkman-dials";\n\nexport default function Layout({ children }) {\n  return <body>{children}<TalkmanDials /></body>;\n}\n';
 const BARE_LAYOUT = "export default function Layout({ children }) {\n  return <body>{children}</body>;\n}\n";
-const MOUNTED = '"use client";\nexport default function TalkmanDials() {\n  return null;\n}\n';
+/** Talkman's mount as this Talkman writes it for a JavaScript app; and one an older Talkman wrote. */
+const MOUNTED = mountOf(true, false);
+const OLD_MOUNT = '"use client";\nexport default function TalkmanDials() {\n  return null;\n}\n';
 const edit = (path, oldText, newText) => ({ name: "edit", arguments: { path, edits: [{ oldText, newText }] } });
 
 const open = [];
@@ -254,7 +257,7 @@ test("a side agent that adds no line to the root: Talkman's file is taken away a
 // A run that changes the page, and what the side agent may make of it.
 const GREETED = PAGE.replace("Welcome", "Hello");
 const LINE = '  return <main className="page"><h1>Hello</h1></main>;';
-const DIALLED = `import { useDialKit } from "dialkit";\nexport default function Page() {\n  const d = useDialKit("Page", { size: [32, 8, 96] }, { id: "talkman:page" });\n  return <main className="page"><h1 style={{ fontSize: d.size }}>Hello</h1></main>;\n}\n`;
+const DIALLED = `import { useDialKit } from "./talkman-dials";\nexport default function Page() {\n  const d = useDialKit("Page", { size: [32, 8, 96] }, { id: "talkman:page" });\n  return <main className="page"><h1 style={{ fontSize: d.size }}>Hello</h1></main>;\n}\n`;
 const BAKED_40 = GREETED.replace("<h1>", "<h1 style={{ fontSize: 40 }}>");
 /** The step's text with the dials taken out as their config starts them, where the file was not exactly Talkman's. */
 const OUT_32 = GREETED.replace("<h1>", "<h1 style={{ fontSize: 32 }}>");
@@ -306,6 +309,36 @@ test("after a run that changed a file: the outcome first, then a panel made, and
   assert.equal(read("src/page.jsx"), DIALLED);
   await pi.prompt("/undo");
   assert.equal(read("src/page.jsx"), PAGE);
+});
+
+test("the side agent is given, for each file, the line that imports Talkman's useDialKit; dials taken from DialKit itself are refused", async () => {
+  const { pi, seen, read } = await dialling([dialsIn("greet"), run("greet")]);
+  await pi.prompt("greet");
+  await seen.until((state) => state.dials === "making");
+  await seen.until((state) => state.dials === "on");
+  const asked = pi.requests().find((request) => JSON.stringify(request.messages).includes("The designer asked: greet"));
+  assert.match(JSON.stringify(asked.messages), /File: src\/page\.jsx\\n\\nImport line for this file: import \{ useDialKit \} from \\"\.\/talkman-dials\\";/);
+  assert.equal(read("src/page.jsx"), DIALLED);
+
+  const other = await dialling([dialsIn("greet", GREETED, DIALLED.replace("./talkman-dials", "dialkit")), run("greet")]);
+  await other.pi.prompt("greet");
+  await other.seen.until((state) => state.dials === "making");
+  await other.seen.line('No panel: useDialKit is imported from "dialkit", not from "./talkman-dials".');
+  assert.equal(other.read("src/page.jsx"), GREETED);
+});
+
+test("an app whose mount an older Talkman wrote has it written again as a step when the dials go on, and undo of that step puts it back and the tool off", async () => {
+  const { pi, at, read, cwd } = await project([]);
+  writeFileSync(join(cwd, "src/talkman-dials.jsx"), OLD_MOUNT);
+  const seen = await page(at);
+  await seen.until((state) => state.working === false);
+  await pi.prompt("/dials");
+  await seen.until((state) => state.dials === "on");
+  assert.equal(read("src/talkman-dials.jsx"), MOUNTED);
+  assert.equal(read("src/layout.jsx"), LAYOUT, "the root already renders it");
+  await pi.prompt("/undo");
+  await seen.until((state) => !("dials" in state));
+  assert.equal(read("src/talkman-dials.jsx"), OLD_MOUNT);
 });
 
 test("with the tool off, no side agent is asked anything after a run", async () => {
@@ -645,7 +678,9 @@ test("a step that changed a file beside the app's folder gets a panel in that fi
   mkdirSync(beside);
   writeFileSync(join(beside, "card.jsx"), PAGE);
   const name = `../${basename(beside)}/card.jsx`;
-  const made = await project([side("greet", [{ wait: 1000, calls: [edit(name, GREETED, DIALLED)] }]), { says: "greet", then: [{ calls: [edit(name, "Welcome", "Hello")] }] }], { cwd, fresh: true });
+  // Its import of Talkman's useDialKit goes from beside the app to the app's mount.
+  const dialled = DIALLED.replace("./talkman-dials", `../${basename(cwd)}/src/talkman-dials`);
+  const made = await project([side("greet", [{ wait: 1000, calls: [edit(name, GREETED, dialled)] }]), { says: "greet", then: [{ calls: [edit(name, "Welcome", "Hello")] }] }], { cwd, fresh: true });
   const seen = await page(made.at);
   await seen.until((state) => state.working === false);
   await made.pi.prompt("/dials");
@@ -662,8 +697,8 @@ test("a step that changed a file beside the app's folder gets a panel in that fi
   } finally {
     clearInterval(watching);
   }
-  assert.deepEqual(texts.at(-1) === DIALLED ? texts.slice(0, -1) : texts, [GREETED]);
-  assert.equal(readFileSync(join(beside, "card.jsx"), "utf8"), DIALLED);
+  assert.deepEqual(texts.at(-1) === dialled ? texts.slice(0, -1) : texts, [GREETED]);
+  assert.equal(readFileSync(join(beside, "card.jsx"), "utf8"), dialled);
   assert.ok(!seen.lines().some((line) => line.startsWith("No panel")), JSON.stringify(seen.lines()));
 });
 
@@ -720,7 +755,7 @@ test("values told nested, with the panel named without talkman:, bake as the sam
 
 // A run that gives the heading a size class, and a side agent that rewrites the class into a style read from a dial.
 const CLASSED = PAGE.replace("<h1>Welcome", '<h1 className="text-2xl">Hello');
-const REWRITTEN = `import { useDialKit } from "dialkit";\nexport default function Page() {\n  const d = useDialKit("Page", { size: [24, 8, 96] }, { id: "talkman:page" });\n  return <main className="page"><h1 style={{ fontSize: d.size }}>Hello</h1></main>;\n}\n`;
+const REWRITTEN = `import { useDialKit } from "./talkman-dials";\nexport default function Page() {\n  const d = useDialKit("Page", { size: [24, 8, 96] }, { id: "talkman:page" });\n  return <main className="page"><h1 style={{ fontSize: d.size }}>Hello</h1></main>;\n}\n`;
 async function classPanel() {
   const made = await dialling([
     side("classed", [{ calls: [edit("src/page.jsx", CLASSED, REWRITTEN)] }]),
@@ -1200,7 +1235,7 @@ test("a change to another file: the panel that was up is back with its values be
 
 // A page of several lines, so that a later change can be made beside the dials.
 const TALL = 'export default function Page() {\n  return (\n    <main className="page">\n      <h1>Hello</h1>\n      <p>One</p>\n    </main>\n  );\n}\n';
-const TALL_DIALLED = `import { useDialKit } from "dialkit";\nexport default function Page() {\n  const d = useDialKit("Page", { size: [32, 8, 96] }, { id: "talkman:page" });\n  return (\n    <main className="page">\n      <h1 style={{ fontSize: d.size }}>Hello</h1>\n      <p>One</p>\n    </main>\n  );\n}\n`;
+const TALL_DIALLED = `import { useDialKit } from "./talkman-dials";\nexport default function Page() {\n  const d = useDialKit("Page", { size: [32, 8, 96] }, { id: "talkman:page" });\n  return (\n    <main className="page">\n      <h1 style={{ fontSize: d.size }}>Hello</h1>\n      <p>One</p>\n    </main>\n  );\n}\n`;
 const TALL_40 = TALL.replace("<h1>", "<h1 style={{ fontSize: 40 }}>");
 const TALL_BOTH = TALL_DIALLED.replace("{ size: [32, 8, 96] }", "{ size: [40, 8, 96], gap: [8, 0, 40] }").replace("<p>One</p>", "<p style={{ marginTop: d.gap }}>Two</p>");
 /** The tool on, a page of several lines made, its panel up, and its dial moved to 40. */
@@ -1238,7 +1273,7 @@ test("a change beside the dials in their own file: the dials are laid over it, a
 });
 
 test("a side agent that leaves the earlier panel out of the new one is told so once", async () => {
-  const only = `import { useDialKit } from "dialkit";\n${TALL_40.replace("{\n  return (", '{\n  const g = useDialKit("Text", { gap: [8, 0, 40] }, { id: "talkman:text" });\n  return (').replace("<p>One</p>", "<p style={{ marginTop: g.gap }}>Two</p>")}`;
+  const only = `import { useDialKit } from "./talkman-dials";\n${TALL_40.replace("{\n  return (", '{\n  const g = useDialKit("Text", { gap: [8, 0, 40] }, { id: "talkman:text" });\n  return (').replace("<p>One</p>", "<p style={{ marginTop: g.gap }}>Two</p>")}`;
   const { pi, read, seen } = await tallUp([{ says: "your edit leaves it out", then: [{ calls: [edit("src/page.jsx", only, TALL_BOTH)] }] }, side("retext", [{ calls: [edit("src/page.jsx", TALL_40.replace("One", "Two"), only)] }]), retext("retext")]);
   await pi.prompt("retext");
   await seen.until((state) => state.dials === "making");

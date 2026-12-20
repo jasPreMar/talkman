@@ -7,7 +7,7 @@
 // This file knows nothing of pi, of the page, or of the side agent.
 import { spawn } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, extname, join } from "node:path";
+import { basename, dirname, extname, join, relative, sep } from "node:path";
 
 export type Manager = "pnpm" | "yarn" | "bun" | "npm";
 export type App =
@@ -129,9 +129,13 @@ function anyFile(dir: string, skip: string, test: (text: string) => boolean): bo
   return false;
 }
 
-const IMPORTED = /(?:from\s*|import\s*\(?\s*)["']([^"']+)["']/g;
+/** What a file takes as a default (`import Name from "…"`, with names beside it or not), or loads with `import("…")`. */
+const IMPORTED = /(?:import\s+[A-Za-z_$][\w$]*\s*(?:,\s*\{[^}]*\}\s*)?from\s*|import\s*\(\s*)["']([^"']+)["']/g;
 
-/** Whether the text imports the mount, by any path whose last part is its name. */
+/**
+ * Whether the text renders the mount: imports its default, by any path whose last part is its name. A file
+ * that takes only the hook from it, as dialled code does, is not the root.
+ */
 function importsMount(text: string): boolean {
   for (const [, path] of text.matchAll(IMPORTED)) {
     const last = basename(path);
@@ -178,40 +182,161 @@ export function mountPath(app: App & { ok: true }): string {
   return join(folder, NAME + ending);
 }
 
-/** The mount: renders DialKit's panel and hands its store to the page. It reads as TypeScript and as JavaScript. */
-export const MOUNT = `"use client";
-// Talkman's: draws DialKit's panel and hands its store to the page.
-import { useEffect } from "react";
-import { DialRoot } from "dialkit";
-import { DialStore } from "dialkit/store";
-import "dialkit/styles.css";
+/**
+ * The mount. It draws DialKit's panel (unless the app draws its own, `draws`), hands DialKit's store to the
+ * page, and gives the app Talkman's own `useDialKit`: the same name and arguments as DialKit's, but each call
+ * is a folder, titled by its title, in one DialKit panel named "Talkman", which the page shows while the dials
+ * are on. With `typed` it is TypeScript, else plain JavaScript.
+ *
+ * Built on DialKit's public store (`dialkit/store`): one panel registered and updated with the whole config
+ * (`registerPanel`, `updatePanel`, `unregisterPanel`), read with `getValues` and `subscribe`, and each call's
+ * values given in DialKit's own shape by `resolveDialValues`. A folder goes a microtask after its call
+ * unmounts, so React's StrictMode and Fast Refresh, which take effects down and run them again at once, keep
+ * its values. Its title is made from its key, as DialKit makes every title, so the key is the title with what
+ * DialKit would add taken out: the spaces before capitals, and dots, which divide a path.
+ */
+export function mountOf(draws: boolean, typed: boolean): string {
+  const t = (type: string) => (typed ? type : "");
+  return `"use client";
+// Talkman's: ${draws ? "draws DialKit's panel, " : ""}hands DialKit's store to the page, and gives the dials Talkman adds their
+// useDialKit. Each call is a folder in one DialKit panel, "Talkman", which the page shows while the dials are
+// on. Talkman writes this file, and writes it again when it changes.
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+${draws ? `import { DialRoot } from "dialkit";\n` : ""}${typed ? `import type { DialConfig, ResolvedValues } from "dialkit";\n` : ""}import { DialStore, resolveDialValues } from "dialkit/store";
+${draws ? `import "dialkit/styles.css";\n` : ""}
+const PANEL = "talkman";
+const NAME = "Talkman";
+/** A row the page keeps at 1 while a reset could take something back, so DialKit's reset arrow is live. Never shown. */
+const HIDDEN = "talkmanChanges";
+/** Hides that row: the class and the label are DialKit's own. */
+const RULE = '.dialkit-lock-row:has([role="slider"][aria-label="Talkman Changes"]) { display: none; }';
+
+/** Each call there is, by its id: its folder's key, its title, its config, and how many are mounted. */
+const calls = new Map${t("<string, { key: string; title: string; config: DialConfig; mounted: number }>")}();
+let shown = false;
+/** The page asked for the panel to go while folders were left: it goes with the last of them. */
+let leaving = false;
+
+function configOf()${t(": DialConfig")} {
+  const config${t(": DialConfig")} = { [HIDDEN]: [0, 0, 1, 1] };
+  for (const call of calls.values()) config[call.key] = call.config;
+  return config;
+}
+
+function push() {
+  if (shown) DialStore.updatePanel(PANEL, NAME, configOf());
+}
+
+/** A folder's key: DialKit's title for it is the title asked. Another call's key is not taken. */
+function keyFor(id${t(": string")}, title${t(": string")})${t(": string")} {
+  const base = title.replace(/\\./g, "").replace(/\\s+(?=[A-Z])/g, "").trim() || "Dials";
+  const taken = (key${t(": string")}) => key === HIDDEN || [...calls].some(([other, call]) => other !== id && call.key === key);
+  let key = base;
+  for (let n = 2; taken(key); n += 1) key = \`\${base} \${n}\`;
+  return key;
+}
+
+function place(id${t(": string")}, title${t(": string")}, config${t(": DialConfig")}) {
+  const call = calls.get(id);
+  if (call && call.title === title && JSON.stringify(call.config) === JSON.stringify(config)) return;
+  const key = call && call.title === title ? call.key : keyFor(id, title);
+  calls.set(id, { key, title, config, mounted: call ? call.mounted : 0 });
+  push();
+}
+
+function release(id${t(": string")}) {
+  const call = calls.get(id);
+  if (!call) return;
+  call.mounted -= 1;
+  queueMicrotask(() => {
+    if (calls.get(id) !== call || call.mounted > 0) return;
+    calls.delete(id);
+    if (leaving && !calls.size) talkmanPanel.show(false);
+    else push();
+  });
+}
+
+/** What the page is given: the panel, shown or not, and the folders in it by their calls' ids. */
+const talkmanPanel = {
+  id: PANEL,
+  hidden: HIDDEN,
+  /** The panel goes once no folder is left, so the dials do not fall back to their first values before the code is baked. */
+  show(on${t(": boolean")}) {
+    leaving = !on && calls.size > 0;
+    if (on === shown || leaving) return;
+    shown = on;
+    if (on) DialStore.registerPanel(PANEL, NAME, configOf());
+    else DialStore.unregisterPanel(PANEL);
+  },
+  shown: () => shown,
+  folders: () => [...calls].map(([id, call]) => ({ id, key: call.key, title: call.title })),
+};
+
+const follow = (listener${t(": () => void")}) => DialStore.subscribe(PANEL, listener);
+const read = () => DialStore.getValues(PANEL);
+
+/** DialKit's useDialKit, for the dials Talkman adds: the call is a folder of the Talkman panel. */
+export function useDialKit${t("<T extends DialConfig>")}(title${t(": string")}, config${t(": T")}, options${t(": { id: string }")})${t(": ResolvedValues<T>")} {
+  const id = options.id;
+  const call = calls.get(id);
+  const key = call && call.title === title ? call.key : keyFor(id, title);
+  const flat = useSyncExternalStore(follow, read, read);
+  const text = JSON.stringify(config);
+  useEffect(() => {
+    place(id, title, config);
+    calls.get(id)${typed ? "!" : ""}.mounted += 1;
+    return () => release(id);
+    // Once for each id: what changes is placed below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+  useEffect(() => place(id, title, config));
+  return useMemo(() => {
+    const own${t(": Record<string, any>")} = {};
+    for (const [path, value] of Object.entries(flat)) if (path.startsWith(\`\${key}.\`)) own[path.slice(key.length + 1)] = value;
+    return resolveDialValues(config, own);
+    // The config is read by its text: a new object each render is the same config.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flat, key, text]);
+}
 
 export default function TalkmanDials() {
   useEffect(() => {
     Reflect.set(window, "__talkmanDials", DialStore);
+    Reflect.set(window, "__talkmanPanel", talkmanPanel);
   }, []);
-  return <DialRoot />;
+  return ${draws ? "(\n    <>\n      <style>{RULE}</style>\n      <DialRoot />\n    </>\n  )" : "<style>{RULE}</style>"};
 }
 `;
-
-/** The mount for an app that draws its own DialRoot: it only hands the store to the page. */
-export const MOUNT_STORE_ONLY = `"use client";
-// Talkman's: hands DialKit's store to the page. The app draws its own panel.
-import { useEffect } from "react";
-import { DialStore } from "dialkit/store";
-
-export default function TalkmanDials() {
-  useEffect(() => {
-    Reflect.set(window, "__talkmanDials", DialStore);
-  }, []);
-  return null;
 }
-`;
 
-/** The mount to write: the store only when a file of the app's own already imports DialRoot. */
+/** The mount, for a TypeScript app that has no DialRoot of its own. */
+export const MOUNT = mountOf(true, true);
+/** The mount for a TypeScript app that draws its own DialRoot: it does not draw another. */
+export const MOUNT_STORE_ONLY = mountOf(false, true);
+
+/** The mount to write: typed for a TypeScript app, and with no DialRoot when a file of the app's own already imports one. */
 export function mountText(app: App & { ok: true }): string {
-  return anyFile(app.dir, mountPath(app), importsDialRoot) ? MOUNT_STORE_ONLY : MOUNT;
+  const path = mountPath(app);
+  return mountOf(!anyFile(app.dir, path, importsDialRoot), path.endsWith(".tsx"));
 }
+
+/** Whether the mount at `path` is one this Talkman writes, of either kind. One written by an older Talkman is written again. */
+export function current(path: string, text: string | null): boolean {
+  const typed = path.endsWith(".tsx");
+  return text === mountOf(true, typed) || text === mountOf(false, typed);
+}
+
+/**
+ * The import of Talkman's useDialKit for a file of the app: by a relative path from the file to the mount,
+ * without its ending, as a module bundler and TypeScript both read it.
+ */
+export function importOf(file: string, mount: string): string {
+  const path = relative(dirname(file), mount).split(sep).join("/").replace(/\.[jt]sx$/, "");
+  return path.startsWith(".") ? path : `./${path}`;
+}
+
+/** The line the side agent is given for a file: the import, written out. */
+export const importLine = (from: string) => `import { useDialKit } from "${from}";`;
 
 const ADD: Record<Manager, string[]> = {
   pnpm: ["add"],

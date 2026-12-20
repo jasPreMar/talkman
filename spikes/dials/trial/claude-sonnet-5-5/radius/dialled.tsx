@@ -1,5 +1,5 @@
 "use client";
-import { useDialKit } from "dialkit";
+import { useDialKit } from "../talkman-dials";
 export function Card({ title, body }: { title: string; body: string }) {
   const dial = useDialKit("Card", {
     radius: [20, 0, 48, 1],

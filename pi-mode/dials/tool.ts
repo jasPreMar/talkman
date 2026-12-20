@@ -15,7 +15,7 @@ import { fileOf } from "../paths.ts";
 import { bake, check, type Dial, heard, lineIn, type Values as Dialled } from "./bake.ts";
 import { merge } from "./carry.ts";
 import { Held } from "./held.ts";
-import { type App, install, look, mountPath, mountText, sources } from "./setup.ts";
+import { type App, current, importOf, install, look, mountPath, mountText, sources } from "./setup.ts";
 import { type Asked, filesOf, longest, type Made, makeDials, sweep, type Tried } from "./side.ts";
 
 /** The session entry: whether the tool is on, and the model the side agent uses when not the session's. */
@@ -147,7 +147,7 @@ export function complaintOf(cwd: string, files: Asked["files"], texts: Map<strin
     const text = texts.get(file.path);
     if (text == null || text === file.after) continue;
     changed = true;
-    const checked = check(file.after, text);
+    const checked = check(file.after, text, file.from);
     // The step's own text cannot be read: nothing the side agent does can put that right.
     if (!checked.ok && checked.why.startsWith("the step's file")) return null;
     const why = checked.ok ? (checked.dials.length ? null : "no useDialKit with a talkman: id was added") : (checked.where ?? checked.why);
@@ -284,7 +284,7 @@ export class DialTool {
       this.needs.notice(app.why, "warning");
       return;
     }
-    if (!app.missing.length && app.mount && app.rooted) return this.turnOn(app);
+    if (!app.missing.length && app.mount && app.rooted && current(app.mount, disk.read(app.mount))) return this.turnOn(app);
     void this.setUp(app, model);
   }
 
@@ -343,7 +343,9 @@ export class DialTool {
       }
       if (this.running) return off(ASKED_MEANWHILE);
       const path = mountPath(app);
-      const wrote = !app.mount;
+      // Missing, or written by an older Talkman: Talkman's file is written as this one has it.
+      const was = app.mount ? disk.read(path) : null;
+      const wrote = !app.mount || !current(path, was);
       if (wrote) disk.write(path, mountText(app));
       const before = new Map<string, string | null>();
       if (!app.rooted) {
@@ -356,7 +358,8 @@ export class DialTool {
         if (setting.root.signal.aborted || !now.ok || !now.rooted) {
           // Nothing of it stays: the root as it was, and no file of Talkman's that was not there before.
           for (const [file, text] of changed) if (text !== null) disk.write(file, text);
-          if (wrote) disk.remove(path);
+          if (wrote && was === null) disk.remove(path);
+          else if (wrote) disk.write(path, was!);
           if (setting.root.signal.aborted) return off(this.running ? ASKED_MEANWHILE : undefined);
           return off("No panel: the app's root was not found.");
         }
@@ -365,7 +368,7 @@ export class DialTool {
       }
       // Talkman's file and the root's line are one step, as if one run had made them.
       const history = this.needs.history();
-      if (wrote) history.touch(path, null);
+      if (wrote) history.touch(path, was);
       for (const [file, text] of before) history.touch(file, text);
       const step = history.end();
       if (step) this.needs.stepped(step);
@@ -427,7 +430,7 @@ export class DialTool {
       const now = disk.read(file.path);
       if (now === null) continue;
       const merged = merge(file.plain, file.dialled, now);
-      const checked = merged === null || merged === now ? null : check(now, merged);
+      const checked = merged === null || merged === now ? null : check(now, merged, this.fromOf(file.path));
       if (merged !== null && checked?.ok && checked.dials.length) files.push({ path: file.path, plain: now, dialled: merged });
       else left.push(file);
     }
@@ -664,7 +667,7 @@ export class DialTool {
     // A panel that is there and not up cannot be made over: the tool is off, or its files were changed.
     if (step.layer && !up) return;
     // `old`: the step was made by an earlier request, so nothing in its files was changed for what is asked now.
-    const files = filesOf(step.changes).map((file) => (more.old ? { ...file, before: file.after } : file));
+    const files: Asked["files"] = filesOf(step.changes).map((file) => (more.old ? { ...file, before: file.after } : file));
     for (const file of up?.files ?? []) {
       const at = files.find((one) => one.path === file.path);
       if (at) at.after = file.plain;
@@ -678,6 +681,7 @@ export class DialTool {
       if (!files.some((one) => one.path === file.path)) files.push({ path: file.path, before: now, after: now });
     }
     if (!files.length) return;
+    for (const file of files) file.from = this.fromOf(file.path);
     const chosen = this.modelFor(model);
     const control = new AbortController();
     const named = chosen.provider ? (chosen.model ? `${chosen.provider}/${chosen.model}` : chosen.provider) : null;
@@ -694,7 +698,7 @@ export class DialTool {
       if (complaint || reminded || !had.length) return complaint;
       const now = new Set(files.flatMap((file) => {
         const text = texts.get(file.path);
-        const checked = text == null || text === file.after ? null : check(file.after, text);
+        const checked = text == null || text === file.after ? null : check(file.after, text, file.from);
         return checked?.ok ? checked.dials.map((dial) => dial.id) : [];
       }));
       // It added nothing: the dials that are up stay as they are.
@@ -741,7 +745,7 @@ export class DialTool {
     };
     const changed = side.files.flatMap((file) => {
       const text = made.texts.get(file.path);
-      return text == null || text === file.after ? [] : [{ path: file.path, plain: file.after, dialled: text }];
+      return text == null || text === file.after ? [] : [{ path: file.path, plain: file.after, dialled: text, from: file.from }];
     });
     // With no panel, what it did is recorded: each call, and each copy it changed.
     const did = { tried: made.tried, wrote: changed.map((file) => ({ path: relative(this.needs.cwd, file.path), text: cut(file.dialled) })) };
@@ -760,7 +764,7 @@ export class DialTool {
       return none({ outcome: edits.length && edits.every((call) => !call.ok) ? "edits failed" : "no edit" });
     }
     for (const file of changed) {
-      const checked = check(file.plain, file.dialled);
+      const checked = check(file.plain, file.dialled, file.from);
       if (!checked.ok) return none({ outcome: "refused", why: checked.where ?? checked.why, ...(checked.where ? { brief: checked.why } : {}) });
       if (!checked.dials.length) return none({ outcome: "refused", why: "no useDialKit with a talkman: id was added" });
     }
@@ -793,7 +797,7 @@ export class DialTool {
       const was = up?.latest[dial.id];
       if (was) first[dial.id] = Object.fromEntries(Object.entries(was).filter(([path]) => dial.paths.includes(path)));
     }
-    history.setLayer({ files: changed, first, latest: structuredClone(first) });
+    history.setLayer({ files: changed.map(({ from: _, ...file }) => file), first, latest: structuredClone(first) });
     this.hold();
     this.ended(side, { outcome: "panel", repairs: made.repairs, complaints: made.complaints });
     this.needs.tell({ dials: "on", dialSet: undefined });
@@ -844,7 +848,8 @@ export class DialTool {
       const app = look(this.needs.cwd);
       this.mount = app.ok ? mountPath(app) : "";
     }
-    if (!this.mount || !existsSync(this.mount)) {
+    // Talkman's file taken back, or put back as an older Talkman wrote it: the dials could not be read.
+    if (!this.mount || !existsSync(this.mount) || !current(this.mount, disk.read(this.mount))) {
       this.hold();
       this.wanted = false;
       return void this.turnOff();
@@ -854,6 +859,15 @@ export class DialTool {
     this.hold();
     const layer = history.current?.layer;
     this.needs.tell({ dials: "on", dialSet: history.layerOn && layer ? layer.latest : undefined });
+  }
+
+  /** Where a file of the app imports Talkman's useDialKit from. */
+  private fromOf(path: string): string {
+    if (this.mount === null) {
+      const app = look(this.needs.cwd);
+      this.mount = app.ok ? mountPath(app) : "";
+    }
+    return importOf(path, this.mount || join(this.needs.cwd, "talkman-dials"));
   }
 
   private save(): void {
