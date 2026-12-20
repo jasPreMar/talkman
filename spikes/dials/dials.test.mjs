@@ -218,7 +218,7 @@ test("a. look says the app can have dials; the mount, rendered from the root, pu
 
 test("b. a panel written as the rules say passes the check, renders, and is told to pi soon after it appears, with every dial's starting value", { skip, timeout: 120_000 }, async () => {
   const checked = check(plain(FIRST), dialled(FIRST));
-  assert.deepEqual(checked, { ok: true, dials: [{ id: "talkman:card", name: "card", paths: ["radius", "solid", "tint", "align", "inner.gap", "pop"] }], client: true });
+  assert.deepEqual(checked, { ok: true, dials: [{ id: "talkman:card", name: "card", title: "Card", paths: ["radius", "solid", "tint", "align", "inner.gap", "pop"] }], client: true });
   channel.tell({ dials: "on" });
   await tab.waitForFunction(() => window.__talkman.state?.dials === "on");
   said.length = 0;
