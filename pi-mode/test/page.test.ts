@@ -490,7 +490,7 @@ test("a page with ink is asked for its drawing, and what it sends back is given 
   await eventually(() => page.asks.length === 1);
   const sent = await post(`${at}/draw`, { asked: page.asks[0].n, picture: PICTURE, marks: [{ how: "on", all: [{ tag: "h1", text: "Welcome" }] }] });
   assert.deepEqual(await sent.json(), { taken: true });
-  assert.deepEqual(await asked, { picture: { data: Buffer.from("not really a picture").toString("base64"), mimeType: "image/jpeg" }, marks: [{ how: "on", all: [{ tag: "h1", text: "Welcome" }] }] });
+  assert.deepEqual(await asked, { picture: { data: Buffer.from("not really a picture").toString("base64"), mimeType: "image/jpeg" }, clean: null, ink: null, shapes: [], marks: [{ how: "on", all: [{ tag: "h1", text: "Welcome" }] }] });
   // It was no drawing sent by itself.
   assert.equal(heard.some((said) => (said as { type: string }).type === "drawing"), false);
   // A page that takes too long is not waited for, and what it sends late is not taken: its ink stays.
@@ -530,6 +530,9 @@ test("a drawing is taken from a page: the picture, and what each stroke was draw
     {
       type: "drawing",
       picture: { data: Buffer.from("not really a picture").toString("base64"), mimeType: "image/jpeg" },
+      clean: null,
+      ink: null,
+      shapes: [],
       marks: [
         { how: "around", all: [{ tag: "div", text: "A card", file: "app/page.tsx", line: 9 }] },
         { how: "on", all: [{ tag: "h1", text: "Welcome" }] },
@@ -549,12 +552,58 @@ test("a drawing with no picture, or with what is no picture, is taken without on
   assert.equal((heard[1] as { picture: unknown }).picture, null);
 });
 
+test("a drawing is taken with the page without its notes, the notes alone, and where each stroke is; what is not so is left out", async () => {
+  const { heard, at } = await channel();
+  const other = `data:image/jpeg;base64,${Buffer.from("the page alone").toString("base64")}`;
+  const sent = await post(`${at}/draw`, {
+    picture: PICTURE,
+    clean: other,
+    ink: "data:text/html;base64,PGI+",
+    marks: [],
+    shapes: [
+      { kind: "ring", colour: "white", points: [[10, 20], [30.4, 40.6], [10, 21]] },
+      { kind: "line", colour: "black", points: [[1, 2], [3, 4]], note: "left out" },
+      { kind: "note", colour: "black", points: [[40, 200], [180, 200]], note: `  make   this ${"bigger ".repeat(60)}` },
+      { kind: "blob", colour: "white", points: [[1, 2], [3, 4]] },
+      { kind: "line", colour: "pink", points: [[1, 2], [3, 4]] },
+      { kind: "line", colour: "white", points: [[1, "2"], [3, 4]] },
+      { kind: "line", colour: "white", points: [[1, Infinity], [3, 4]] },
+      { kind: "line", colour: "white", points: [] },
+      { kind: "line", colour: "white", points: Array.from({ length: 30 }, (_, i) => [i, i]) },
+      { kind: "note", colour: "white", points: [[1, 2], [3, 4]], note: "   " },
+      { kind: "note", colour: "white", points: [[1, 2], [3, 4]] },
+      "a ring",
+      null,
+    ],
+  });
+  assert.equal(sent.status, 200);
+  const drawn = heard[0] as Record<string, unknown> & { shapes: { kind: string; colour: string; points: number[][]; note?: string }[] };
+  assert.deepEqual(drawn.clean, { data: Buffer.from("the page alone").toString("base64"), mimeType: "image/jpeg" });
+  assert.equal(drawn.ink, null);
+  assert.deepEqual(drawn.shapes.slice(0, 2), [
+    { kind: "ring", colour: "white", points: [[10, 20], [30, 41], [10, 21]] },
+    { kind: "line", colour: "black", points: [[1, 2], [3, 4]] },
+  ]);
+  assert.equal(drawn.shapes[2].kind, "note");
+  assert.equal(drawn.shapes[2].note, `make this ${"bigger ".repeat(60)}`.trim().slice(0, 200));
+  assert.equal(drawn.shapes[2].note?.length, 200);
+  // A stroke of more places than are told is cut to as many as are.
+  assert.deepEqual(drawn.shapes.slice(3).map((shape) => [shape.kind, shape.points.length]), [["line", 16]]);
+  // No more than forty in all.
+  assert.equal((await post(`${at}/draw`, { picture: null, marks: [], shapes: Array.from({ length: 50 }, () => ({ kind: "line", colour: "black", points: [[1, 2], [3, 4]] })) })).status, 200);
+  assert.equal((heard[1] as { shapes: unknown[] }).shapes.length, 40);
+  assert.equal((await post(`${at}/draw`, { picture: null, marks: [], shapes: "a ring" })).status, 200);
+  assert.deepEqual((heard[2] as { shapes: unknown[] }).shapes, []);
+});
+
 test("a drawing may be far longer than anything else a page says, but not without end, and only a page here may send one", async () => {
   const { heard, at } = await channel();
-  const big = `data:image/jpeg;base64,${"A".repeat(1_000_000)}`;
-  assert.equal((await post(`${at}/draw`, { picture: big, marks: [] })).status, 200);
-  assert.equal((heard[0] as { picture: { data: string } }).picture.data.length, 1_000_000);
-  assert.equal((await post(`${at}/draw`, { picture: `data:image/jpeg;base64,${"A".repeat(4_100_000)}`, marks: [] })).status, 400);
+  // It carries three pictures of the page: with the notes, without them, and the notes alone.
+  const big = `data:image/jpeg;base64,${"A".repeat(2_500_000)}`;
+  assert.equal((await post(`${at}/draw`, { picture: big, clean: big, ink: big, marks: [] })).status, 200);
+  assert.equal((heard[0] as { picture: { data: string } }).picture.data.length, 2_500_000);
+  assert.equal((heard[0] as { ink: { data: string } }).ink.data.length, 2_500_000);
+  assert.equal((await post(`${at}/draw`, { picture: `data:image/jpeg;base64,${"A".repeat(8_100_000)}`, marks: [] })).status, 400);
   assert.equal((await post(`${at}/draw`, { picture: PICTURE, marks: [] }, "https://example.com")).status, 403);
   assert.equal((await fetch(`${at}/draw`, { method: "POST", body: "{", headers: { Origin: PAGE } })).status, 400);
   assert.equal(heard.length, 1);

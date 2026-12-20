@@ -2,7 +2,7 @@
 
 Talkman on the page of any website. With `talkman site` running, every site you visit in Chrome has Talkman's toolbar, and what you ask changes the site in front of you. Each tab has a Talkman of its own, with its own changes and undo, kept in `~/.talkman/sites/tabs/<tab>/<host>/`. How it fits with pi is in "Any website" in `pi-mode/README.md`.
 
-On a site, the toolbar's X puts Talkman away altogether: nothing of the toolbar is left on the page (on your own app it folds to one small button). Click the extension's button in Chrome's toolbar to bring it back, and again to put it away. Pin the extension to have its button at hand.
+On a site the toolbar rests at the top of the page in the middle until you move it, and each site keeps the place you gave it. The toolbar's X puts Talkman away altogether: nothing of the toolbar is left on the page (on your own app it folds to one small button). Click the extension's button in Chrome's toolbar to bring it back, and again to put it away. Pin the extension to have its button at hand.
 
 ## Load it
 

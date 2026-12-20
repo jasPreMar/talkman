@@ -689,15 +689,21 @@
       .ink { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; overflow: visible; pointer-events: none; touch-action: none; opacity: 1; }
       .ink.open { pointer-events: auto; cursor: crosshair; }
       .ink .gone { opacity: 0; transition: opacity 2.5s ease-in; }
-      .ink path { fill: none; stroke: #ec4899; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
       .ink.typing { cursor: text; }
-      .ink text { fill: #ec4899; stroke: none; font: 700 22px/1 "Bradley Hand", "Segoe Print", "Marker Felt", "Comic Sans MS", cursive; }
+      /* A note's letters, with a thin soft edge in the other colour under them; their colour is the note's own. */
+      .ink text { stroke-width: 3px; stroke-linejoin: round; paint-order: stroke; font: 700 22px/1 "Bradley Hand", "Segoe Print", "Marker Felt", "Comic Sans MS", cursive; }
+      /* The stroke being drawn, over the whole window. */
+      canvas.live { position: fixed; left: 0; top: 0; pointer-events: none; }
       input.note { all: unset; box-sizing: content-box; position: fixed; z-index: 1; height: 26px; min-width: 8px; field-sizing: content; pointer-events: auto; cursor: text;
-        color: #ec4899; caret-color: #ec4899; font: 700 22px/26px "Bradley Hand", "Segoe Print", "Marker Felt", "Comic Sans MS", cursive; white-space: pre; }
+        font: 700 22px/26px "Bradley Hand", "Segoe Print", "Marker Felt", "Comic Sans MS", cursive; white-space: pre; }
       @keyframes shake { 25% { transform: translateX(calc(-50% - 5px)); } 75% { transform: translateX(calc(-50% + 5px)); } }
       button.send { all: unset; box-sizing: border-box; position: fixed; left: 50%; bottom: 16px; z-index: 1; transform: translateX(-50%); display: flex; align-items: center; gap: 6px;
-        height: 36px; padding: 0 12px 0 16px; border-radius: 9999px; cursor: pointer; pointer-events: auto; font: 500 14px/20px ui-sans-serif, system-ui, sans-serif; color: #fff; background: #ec4899;
-        box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1); }
+        height: 36px; padding: 0 12px 0 16px; border-radius: 9999px; cursor: pointer; pointer-events: auto; font: 500 14px/20px ui-sans-serif, system-ui, sans-serif;
+        color: var(--chalk, #f7f7f5); background: var(--marker, #1c1c1e); box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1); }
+      /* Send is in the ink's colours: marker with words in chalk beside a light toolbar, and the other way round beside a dark one. */
+      @media (prefers-color-scheme: dark) {
+        button.send { color: var(--marker, #1c1c1e); background: var(--chalk, #f7f7f5); }
+      }
       button.send[hidden] { display: none; }
       button.send:hover { filter: brightness(0.94); }
       button.send:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
@@ -777,8 +783,8 @@
       .toolbar button:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
       .toolbar .tools { display: flex; align-items: center; gap: 4px; }
       /* What is on: a light blue behind it, and its icon filled in a dark blue. So is the microphone while pi listens, and More while the tool that is on is not on the toolbar. */
-      .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar .tools [role="radio"][aria-checked="true"], .toolbar [data-tool="more"].lit,
-      .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover, .toolbar [data-tool="more"].lit:hover, .toolbar [data-tool="more"].lit[aria-expanded="true"] { color: #1d4ed8; background: rgb(59 130 246 / 0.15); }
+      .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar .tools [role="radio"][aria-checked="true"],
+      .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover { color: #1d4ed8; background: rgb(59 130 246 / 0.15); }
       .toolbar [aria-checked="true"] .fills, .toolbar [data-tool="voice"][aria-pressed="false"] .fills { fill: currentColor; }
       /* While pi listens the microphone breathes, so that it is seen to be live. */
       .toolbar [data-tool="voice"][aria-pressed="false"] svg { animation: breathe 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
@@ -855,8 +861,8 @@
       .toolbar[data-theme="cyanic"]:is([data-place="l"], [data-place="r"]) .tools:not(.one) { margin: 0 -2px; }
       .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"], .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"]:hover { color: #fff;
         background: linear-gradient(180deg, #6db3ff 0%, #1763d6 48%, #0a46a8 52%, #4b9dff 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.8), 0 0 0 1px #0a3a85, 0 1px 2px rgb(0 30 90 / 0.6); }
-      .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit, [data-tool="more"].lit[aria-expanded="true"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
-      .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit):hover { color: #fff; background: rgb(0 30 100 / 0.35); box-shadow: inset 0 1px 2px rgb(0 20 80 / 0.6); }
+      .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
+      .toolbar[data-theme="cyanic"] [data-tool="voice"][aria-pressed="false"]:hover { color: #fff; background: rgb(0 30 100 / 0.35); box-shadow: inset 0 1px 2px rgb(0 20 80 / 0.6); }
       .toolbar[data-theme="cyanic"] [data-tool="end"], .toolbar[data-theme="cyanic"] [data-tool="end"]:hover { color: #fff; background: linear-gradient(180deg, #ffb0b0 0%, #ee3a3f 48%, #b70a10 52%, #ff7878 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85), 0 0 0 1px #7a0508; }
       .toolbar[data-theme="cyanic"] .ring .track { stroke: rgb(0 40 110 / 0.35); }
       /* Panels: white pinstripes, a thin steel border, a soft shadow. */
@@ -922,8 +928,8 @@
         .toolbar .ring .track { stroke: rgb(255 255 255 / 0.2); }
         .toolbar .handle:hover { color: rgb(255 255 255 / 0.6); }
         .toolbar .status[aria-expanded="true"] { background: rgb(255 255 255 / 0.15); }
-        .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar .tools [role="radio"][aria-checked="true"], .toolbar [data-tool="more"].lit,
-        .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover, .toolbar [data-tool="more"].lit:hover, .toolbar [data-tool="more"].lit[aria-expanded="true"] { color: #3b82f6; background: rgb(59 130 246 / 0.15); }
+        .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar .tools [role="radio"][aria-checked="true"],
+        .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover { color: #3b82f6; background: rgb(59 130 246 / 0.15); }
         .toolbar :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"] { background: rgb(255 255 255 / 0.15); }
         .toolbar .menu { color: #fff; background: oklch(0.205 0 0); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 8px 16px rgb(0 0 0 / 0.1); }
         .toolbar .menu .title { color: rgb(255 255 255 / 0.5); }
@@ -936,7 +942,7 @@
         .toolbar .menu .row [data-pin][aria-pressed="true"] { color: #d4d4d4; }
         .toolbar .menu kbd { color: rgb(255 255 255 / 0.5); background: rgb(255 255 255 / 0.1); }
         .toolbar .menu hr { background: rgb(255 255 255 / 0.1); }
-        .toolbar:not([data-theme="cyanic"]) .menu .sub { color: #fff; background: oklch(0.205 0 0); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 8px 16px rgb(0 0 0 / 0.1); }
+        .toolbar:not([data-theme="cyanic"], [data-theme="graphite"]) .menu .sub { color: #fff; background: oklch(0.205 0 0); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 8px 16px rgb(0 0 0 / 0.1); }
         .toolbar .menu .sub button:hover { background: rgb(255 255 255 / 0.1); }
         /* Cyanic with the lights off: the same gel and steel, unlit. The shine from above is nearly gone, the body is
            deep and dark, and what light there is gathers low in the gel, where it always did. */
@@ -952,8 +958,8 @@
         .toolbar[data-theme="cyanic"] .tools:not(.one) { background: rgb(0 0 0 / 0.35); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.6); }
         .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"], .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"]:hover { color: #fff;
           background: linear-gradient(180deg, #3470c0 0%, #0f4198 48%, #072c72 52%, #2a72d4 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 0 0 1px #03163c, 0 1px 2px rgb(0 0 0 / 0.7); }
-        .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit, [data-tool="more"].lit[aria-expanded="true"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
-        .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit):hover { color: #fff; background: rgb(0 0 0 / 0.4); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.7); }
+        .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
+        .toolbar[data-theme="cyanic"] [data-tool="voice"][aria-pressed="false"]:hover { color: #fff; background: rgb(0 0 0 / 0.4); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.7); }
         .toolbar[data-theme="cyanic"] [data-tool="end"], .toolbar[data-theme="cyanic"] [data-tool="end"]:hover { color: #f6dede; background: linear-gradient(180deg, #a85a5e 0%, #9c2026 48%, #6a060b 52%, #c2484d 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 0 0 1px #3d0204; }
         .toolbar[data-theme="cyanic"] .ring .track { stroke: rgb(0 0 0 / 0.45); }
         .toolbar[data-theme="cyanic"] :is(.menu, .menu .sub) { color: #e6e9ee; background: repeating-linear-gradient(0deg, #1e2229 0 2px, #181b21 2px 4px); border-color: #3b4656; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 10px 24px rgb(0 0 0 / 0.6); }
@@ -969,6 +975,79 @@
         .toolbar .hint { color: oklch(0.205 0 0); background: #fff; }
         .toolbar .hint kbd { color: oklch(0.205 0 0 / 0.6); background: rgb(0 0 0 / 0.1); }
       }
+      /* The Graphite theme: the look of DialKit (the dialkit package by Josh Puckett, MIT, joshpuckett/dialkit), from the values in its
+         stylesheet. The toolbar is its panel, the menus its dropdowns, the buttons its controls, the tool that is on its chosen option, the
+         switch its toggle. Quiet neutral surfaces and no colour on the chrome: only the light, the ring and the ink keep theirs, as they say
+         something. Light here, and dark in the rules for a dark page below; a page that has kept nothing is dark. Written after the other
+         looks, so that each rule here wins where it says the same as theirs. Its edge is drawn inside, as DialKit draws its panel's while it
+         opens and closes, so the toolbar is the size it is in the other looks. */
+      .toolbar[data-theme="graphite"] {
+        --gr-glass: #f0f0f1; --gr-border: rgb(0 0 0 / 0.1); --gr-border-hover: rgb(0 0 0 / 0.15); --gr-surface: rgb(0 0 0 / 0.075); --gr-hover: rgb(0 0 0 / 0.1); --gr-active: rgb(0 0 0 / 0.12); --gr-subtle: rgb(0 0 0 / 0.06);
+        --gr-primary: rgb(0 0 0 / 0.9); --gr-label: rgb(0 0 0 / 0.6); --gr-tertiary: rgb(0 0 0 / 0.35); --gr-icon: #262626; --gr-focus: rgb(0 0 0 / 0.55);
+        --gr-shadow: 0 2px 10px rgb(0 0 0 / 0.06); --gr-shadow-panel: 0 4px 20px rgb(0 0 0 / 0.08); --gr-shadow-menu: 0 4px 16px rgb(0 0 0 / 0.13); --gr-thumb: 0 0 0 1px rgb(0 0 0 / 0.06), 0 1px 2px rgb(0 0 0 / 0.08);
+        color: var(--gr-primary); background: var(--gr-glass); border-radius: 14px; box-shadow: inset 0 0 0 1px var(--gr-border), var(--gr-shadow);
+        backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+        font: 500 13px/18px system-ui, sans-serif; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+      .toolbar[data-theme="graphite"] > button, .toolbar[data-theme="graphite"] > .group > button, .toolbar[data-theme="graphite"] .tools button {
+        color: var(--gr-icon); border-radius: 8px; transition: background-color 0.15s, color 0.15s; }
+      .toolbar[data-theme="graphite"] > button:hover, .toolbar[data-theme="graphite"] > .group > button:hover, .toolbar[data-theme="graphite"] .tools button:hover { color: var(--gr-icon); background: var(--gr-hover); }
+      .toolbar[data-theme="graphite"] > button:active, .toolbar[data-theme="graphite"] > .group > button:active, .toolbar[data-theme="graphite"] .tools button:active { background: var(--gr-active); }
+      .toolbar[data-theme="graphite"] button:focus-visible { outline: 2px solid var(--gr-focus); outline-offset: -2px; }
+      /* On: the tool that is on, the microphone while pi listens, More while the tool that is on is in it, and whatever is open. */
+      .toolbar[data-theme="graphite"] :is(.tools [role="radio"][aria-checked="true"], [data-tool="voice"][aria-pressed="false"]),
+      .toolbar[data-theme="graphite"] :is(.tools [role="radio"][aria-checked="true"], [data-tool="voice"][aria-pressed="false"]):hover { color: var(--gr-primary); background: var(--gr-active); }
+      .toolbar[data-theme="graphite"] :is(.status, [data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"] { background: var(--gr-active); }
+      .toolbar[data-theme="graphite"] [data-tool="end"] { background: var(--gr-surface); }
+      .toolbar[data-theme="graphite"] .handle { color: var(--gr-tertiary); }
+      .toolbar[data-theme="graphite"] .handle:hover { color: var(--gr-label); }
+      .toolbar[data-theme="graphite"] .rule { background: var(--gr-border); }
+      .toolbar[data-theme="graphite"] .ring .track { stroke: var(--gr-border-hover); }
+      /* Tips: a small panel of its own. Keys: DialKit's shortcut pill. */
+      .toolbar[data-theme="graphite"] :is(.hint, .menu .side) { border-radius: 8px; font-weight: 500; color: var(--gr-primary); background: var(--gr-glass); box-shadow: inset 0 0 0 1px var(--gr-border), var(--gr-shadow-menu); }
+      .toolbar[data-theme="graphite"] kbd { padding: 0 5px; font: 600 10px/16px system-ui, sans-serif; letter-spacing: 0.02em; color: var(--gr-tertiary); background: var(--gr-subtle); }
+      /* Menus: DialKit's dropdown, its options a row tall. */
+      .toolbar[data-theme="graphite"] :is(.menu, .menu .sub) { padding: 6px; border-radius: 15px; color: var(--gr-label); background: var(--gr-glass); box-shadow: inset 0 0 0 1px var(--gr-border), var(--gr-shadow-menu); }
+      .toolbar[data-theme="graphite"] .menu :is(.row, > button, .acts button, .sub button) { min-height: 36px; border-radius: 8px; }
+      .toolbar[data-theme="graphite"] .menu :is(> button, .row [data-item], .acts button, .sub button) { padding: 8px 10px; border-radius: 8px; color: inherit; transition: background-color 0.15s, color 0.15s; }
+      .toolbar[data-theme="graphite"] .menu :is(.row:hover, > button:hover, .acts button:hover:not(:disabled), .sub button:hover) { background: var(--gr-hover); }
+      .toolbar[data-theme="graphite"] .menu :is(.row.on, .row.on:hover) { color: var(--gr-primary); background: var(--gr-active); }
+      .toolbar[data-theme="graphite"] .menu [aria-checked="true"] { color: var(--gr-primary); }
+      .toolbar[data-theme="graphite"] .menu :is(.name svg, .acts button svg, .chevron, .tick) { color: var(--gr-icon); opacity: 1; }
+      .toolbar[data-theme="graphite"] .menu .row.on .name svg { color: var(--gr-primary); }
+      .toolbar[data-theme="graphite"] .menu .title { padding: 8px 10px 4px; font-size: 12px; font-weight: 550; line-height: 16px; letter-spacing: 0; text-transform: none; color: var(--gr-tertiary); }
+      .toolbar[data-theme="graphite"] .menu hr { margin: 4px 6px; background: var(--gr-border); }
+      .toolbar[data-theme="graphite"] .menu .row [data-pin] { margin-right: 4px; padding: 4px; border-radius: 6px; color: var(--gr-tertiary); }
+      .toolbar[data-theme="graphite"] .menu .row [data-pin]:hover { color: var(--gr-label); }
+      .toolbar[data-theme="graphite"] .menu .row [data-pin][aria-pressed="true"] { color: var(--gr-icon); }
+      .toolbar[data-theme="graphite"] .menu .row.theme .now { font-size: 13px; color: var(--gr-label); opacity: 1; }
+      .toolbar[data-theme="graphite"] .menu .row.theme .chevron { width: 16px; height: 16px; }
+      /* The Theme menu stands out from its row, over the panel's edge, with a strip that keeps the row under the pointer on the way to it. */
+      .toolbar[data-theme="graphite"] .menu .row.theme .sub { left: calc(100% + 3px); bottom: -6px; }
+      .toolbar[data-theme="graphite"] .menu .row.theme.flip .sub { left: auto; right: calc(100% + 3px); }
+      .toolbar[data-theme="graphite"] .menu .row.theme::after { content: ""; position: absolute; top: 0; bottom: 0; left: 100%; width: 4px; }
+      .toolbar[data-theme="graphite"] .menu .row.theme.flip::after { left: auto; right: 100%; }
+      .toolbar[data-theme="graphite"] .menu .switch { border-radius: 10px; background: var(--gr-active); transition: background 0.2s; }
+      .toolbar[data-theme="graphite"] .menu [aria-checked="true"] .switch { background: var(--gr-border-hover); }
+      .toolbar[data-theme="graphite"] .menu .switch i { background: var(--gr-primary); box-shadow: var(--gr-thumb); }
+      /* The status panel: DialKit's panel. What its lines say keeps its colours. */
+      .toolbar[data-theme="graphite"] .panel { border-radius: 14px; color: var(--gr-label); background: var(--gr-glass); border: 1px solid var(--gr-border); box-shadow: var(--gr-shadow-panel);
+        --rule: var(--gr-border); --dim: var(--gr-tertiary); --plain: var(--gr-label); --strong: var(--gr-primary); --hover: var(--gr-hover); --picked: var(--gr-active); --on-picked: var(--gr-primary); }
+      .toolbar[data-theme="graphite"] .panel button.shut { color: var(--gr-icon); }
+      /* Icons: DialKit draws on a 16 grid, 1.25 wide, and its plain line icons (chevron, close, check, reset) 1.5 wide, all in one solid
+         colour. These are drawn on a 24 grid, so at 16px a stroke of 1.875 is DialKit's 1.25 and one of 2.25 its 1.5; at 12px and 14px,
+         more again. Its chevron and close are these, at half as large again; its check is drawn below. */
+      .toolbar[data-theme="graphite"] svg { stroke-width: 1.875; }
+      .toolbar[data-theme="graphite"] :is(.tick, .chevron, .acts svg, [data-tool="end"] svg) { stroke-width: 2.25; }
+      .toolbar[data-theme="graphite"] :is([data-tool="voicemenu"] svg, .panel .shut svg) { stroke-width: 3; }
+      .toolbar[data-theme="graphite"] .menu [data-pin] svg { stroke-width: 2.143; }
+      /* DialKit's check (ICON_CHECK in its icons.ts, MIT, joshpuckett/dialkit: M3 8.5L6.5 12L13 4.5), half as large again for this grid. */
+      .toolbar[data-theme="graphite"] .tick path { d: path("M4.5 12.75L9.75 18L19.5 6.75"); }
+      @media (prefers-color-scheme: dark) {
+        .toolbar[data-theme="graphite"] {
+          --gr-glass: #202021; --gr-border: #ffffff1b; --gr-border-hover: rgb(255 255 255 / 0.15); --gr-surface: #ffffff0e; --gr-hover: rgb(255 255 255 / 0.1); --gr-active: rgb(255 255 255 / 0.11); --gr-subtle: rgb(255 255 255 / 0.06);
+          --gr-primary: #f7f7f7; --gr-label: rgb(255 255 255 / 0.7); --gr-tertiary: rgb(255 255 255 / 0.4); --gr-icon: #d9d9d9; --gr-focus: rgb(255 255 255 / 0.6);
+          --gr-shadow: 0 4px 16px rgb(0 0 0 / 0.25); --gr-shadow-panel: 0 8px 32px rgb(0 0 0 / 0.5); --gr-shadow-menu: 0 4px 16px rgb(0 0 0 / 0.13); --gr-thumb: none; }
+      }
       @media (prefers-reduced-motion: reduce) { .toolbar .light, .toolbar .cursor, .toolbar [data-tool="voice"] svg, .mark::before { animation: none !important; } .toolbar, .toolbar .tip, .toolbar .hint, .toolbar [data-tool="end"] path, .ink .gone { transition: none; } button.send.refused { animation: none; } }
     </style>
     <div class="margin"></div><div class="edge"></div><div class="padding"></div><div class="point"></div>
@@ -983,6 +1062,7 @@
     </div>
     <div class="catch"></div>
     <svg class="ink" aria-hidden="true"></svg>
+    <canvas class="live" aria-hidden="true"></canvas>
     <button type="button" class="sendall" aria-label="Send all comments" hidden>Send all <b></b></button>
     <button type="button" class="clear" aria-label="Clear what is drawn" title="Clear (Esc)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg></button>
     <button type="button" class="send" aria-label="Send what is drawn" hidden>Send<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v7a4 4 0 0 1-4 4H4" /><path d="m9 10-5 5 5 5" /></svg></button>
@@ -999,7 +1079,7 @@
       <span class="tools" role="radiogroup" aria-label="Tool">
         <span class="group"><button type="button" role="radio" data-tool="point" aria-label="Point" aria-checked="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="fills" d="M4 3l7 17 2.5-7.5L21 10z" /></svg></button></span>
         <span class="group"><button type="button" role="radio" data-tool="inspect" aria-label="Inspect" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="fills" d="M12.034 12.681a.498.498 0 0 1 .647-.647l9 3.5a.5.5 0 0 1-.033.943l-3.444 1.068a1 1 0 0 0-.66.66l-1.067 3.443a.5.5 0 0 1-.943.033z" /><path d="M21 11V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6" /></svg></button></span>
-        <span class="group"><button type="button" role="radio" data-tool="pencil" aria-label="Pencil" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="fills" d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg></button></span>
+        <span class="group"><button type="button" role="radio" data-tool="pencil" aria-label="Draw" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="fills" d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg></button></span>
         <span class="group"><button type="button" role="radio" data-tool="text" aria-label="Text" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16" /><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" /><path d="M9 20h6" /></svg></button></span>
         <span class="group"><button type="button" role="radio" data-tool="comment" aria-label="Comment" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="fills" d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" /></svg></button></span>
       </span>
@@ -1638,7 +1718,7 @@
   // The shortcuts. Each is a key by itself, known by the key's place on the keyboard. They are Talkman's only
   // while pi is there, and never while something of the page's is typed into: there every key is the field's.
   // Undo and redo are the keys they are everywhere.
-  const SHORTCUTS = { KeyV: "point", KeyI: "inspect", KeyP: "pencil", KeyT: "text", KeyC: "comment", Period: "more", KeyM: "voice", KeyH: "computer", KeyL: "panel" };
+  const SHORTCUTS = { KeyV: "point", KeyI: "inspect", KeyD: "pencil", KeyT: "text", KeyC: "comment", Period: "more", KeyM: "voice", KeyH: "computer", KeyL: "panel" };
   /** Whether a key was pressed in something of the page's that is typed into. */
   function typing(event) {
     const at = event.composedPath()[0];
@@ -1898,12 +1978,13 @@
     // A page that may keep nothing has nothing to carry over.
   }
   const PLACE_KEPT = "__talkman_place";
-  let spot = "b";
+  // Until it is moved it rests at the bottom in the middle; on a site at the top, as a site's own bars and buttons are more often at the bottom.
+  let spot = forSites ? "t" : "b";
   try {
     const kept = localStorage.getItem(PLACE_KEPT);
     if (PLACES.includes(kept)) spot = kept;
   } catch {
-    // A page that may keep nothing: it rests at the bottom.
+    // A page that may keep nothing: it rests where it does at first.
   }
   bar.dataset.place = spot;
   const cornered = () => spot.length === 2;
@@ -2041,7 +2122,7 @@
   // Each tool has a tip above it: its name and its keys.
   const COMMAND = mac ? "⌘" : "Ctrl+";
   const SHIFT = mac ? "⇧" : "Shift+";
-  const HINTS = { point: ["Point", "V"], inspect: ["Inspect", "I"], pencil: ["Pencil", "P"], text: ["Text", "T"], comment: ["Comment", "C"], more: ["More", "."], voice: ["Microphone", "M"],
+  const HINTS = { point: ["Point", "V"], inspect: ["Inspect", "I"], pencil: ["Draw", "D"], text: ["Text", "T"], comment: ["Comment", "C"], more: ["More", "."], voice: ["Microphone", "M"],
     undo: ["Undo", `${COMMAND}Z`], redo: ["Redo", `${SHIFT}${COMMAND}Z`], end: ["Pause", "Esc"] };
   for (const [name, [words, keys]] of Object.entries(HINTS)) {
     // Undo and redo have no button on the toolbar: they are in the More panel, and have their keys.
@@ -2104,11 +2185,12 @@
   function drawTools() {
     // The switch: the one tool that is on, and the pill behind it.
     for (const name of SWITCH) toolOf(name).setAttribute("aria-checked", String(name === toolNow()));
-    for (const name of PINNABLE) toolOf(name).parentElement.hidden = unpinned.has(name);
-    bar.querySelector(".tools").hidden = SWITCH.every((name) => unpinned.has(name));
-    bar.querySelector(".tools").classList.toggle("one", SWITCH.filter((name) => !unpinned.has(name)).length === 1);
-    // More is lit while the tool that is on is not on the toolbar, so that it is seen where it is.
-    toolOf("more").classList.toggle("lit", unpinned.has(toolNow()));
+    // A tool on shows in its place while it is on, pinned or not. Point is the tool when no other is on, so
+    // unpinned it is not shown even then: with nothing pinned, the toolbar has no tools until one is on.
+    const shown = SWITCH.filter((name) => !unpinned.has(name) || (name === toolNow() && name !== "point"));
+    for (const name of PINNABLE) toolOf(name).parentElement.hidden = !shown.includes(name);
+    bar.querySelector(".tools").hidden = shown.length === 0;
+    bar.querySelector(".tools").classList.toggle("one", shown.length === 1);
     for (const item of moreMenu.querySelectorAll(".row:not(.theme) > [data-item]")) {
       item.setAttribute("aria-checked", String(item.dataset.item === toolNow()));
       item.parentElement.classList.toggle("on", item.dataset.item === toolNow());
@@ -2122,8 +2204,8 @@
   // The tools that may be taken off the toolbar. Which are off is the page's own, kept for the app: pi is not asked.
   const PINNABLE = ["point", "inspect", "pencil", "text", "comment"];
   const PINS_KEPT = "__talkman_unpinned";
-  // Off the toolbar until pinned, on a page that has kept nothing: the tools used least. They are in the More panel.
-  const UNPINNED_AT_FIRST = ["comment"];
+  // Off the toolbar until pinned, on a page that has kept nothing: all but Point. They are in the More panel.
+  const UNPINNED_AT_FIRST = ["inspect", "pencil", "text", "comment"];
   const unpinned = new Set(UNPINNED_AT_FIRST);
   try {
     const kept = localStorage.getItem(PINS_KEPT);
@@ -2152,7 +2234,12 @@
   const moreMenu = bar.querySelector('.menu[data-menu="more"]');
   const voiceMenu = bar.querySelector('.menu[data-menu="voice"]');
   let menuOpen = null;
-  function openMenu(name) {
+  /** The More panel was opened by the pointer passing onto More, and closes when it has gone again. */
+  let hovered = false;
+  let shutSoon = 0;
+  function openMenu(name, byHover = false) {
+    clearTimeout(shutSoon);
+    hovered = name === "more" && byHover;
     menuOpen = name;
     moreMenu.hidden = name !== "more";
     themeRow.classList.remove("open");
@@ -2227,7 +2314,7 @@
   }
   // Last, Theme: the toolbar's look, and whether it is light, dark or as the system is. Both are the page's own,
   // kept for the app. Its choices are in a menu that stands out beside the row while the pointer is on it.
-  const THEMES = [["humanist", "Humanist"], ["cyanic", "Cyanic"]];
+  const THEMES = [["graphite", "Graphite"], ["humanist", "Humanist"], ["cyanic", "Cyanic"]];
   const SHADES = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
   const keptChoice = (key, among, otherwise) => {
     try {
@@ -2237,12 +2324,24 @@
       return otherwise;
     }
   };
-  let theme = keptChoice("__talkman_theme", THEMES, "humanist");
-  let shade = keptChoice("__talkman_shade", SHADES, "system");
+  // A page that has kept nothing begins in Graphite, dark whatever the system is, as DialKit does. A page that kept a
+  // look and no shade, as every page did before Graphite, goes on as the system is.
+  // Graphite was first called Obsidian: a page that kept it under that name keeps it under this one.
+  try {
+    if (localStorage.getItem("__talkman_theme") === "obsidian") localStorage.setItem("__talkman_theme", "graphite");
+  } catch {
+    // Not kept.
+  }
+  let theme = keptChoice("__talkman_theme", THEMES, null);
+  let shade = keptChoice("__talkman_shade", SHADES, theme ? "system" : "dark");
+  theme ??= "graphite";
   const sheet = root.querySelector("style");
   const SHEET = sheet.textContent;
   const themeRow = document.createElement("div");
+  /** Draws the ink there is again in the theme's colours, once the ink is there to be drawn. */
+  let tinted = null;
   function drawTheme() {
+    if (tinted) tinted();
     bar.dataset.theme = theme;
     bar.dataset.shade = shade;
     // Light or dark by choice: the rules written for a dark system are then always so, or never.
@@ -2261,6 +2360,7 @@
     const sub = document.createElement("div");
     sub.className = "sub";
     sub.setAttribute("role", "menu");
+    // A choice keeps both, so that the shade it is seen in is the one it has after a reload.
     const choice = (name, words, set) => {
       const one = document.createElement("button");
       one.type = "button";
@@ -2269,9 +2369,10 @@
       one.innerHTML = TICK_ICON;
       one.append(words);
       one.addEventListener("click", () => {
-        const key = set(name);
+        set(name);
         try {
-          localStorage.setItem(key, name);
+          localStorage.setItem("__talkman_theme", theme);
+          localStorage.setItem("__talkman_shade", shade);
         } catch {
           // Not kept.
         }
@@ -2279,9 +2380,9 @@
       });
       return one;
     };
-    for (const [name, words] of THEMES) sub.append(choice(name, words, (to) => ((theme = to), "__talkman_theme")));
+    for (const [name, words] of THEMES) sub.append(choice(name, words, (to) => (theme = to)));
     sub.append(document.createElement("hr"));
-    for (const [name, words] of SHADES) sub.append(choice(name, words, (to) => ((shade = to), "__talkman_shade")));
+    for (const [name, words] of SHADES) sub.append(choice(name, words, (to) => (shade = to)));
     // It stands out to the right, or to the left where there is no room on the right.
     const side = () => {
       themeRow.classList.remove("flip");
@@ -2297,7 +2398,30 @@
     moreMenu.append(document.createElement("hr"), themeRow);
     drawTheme();
   }
-  toolOf("more").addEventListener("click", () => openMenu(menuOpen === "more" ? null : "more"));
+  // More opens as a mouse comes onto it, and stays open while the mouse is on it, its panel, the gap between
+  // them or the Theme menu, all inside its group; a moment after the mouse has left them all, it closes. A
+  // touch or a pen passing over opens nothing: a tap is a click. A click on a panel opened so keeps it open,
+  // until a click on More again, a click away or Escape; a click with it closed opens it, kept so.
+  const moreGroup = toolOf("more").parentElement;
+  const mouse = (event) => event.pointerType === "mouse";
+  toolOf("more").addEventListener("pointerenter", (event) => {
+    // Not over the status panel, which may be being typed in: passing over More on the way elsewhere would close it.
+    if (mouse(event) && menuOpen !== "more" && !dragged && !panelOpen) openMenu("more", true);
+  });
+  moreGroup.addEventListener("pointerenter", (event) => {
+    if (mouse(event)) clearTimeout(shutSoon);
+  });
+  moreGroup.addEventListener("pointerleave", (event) => {
+    if (!mouse(event) || !hovered || menuOpen !== "more") return;
+    clearTimeout(shutSoon);
+    shutSoon = setTimeout(() => {
+      if (hovered && menuOpen === "more") openMenu(null);
+    }, 200);
+  });
+  toolOf("more").addEventListener("click", () => {
+    if (menuOpen === "more" && hovered) hovered = false;
+    else openMenu(menuOpen === "more" ? null : "more");
+  });
   toolOf("voicemenu").addEventListener("click", () => openMenu(menuOpen === "voice" ? null : "voice"));
   /** What the microphone's panel was last drawn from. */
   let voiceDrawn = "";
@@ -2504,9 +2628,202 @@
   openPanel(panelOpen);
 
   // The pencil: with it on, a drag on the page draws a note in ink, fixed to the window. The ink stays until
-  // it is sent or rubbed out. Sending gives pi a picture of the page as the window shows it with the ink on
-  // it, and what each stroke was drawn round or on, each as inspecting would say it.
-  const INK = "#ec4899";
+  // it is sent or rubbed out. Sending gives pi pictures of the page as the window shows it, with the ink on it,
+  // without it, and the ink alone; where each stroke is; and what each stroke was drawn round or on, each as
+  // inspecting would say it.
+  //
+  // Ink is black marker on what is light and white chalk on what is dark, picked for each stroke from what the
+  // page shows under it, in the black and white of the toolbar's theme.
+  /** Each theme's chalk and marker. */
+  const INKS = { graphite: ["#f7f7f5", "#1c1c1e"], humanist: ["#fbf5e9", "#2b2622"], cyanic: ["#e9f7ff", "#0a2540"] };
+  /**
+   * How each is drawn: both a smooth line of one width, white (called chalk here) or black (marker), with a soft
+   * edge under it in the other colour that keeps it seen on what is busy.
+   */
+  const PENS = { chalk: { width: 4.5, alpha: 1, halo: "#000", haloAlpha: 0.3 }, marker: { width: 4.5, alpha: 1, halo: "#fff", haloAlpha: 0.35 } };
+  /** How soft that edge is, in the canvas's own pixels. */
+  const HALO_BLUR = 3;
+  /** The colour ink of a kind is drawn in, in the theme there is now. */
+  const inkOf = (kind) => (INKS[theme] || INKS.graphite)[kind === "chalk" ? 0 : 1];
+  /** The line through a stroke's places, smoothed between them. */
+  function trace(pen, points) {
+    pen.beginPath();
+    pen.moveTo(points[0][0], points[0][1]);
+    for (let i = 1; i < points.length - 1; i++) pen.quadraticCurveTo(points[i][0], points[i][1], (points[i][0] + points[i + 1][0]) / 2, (points[i][1] + points[i + 1][1]) / 2);
+    const last = points[points.length - 1];
+    pen.lineTo(last[0], last[1]);
+  }
+  /**
+   * Draws a stroke on a canvas in white or black: the one drawing used while it is drawn, once it is kept,
+   * and in the pictures sent.
+   */
+  function drawStroke(pen, points, kind) {
+    const look = PENS[kind];
+    pen.save();
+    pen.lineCap = pen.lineJoin = "round";
+    pen.lineWidth = look.width;
+    pen.strokeStyle = inkOf(kind);
+    pen.globalAlpha = look.alpha;
+    trace(pen, points);
+    pen.stroke();
+    pen.globalAlpha = 1;
+    // The soft edge goes under what is drawn.
+    pen.globalCompositeOperation = "destination-over";
+    pen.shadowColor = look.halo;
+    pen.shadowBlur = HALO_BLUR;
+    pen.strokeStyle = look.halo;
+    pen.globalAlpha = look.haloAlpha;
+    trace(pen, points);
+    pen.stroke();
+    pen.shadowColor = "transparent";
+    pen.shadowBlur = 0;
+    pen.globalAlpha = 1;
+    pen.restore();
+  }
+
+  // Whether what is under the ink is light or dark: what the page shows at a place, found from the element
+  // there up through what it lies in, until something solid. Cheap, and never waits for anything.
+  /** One pixel to read colours from. */
+  const dot = document.createElement("canvas");
+  dot.width = dot.height = 1;
+  const dotPen = dot.getContext("2d", { willReadFrequently: true });
+  /** Colours as read, by how they were written. */
+  const readColours = new Map();
+  /** A pixel of a canvas as red, green and blue from 0 to 255 and how solid it is from 0 to 1. */
+  const pixel = (pen) => {
+    const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data;
+    return [r, g, b, a / 255];
+  };
+  /** A colour, however it is written, as red, green, blue and how solid it is. Null when it is no colour. */
+  function colourOf(words) {
+    if (readColours.has(words)) return readColours.get(words);
+    let found = null;
+    if (CSS.supports("color", words)) {
+      dotPen.clearRect(0, 0, 1, 1);
+      dotPen.fillStyle = words;
+      dotPen.fillRect(0, 0, 1, 1);
+      found = pixel(dotPen);
+    }
+    if (readColours.size > 500) readColours.clear();
+    readColours.set(words, found);
+    return found;
+  }
+  /** The pixel of a picture, a canvas or a film at a place of the window, stretched over its box. Null when the page may not read it. */
+  function pixelOf(source, width, height, box, x, y) {
+    if (!width || !height || !box.width || !box.height) return null;
+    try {
+      // A canvas the page may not read stays so: each look is on one of its own.
+      const one = document.createElement("canvas");
+      one.width = one.height = 1;
+      const pen = one.getContext("2d", { willReadFrequently: true });
+      pen.drawImage(source, Math.min(width - 1, Math.max(0, ((x - box.left) / box.width) * width)), Math.min(height - 1, Math.max(0, ((y - box.top) / box.height) * height)), 1, 1, 0, 0, 1, 1);
+      return pixel(pen);
+    } catch {
+      return null;
+    }
+  }
+  /** Pictures of the page's backgrounds, by their address, once they are fetched and decoded; and those being got. */
+  const decoded = new Map();
+  const decoding = new Set();
+  const ONE_ADDRESS = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*\)/;
+  const STOP = /(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|#[0-9a-f]{3,8}\b/gi;
+  /** What an element shows at a place, of its own, from the top down: its picture, its background's picture, and its colour. */
+  function shownAt(element, x, y) {
+    const found = [];
+    const style = getComputedStyle(element);
+    const box = element.getBoundingClientRect();
+    if (element instanceof HTMLImageElement && element.complete) found.push(pixelOf(element, element.naturalWidth, element.naturalHeight, box, x, y));
+    else if (element instanceof HTMLCanvasElement) found.push(pixelOf(element, element.width, element.height, box, x, y));
+    else if (element instanceof HTMLVideoElement && element.readyState >= 2) found.push(pixelOf(element, element.videoWidth, element.videoHeight, box, x, y));
+    const image = style.backgroundImage;
+    if (image && image !== "none") {
+      const address = ONE_ADDRESS.exec(image);
+      if (address) {
+        // A background's picture is read once it is here; until then it is not known, and what is behind it is looked at.
+        const href = (address[1] ?? address[2] ?? address[3] ?? "").trim();
+        const picture = decoded.get(href);
+        if (picture) found.push(pixelOf(picture, picture.naturalWidth, picture.naturalHeight, box, x, y));
+        else if (href && !decoding.has(href)) {
+          decoding.add(href);
+          (href.startsWith("data:") ? Promise.resolve(href) : asData(href)).then((data) => {
+            if (!data) return;
+            const one = new Image();
+            one.src = data;
+            return one.decode().then(() => decoded.set(href, one));
+          }).catch(() => {});
+        }
+      } else {
+        // A gradient is taken as all its colours together.
+        const stops = (image.match(STOP) || []).map(colourOf).filter(Boolean);
+        const solid = stops.reduce((sum, stop) => sum + stop[3], 0);
+        if (solid) found.push([0, 1, 2].map((part) => stops.reduce((sum, stop) => sum + stop[part] * stop[3], 0) / solid).concat(solid / stops.length));
+      }
+    }
+    found.push(colourOf(style.backgroundColor));
+    return found.filter((one) => one && one[3] > 0);
+  }
+  /** What a page shows behind everything: its own colour, which a browser spreads over the whole window. White when it has none. */
+  function groundOf() {
+    const clear = (colour) => !colour || colour === "transparent" || /^rgba\(.*,\s*0\)$/.test(colour);
+    return [getComputedStyle(document.documentElement).backgroundColor, document.body && getComputedStyle(document.body).backgroundColor].find((colour) => !clear(colour)) || "#fff";
+  }
+  /** How light the page is at a place of the window, from 0 to 1, or null when that cannot be told. */
+  function brightAt(x, y) {
+    try {
+      if (!(x >= 0 && y >= 0 && x < innerWidth && y < innerHeight)) return null;
+      const layers = [];
+      let solid = null;
+      for (let element = under(x, y); element && !solid; element = element.parentElement) {
+        for (const one of shownAt(element, x, y)) {
+          if (one[3] >= 0.99) {
+            solid = one;
+            break;
+          }
+          layers.push(one);
+        }
+      }
+      if (!solid) {
+        const ground = colourOf(groundOf()) || [255, 255, 255, 1];
+        solid = ground.slice(0, 3).map((part) => part * ground[3] + 255 * (1 - ground[3]));
+      }
+      // What is not solid lies over what is behind it, the nearest last.
+      let [r, g, b] = solid;
+      for (let i = layers.length - 1; i >= 0; i--) {
+        const [lr, lg, lb, a] = layers[i];
+        [r, g, b] = [lr * a + r * (1 - a), lg * a + g * (1 - a), lb * a + b * (1 - a)];
+      }
+      return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    } catch {
+      return null;
+    }
+  }
+  /** Marker on what is light and chalk on what is dark, by what most of these places show. Null when none of them can be told. */
+  function kindAt(places) {
+    let [light, dark] = [0, 0];
+    for (const [x, y] of places) {
+      const bright = brightAt(x, y);
+      if (bright === null) continue;
+      if (bright > 0.5) light += 1;
+      else dark += 1;
+    }
+    return light + dark ? (light >= dark ? "marker" : "chalk") : null;
+  }
+  /** A place and four around it: what a pen begins on. */
+  const roundAbout = ([x, y]) => [[x, y], [x - 6, y], [x + 6, y], [x, y - 6], [x, y + 6]];
+  /** How many places along a stroke are looked at once it is lifted, and how many of those must say otherwise for it to change. */
+  const LOOKS = 12;
+  const OTHERWISE = 0.65;
+  /** What a stroke lifted is to be: what it was begun as, unless most of the way it went over says the other. */
+  function settled(points, kind) {
+    let [told, other] = [0, 0];
+    for (let i = 0; i < LOOKS; i++) {
+      const bright = brightAt(...points[Math.round((i * (points.length - 1)) / (LOOKS - 1))]);
+      if (bright === null) continue;
+      told += 1;
+      if ((bright > 0.5 ? "marker" : "chalk") !== kind) other += 1;
+    }
+    return told && other / told >= OTHERWISE ? (kind === "chalk" ? "marker" : "chalk") : kind;
+  }
   /** A stroke shorter than this, in pixels, is a slip of the hand and not kept. */
   const SHORTEST = 4;
   /** The longer side of the picture sent, at most, in pixels: more than this a model is not shown anyway. */
@@ -2543,7 +2860,65 @@
   const typed = () => Boolean(entry && entry.input.value.trim());
   const inked = () => markingOn() && (strokes.length > 0 || typed()) && !sending;
   const lengthOf = (points) => points.slice(1).reduce((sum, point, i) => sum + Math.hypot(point[0] - points[i][0], point[1] - points[i][1]), 0);
-  const pathOf = (points) => points.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join("");
+  const liveCanvas = root.querySelector("canvas.live");
+  const livePen = liveCanvas.getContext("2d");
+  let liveFrame = 0;
+  /** Draws the stroke being drawn, over the whole window, at the screen's own sharpness; or nothing when none is. */
+  function drawLive() {
+    liveFrame = 0;
+    const ratio = devicePixelRatio || 1;
+    const [wide, tall] = [Math.round(innerWidth * ratio), Math.round(innerHeight * ratio)];
+    if (liveCanvas.width !== wide || liveCanvas.height !== tall) {
+      [liveCanvas.width, liveCanvas.height] = [wide, tall];
+      liveCanvas.style.width = `${innerWidth}px`;
+      liveCanvas.style.height = `${innerHeight}px`;
+    }
+    livePen.setTransform(1, 0, 0, 1, 0, 0);
+    livePen.clearRect(0, 0, wide, tall);
+    if (!pen) return;
+    livePen.setTransform(ratio, 0, 0, ratio, 0, 0);
+    drawStroke(livePen, pen.points, pen.kind);
+  }
+  /** Room round a stroke's places for its width and its soft edge, in pixels. */
+  const STROKE_ROOM = 16;
+  /** Draws a stroke on a canvas of its own, as big as it is, and shows that where the stroke is. */
+  function bake(stroke) {
+    const ratio = devicePixelRatio || 1;
+    const xs = stroke.points.map((point) => point[0]);
+    const ys = stroke.points.map((point) => point[1]);
+    const left = Math.floor(xs.reduce((a, b) => Math.min(a, b)) - STROKE_ROOM);
+    const top = Math.floor(ys.reduce((a, b) => Math.min(a, b)) - STROKE_ROOM);
+    const width = Math.ceil(xs.reduce((a, b) => Math.max(a, b)) + STROKE_ROOM) - left;
+    const height = Math.ceil(ys.reduce((a, b) => Math.max(a, b)) + STROKE_ROOM) - top;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * ratio));
+    canvas.height = Math.max(1, Math.round(height * ratio));
+    const draw = canvas.getContext("2d");
+    draw.setTransform(ratio, 0, 0, ratio, -left * ratio, -top * ratio);
+    drawStroke(draw, stroke.points, stroke.kind);
+    stroke.baked = canvas;
+    stroke.box = { left, top, width, height };
+    const image = stroke.path;
+    image.setAttribute("href", canvas.toDataURL("image/png"));
+    image.setAttribute("x", left);
+    image.setAttribute("y", top);
+    image.setAttribute("width", width);
+    image.setAttribute("height", height);
+    image.setAttribute("preserveAspectRatio", "none");
+  }
+  /** Writes a note's letters in its colour, with the soft edge under them. */
+  function paintNote(text, kind) {
+    text.style.fill = inkOf(kind);
+    text.style.stroke = PENS[kind].halo;
+    text.style.strokeOpacity = String(PENS[kind].haloAlpha);
+  }
+  /** The note being typed in its colour. */
+  function paintEntry() {
+    if (!entry) return;
+    const { input, kind } = entry;
+    input.style.color = input.style.caretColor = inkOf(kind);
+    input.style.textShadow = `0 0 ${HALO_BLUR}px ${kind === "chalk" ? "rgb(0 0 0 / 0.4)" : "rgb(255 255 255 / 0.6)"}`;
+  }
   function drawInk() {
     // A note still being typed is ink already: said along with something, it goes too.
     const has = strokes.length > 0 || typed();
@@ -2598,7 +2973,7 @@
   /** Keeps the note being typed, as ink: its words written where it was begun. One with no words is no note. */
   function keepNote() {
     if (!entry) return;
-    const { input, x, y, was } = entry;
+    const { input, x, y, was, kind: typedKind } = entry;
     entry = null;
     const words = input.value.replace(/\s+/g, " ").trim();
     input.remove();
@@ -2611,8 +2986,11 @@
       // What it is written on is what a line through the middle of its letters lies on.
       const box = text.getBBox();
       const points = Array.from({ length: 15 }, (_, i) => [box.x + (box.width * i) / 14, box.y + box.height / 2]);
+      // Chalk or marker by what most of the way along it is.
+      const kind = kindAt(Array.from({ length: 5 }, (_, i) => [box.x + (box.width * (i + 0.5)) / 5, box.y + box.height / 2])) ?? typedKind;
+      paintNote(text, kind);
       // A note edited keeps its turn among the rest; a new one is the last.
-      strokes.splice(was ? Math.min(was.index, strokes.length) : strokes.length, 0, { points, path: text, note: words, at: [x, y] });
+      strokes.splice(was ? Math.min(was.index, strokes.length) : strokes.length, 0, { points, path: text, note: words, at: [x, y], kind, box: { x: box.x, y: box.y, width: box.width, height: box.height } });
       undone = [];
     }
     drawInk();
@@ -2630,7 +3008,9 @@
     // The place clicked is where the letters stand: the line they are written on.
     input.style.left = `${x}px`;
     input.style.top = `${y - NOTE_SIZE}px`;
-    entry = { input, x, y, was };
+    // Chalk or marker by what is under the place clicked, until it is kept.
+    entry = { input, x, y, was, kind: kindAt([[x, y]]) ?? "marker" };
+    paintEntry();
     if (was) {
       input.value = was.stroke.note;
       input.size = Math.max(1, input.value.length);
@@ -2662,6 +3042,18 @@
     input.focus();
     drawInk();
   }
+  // Another theme draws the ink there is again in its colours, and Send with it.
+  tinted = () => {
+    for (const stroke of [...strokes, ...undone]) {
+      if (stroke.note === undefined) bake(stroke);
+      else paintNote(stroke.path, stroke.kind);
+    }
+    paintEntry();
+    if (pen) drawLive();
+    sendButton.style.setProperty("--chalk", inkOf("chalk"));
+    sendButton.style.setProperty("--marker", inkOf("marker"));
+  };
+  tinted();
   /** Rubs out all the ink. */
   function wipe() {
     dropNote();
@@ -2685,12 +3077,17 @@
   };
   function lift() {
     if (!pen) return;
-    if (lengthOf(pen.points) < SHORTEST) pen.path.remove();
-    else {
-      strokes.push(pen);
+    const done = pen;
+    pen = null;
+    drawLive();
+    if (lengthOf(done.points) >= SHORTEST) {
+      // Begun on one and gone on mostly over the other, it is the other.
+      done.kind = settled(done.points, done.kind);
+      bake(done);
+      inkLayer.append(done.path);
+      strokes.push(done);
       undone = [];
     }
-    pen = null;
     drawInk();
   }
   // What happens on the ink is the pencil's alone: it is heard first, here, and the page's own code is told nothing of it.
@@ -2707,15 +3104,17 @@
         return startNote(stroke.at[0], stroke.at[1], { stroke, index });
       }
       if (!pencilOn()) return;
-      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      pen = { points: [[event.clientX, event.clientY]], path };
-      inkLayer.append(path);
+      // Drawn, a stroke is shown as a picture of itself.
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "image");
+      const at = [event.clientX, event.clientY];
+      pen = { points: [at], path, kind: kindAt(roundAbout(at)) ?? "marker" };
       inkLayer.setPointerCapture(event.pointerId);
+      drawLive();
     },
     pointermove(event) {
       if (!pen) return;
       pen.points.push([event.clientX, event.clientY]);
-      pen.path.setAttribute("d", pathOf(pen.points));
+      if (!liveFrame) liveFrame = requestAnimationFrame(drawLive);
     },
     pointerup: lift,
     pointercancel: lift,
@@ -2771,14 +3170,22 @@
    * words. Any other is a line: the things under its two ends, and whatever a quarter of it or more lies over,
    * but not what one of those lies in.
    */
-  function overOf(points) {
-    const long = lengthOf(points);
+  /** The box a stroke's places lie in. */
+  function boxOf(points) {
     const xs = points.map((point) => point[0]);
     const ys = points.map((point) => point[1]);
-    const box = { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+    return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+  }
+  /** Whether a stroke is a ring: it ends near where it began, round something of a size. */
+  function closed(points) {
+    const box = boxOf(points);
     const gap = Math.hypot(points[0][0] - points.at(-1)[0], points[0][1] - points.at(-1)[1]);
+    return gap < lengthOf(points) * 0.2 && box.right - box.left > 16 && box.bottom - box.top > 16;
+  }
+  function overOf(points) {
+    const box = boxOf(points);
     const found = new Set();
-    if (gap < long * 0.2 && box.right - box.left > 16 && box.bottom - box.top > 16) {
+    if (closed(points)) {
       const step = Math.max(6, Math.min(box.right - box.left, box.bottom - box.top) / 12);
       for (let x = box.left; x <= box.right; x += step) {
         for (let y = box.top; y <= box.bottom; y += step) {
@@ -2897,8 +3304,13 @@
       return null;
     }
   }
-  /** The picture: what the window shows of the page, with the ink on it and nothing of this layer's. Null when it cannot be made. */
-  async function pictureOf() {
+  /** How much smaller than the window the pictures are, and how big they are, in pixels. */
+  function sizeOf() {
+    const scale = Math.min(1, LONGEST / Math.max(innerWidth, innerHeight, 1));
+    return { scale, wide: Math.round(innerWidth * scale), tall: Math.round(innerHeight * scale) };
+  }
+  /** What the window shows of the page, at a scale, on a canvas, with nothing of this layer's. Null when it cannot be made. */
+  async function pageOf({ scale, wide: across, tall: down }) {
     const [wide, tall] = [innerWidth, innerHeight];
     if (!wide || !tall) return null;
     const copy = document.documentElement.cloneNode(true);
@@ -2942,32 +3354,101 @@
     const image = new Image();
     image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${wide}" height="${tall}"><foreignObject x="0" y="0" width="${wide}" height="${tall}">${markup}</foreignObject></svg>`)}`;
     await image.decode();
-    const scale = Math.min(1, LONGEST / Math.max(wide, tall));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.round(wide * scale);
-    canvas.height = Math.round(tall * scale);
+    [canvas.width, canvas.height] = [across, down];
     const draw = canvas.getContext("2d");
     // Behind everything is the page's own colour, which a browser spreads over the whole window.
-    const clear = (colour) => !colour || colour === "transparent" || /^rgba\(.*,\s*0\)$/.test(colour);
-    const ground = [getComputedStyle(document.documentElement).backgroundColor, document.body && getComputedStyle(document.body).backgroundColor].find((colour) => !clear(colour));
-    draw.fillStyle = ground || "#fff";
+    draw.fillStyle = groundOf();
     draw.fillRect(0, 0, canvas.width, canvas.height);
     draw.drawImage(image, 0, 0, canvas.width, canvas.height);
-    draw.strokeStyle = INK;
-    draw.lineWidth = Math.max(2, 3 * scale);
-    draw.lineCap = draw.lineJoin = "round";
-    draw.fillStyle = INK;
-    draw.font = `700 ${NOTE_SIZE * scale}px ${HAND}`;
-    for (const stroke of strokes) {
-      if (stroke.note) {
-        draw.fillText(stroke.note, stroke.at[0] * scale, stroke.at[1] * scale);
-        continue;
+    return canvas;
+  }
+  /** Draws the ink on a canvas at a scale, as it is on the page: each stroke as it was drawn, each note in its letters. */
+  function paintInk(draw, scale, all) {
+    for (const stroke of all) {
+      draw.save();
+      if (stroke.note === undefined) {
+        const { left, top, width, height } = stroke.box;
+        draw.drawImage(stroke.baked, left * scale, top * scale, width * scale, height * scale);
+      } else {
+        const [x, y] = [stroke.at[0] * scale, stroke.at[1] * scale];
+        draw.font = `700 ${NOTE_SIZE * scale}px ${HAND}`;
+        draw.lineJoin = "round";
+        draw.lineWidth = 3 * scale;
+        draw.strokeStyle = PENS[stroke.kind].halo;
+        draw.globalAlpha = PENS[stroke.kind].haloAlpha;
+        draw.strokeText(stroke.note, x, y);
+        draw.globalAlpha = 1;
+        draw.fillStyle = inkOf(stroke.kind);
+        draw.fillText(stroke.note, x, y);
       }
-      draw.beginPath();
-      stroke.points.forEach(([x, y], i) => (i ? draw.lineTo(x * scale, y * scale) : draw.moveTo(x * scale, y * scale)));
-      draw.stroke();
+      draw.restore();
     }
-    return canvas.toDataURL("image/jpeg", 0.8);
+  }
+  /**
+   * The pictures: the page as the window shows it with the ink on it, the same without the ink, and the ink
+   * alone on grey, which both chalk and marker show on. The page is pictured once, for the first two. When it
+   * cannot be, those are null and the ink alone still goes.
+   */
+  async function picturesOf(all) {
+    const size = sizeOf();
+    const page = await waited(pageOf(size).catch(() => null), PICTURE_WAIT);
+    const canvas = () => {
+      const one = document.createElement("canvas");
+      [one.width, one.height] = [size.wide, size.tall];
+      return one;
+    };
+    const ink = canvas();
+    const pen = ink.getContext("2d");
+    pen.fillStyle = "#808080";
+    pen.fillRect(0, 0, ink.width, ink.height);
+    paintInk(pen, size.scale, all);
+    if (!page) return { picture: null, clean: null, ink: ink.toDataURL("image/jpeg", 0.8) };
+    const picture = canvas();
+    const draw = picture.getContext("2d");
+    draw.drawImage(page, 0, 0);
+    paintInk(draw, size.scale, all);
+    return { picture: picture.toDataURL("image/jpeg", 0.8), clean: page.toDataURL("image/jpeg", 0.8), ink: ink.toDataURL("image/jpeg", 0.8) };
+  }
+  /** The most strokes said to be anywhere, and the most places told of one. */
+  const MOST_SHAPES = 40;
+  const MOST_PLACES = 16;
+  /** A stroke's places with those left out that the line goes on through near enough (Ramer, Douglas and Peucker). Both ends stay. */
+  function simplified(points, tolerance) {
+    const keep = new Array(points.length).fill(false);
+    keep[0] = keep[points.length - 1] = true;
+    const spans = [[0, points.length - 1]];
+    while (spans.length) {
+      const [from, to] = spans.pop();
+      const [[ax, ay], [bx, by]] = [points[from], points[to]];
+      const long = Math.hypot(bx - ax, by - ay);
+      let [far, at] = [0, -1];
+      for (let i = from + 1; i < to; i++) {
+        const [x, y] = points[i];
+        const off = long ? Math.abs((bx - ax) * (ay - y) - (ax - x) * (by - ay)) / long : Math.hypot(x - ax, y - ay);
+        if (off > far) [far, at] = [off, i];
+      }
+      if (at >= 0 && far > tolerance) {
+        keep[at] = true;
+        spans.push([from, at], [at, to]);
+      }
+    }
+    return points.filter((_, i) => keep[i]);
+  }
+  /** Where each stroke is, as pi is told: a ring, a line or a note, its colour, and its places in the picture's pixels, a few. */
+  function shapesOf(all) {
+    const { scale, wide, tall } = sizeOf();
+    const at = ([x, y]) => [Math.min(wide - 1, Math.max(0, Math.round(x * scale))), Math.min(tall - 1, Math.max(0, Math.round(y * scale)))];
+    return all.slice(0, MOST_SHAPES).map((stroke) => {
+      const colour = stroke.kind === "chalk" ? "white" : "black";
+      // A note is the line its letters stand on, from end to end.
+      if (stroke.note !== undefined) return { kind: "note", colour, points: [at(stroke.at), at([stroke.box.x + stroke.box.width, stroke.at[1]])], note: stroke.note };
+      // Within a pixel and a half of the line is on it; looser and looser until it is few enough.
+      const drawnThrough = stroke.points.length > 1 ? stroke.points : [stroke.points[0], stroke.points[0]];
+      let points = simplified(drawnThrough, 1.5);
+      for (let tolerance = 2.25; points.length > MOST_PLACES; tolerance *= 1.5) points = simplified(drawnThrough, tolerance);
+      return { kind: closed(stroke.points) ? "ring" : "line", colour, points: points.map(at) };
+    });
   }
   /** Sends what is drawn to pi. Taken, the ink fades away. Not taken, it stays to be sent again, and the button says no. */
   /**
@@ -2979,8 +3460,15 @@
     keepNote();
     if (asked === undefined ? !inked() : !strokes.length || sending) return;
     sending = true;
-    const [marks, picture] = await Promise.all([marksOf().catch(() => []), waited(pictureOf().catch(() => null), PICTURE_WAIT)]);
-    const taken = base !== null && await fetch(`${base}/draw`, { method: "POST", body: JSON.stringify({ picture, marks, asked }) }).then((answer) => answer.ok, () => false);
+    const all = strokes.slice();
+    const [marks, { picture, clean, ink }] = await Promise.all([marksOf().catch(() => []), picturesOf(all).catch(() => ({ picture: null, clean: null, ink: null }))]);
+    let shapes = [];
+    try {
+      shapes = shapesOf(all);
+    } catch {
+      // Where they are goes unsaid.
+    }
+    const taken = base !== null && await fetch(`${base}/draw`, { method: "POST", body: JSON.stringify({ picture, clean, ink, shapes, marks, asked }) }).then((answer) => answer.ok, () => false);
     sending = false;
     // What pi asked for and no longer waits for stays, with nothing said of it.
     if (!taken && asked !== undefined) return drawInk();

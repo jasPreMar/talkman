@@ -119,6 +119,8 @@ async function ask(tab, text) {
 test("on a site of the internet, Talkman's toolbar is there, the page is pictured, an ask changes it, a reload keeps it, and undo takes it back", { skip }, async () => {
   const tab = await opened();
   const { page } = tab;
+  // On a site that has kept no place for it, the toolbar rests at the top in the middle: a site's own bars and buttons are more often at the bottom.
+  assert.ok(await eventually(() => page.evaluate(() => document.querySelector("talkman-overlay")?.shadowRoot?.querySelector(".toolbar")?.dataset.place === "t")), "the toolbar was not at the top");
   // The page is pictured for the model, in its site's folder, in the tab's own folder.
   const pictured = join(tab.files, "page.html");
   assert.ok(await eventually(() => existsSync(pictured) && readFileSync(pictured, "utf8").includes("Welcome to the test site")), "the picture of the page was not written");
@@ -135,7 +137,7 @@ test("on a site of the internet, Talkman's toolbar is there, the page is picture
 
   mkdirSync(SHOTS, { recursive: true });
   // The toolbar shows while the pointer is near it.
-  await page.mouse.move(450, 590);
+  await page.mouse.move(450, 10);
   await page.waitForTimeout(600);
   await page.screenshot({ path: join(SHOTS, "tweaked.png") });
 
@@ -174,7 +176,7 @@ test("two tabs on the same site are two Talkmans: what is asked in one changes t
   const shots = [];
   for (const [name, tab] of [["a", a], ["b", b]]) {
     await tab.page.bringToFront();
-    await tab.page.mouse.move(450, 590);
+    await tab.page.mouse.move(450, 10);
     await tab.page.waitForTimeout(600);
     const path = join(TAB_SHOTS, `tab-${name}.png`);
     await tab.page.screenshot({ path });
@@ -253,7 +255,7 @@ test("on a site, the X puts the toolbar away altogether, and the extension's but
   // The page script lives in the extension's own world, not the page's: whether Talkman rests is read off its last button.
   const resting = () => page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('[data-tool="end"]').getAttribute("aria-label") === "Start Talkman");
   assert.ok(await eventually(async () => (await seen()) === true), "the toolbar was not there");
-  await page.mouse.move(450, 590);
+  await page.mouse.move(450, 10);
   await page.waitForTimeout(600);
   await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('[data-tool="end"]').click());
   assert.ok(await eventually(resting), "pi did not put Talkman away");
@@ -273,7 +275,7 @@ test("on a site, the X puts the toolbar away altogether, and the extension's but
   await click();
   assert.ok(await eventually(async () => !(await resting())), "the extension's button did not start Talkman again");
   assert.ok(await eventually(async () => (await seen()) === true), "the toolbar did not come back");
-  await page.mouse.move(450, 590);
+  await page.mouse.move(450, 10);
   await page.waitForTimeout(600);
   await page.screenshot({ path: join(SHOTS, "back.png") });
 

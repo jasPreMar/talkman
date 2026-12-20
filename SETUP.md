@@ -75,7 +75,7 @@ Talkman's toolbar is at the bottom of the page: move the pointer to the bottom e
 | --- | --- |
 | Ask | Speak, or type in the terminal. Each thing asked is one undo step. |
 | Point | Hold the left Option key over the page, or press I. A click locks one thing or several. Then say "this" or "these". |
-| Draw | P is a pencil, T types a note on the page, C leaves a comment. Enter sends them. |
+| Draw | D draws on the page, in black on light and white on dark, T types a note on the page, C leaves a comment. Enter sends them. |
 | Undo, redo | Command Z and Shift Command Z on the page, or `/undo` and `/redo` in the terminal. |
 | See what it is doing | Press L, or click the light on the toolbar. Grey is ready, blue is hearing you, amber is working, green is done. |
 | Microphone | Off when Talkman starts. M, the microphone on the toolbar, or `/voice` turns it on and off. |
