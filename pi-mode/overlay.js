@@ -777,8 +777,8 @@
       .toolbar button:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
       .toolbar .tools { display: flex; align-items: center; gap: 4px; }
       /* What is on: a light blue behind it, and its icon filled in a dark blue. So is the microphone while pi listens, and More while the tool that is on is not on the toolbar. */
-      .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar .tools [role="radio"][aria-checked="true"], .toolbar [data-tool="more"].lit,
-      .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover, .toolbar [data-tool="more"].lit:hover, .toolbar [data-tool="more"].lit[aria-expanded="true"] { color: #1d4ed8; background: rgb(59 130 246 / 0.15); }
+      .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar .tools [role="radio"][aria-checked="true"],
+      .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover { color: #1d4ed8; background: rgb(59 130 246 / 0.15); }
       .toolbar [aria-checked="true"] .fills, .toolbar [data-tool="voice"][aria-pressed="false"] .fills { fill: currentColor; }
       /* While pi listens the microphone breathes, so that it is seen to be live. */
       .toolbar [data-tool="voice"][aria-pressed="false"] svg { animation: breathe 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
@@ -855,8 +855,8 @@
       .toolbar[data-theme="cyanic"]:is([data-place="l"], [data-place="r"]) .tools:not(.one) { margin: 0 -2px; }
       .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"], .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"]:hover { color: #fff;
         background: linear-gradient(180deg, #6db3ff 0%, #1763d6 48%, #0a46a8 52%, #4b9dff 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.8), 0 0 0 1px #0a3a85, 0 1px 2px rgb(0 30 90 / 0.6); }
-      .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit, [data-tool="more"].lit[aria-expanded="true"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
-      .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit):hover { color: #fff; background: rgb(0 30 100 / 0.35); box-shadow: inset 0 1px 2px rgb(0 20 80 / 0.6); }
+      .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
+      .toolbar[data-theme="cyanic"] [data-tool="voice"][aria-pressed="false"]:hover { color: #fff; background: rgb(0 30 100 / 0.35); box-shadow: inset 0 1px 2px rgb(0 20 80 / 0.6); }
       .toolbar[data-theme="cyanic"] [data-tool="end"], .toolbar[data-theme="cyanic"] [data-tool="end"]:hover { color: #fff; background: linear-gradient(180deg, #ffb0b0 0%, #ee3a3f 48%, #b70a10 52%, #ff7878 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85), 0 0 0 1px #7a0508; }
       .toolbar[data-theme="cyanic"] .ring .track { stroke: rgb(0 40 110 / 0.35); }
       /* Panels: white pinstripes, a thin steel border, a soft shadow. */
@@ -922,8 +922,8 @@
         .toolbar .ring .track { stroke: rgb(255 255 255 / 0.2); }
         .toolbar .handle:hover { color: rgb(255 255 255 / 0.6); }
         .toolbar .status[aria-expanded="true"] { background: rgb(255 255 255 / 0.15); }
-        .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar .tools [role="radio"][aria-checked="true"], .toolbar [data-tool="more"].lit,
-        .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover, .toolbar [data-tool="more"].lit:hover, .toolbar [data-tool="more"].lit[aria-expanded="true"] { color: #3b82f6; background: rgb(59 130 246 / 0.15); }
+        .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar .tools [role="radio"][aria-checked="true"],
+        .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover { color: #3b82f6; background: rgb(59 130 246 / 0.15); }
         .toolbar :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"] { background: rgb(255 255 255 / 0.15); }
         .toolbar .menu { color: #fff; background: oklch(0.205 0 0); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 8px 16px rgb(0 0 0 / 0.1); }
         .toolbar .menu .title { color: rgb(255 255 255 / 0.5); }
@@ -952,8 +952,8 @@
         .toolbar[data-theme="cyanic"] .tools:not(.one) { background: rgb(0 0 0 / 0.35); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.6); }
         .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"], .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"]:hover { color: #fff;
           background: linear-gradient(180deg, #3470c0 0%, #0f4198 48%, #072c72 52%, #2a72d4 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 0 0 1px #03163c, 0 1px 2px rgb(0 0 0 / 0.7); }
-        .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit, [data-tool="more"].lit[aria-expanded="true"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
-        .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit):hover { color: #fff; background: rgb(0 0 0 / 0.4); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.7); }
+        .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
+        .toolbar[data-theme="cyanic"] [data-tool="voice"][aria-pressed="false"]:hover { color: #fff; background: rgb(0 0 0 / 0.4); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.7); }
         .toolbar[data-theme="cyanic"] [data-tool="end"], .toolbar[data-theme="cyanic"] [data-tool="end"]:hover { color: #f6dede; background: linear-gradient(180deg, #a85a5e 0%, #9c2026 48%, #6a060b 52%, #c2484d 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 0 0 1px #3d0204; }
         .toolbar[data-theme="cyanic"] .ring .track { stroke: rgb(0 0 0 / 0.45); }
         .toolbar[data-theme="cyanic"] :is(.menu, .menu .sub) { color: #e6e9ee; background: repeating-linear-gradient(0deg, #1e2229 0 2px, #181b21 2px 4px); border-color: #3b4656; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 10px 24px rgb(0 0 0 / 0.6); }
@@ -988,8 +988,8 @@
       .toolbar[data-theme="graphite"] > button:active, .toolbar[data-theme="graphite"] > .group > button:active, .toolbar[data-theme="graphite"] .tools button:active { background: var(--gr-active); }
       .toolbar[data-theme="graphite"] button:focus-visible { outline: 2px solid var(--gr-focus); outline-offset: -2px; }
       /* On: the tool that is on, the microphone while pi listens, More while the tool that is on is in it, and whatever is open. */
-      .toolbar[data-theme="graphite"] :is(.tools [role="radio"][aria-checked="true"], [data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit),
-      .toolbar[data-theme="graphite"] :is(.tools [role="radio"][aria-checked="true"], [data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit):hover { color: var(--gr-primary); background: var(--gr-active); }
+      .toolbar[data-theme="graphite"] :is(.tools [role="radio"][aria-checked="true"], [data-tool="voice"][aria-pressed="false"]),
+      .toolbar[data-theme="graphite"] :is(.tools [role="radio"][aria-checked="true"], [data-tool="voice"][aria-pressed="false"]):hover { color: var(--gr-primary); background: var(--gr-active); }
       .toolbar[data-theme="graphite"] :is(.status, [data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"] { background: var(--gr-active); }
       .toolbar[data-theme="graphite"] [data-tool="end"] { background: var(--gr-surface); }
       .toolbar[data-theme="graphite"] .handle { color: var(--gr-tertiary); }
@@ -2177,11 +2177,12 @@
   function drawTools() {
     // The switch: the one tool that is on, and the pill behind it.
     for (const name of SWITCH) toolOf(name).setAttribute("aria-checked", String(name === toolNow()));
-    for (const name of PINNABLE) toolOf(name).parentElement.hidden = unpinned.has(name);
-    bar.querySelector(".tools").hidden = SWITCH.every((name) => unpinned.has(name));
-    bar.querySelector(".tools").classList.toggle("one", SWITCH.filter((name) => !unpinned.has(name)).length === 1);
-    // More is lit while the tool that is on is not on the toolbar, so that it is seen where it is.
-    toolOf("more").classList.toggle("lit", unpinned.has(toolNow()));
+    // A tool on shows in its place while it is on, pinned or not. Point is the tool when no other is on, so
+    // unpinned it is not shown even then: with nothing pinned, the toolbar has no tools until one is on.
+    const shown = SWITCH.filter((name) => !unpinned.has(name) || (name === toolNow() && name !== "point"));
+    for (const name of PINNABLE) toolOf(name).parentElement.hidden = !shown.includes(name);
+    bar.querySelector(".tools").hidden = shown.length === 0;
+    bar.querySelector(".tools").classList.toggle("one", shown.length === 1);
     for (const item of moreMenu.querySelectorAll(".row:not(.theme) > [data-item]")) {
       item.setAttribute("aria-checked", String(item.dataset.item === toolNow()));
       item.parentElement.classList.toggle("on", item.dataset.item === toolNow());
@@ -2195,8 +2196,8 @@
   // The tools that may be taken off the toolbar. Which are off is the page's own, kept for the app: pi is not asked.
   const PINNABLE = ["point", "inspect", "pencil", "text", "comment"];
   const PINS_KEPT = "__talkman_unpinned";
-  // Off the toolbar until pinned, on a page that has kept nothing: the tools used least. They are in the More panel.
-  const UNPINNED_AT_FIRST = ["comment"];
+  // Off the toolbar until pinned, on a page that has kept nothing: all but Point. They are in the More panel.
+  const UNPINNED_AT_FIRST = ["inspect", "pencil", "text", "comment"];
   const unpinned = new Set(UNPINNED_AT_FIRST);
   try {
     const kept = localStorage.getItem(PINS_KEPT);
@@ -2225,7 +2226,12 @@
   const moreMenu = bar.querySelector('.menu[data-menu="more"]');
   const voiceMenu = bar.querySelector('.menu[data-menu="voice"]');
   let menuOpen = null;
-  function openMenu(name) {
+  /** The More panel was opened by the pointer passing onto More, and closes when it has gone again. */
+  let hovered = false;
+  let shutSoon = 0;
+  function openMenu(name, byHover = false) {
+    clearTimeout(shutSoon);
+    hovered = name === "more" && byHover;
     menuOpen = name;
     moreMenu.hidden = name !== "more";
     themeRow.classList.remove("open");
@@ -2381,7 +2387,30 @@
     moreMenu.append(document.createElement("hr"), themeRow);
     drawTheme();
   }
-  toolOf("more").addEventListener("click", () => openMenu(menuOpen === "more" ? null : "more"));
+  // More opens as a mouse comes onto it, and stays open while the mouse is on it, its panel, the gap between
+  // them or the Theme menu, all inside its group; a moment after the mouse has left them all, it closes. A
+  // touch or a pen passing over opens nothing: a tap is a click. A click on a panel opened so keeps it open,
+  // until a click on More again, a click away or Escape; a click with it closed opens it, kept so.
+  const moreGroup = toolOf("more").parentElement;
+  const mouse = (event) => event.pointerType === "mouse";
+  toolOf("more").addEventListener("pointerenter", (event) => {
+    // Not over the status panel, which may be being typed in: passing over More on the way elsewhere would close it.
+    if (mouse(event) && menuOpen !== "more" && !dragged && !panelOpen) openMenu("more", true);
+  });
+  moreGroup.addEventListener("pointerenter", (event) => {
+    if (mouse(event)) clearTimeout(shutSoon);
+  });
+  moreGroup.addEventListener("pointerleave", (event) => {
+    if (!mouse(event) || !hovered || menuOpen !== "more") return;
+    clearTimeout(shutSoon);
+    shutSoon = setTimeout(() => {
+      if (hovered && menuOpen === "more") openMenu(null);
+    }, 200);
+  });
+  toolOf("more").addEventListener("click", () => {
+    if (menuOpen === "more" && hovered) hovered = false;
+    else openMenu(menuOpen === "more" ? null : "more");
+  });
   toolOf("voicemenu").addEventListener("click", () => openMenu(menuOpen === "voice" ? null : "voice"));
   /** What the microphone's panel was last drawn from. */
   let voiceDrawn = "";
