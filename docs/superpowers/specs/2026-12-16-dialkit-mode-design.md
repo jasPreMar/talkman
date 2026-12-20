@@ -131,7 +131,7 @@ Added on 17 December 2026, after Jason's first real use, and approved by him tha
 - **Talking to the dials.** The main agent has a `dials` tool while the dials are on, and passes on what is said of the dials themselves. The side agent is then asked for the current step with those words and the dials that are up. No words are matched: the model decides.
 - **Status.** The Dials button is on the toolbar whenever the dials are on, pinned or not.
 
-Changed on 20 December 2026, on Jason's word, when this work was joined with the newer main. D is Draw now, so the dials have no key; `/dials` stays. The Dials button, its row and its pin are gone: the dials are a switch named "DialKit" in the More panel, made as "Computer audio" is, under the tools and above Theme. While dials are made the switch's knob and More pulse, since More is always on the toolbar. Where the app cannot have dials the switch is greyed with why in its tip. On a site the switch is not there yet. Reset takes the panel off first, as undo does; one undo of the reset brings the step back with its panel.
+Changed on 20 December 2026, on Jason's word, when this work was joined with the newer main. D is Draw now, so the dials have no key; `/dials` stays. The Dials button, its row and its pin are gone: the dials are a switch named "DialKit" in the More panel, made as "Computer audio" is, under the tools and above Theme. While dials are made the switch's knob and More pulse, since More is always on the toolbar. Where the app cannot have dials the switch is greyed with why in its tip. On a site the switch is there too, since 20 December 2026 ("Dials on a live website", below). Reset takes the panel off first, as undo does; one undo of the reset brings the step back with its panel.
 
 Limits, known and not yet tried: none of this has run on the real DialKit or with a real model; the side agent can still leave an earlier dial out after its one reminder; a dial moved while new dials are made drops the new ones; asking for every dial to go, by voice, leaves them up, since an edit that adds nothing reads as "nothing to add"; the panel is still DialKit's own, with its header and buttons.
 
@@ -159,7 +159,7 @@ Added on 20 December 2026, to Jason's model, settled by the trial in `spikes/dia
 
 **The handoff**, `GET /handoff`, plain text, for DialKit's Copy: for the selected version, what was asked along the versions that led to it (each version's words at the time it was left by "+", then this version's, a change taken back named so), each file's diff from the very first state of the session (with the dials that are up baked in at their values), and the dial values in effect, by panel and the request it was made for.
 
-Not here: site sessions have no dials, so they keep one line. The page side, and DialKit's own reset arrow, which the page will say as `reset`.
+Not here, at first: site sessions had no dials, so they kept one line. They have both now ("Dials on a live website", below). The page side, and DialKit's own reset arrow, which the page will say as `reset`.
 
 What building taught, and changed above:
 
@@ -203,6 +203,42 @@ Built on 20 December 2026, to Jason's model: nothing of ours inside DialKit's pa
 **Seen in the screenshots** (`spikes/dials/shots/`): the panel with no dials (title, greyed arrow, Copy, the strip with V1, no hidden row); two folders; two versions with V2 selected. A sub-folder is drawn at the same indent as a folder's title, so a change's inner folder can read as a change of its own.
 
 Not done: `persist` is not used, so DialKit's presets are rebuilt from pi after a reload; `keepEdits` is not called; when DialKit selects the version before one removed, that selection is not said (pi does the same itself).
+
+## Dials on a live website
+
+Built on 20 December 2026, to Jason's model: the same one Talkman panel, drawn by the browser extension on any site, with DialKit's own buttons doing the work.
+
+**dials.json.** A site's folder gets a third file beside `tweaks.css` and `changes.json`: a JSON list of groups, each a folder of the panel.
+
+```json
+[
+  {
+    "id": "title",
+    "title": "Title",
+    "for": "make the title bigger",
+    "controls": {
+      "size": { "type": "slider", "var": "--tm-title-size", "value": 48, "min": 16, "max": 96, "step": 1, "unit": "px" },
+      "tint": { "type": "color", "var": "--tm-title-tint", "value": "#335577" }
+    }
+  }
+]
+```
+
+Five kinds: `slider` (number value, `min` < `max`, `step` > 0, `unit` one of "", px, rem, em, %, vw, vh, ms, s, deg, ch, fr), `color` (hex, rgb or hsl), `select` (`options`, the value one of them), `toggle` (boolean, with the CSS text for `on` and `off`), `text`. Ids are lowercase words with dashes, keys letters and digits, each `var` `--tm-…` and used once. Text values are kept from breaking out of a declaration (no `; { } < >`, backslash or comments, quotes balanced). Each dial drives its CSS variable: `tweaks.css` reads it as `var(--tm-NAME)`, and the page sets the variables. The file is checked as `changes.json` is: a bad one is said once and the last good dials stay. It is never made empty by Talkman: a site with no dials has no file. (`pi-mode/site/dials.ts`.)
+
+**Who writes it.** The dial agent, the same side agent as in an app (`dials/side.ts`, `agent.ts`), started after a change with site rules (`SITE_DIAL_RULES`): put `var(--tm-NAME)` in place of a literal value only, add a group, keep the earlier groups and their values, and leave one out only when asked, putting the literal back. Its shape is checked by reading, not by a build: each dial's variable is read in `tweaks.css`, each variable read has a dial, and `tweaks.css` with every variable put back to its value is the same text as before. What it adds goes into the request's own step, so one undo takes both. What is said of the dials ("clear out the dials") reaches it through the `dials` tool, as in an app. The main agent never edits `dials.json` (its notes say so); when it writes a plain value where a dial was, the dial that is no longer read is taken away in the same step. (`pi-mode/site/tool.ts`.)
+
+**A move** is a `POST /dials` as in an app; on a site it writes the value into `dials.json` and is one step. Its line is said from the values (`Size 48 → 56`), undo says `Took back: Size 56 → 48`. Versions, select, reset and the handoff work through the site's files (`versions.ts` as before). The site handoff says that these are overrides over the live site, found by CSS selectors, not the site's code; its diffs are of `tweaks.css`, with each dial's value put in place, and `changes.json`; then the dial values in effect by group, each with its variable.
+
+**The page side.** The extension brings DialKit itself (`browser/vendor/dialkit/`, below), as a content script with its stylesheet, so a site's policy does not stop it. `browser/dials.js` draws the one panel "Talkman" in a `<talkman-dials popover="manual">` element, in the top layer, so no part of the site, whatever its z-index, is drawn over it. Its folders are the groups of `dials.json`, with the same hidden row as in an app. It gives the page script `window.__talkmanDials` and `window.__talkmanPanel`, as the app's mount does, so `overlay.js` is the same code for both. The variables are set on `<html>` with a constructed stylesheet: from the file, and from DialKit's live values while the panel is shown, so a slider changes the site while it moves. A value the file brings is not set while a press is held. DialKit's grid of versions, which it puts on the body at z-index 9998, is made a popover where it is. The switch is in More on a site, as in an app; off, the panel goes and the values stay in the files.
+
+**DialKit, vendored.** DialKit 3.0.1's vanilla browser build (`dist/vanilla/browser.global.js` without its source map line, 557 KB) and its stylesheet (141 KB), MIT, with the licence beside them and a README that says how to update them. They go into the built extension, the licence as `DIALKIT-LICENSE`. The stylesheet is on every page the extension is on; a test checks it changes no computed style of a site.
+
+**What building taught.** A thumbnail in DialKit puts back what it kept for that version, the hidden row's value among it; the page read that as the reset arrow and reset the version it selected. It is no reset now while a select is waiting for pi, in an app too.
+
+**Seen in the screenshots** (`browser/test/shots/`, a busy test site with a fixed header at z-index 100000 and a chat column at 2147483000): the panel with no dials above the chat column, the DialKit switch on in More; two folders (Title, Lead) with the title at 48px and the lead tinted; two versions with V2 selected and the title red; the grid above the site's header, V1 and V2.
+
+**Limits.** DialKit's flying picture after "+" (`.dialkit-appshot`) is still on the body, so a site's high parts can be drawn over it for that second. DialKit's script is parsed on every page the extension is on, dials or not. DialKit keeps its root's empty frame when the panel goes; the layer is closed. In the grid, V1's picture showed the site as served, not as V1 was left: the pictures are DialKit's, and not looked into. No real model and no real site have been tried.
 
 ## Tests
 
