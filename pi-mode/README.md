@@ -138,7 +138,7 @@ What it does not do yet: measure between two elements; point at something that i
 
 ## The toolbar
 
-A small toolbar lies over the page, at the bottom in the middle until it is moved. It is there while pi is, and keeps out of the way of work on the page. It shows:
+A small toolbar lies over the page, at the bottom in the middle until it is moved (on a website, through the extension, at the top in the middle). It is there while pi is, and keeps out of the way of work on the page. It shows:
 
 - while the pointer is within 72 pixels of the side of the page it rests at, unless the pointer is held down from somewhere else, which is drawing or dragging and not reaching for a tool;
 - for a moment when there is something to see: a page finds pi, a key changes the tool, pi starts on something, and, a little longer, pi is done;

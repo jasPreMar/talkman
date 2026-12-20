@@ -1971,12 +1971,13 @@
     // A page that may keep nothing has nothing to carry over.
   }
   const PLACE_KEPT = "__talkman_place";
-  let spot = "b";
+  // Until it is moved it rests at the bottom in the middle; on a site at the top, as a site's own bars and buttons are more often at the bottom.
+  let spot = forSites ? "t" : "b";
   try {
     const kept = localStorage.getItem(PLACE_KEPT);
     if (PLACES.includes(kept)) spot = kept;
   } catch {
-    // A page that may keep nothing: it rests at the bottom.
+    // A page that may keep nothing: it rests where it does at first.
   }
   bar.dataset.place = spot;
   const cornered = () => spot.length === 2;
