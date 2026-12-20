@@ -646,7 +646,7 @@ const MARKS_DRAWN = [
   { how: "around", all: [{ tag: "h1", text: "Welcome", file: "src/page.jsx", line: 2 }] },
   { how: "on", all: [{ tag: "button", text: "Start", file: "src/button.jsx", line: 1 }] },
 ];
-const DRAWN = "Notes are drawn on the page by hand, in white chalk on what is dark and black marker on what is light. Do what they ask.";
+const DRAWN = "Notes are drawn on the page by hand, in white on what is dark and black on what is light. Do what they ask.";
 const ONE = "The picture is the page with the notes.";
 // The page without its notes, and the notes alone, told apart from the first by their kind.
 const CLEAN = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDxyiiiv3E8w//Z";
@@ -815,7 +815,7 @@ async function inkedPage(at, sent = { picture: SHOT, marks: MARKS_DRAWN }) {
   return { ...page, close: () => (clearInterval(timer), page.close()) };
 }
 const helloed = [{ says: "say hello", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }];
-const ALONG = "Notes are drawn on the page by hand, in white chalk on what is dark and black marker on what is light, and go with what is asked.";
+const ALONG = "Notes are drawn on the page by hand, in white on what is dark and black on what is light, and go with what is asked.";
 
 test("what is asked while a page has ink goes as one message with the drawing: what was drawn over, the words, and the picture", async () => {
   const { pi, at, cwd } = await project(helloed, { args: ["--talkman"], pictures: true });

@@ -783,8 +783,8 @@
       .toolbar button:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
       .toolbar .tools { display: flex; align-items: center; gap: 4px; }
       /* What is on: a light blue behind it, and its icon filled in a dark blue. So is the microphone while pi listens, and More while the tool that is on is not on the toolbar. */
-      .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar .tools [role="radio"][aria-checked="true"], .toolbar [data-tool="more"].lit,
-      .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover, .toolbar [data-tool="more"].lit:hover, .toolbar [data-tool="more"].lit[aria-expanded="true"] { color: #1d4ed8; background: rgb(59 130 246 / 0.15); }
+      .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar .tools [role="radio"][aria-checked="true"],
+      .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover { color: #1d4ed8; background: rgb(59 130 246 / 0.15); }
       .toolbar [aria-checked="true"] .fills, .toolbar [data-tool="voice"][aria-pressed="false"] .fills { fill: currentColor; }
       /* While pi listens the microphone breathes, so that it is seen to be live. */
       .toolbar [data-tool="voice"][aria-pressed="false"] svg { animation: breathe 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
@@ -861,8 +861,8 @@
       .toolbar[data-theme="cyanic"]:is([data-place="l"], [data-place="r"]) .tools:not(.one) { margin: 0 -2px; }
       .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"], .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"]:hover { color: #fff;
         background: linear-gradient(180deg, #6db3ff 0%, #1763d6 48%, #0a46a8 52%, #4b9dff 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.8), 0 0 0 1px #0a3a85, 0 1px 2px rgb(0 30 90 / 0.6); }
-      .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit, [data-tool="more"].lit[aria-expanded="true"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
-      .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit):hover { color: #fff; background: rgb(0 30 100 / 0.35); box-shadow: inset 0 1px 2px rgb(0 20 80 / 0.6); }
+      .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
+      .toolbar[data-theme="cyanic"] [data-tool="voice"][aria-pressed="false"]:hover { color: #fff; background: rgb(0 30 100 / 0.35); box-shadow: inset 0 1px 2px rgb(0 20 80 / 0.6); }
       .toolbar[data-theme="cyanic"] [data-tool="end"], .toolbar[data-theme="cyanic"] [data-tool="end"]:hover { color: #fff; background: linear-gradient(180deg, #ffb0b0 0%, #ee3a3f 48%, #b70a10 52%, #ff7878 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85), 0 0 0 1px #7a0508; }
       .toolbar[data-theme="cyanic"] .ring .track { stroke: rgb(0 40 110 / 0.35); }
       /* Panels: white pinstripes, a thin steel border, a soft shadow. */
@@ -928,8 +928,8 @@
         .toolbar .ring .track { stroke: rgb(255 255 255 / 0.2); }
         .toolbar .handle:hover { color: rgb(255 255 255 / 0.6); }
         .toolbar .status[aria-expanded="true"] { background: rgb(255 255 255 / 0.15); }
-        .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar .tools [role="radio"][aria-checked="true"], .toolbar [data-tool="more"].lit,
-        .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover, .toolbar [data-tool="more"].lit:hover, .toolbar [data-tool="more"].lit[aria-expanded="true"] { color: #3b82f6; background: rgb(59 130 246 / 0.15); }
+        .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar .tools [role="radio"][aria-checked="true"],
+        .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover { color: #3b82f6; background: rgb(59 130 246 / 0.15); }
         .toolbar :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"] { background: rgb(255 255 255 / 0.15); }
         .toolbar .menu { color: #fff; background: oklch(0.205 0 0); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 8px 16px rgb(0 0 0 / 0.1); }
         .toolbar .menu .title { color: rgb(255 255 255 / 0.5); }
@@ -958,8 +958,8 @@
         .toolbar[data-theme="cyanic"] .tools:not(.one) { background: rgb(0 0 0 / 0.35); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.6); }
         .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"], .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"]:hover { color: #fff;
           background: linear-gradient(180deg, #3470c0 0%, #0f4198 48%, #072c72 52%, #2a72d4 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 0 0 1px #03163c, 0 1px 2px rgb(0 0 0 / 0.7); }
-        .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit, [data-tool="more"].lit[aria-expanded="true"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
-        .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit):hover { color: #fff; background: rgb(0 0 0 / 0.4); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.7); }
+        .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
+        .toolbar[data-theme="cyanic"] [data-tool="voice"][aria-pressed="false"]:hover { color: #fff; background: rgb(0 0 0 / 0.4); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.7); }
         .toolbar[data-theme="cyanic"] [data-tool="end"], .toolbar[data-theme="cyanic"] [data-tool="end"]:hover { color: #f6dede; background: linear-gradient(180deg, #a85a5e 0%, #9c2026 48%, #6a060b 52%, #c2484d 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 0 0 1px #3d0204; }
         .toolbar[data-theme="cyanic"] .ring .track { stroke: rgb(0 0 0 / 0.45); }
         .toolbar[data-theme="cyanic"] :is(.menu, .menu .sub) { color: #e6e9ee; background: repeating-linear-gradient(0deg, #1e2229 0 2px, #181b21 2px 4px); border-color: #3b4656; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 10px 24px rgb(0 0 0 / 0.6); }
@@ -994,8 +994,8 @@
       .toolbar[data-theme="graphite"] > button:active, .toolbar[data-theme="graphite"] > .group > button:active, .toolbar[data-theme="graphite"] .tools button:active { background: var(--gr-active); }
       .toolbar[data-theme="graphite"] button:focus-visible { outline: 2px solid var(--gr-focus); outline-offset: -2px; }
       /* On: the tool that is on, the microphone while pi listens, More while the tool that is on is in it, and whatever is open. */
-      .toolbar[data-theme="graphite"] :is(.tools [role="radio"][aria-checked="true"], [data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit),
-      .toolbar[data-theme="graphite"] :is(.tools [role="radio"][aria-checked="true"], [data-tool="voice"][aria-pressed="false"], [data-tool="more"].lit):hover { color: var(--gr-primary); background: var(--gr-active); }
+      .toolbar[data-theme="graphite"] :is(.tools [role="radio"][aria-checked="true"], [data-tool="voice"][aria-pressed="false"]),
+      .toolbar[data-theme="graphite"] :is(.tools [role="radio"][aria-checked="true"], [data-tool="voice"][aria-pressed="false"]):hover { color: var(--gr-primary); background: var(--gr-active); }
       .toolbar[data-theme="graphite"] :is(.status, [data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"] { background: var(--gr-active); }
       .toolbar[data-theme="graphite"] [data-tool="end"] { background: var(--gr-surface); }
       .toolbar[data-theme="graphite"] .handle { color: var(--gr-tertiary); }
@@ -1978,12 +1978,13 @@
     // A page that may keep nothing has nothing to carry over.
   }
   const PLACE_KEPT = "__talkman_place";
-  let spot = "b";
+  // Until it is moved it rests at the bottom in the middle; on a site at the top, as a site's own bars and buttons are more often at the bottom.
+  let spot = forSites ? "t" : "b";
   try {
     const kept = localStorage.getItem(PLACE_KEPT);
     if (PLACES.includes(kept)) spot = kept;
   } catch {
-    // A page that may keep nothing: it rests at the bottom.
+    // A page that may keep nothing: it rests where it does at first.
   }
   bar.dataset.place = spot;
   const cornered = () => spot.length === 2;
@@ -2184,11 +2185,12 @@
   function drawTools() {
     // The switch: the one tool that is on, and the pill behind it.
     for (const name of SWITCH) toolOf(name).setAttribute("aria-checked", String(name === toolNow()));
-    for (const name of PINNABLE) toolOf(name).parentElement.hidden = unpinned.has(name);
-    bar.querySelector(".tools").hidden = SWITCH.every((name) => unpinned.has(name));
-    bar.querySelector(".tools").classList.toggle("one", SWITCH.filter((name) => !unpinned.has(name)).length === 1);
-    // More is lit while the tool that is on is not on the toolbar, so that it is seen where it is.
-    toolOf("more").classList.toggle("lit", unpinned.has(toolNow()));
+    // A tool on shows in its place while it is on, pinned or not. Point is the tool when no other is on, so
+    // unpinned it is not shown even then: with nothing pinned, the toolbar has no tools until one is on.
+    const shown = SWITCH.filter((name) => !unpinned.has(name) || (name === toolNow() && name !== "point"));
+    for (const name of PINNABLE) toolOf(name).parentElement.hidden = !shown.includes(name);
+    bar.querySelector(".tools").hidden = shown.length === 0;
+    bar.querySelector(".tools").classList.toggle("one", shown.length === 1);
     for (const item of moreMenu.querySelectorAll(".row:not(.theme) > [data-item]")) {
       item.setAttribute("aria-checked", String(item.dataset.item === toolNow()));
       item.parentElement.classList.toggle("on", item.dataset.item === toolNow());
@@ -2202,8 +2204,8 @@
   // The tools that may be taken off the toolbar. Which are off is the page's own, kept for the app: pi is not asked.
   const PINNABLE = ["point", "inspect", "pencil", "text", "comment"];
   const PINS_KEPT = "__talkman_unpinned";
-  // Off the toolbar until pinned, on a page that has kept nothing: the tools used least. They are in the More panel.
-  const UNPINNED_AT_FIRST = ["comment"];
+  // Off the toolbar until pinned, on a page that has kept nothing: all but Point. They are in the More panel.
+  const UNPINNED_AT_FIRST = ["inspect", "pencil", "text", "comment"];
   const unpinned = new Set(UNPINNED_AT_FIRST);
   try {
     const kept = localStorage.getItem(PINS_KEPT);
@@ -2232,7 +2234,12 @@
   const moreMenu = bar.querySelector('.menu[data-menu="more"]');
   const voiceMenu = bar.querySelector('.menu[data-menu="voice"]');
   let menuOpen = null;
-  function openMenu(name) {
+  /** The More panel was opened by the pointer passing onto More, and closes when it has gone again. */
+  let hovered = false;
+  let shutSoon = 0;
+  function openMenu(name, byHover = false) {
+    clearTimeout(shutSoon);
+    hovered = name === "more" && byHover;
     menuOpen = name;
     moreMenu.hidden = name !== "more";
     themeRow.classList.remove("open");
@@ -2391,7 +2398,30 @@
     moreMenu.append(document.createElement("hr"), themeRow);
     drawTheme();
   }
-  toolOf("more").addEventListener("click", () => openMenu(menuOpen === "more" ? null : "more"));
+  // More opens as a mouse comes onto it, and stays open while the mouse is on it, its panel, the gap between
+  // them or the Theme menu, all inside its group; a moment after the mouse has left them all, it closes. A
+  // touch or a pen passing over opens nothing: a tap is a click. A click on a panel opened so keeps it open,
+  // until a click on More again, a click away or Escape; a click with it closed opens it, kept so.
+  const moreGroup = toolOf("more").parentElement;
+  const mouse = (event) => event.pointerType === "mouse";
+  toolOf("more").addEventListener("pointerenter", (event) => {
+    // Not over the status panel, which may be being typed in: passing over More on the way elsewhere would close it.
+    if (mouse(event) && menuOpen !== "more" && !dragged && !panelOpen) openMenu("more", true);
+  });
+  moreGroup.addEventListener("pointerenter", (event) => {
+    if (mouse(event)) clearTimeout(shutSoon);
+  });
+  moreGroup.addEventListener("pointerleave", (event) => {
+    if (!mouse(event) || !hovered || menuOpen !== "more") return;
+    clearTimeout(shutSoon);
+    shutSoon = setTimeout(() => {
+      if (hovered && menuOpen === "more") openMenu(null);
+    }, 200);
+  });
+  toolOf("more").addEventListener("click", () => {
+    if (menuOpen === "more" && hovered) hovered = false;
+    else openMenu(menuOpen === "more" ? null : "more");
+  });
   toolOf("voicemenu").addEventListener("click", () => openMenu(menuOpen === "voice" ? null : "voice"));
   /** What the microphone's panel was last drawn from. */
   let voiceDrawn = "";
@@ -2607,23 +2637,14 @@
   /** Each theme's chalk and marker. */
   const INKS = { graphite: ["#f7f7f5", "#1c1c1e"], humanist: ["#fbf5e9", "#2b2622"], cyanic: ["#e9f7ff", "#0a2540"] };
   /**
-   * How each is drawn: how wide, how solid, how much of the chalk skips the board, and the soft edge under it,
-   * in the other colour, that keeps it seen on what is busy.
+   * How each is drawn: both a smooth line of one width, white (called chalk here) or black (marker), with a soft
+   * edge under it in the other colour that keeps it seen on what is busy.
    */
-  const PENS = { chalk: { width: 7, alpha: 0.95, effect: 0.45, halo: "#000", haloAlpha: 0.18 }, marker: { width: 4.5, alpha: 1, effect: 0, halo: "#fff", haloAlpha: 0.35 } };
+  const PENS = { chalk: { width: 4.5, alpha: 1, halo: "#000", haloAlpha: 0.3 }, marker: { width: 4.5, alpha: 1, halo: "#fff", haloAlpha: 0.35 } };
   /** How soft that edge is, in the canvas's own pixels. */
   const HALO_BLUR = 3;
   /** The colour ink of a kind is drawn in, in the theme there is now. */
   const inkOf = (kind) => (INKS[theme] || INKS.graphite)[kind === "chalk" ? 0 : 1];
-  /** Numbers that seem random and are the same each time for the same seed: a stroke's flecks are the same each time it is drawn. */
-  function rng(seed) {
-    return () => {
-      seed = (seed + 0x6d2b79f5) | 0;
-      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-  }
   /** The line through a stroke's places, smoothed between them. */
   function trace(pen, points) {
     pen.beginPath();
@@ -2633,12 +2654,10 @@
     pen.lineTo(last[0], last[1]);
   }
   /**
-   * Draws a stroke on a canvas in chalk or marker: the one drawing used while it is drawn, once it is kept,
-   * and in the pictures sent. The chalk's flecks are Mohamed Moustafa's Chalkboard effect (MIT, 2012,
-   * github.com/mmoustafa/Chalkboard), as the reveal.js chalkboard plugin by Asvin Goel (MIT) carries it: small
-   * pieces rubbed out along the line, where chalk skips over a board.
+   * Draws a stroke on a canvas in white or black: the one drawing used while it is drawn, once it is kept,
+   * and in the pictures sent.
    */
-  function drawStroke(pen, points, kind, seed) {
+  function drawStroke(pen, points, kind) {
     const look = PENS[kind];
     pen.save();
     pen.lineCap = pen.lineJoin = "round";
@@ -2659,20 +2678,6 @@
     pen.shadowColor = "transparent";
     pen.shadowBlur = 0;
     pen.globalAlpha = 1;
-    // The flecks are rubbed out last, through the soft edge too: what shows in them is the page.
-    if (look.effect) {
-      const random = rng(seed);
-      pen.globalCompositeOperation = "destination-out";
-      for (let s = 1; s < points.length; s++) {
-        const [ax, ay] = points[s - 1];
-        const [bx, by] = points[s];
-        const n = Math.round(Math.hypot(bx - ax, by - ay) / (5 / look.width));
-        for (let i = 0; i < n; i++) {
-          const [a, b, c, d, e] = [random(), random(), random(), random(), random()];
-          if (look.effect > a * 0.9) pen.fillRect(ax + ((bx - ax) * i) / n + (b - 0.5) * look.width * 1.2, ay + ((by - ay) * i) / n + (c - 0.5) * look.width * 1.2, d * 2 + 2, e + 1);
-        }
-      }
-    }
     pen.restore();
   }
 
@@ -2872,9 +2877,9 @@
     livePen.clearRect(0, 0, wide, tall);
     if (!pen) return;
     livePen.setTransform(ratio, 0, 0, ratio, 0, 0);
-    drawStroke(livePen, pen.points, pen.kind, pen.seed);
+    drawStroke(livePen, pen.points, pen.kind);
   }
-  /** Room round a stroke's places for its width, its flecks and its soft edge, in pixels. */
+  /** Room round a stroke's places for its width and its soft edge, in pixels. */
   const STROKE_ROOM = 16;
   /** Draws a stroke on a canvas of its own, as big as it is, and shows that where the stroke is. */
   function bake(stroke) {
@@ -2890,7 +2895,7 @@
     canvas.height = Math.max(1, Math.round(height * ratio));
     const draw = canvas.getContext("2d");
     draw.setTransform(ratio, 0, 0, ratio, -left * ratio, -top * ratio);
-    drawStroke(draw, stroke.points, stroke.kind, stroke.seed);
+    drawStroke(draw, stroke.points, stroke.kind);
     stroke.baked = canvas;
     stroke.box = { left, top, width, height };
     const image = stroke.path;
@@ -3099,10 +3104,10 @@
         return startNote(stroke.at[0], stroke.at[1], { stroke, index });
       }
       if (!pencilOn()) return;
-      // Drawn, a stroke is shown as a picture of itself. Its seed draws its flecks the same each time.
+      // Drawn, a stroke is shown as a picture of itself.
       const path = document.createElementNS("http://www.w3.org/2000/svg", "image");
       const at = [event.clientX, event.clientY];
-      pen = { points: [at], path, seed: Math.floor(Math.random() * 2 ** 31), kind: kindAt(roundAbout(at)) ?? "marker" };
+      pen = { points: [at], path, kind: kindAt(roundAbout(at)) ?? "marker" };
       inkLayer.setPointerCapture(event.pointerId);
       drawLive();
     },

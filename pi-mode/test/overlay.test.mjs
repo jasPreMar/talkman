@@ -1314,6 +1314,21 @@ async function keepHumanist(page) {
   await toolbarIs(page, (bar) => bar?.shown, "the toolbar shows again");
 }
 
+/** The page as one that kept these tools off the toolbar: loaded again, with the toolbar showing. The old default kept only Comment off. */
+async function keepPins(page, unpinned = ["comment"]) {
+  await page.evaluate((names) => localStorage.setItem("__talkman_unpinned", JSON.stringify(names)), unpinned);
+  await page.reload();
+  await page.waitForFunction(() => window.__talkman?.state);
+  await page.evaluate(() => {
+    window.__talkman.sourceOf = async (element) => {
+      const [filePath, line] = (element.getAttribute("data-at") ?? "").split(":");
+      return filePath ? { filePath, lineNumber: Number(line) } : null;
+    };
+  });
+  await page.mouse.move(...(await nearBottom(page)));
+  await toolbarIs(page, (bar) => bar?.shown, "the toolbar shows again");
+}
+
 test("the toolbar shows only while the pointer is near the bottom of the page, in the middle, and is gone when pi is", { skip }, async () => {
   const page = await marksPage();
   await page.mouse.move(200, 100);
@@ -1346,6 +1361,8 @@ test("the toolbar shows only while the pointer is near the bottom of the page, i
 
 test("one tool is on at a time, and is lit, wherever it was switched", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
   const first = await toolbar(page);
   assert.deepEqual(first.tools.slice(0, 4), ["status", "point", "inspect", "pencil"]);
   assert.equal(first.on, "point");
@@ -1366,6 +1383,8 @@ test("one tool is on at a time, and is lit, wherever it was switched", { skip },
 
 test("what is clicked with Inspect on stays kept when another tool is chosen: its box stays, pi is still told of it, and Escape lets go of it", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
   await tool(page, "inspect").click();
   await page.waitForFunction(() => window.__talkman.state?.pointing === true);
   await page.mouse.click(...(await middle(page, "Welcome")));
@@ -1405,6 +1424,8 @@ test("what is clicked with Inspect on stays kept when another tool is chosen: it
 
 test("what is locked while the key is held goes when it is let go, and what was kept before stays", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
   await tool(page, "inspect").click();
   await page.waitForFunction(() => window.__talkman.state?.pointing === true);
   await page.mouse.click(...(await middle(page, "Welcome")));
@@ -1642,6 +1663,8 @@ test("the toolbar shows for a moment when a key changes the tool, so the pill is
 
 test("each tool has a tip with its name and its keys", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
   channel.tell({ computer: "off", redo: true });
   const tips = await page.evaluate(() => {
     const bar = document.querySelector("talkman-overlay").shadowRoot.querySelector(".toolbar");
@@ -1728,6 +1751,8 @@ const menu = (page, name) =>
 
 test("the toolbar's look: corners of 12 and 8, a hairline of shadow in place of a border, and the tool that is on drawn filled", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
   await keepHumanist(page);
   const look = await ofBar(page, (bar) => {
     const of = (name) => bar.querySelector(`[data-tool="${name}"]`);
@@ -1750,7 +1775,9 @@ test("the toolbar's look: corners of 12 and 8, a hairline of shadow in place of 
 
 test("Comment is the fifth tool of the switch, with C, and its icon is filled while it is on", { skip }, async () => {
   const page = await toolbarPage();
-  // It begins off the toolbar, in the More panel.
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
+  // Kept off the toolbar, it is in the More panel.
   assert.deepEqual((await toolbar(page)).tools.slice(0, 6), ["status", "point", "inspect", "pencil", "text", "more"]);
   await pinned(page, "comment");
   assert.deepEqual((await toolbar(page)).tools.slice(0, 7), ["status", "point", "inspect", "pencil", "text", "comment", "more"]);
@@ -1910,8 +1937,10 @@ test("a comment with nothing typed is not left, one can be deleted, and pi not t
   await page.close();
 });
 
-test("More opens a panel of all the tools: one chosen there is the tool, and a tool unpinned leaves the toolbar until it is pinned again", { skip }, async () => {
+test("More opens a panel of all the tools: one chosen there is the tool, and a tool unpinned leaves the toolbar once it is no longer on, until it is pinned again", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
   await keepHumanist(page);
   assert.equal((await menu(page, "more")).open, false);
   await tool(page, "more").click();
@@ -1943,16 +1972,17 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
   assert.equal(channel.tool, "point");
   await fromMore(page, "pencil");
   await page.waitForFunction(() => window.__talkman.state?.pencil === true);
-  // Unpinned, the pencil is no longer on the toolbar, and the pill is behind nothing while it is the tool.
+  // Unpinned while it is the tool, the pencil stays on the toolbar, drawn as the one on, until another tool is.
   await tool(page, "more").click();
   await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="pencil"]').click();
-  await toolbarIs(page, (now) => !now.tools.includes("pencil"), "the pencil has left the toolbar");
-  // More is lit in its place, so that it is seen where the tool that is on is.
-  assert.deepEqual(await ofBar(page, (bar) => [getComputedStyle(bar.querySelector('[data-tool="more"]')).backgroundColor, getComputedStyle(bar.querySelector('[data-tool="more"]')).color]), ["rgba(59, 130, 246, 0.15)", "rgb(29, 78, 216)"]);
   assert.equal(await ofBar(page, (bar) => bar.querySelector('.menu [data-pin="pencil"]').getAttribute("aria-pressed")), "false");
+  await toolbarIs(page, (now) => now.on === "pencil" && now.lit && now.tools.includes("pencil"), "the pencil stays while it is on");
   // A click away closes the panel, and the page is not given the click.
   await page.mouse.click(200, 100);
   assert.equal((await menu(page, "more")).open, false);
+  await page.mouse.move(...(await nearBottom(page)));
+  await tool(page, "point").click();
+  await toolbarIs(page, (now) => now.on === "point" && !now.tools.includes("pencil"), "the pencil has left the toolbar");
   // It is kept when the page is loaded again.
   await page.reload();
   await page.mouse.move(...(await nearBottom(page)));
@@ -1965,21 +1995,198 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
   await page.close();
 });
 
-test("on a page that has kept nothing, Comment is off the toolbar and the other tools are on it", { skip }, async () => {
+test("on a page that has kept nothing, Point is the only tool on the toolbar and the others are in More until pinned", { skip }, async () => {
   const page = await toolbarPage();
   await page.evaluate(() => localStorage.removeItem("__talkman_unpinned"));
   await page.reload();
   await page.mouse.move(...(await nearBottom(page)));
   const bar = await toolbarIs(page, (now) => now?.shown, "the toolbar shows");
-  assert.deepEqual(bar.tools.filter((name) => name !== "voicemenu" && name !== "voice"), ["status", "point", "inspect", "pencil", "text", "more", "end"]);
-  // It is still in the More panel, with a pin that puts it on the toolbar, and that is kept.
+  assert.deepEqual(bar.tools.filter((name) => name !== "voicemenu" && name !== "voice"), ["status", "point", "more", "end"]);
+  assert.equal(await ofBar(page, (bar) => bar.querySelector(".tools").classList.contains("one")), true);
+  // They are in the More panel, each with a pin that puts it on the toolbar, and that is kept.
   await tool(page, "more").click();
+  assert.deepEqual(await ofBar(page, (bar) => [...bar.querySelectorAll(".menu [data-pin]")].map((pin) => pin.dataset.pin + (pin.getAttribute("aria-pressed") === "true" ? "*" : ""))), ["point*", "inspect", "pencil", "text", "comment"]);
   await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="comment"]').click();
   await toolbarIs(page, (now) => now.tools.includes("comment"), "Comment pinned");
-  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("__talkman_unpinned"))), []);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("__talkman_unpinned")).sort()), ["inspect", "pencil", "text"]);
   await page.reload();
   await page.mouse.move(...(await nearBottom(page)));
-  await toolbarIs(page, (now) => now?.shown && now.tools.includes("comment"), "kept through a reload");
+  const kept = await toolbarIs(page, (now) => now?.shown, "the toolbar shows after a reload");
+  assert.deepEqual(kept.tools.slice(0, 4), ["status", "point", "comment", "more"]);
+  await page.close();
+});
+
+test("a page that kept its pins keeps exactly them: all five, or none at all with Point gone from the toolbar while it is the tool", { skip }, async () => {
+  const page = await toolbarPage();
+  await keepPins(page, []);
+  assert.deepEqual((await toolbar(page)).tools.slice(0, 7), ["status", "point", "inspect", "pencil", "text", "comment", "more"]);
+  // With Point unpinned too, nothing is on the toolbar while Point is the tool: Point is having no tool on.
+  await keepPins(page, ["point", "inspect", "pencil", "text", "comment"]);
+  let bar = await toolbar(page);
+  assert.deepEqual(bar.tools.slice(0, 2), ["status", "more"]);
+  assert.equal(await ofBar(page, (bar) => bar.querySelector(".tools").hidden), true);
+  // A tool turned on shows by itself, drawn as the one on, until it is off again.
+  await page.mouse.move(200, 100);
+  await page.keyboard.press("KeyD");
+  bar = await toolbarIs(page, (now) => now.on === "pencil" && now.tools.includes("pencil"), "the pencil shows while it is on");
+  assert.equal(bar.lit, true);
+  assert.deepEqual(bar.tools.slice(0, 3), ["status", "pencil", "more"]);
+  assert.deepEqual(await ofBar(page, (bar) => [bar.querySelector(".tools").hidden, bar.querySelector(".tools").classList.contains("one")]), [false, true]);
+  await page.keyboard.press("KeyV");
+  await toolbarIs(page, (now) => now.on === "point" && !now.tools.includes("pencil") && !now.tools.includes("point"), "the pencil leaves, and Point does not show");
+  await page.close();
+});
+
+test("the tool that is on shows on the toolbar even when it is not pinned, drawn as the one on, and More is not lit for it; it leaves when another is chosen", { skip }, async () => {
+  const page = await toolbarPage();
+  const moreLook = () => ofBar(page, (bar) => {
+    const more = bar.querySelector('[data-tool="more"]');
+    return [more.classList.contains("lit"), getComputedStyle(more).backgroundColor, getComputedStyle(more).color];
+  });
+  await page.mouse.move(200, 100);
+  await page.mouse.move(...(await nearBottom(page)));
+  await toolbarIs(page, (now) => now?.shown, "the toolbar shows");
+  const unlit = await moreLook();
+  await fromMore(page, "pencil");
+  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  const bar = await toolbarIs(page, (now) => now.tools.includes("pencil"), "the pencil shows while it is on");
+  // In its own place among the tools, drawn as the one on.
+  assert.deepEqual(bar.tools.slice(0, 4), ["status", "point", "pencil", "more"]);
+  assert.equal(bar.on, "pencil");
+  assert.equal(bar.lit, true);
+  assert.equal(await ofBar(page, (bar) => bar.querySelector(".tools").classList.contains("one")), false);
+  // More is drawn as it always is, with the pointer away from it.
+  await page.mouse.move(...(await nearBottom(page)));
+  await page.waitForTimeout(400);
+  assert.deepEqual(await moreLook(), unlit);
+  // Its pin in the panel still says it is not pinned.
+  assert.equal(await ofBar(page, (bar) => bar.querySelector('.menu [data-pin="pencil"]').getAttribute("aria-pressed")), "false");
+  // Another tool chosen, it leaves the toolbar again.
+  await tool(page, "point").click();
+  await toolbarIs(page, (now) => now.on === "point" && !now.tools.includes("pencil"), "the pencil has left the toolbar");
+  // A tool turned on by its key shows too, and pinned while it is on it stays when it is off.
+  await page.mouse.move(200, 100);
+  await page.keyboard.press("KeyT");
+  await toolbarIs(page, (now) => now.on === "text" && now.tools.includes("text"), "Text shows while it is on");
+  await page.mouse.move(...(await nearBottom(page)));
+  await tool(page, "more").click();
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="text"]').click();
+  assert.equal(await ofBar(page, (bar) => bar.querySelector('.menu [data-pin="text"]').getAttribute("aria-pressed")), "true");
+  await page.keyboard.press("Period");
+  await page.mouse.move(200, 100);
+  await page.keyboard.press("KeyV");
+  await page.mouse.move(...(await nearBottom(page)));
+  await toolbarIs(page, (now) => now.on === "point" && now.tools.includes("text"), "Text pinned stays");
+  // Nothing is lit any more for a tool that is in the panel.
+  assert.equal(await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector("style").textContent.includes(".lit")), false);
+  await page.close();
+});
+
+/** Waits for the More panel to be open, or not. */
+async function moreIs(page, open, what, ms = 1000) {
+  const until = Date.now() + ms;
+  while ((await menu(page, "more")).open !== open && Date.now() < until) await page.waitForTimeout(20);
+  assert.equal((await menu(page, "more")).open, open, what);
+}
+
+/** Where the middle of something of the toolbar's is. */
+const middleOf = (page, selector) =>
+  ofBar(page, `(bar) => {
+    const box = bar.querySelector('${selector}').getBoundingClientRect();
+    return [box.left + box.width / 2, box.top + box.height / 2];
+  }`);
+
+/** Checks that More opens under the pointer and stays open across to its panel and the Theme menu, and closes a moment after the pointer is gone. */
+async function hoverMore(page, where) {
+  await page.mouse.move(...(await middleOf(page, '[data-tool="more"]')), { steps: 4 });
+  await moreIs(page, true, `${where}: More opens with the pointer on it`);
+  // Across the gap to the panel, and into it, it stays open.
+  await page.mouse.move(...(await middleOf(page, '.menu[data-menu="more"] [data-item="pencil"]')), { steps: 12 });
+  await page.waitForTimeout(400);
+  assert.equal((await menu(page, "more")).open, true, `${where}: open over the panel`);
+  // And over Theme, and across into the menu beside it.
+  await page.mouse.move(...(await middleOf(page, '.menu [data-item="theme"]')), { steps: 6 });
+  await page.waitForTimeout(100);
+  await page.mouse.move(...(await middleOf(page, '.menu .sub [data-item="dark"]')), { steps: 8 });
+  await page.waitForTimeout(400);
+  assert.equal((await menu(page, "more")).open, true, `${where}: open over the Theme menu`);
+  // Back over the button it is still open.
+  await page.mouse.move(...(await middleOf(page, '[data-tool="more"]')), { steps: 12 });
+  await page.waitForTimeout(400);
+  assert.equal((await menu(page, "more")).open, true, `${where}: open back over More`);
+  // Away from it all, it stays for a moment, and then is closed.
+  const [x, y] = await middleOf(page, '[data-tool="end"]');
+  await page.mouse.move(x, y);
+  await page.waitForTimeout(60);
+  assert.equal((await menu(page, "more")).open, true, `${where}: not closed at once`);
+  await page.waitForTimeout(400);
+  assert.equal((await menu(page, "more")).open, false, `${where}: closed a moment after the pointer left`);
+}
+
+test("More opens with the pointer on it, stays open across to its panel and its Theme menu, and closes a moment after the pointer leaves, wherever the toolbar is", { skip }, async () => {
+  const page = await toolbarPage();
+  assert.equal((await menu(page, "more")).open, false);
+  await hoverMore(page, "at the bottom");
+  for (const place of ["l", "t", "r", "br", "tl"]) {
+    await page.evaluate((to) => localStorage.setItem("__talkman_place", to), place);
+    await page.reload();
+    await page.waitForFunction(() => window.__talkman?.state);
+    const [x, y] = await page.evaluate((to) => [to.includes("l") ? 20 : to.includes("r") ? innerWidth - 20 : innerWidth / 2, to === "l" || to === "r" ? innerHeight / 2 : to.includes("t") ? 20 : innerHeight - 20], place);
+    await page.mouse.move(x, y);
+    // In a corner it is one button until the pointer is on it.
+    if (place.length === 2) await page.mouse.move(...(await middleOf(page, '[data-tool="end"]')));
+    await toolbarIs(page, (bar) => bar?.shown && bar.place === place && bar.tools.includes("more"), `the toolbar shows at ${place}`);
+    await hoverMore(page, `at ${place}`);
+  }
+  await page.close();
+});
+
+test("a click on More keeps its panel open after the pointer leaves, and another closes it; a touch does not open it by passing over it", { skip }, async () => {
+  const page = await toolbarPage();
+  await tool(page, "more").click();
+  assert.equal((await menu(page, "more")).open, true);
+  await page.mouse.move(...(await middleOf(page, '[data-tool="end"]')));
+  await page.waitForTimeout(500);
+  assert.equal((await menu(page, "more")).open, true, "clicked open, it stays");
+  await tool(page, "more").click();
+  assert.equal((await menu(page, "more")).open, false, "a second click closes it");
+  await page.waitForTimeout(400);
+  assert.equal((await menu(page, "more")).open, false, "and it stays closed with the pointer still on More");
+  // Opened by hover, a tool chosen in it closes it.
+  await page.mouse.move(...(await middleOf(page, '[data-tool="end"]')));
+  await page.mouse.move(...(await middleOf(page, '[data-tool="more"]')));
+  await moreIs(page, true, "opened again by hover");
+  await page.mouse.move(...(await middleOf(page, '.menu[data-menu="more"] [data-item="inspect"]')), { steps: 8 });
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  assert.equal((await menu(page, "more")).open, false, "a tool chosen closes it");
+  await tool(page, "point").click();
+  // A touch or a pen passing over it does not open it; a tap does.
+  await page.mouse.move(...(await middleOf(page, '[data-tool="end"]')));
+  await page.waitForTimeout(400);
+  await ofBar(page, (bar) => bar.querySelector('[data-tool="more"]').dispatchEvent(new PointerEvent("pointerenter", { pointerType: "touch" })));
+  await page.waitForTimeout(100);
+  assert.equal((await menu(page, "more")).open, false, "a touch passing over does not open it");
+  await ofBar(page, (bar) => bar.querySelector('[data-tool="more"]').click());
+  assert.equal((await menu(page, "more")).open, true, "a tap opens it");
+  await ofBar(page, (bar) => bar.querySelector('[data-tool="more"]').click());
+  assert.equal((await menu(page, "more")).open, false, "and another closes it");
+  // With the status panel open, passing over More does not close it: More then opens with a click.
+  await tool(page, "status").click();
+  await page.waitForFunction(() => !document.querySelector("talkman-overlay").shadowRoot.querySelector(".panel").hidden);
+  await page.mouse.move(...(await middleOf(page, '[data-tool="more"]')), { steps: 4 });
+  await page.waitForTimeout(300);
+  assert.deepEqual([(await menu(page, "more")).open, await ofBar(page, (bar) => bar.querySelector(".panel").hidden)], [false, false], "the status panel stays open");
+  await tool(page, "more").click();
+  assert.deepEqual([(await menu(page, "more")).open, await ofBar(page, (bar) => bar.querySelector(".panel").hidden)], [true, true], "a click opens More in its place");
+  await page.keyboard.press("Escape");
+  // The microphone's arrow still opens only with a click.
+  channel.tell({ hearing: undefined, computer: "off", mics: [{ id: "a", name: "Built-in" }], mic: "a" });
+  await page.waitForFunction(() => window.__talkman.state?.mics?.length === 1);
+  await page.mouse.move(...(await middleOf(page, '[data-tool="voicemenu"]')), { steps: 4 });
+  await page.waitForTimeout(300);
+  assert.equal((await menu(page, "voice")).open, false, "the microphone's arrow does not open by hover");
   await page.close();
 });
 
@@ -2286,6 +2493,8 @@ const endLines = (page) => ofBar(page, (bar) => [...bar.querySelectorAll('[data-
 
 test("the toolbar ends with a grey button that puts Talkman away: pi is asked to end, and nothing changes until pi says", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
   await keepHumanist(page);
   const bar = await toolbar(page);
   // The microphone's arrow is there only where pi has said what there is to choose.
@@ -2428,6 +2637,8 @@ test("the toolbar is dragged by the dots at its left to rest at a side or a corn
 
 test("in a corner the toolbar is one small button, always there, that opens out while the pointer is on it", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
   await dragBar(page, [0.97, 0.97]);
   await page.mouse.move(200, 100);
   const corner = await toolbarIs(page, (bar) => bar.place === "br" && bar.folded && bar.shown, "folded in the corner, and shown with the pointer away");
@@ -2852,6 +3063,8 @@ async function groundPage(left, right = left) {
 
 test("the pencil is the third tool of the switch, with Option P, and the toolbar does not stay for it", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
   assert.deepEqual((await toolbar(page)).tools.slice(0, 4), ["status", "point", "inspect", "pencil"]);
   assert.match(await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('[data-tool="pencil"]').previousElementSibling.textContent), /^Draw.*D$/);
   await tool(page, "pencil").click();
@@ -3116,7 +3329,12 @@ test("a click on a note already written edits it where it is: Enter keeps what i
 });
 
 test("text is a tool of the switch, with T: a click starts a note, what is typed is written in marker on a light page in a hand's letters, and Enter keeps it", { skip }, async () => {
-  const page = await pencilPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  const page = await pencilPage(async () => {
+    const page = await marksPage();
+    await keepPins(page);
+    return page;
+  });
   assert.deepEqual((await toolbar(page)).tools.slice(0, 5), ["status", "point", "inspect", "pencil", "text"]);
   await page.keyboard.press("KeyT");
   await page.waitForFunction(() => window.__talkman.state?.text === true);
@@ -3328,7 +3546,7 @@ test("when pi does not take the drawing the ink stays, to be sent again", { skip
 const pencilOn = (open) => pencilPage(open);
 /** Places along a line drawn from one place to another, for looking at a picture where the line went. */
 const along = (from, to, count = 7) => Array.from({ length: count }, (_, i) => [from[0] + ((to[0] - from[0]) * (i + 1)) / (count + 1), from[1] + ((to[1] - from[1]) * (i + 1)) / (count + 1)]);
-/** Whether enough of the places seen pass: chalk skips the board in flecks along its line, so a share of them will not. */
+/** Whether enough of the places seen pass: a place at the very edge of a line may not. */
 const most = (seen, test, share = 0.7) => seen.filter(test).length >= Math.ceil(seen.length * share);
 
 test("a stroke is black marker on a light page and white chalk on a dark one, and on a page half of each, each half's own; both go in one drawing", { skip }, async () => {
@@ -3375,9 +3593,9 @@ test("a drawing goes with the page with its notes, the page without them, and th
     await page.keyboard.press("Enter");
     const sent = await drawn(heard.filter((said) => said.type === "drawing").length + 1);
     for (const name of ["picture", "clean", "ink"]) assert.equal(sent[name]?.mimeType, "image/jpeg", name);
-    // Each place along the line is looked at with the pixels just above and below it: chalk's flecks are small.
+    // Each place along the line is looked at with the pixels just above and below it: a line is a few pixels wide.
     const places = along(from, to, 21).flatMap(([x, y]) => [[x, y - 1], [x, y], [x, y + 1]]);
-    // Marker is solid along its line; chalk is solid along much of it, with flecks rubbed out.
+    // Black and white are both solid along the line.
     const share = ink === CHALK ? 0.5 : 0.8;
     const [withNotes, without, alone] = await Promise.all([sent.picture, sent.clean, sent.ink].map((picture) => colours(page, picture, [...places, [400, 500], [900, 200]])));
     assert.deepEqual(without.size, withNotes.size);

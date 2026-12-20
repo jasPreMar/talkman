@@ -645,9 +645,9 @@ export default function talkman(pi: ExtensionAPI): void {
   // alone; where each stroke is; and what each note was drawn round or on. The model is given them as one
   // message, and the drawing is itself what is asked. The pictures go only when there are some and the model
   // in use is listed as taking pictures: where each stroke is, and what was drawn over, which says where each
-  // thing is written, go either way. Ink is white chalk on what is dark and black marker on what is light, so
+  // thing is written, go either way. Ink is white on what is dark and black on what is light, so
   // its colour alone does not pick it out of the page: the page without it, and it alone, do.
-  const DRAWN_WITH = "Notes are drawn on the page by hand, in white chalk on what is dark and black marker on what is light. Do what they ask.";
+  const DRAWN_WITH = "Notes are drawn on the page by hand, in white on what is dark and black on what is light. Do what they ask.";
   const DRAWN_WITHOUT = "Notes were drawn on the page.";
   /** The pictures of a drawing, in the order they are given, each with the words that say what it is. */
   const PICTURES = [["picture", "the page with the notes"], ["clean", "the page without them"], ["ink", "the notes alone"]] as const;
@@ -693,7 +693,7 @@ export default function talkman(pi: ExtensionAPI): void {
   // What is pointed at is put ahead of what is asked, typed or spoken, at the start of a run or within one.
   // Ink on the page goes with what is asked next, typed or spoken, as one message, and the page then rubs it
   // out: nobody has to press Send. What was drawn over goes always, the picture when the model takes pictures.
-  const ALONG_WITH = "Notes are drawn on the page by hand, in white chalk on what is dark and black marker on what is light, and go with what is asked.";
+  const ALONG_WITH = "Notes are drawn on the page by hand, in white on what is dark and black on what is light, and go with what is asked.";
   const ALONG_WITHOUT = "Notes were drawn on the page, and go with what is asked.";
   /**
    * The drawing that last went with something asked, and those words. A voice that goes on speaking asks the
