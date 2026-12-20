@@ -33,17 +33,18 @@ import { RULES, RULES_BY_LINE } from "./rules.ts";
 import { quiet } from "./quiet.ts";
 import { runningDir } from "./running.ts";
 import { copyNotes, inside, sitesDir } from "./site.ts";
-import { disk, type Step, type Values } from "./steps.ts";
+import { disk, type Move, type Step, type Values } from "./steps.ts";
 import { type Kept as HistoryKept, Versions } from "./versions.ts";
-import { handoff } from "./handoff.ts";
+import { handoff, siteHandoff } from "./handoff.ts";
 import { Records } from "./stream/record.ts";
 import { type Early, Speculator } from "./stream/speculate.ts";
 import { swapping } from "./stream/swap.ts";
 import { DEFAULT_TIERS, routing } from "./route/router.ts";
 import { tiersFrom } from "./route/tiers.ts";
 import { asked as askedFor, type Choice, choicesFrom, offered } from "./picker.ts";
-import { DIALS, DialTool, type Kept as DialsKept, MADE, type Outcome, whyOf } from "./dials/tool.ts";
+import { DIALS, DialTool, type Kept as DialsKept, MADE, type Outcome, type Told as DialsTold, whyOf } from "./dials/tool.ts";
 import { outOf } from "./dials/held.ts";
+import { SiteDials } from "./site/tool.ts";
 
 /** What the model may use while the mode is on: reading, searching, editing, and going back. */
 const READ_AND_EDIT = ["read", "grep", "find", "edit", "write"];
@@ -296,42 +297,46 @@ export default function talkman(pi: ExtensionAPI): void {
 
   /** What a page is told of the versions: only while the dials are on, since they are DialKit's. */
   const tellVersions = () => channel.tell(on && dials.on ? { versions: versions.list, version: versions.selected } : { versions: undefined, version: undefined });
-  /** The handoff for the version selected: the files with the dials that are up written in as plain values. */
+  /** The handoff for the version selected: the files with the dials that are up written in as plain values. On a site, its overrides. */
   function handoffText(): string {
+    const name = versions.list.find((one) => one.id === versions.selected)?.name ?? "";
+    if (SITE) return siteHandoff({ name, trail: versions.trail(), first: versions.first, now: disk.read, cwd: resolve(sitesDir()) });
     const base = dials.base();
     const now = (path: string) => base?.files.find((file) => file.path === path)?.plain ?? disk.read(path);
-    const name = versions.list.find((one) => one.id === versions.selected)?.name ?? "";
     return handoff({ name, trail: versions.trail(), first: versions.first, now, dials: dials.inEffect(), cwd: process.cwd() });
   }
 
   /** The tools the model has while the mode is on. */
   const modeToolNames = () => [...READ_AND_EDIT, ...BACK, ...(dials.on ? [TO_DIALS] : [])];
-  // The dials tool (see dials/tool.ts). Here it is only given what it needs and told when things happen.
-  const dials: DialTool = new DialTool({
+  // The dials tool (see dials/tool.ts), or on a site its own (site/tool.ts). Here it is only given what it needs and told when things happen.
+  const needs = {
     history,
     live: () => on,
-    tell: (told) => channel.tell(told),
-    notice: (text, level) => (ui ? notice(ui, text, level) : channel.log("notice", text, { level })),
-    keep(kept) {
+    tell: (told: DialsTold) => channel.tell(told),
+    notice: (text: string, level?: "info" | "warning") => (ui ? notice(ui, text, level) : channel.log("notice", text, { level })),
+    keep(kept: DialsKept) {
       pi.appendEntry(DIALS, kept);
       tellVersions();
       // The model can pass on what is said of the dials only while they are on.
       if (on && pi.getActiveTools().includes(TO_DIALS) !== kept.on) pi.setActiveTools(modeToolNames());
     },
-    record: (outcome) => pi.appendEntry(MADE, outcome),
-    moved(move) {
+    record: (outcome: Outcome) => pi.appendEntry(MADE, outcome),
+    moved(move: Move) {
       const said = dialled(move);
       ui?.notify(said, "info");
       channel.log("outcome", said, { ok: true });
       if (last) show(last, said);
     },
+    cwd: process.cwd(),
+  };
+  const dials: DialTool | SiteDials = SITE ? new SiteDials({ ...needs, site: () => siteFolder() }) : new DialTool({
+    ...needs,
     stepped(step) {
       const line = ended({ step, failed: [], aborted: false, cwd: process.cwd() });
       ui?.notify(line, "info");
       channel.log("outcome", line, { ok: true });
       if (last) show(last, line);
     },
-    cwd: process.cwd(),
     beside: join(process.cwd(), "node_modules", ".cache", "talkman"),
   });
 
@@ -657,6 +662,8 @@ export default function talkman(pi: ExtensionAPI): void {
 
   /** What was written since the last thing asked is one step, and one line says what changed. */
   function close(ctx: ExtensionContext, aborted: boolean, over = true): Step | null {
+    // On a site, a dial whose variable the run took out of the stylesheet goes with it, in the same step.
+    if (dials instanceof SiteDials) dials.closing();
     const step = history().end(askedSince.join("\n") || undefined);
     askedSince = [];
     // The dials tool is told of every step, partway through a run or at its end.

@@ -8,15 +8,16 @@ import { createEditToolDefinition, createReadToolDefinition, type ExtensionAPI }
 import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { fileOf } from "../paths.ts";
-import { DIAL_RULES, ROOT_RULES } from "./rules.ts";
+import { DIAL_RULES, ROOT_RULES, SITE_DIAL_RULES } from "./rules.ts";
 
 /**
  * What side.ts hands over. `allowed` are absolute paths. With `root`, any source file of the app may gain
  * lines, but `root` itself may not be edited. `parent` is the pid of the pi that started this one. `scratch`
  * is the folder side.ts made for the copies, removed here if the parent is gone and cannot remove it. The
  * copies are laid out in `tree` as the files are in `app`, where a file that was not copied is read from.
+ * With `site`, the files are a website's stylesheet and dials, and the rules are the site's.
  */
-export type Handed = { parent?: number; cwd: string; allowed: string[]; root?: string; scratch?: string; tree?: string; app?: string };
+export type Handed = { parent?: number; cwd: string; allowed: string[]; root?: string; scratch?: string; tree?: string; app?: string; site?: boolean };
 
 /** The files setting up may add lines to. */
 const SOURCE = new Set([".js", ".jsx", ".ts", ".tsx", ".mjs"]);
@@ -95,7 +96,7 @@ export default function (pi: ExtensionAPI) {
   // The rules are the whole prompt: nothing of pi's own, which is written for a coding assistant that replies.
   pi.on("before_agent_start", async () => {
     pi.setActiveTools(tools);
-    return { systemPrompt: handed.root ? ROOT_RULES : DIAL_RULES };
+    return { systemPrompt: handed.root ? ROOT_RULES : handed.site ? SITE_DIAL_RULES : DIAL_RULES };
   });
 
   pi.on("tool_call", async (event) => {

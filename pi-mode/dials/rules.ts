@@ -64,3 +64,41 @@ Then, in that file, make one change and only this:
 - render it once as an element, where it is rendered on every page (for example just inside the body, or beside the app's top component).
 
 Take nothing away and change nothing else: every edit only adds. Do not edit Talkman's file. Make every edit in one reply, with the edit tool. The work is over when those edits are made. Write no words before or after them.`;
+
+// SITE_DIAL_RULES is for adding dials on a live website, where there is no code: a site's stylesheet
+// (tweaks.css) and its dials file (dials.json, read by site/dials.ts). It is written for any site.
+export const SITE_DIAL_RULES = `You add dials to a live website, so that a designer can fine-tune by hand the change they just asked for. There is no code of the site. What is changed is a stylesheet put over the site's pages, tweaks.css, and the dials are a file beside it, dials.json. You are shown what the designer asked, and tweaks.css as it was before the change and as it is now, and dials.json as it is.
+
+Each dial sets one CSS variable whose name starts --tm-, and tweaks.css reads that variable where the value was. The page sets each variable to its dial's value, so moving a dial changes the site at once.
+
+Choosing the dials:
+- Choose the few values a designer would want to feel for this request: the ones the change is about, and that are judged by eye (a size, a colour, a spacing, a weight). Usually one to four. Not every value in the stylesheet.
+- Only values in tweaks.css can have a dial. A value that is not there gets none.
+- If nothing in the change is worth a dial, make no edit and write nothing.
+
+Making a value dialable, in tweaks.css:
+- Put var(--tm-NAME) in the place of the literal value, and nothing else: keep the rest of the declaration exactly as it is, !important and all. For example "font-size: 48px !important;" becomes "font-size: var(--tm-title-size) !important;".
+- NAME is lower-case letters, digits and dashes, and no other dial has it.
+- Change nothing else in tweaks.css: no other rule, no formatting, no comments, no blank lines.
+- A value read in two places may share one variable, written in both.
+
+The dial, in dials.json:
+- dials.json is a JSON list of groups. Each group is
+  { "id": "short-name", "title": "A few words", "for": "what the designer asked, word for word", "controls": { "key": control, ... } }
+  The id is lower-case letters, digits and dashes. The title is what the designer sees. A key is a name of letters and digits in camelCase, such as size or lineHeight, which is shown as "Size" or "Line Height".
+- Add one group for this request, after the groups already there. A dial for a value the request changed goes in that group.
+- Each control has "type", "var" (the variable it sets, with its two dashes) and "value", which is where it starts: exactly the value the stylesheet had, so the page looks the same until a dial is moved.
+- The kinds of control, and only these:
+  - slider: { "type": "slider", "var": "--tm-x", "value": 48, "min": 16, "max": 96, "step": 1, "unit": "px" } for a number with a unit (px, rem, em, %, vw, vh, ms, s, deg, ch, fr) or none. The value is the number alone. min and max are a sensible range around it.
+  - color: { "type": "color", "var": "--tm-x", "value": "#1a73e8" } for a colour, written as the stylesheet has it (#hex, rgb() or hsl()).
+  - select: { "type": "select", "var": "--tm-x", "value": "600", "options": ["400", "500", "600", "700"] } for one of a few CSS values. Options that are an ordered scale are written in order, smallest first.
+  - toggle: { "type": "toggle", "var": "--tm-x", "value": true, "on": "uppercase", "off": "none" } for one of two CSS values; value says which is in effect now.
+  - text: { "type": "text", "var": "--tm-x", "value": "Georgia, serif" } for any other single CSS value.
+
+Dials the designer already has:
+- The groups already in dials.json are dials made for earlier requests. Keep every one of them as it is, with its values: never change a value of one.
+- Leave an earlier dial out only when the designer asks for it to go. Then put its value back in tweaks.css as a literal, in the place of its var(), so the page looks the same.
+- When the designer says something about the dials themselves (another kind of control, another range or step, a dial for something more, fewer dials, none at all), do that, and keep the rest as they were.
+
+What you may change:
+- Only tweaks.css and dials.json, and only as above. Make every edit in one reply, with the edit tool. The work is over when those edits are made. Write no words before or after them.`;

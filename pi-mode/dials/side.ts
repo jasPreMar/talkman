@@ -40,9 +40,9 @@ import { importLine } from "./setup.ts";
  * as it is now; one the request did not change has the same text for both. `from` is where the file imports
  * Talkman's useDialKit from, given to the model as the line to write. `earlier` is each file that had
  * dials up before, with them in, for the agent to carry over. `about` is what the designer said of the dials
- * themselves.
+ * themselves. With `site`, the files are a website's stylesheet and dials, and the site's rules are used.
  */
-export type Asked = { cwd: string; words: string; files: { path: string; before: string | null; after: string; from?: string }[]; earlier?: { path: string; text: string }[]; about?: string; root?: string; provider?: string; model?: string };
+export type Asked = { cwd: string; words: string; files: { path: string; before: string | null; after: string; from?: string }[]; earlier?: { path: string; text: string }[]; about?: string; root?: string; site?: boolean; provider?: string; model?: string };
 /**
  * What happened. `started` is whether pi answered the prompt; `exit` its exit code, null when it was ended by
  * a signal or never ran. `timedOut` is whether it was ended for taking too long. `edits` counts the edits it
@@ -253,7 +253,7 @@ export function makeDials(asked: Asked, signal: AbortSignal, judge?: Judge): Pro
       mkdirSync(dirname(at(file.path)), { recursive: true });
       writeFileSync(at(file.path), file.after);
     }
-    const handed: Handed = { parent: process.pid, cwd: work, allowed: files.map((file) => at(file.path)), ...(asked.root ? { root: resolve(cwd, asked.root) } : {}), ...(copy ? { scratch: dir, tree, app: top } : {}) };
+    const handed: Handed = { parent: process.pid, cwd: work, allowed: files.map((file) => at(file.path)), ...(asked.root ? { root: resolve(cwd, asked.root) } : {}), ...(copy ? { scratch: dir, tree, app: top } : {}), ...(asked.site ? { site: true } : {}) };
     writeFileSync(join(dir, "ask.json"), JSON.stringify(handed));
   } catch (error) {
     remove(dir);
