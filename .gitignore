@@ -11,3 +11,4 @@ web/public/frame/runtime.js
 web/public/frame/layer.js
 web/public/frame/tailwind.js
 web/public/lab
+browser/dist

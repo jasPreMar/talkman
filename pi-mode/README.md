@@ -82,6 +82,28 @@ The hearing is shared out the same way, one Talkman at a time: see "More than on
 
 What it cannot do yet: it knows a change reached the file, not that it drew on screen.
 
+## Any website
+
+Talkman also works on the page of any website, where there is no code of yours to change. You look at a site in Chrome, point and ask as on your own app, and the site changes in front of you. A refresh keeps the changes.
+
+```bash
+/path/to/talkman/talkman site
+```
+
+That builds Talkman's extension for Chrome into `browser/dist/` and says where it is. Load it once: open `chrome://extensions`, switch Developer mode on, choose "Load unpacked" and pick that folder. Then go to any site: the toolbar is there while `talkman site` runs. Pages of this machine (`localhost`, `127.0.0.1`) are left alone by the extension: they use the tag, as before.
+
+How it works:
+
+- **The model still edits files.** pi runs in `~/.talkman/sites/` (`TALKMAN_SITES` names another folder), and each site has a folder there, named for its host (`www.example.com`, or `site.test_8080` with a port). In it, `tweaks.css` is a stylesheet put over every page of the site, and `changes.json` a list of changes to what is on its pages, each found by a selector: new words, new HTML, attributes, an element taken away or one added (`site.ts`, and the notes for the model in `site/AGENTS.md`, copied into the sites' folder at each start). Because they are ordinary files, undo, redo, the outcome line and the rules work as they do for an app. The page's `<html>` has `data-talkman-path` set to the page's path, so a rule can be for one page only.
+- **The model can see the page.** The extension sends pi the page as the browser draws it, with the tweaks on, one element to a line and without scripts or styles, and pi keeps it as `page.html` in the site's folder for the model to search. It is sent again when the page changes, at most every few seconds.
+- **The model is told where the designer is.** Each ask starts with a line such as `Page: https://www.example.com/pricing (its files are in www.example.com/)`. What is pointed at is told with a selector that finds it and how it looks: `Pointed at: <button> "Choose" (selector: main > section:nth-of-type(2) button.cta; look: 14px/500 #fff on #2563eb, padding 8px 16px, radius 6px)`.
+- **The channel** (`page.ts`, with the `site` option) lets the extension in as it lets this machine's pages in, takes `POST /site` (`{url, html}`) from a page, and sends every page `event: tweaks` (`{host, css, changes}`) when a page says where it is and each time a site's files are written. When `changes.json` cannot be read, the page keeps the last changes that could, and the status panel says so once. `GET /mine?site=1` gives the pi in site mode started last, from any channel at the front door.
+- **The extension** (`browser/`, see its README) carries the same `overlay.js`, unchanged but for a few hooks a wrapper may use (`__talkmanDoor`, `__talkmanSite`, `talkman.on`, `talkman.post`, `talkman.extra`). A site's page may not ask this machine for anything, so what it says to pi goes through the extension's own background part.
+
+Streaming a change while it is typed is off in site mode: a site's files are not code that could be drawn half done. Without `TALKMAN_SITE=1` nothing of this is there and the mode is exactly as before.
+
+What it cannot do yet: keep versions of a site's tweaks, or hand them to an engineer; see into frames or shadow roots of the site's own; know where in the site's code anything is. A site that redraws a changed element is changed again, but a change may flash back for a moment. Only Chrome (and Chromium) are tried.
+
 ## Pointing
 
 Point at something on the page and say what to do with it. Nothing of it shows until a key is held, or Inspect is chosen on the toolbar (below).
@@ -327,6 +349,8 @@ node --test
 ```
 
 from this folder, with Node 24 or later. `steps`, `outcome`, `standin`, `measure`, `where`, `page`, `running` and `picker` are tested by themselves. `overlay` and `apps-page` run the page's script in a real browser, and are skipped where Playwright is not installed. `mode`, `page-mode`, `apps-mode` and `speed` run the real pi (the one named in `PI_BIN`, else a copy in `agent/pi` if this checkout has one, else the `pi` you have installed) in its RPC mode against the scripted stand-in in `test/standin.mjs`. No model is asked and pi's own settings are not touched.
+
+Site mode is tested by itself (`site`, `site-page`) and through pi (`site-mode`); the extension has its own test in a real Chromium, run from the checkout's folder: `cd browser && node --test`.
 
 More than one Talkman at once is in `apps-mode` (two pis in two folders, each with a small program listening on a port as its development server) and `apps-page` (a real page among several channels). Each pi a test starts keeps its record in a folder of its own, so a test never meets a Talkman that is really running.
 

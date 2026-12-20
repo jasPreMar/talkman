@@ -23,13 +23,19 @@
 //
 // Pointing is one of the tools a page has, of which one is on at a time (POST /tool): "point", with which
 // nothing of Talkman's is over the page, and "inspect", which is pointing switched on.
+//
+// In site mode (`site`) the pages are of websites anywhere, reached through Talkman's extension for the
+// browser, which speaks for them from an origin of its own: that is let in as this machine's pages are. A
+// page says which site it is and how it is drawn (POST /site), and every page listening is sent a site's
+// tweaks (`event: tweaks`) then, and each time the site's files are written (see site.ts).
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checked, DEFAULT_KEYS, type Keys, load, save } from "./keys.ts";
 import { describeAll, takenAll, takenComments, type Mark, takenMarks, type Pointed } from "./pointed.ts";
-import { all, folderOf, nearest, portOf, remove, write } from "./running.ts";
+import { all, folderOf, forSites, nearest, portOf, remove, write } from "./running.ts";
+import { folderFor, Sites, type Tweaks } from "./site.ts";
 
 /** How things stand: what every page is told, whole, each time any of it changes. */
 export type State = {
@@ -123,6 +129,10 @@ const MAX_BYTES = 100_000;
 const MAX_DRAWN = 4_000_000;
 /** A picture as a page sends it: what kind, and the picture itself in base64. */
 const PICTURE = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
+/** The most a page of a site may send of itself: its picture is the whole page. */
+const MAX_SITE = 3_000_000;
+/** What a browser gives as the origin of what its extension asks. */
+const EXTENSION = /^chrome-extension:\/\/[a-z0-9]+$/;
 /** A page on this machine, by its own address or the one it asks for. */
 const HERE = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
 
@@ -148,6 +158,13 @@ export class Channel {
   /** The folder last found for a page's port, and when. */
   private folders = new Map<number, { folder: string | null; at: number }>();
   private listening = new Set<ServerResponse>();
+  /** In site mode, the sites' folder, and the stop of its watching while the channel is open. */
+  private sites: Sites | undefined;
+  private unwatch: (() => void) | undefined;
+  /** What was last said to be wrong with each site's changes, so that it is said once. */
+  private bad = new Map<string, string>();
+  /** In site mode, the page of a site last said to be looked at: its address, its host, and its folder from the sites' folder. */
+  sitePage: { url: string; host: string; folder: string } | null = null;
   private state: State = { working: false, file: null, line: null, at: null };
   private on: { heard: (said: Said) => void; pages: (count: number) => void };
 
@@ -159,8 +176,9 @@ export class Channel {
   /** The keys held to point: each one key, or several held together. */
   keys: Keys[];
 
-  constructor(on: { heard: (said: Said) => void; pages: (count: number) => void }, options: { keysFile?: string; linger?: number; running?: { dir: string; cwd: string } } = {}) {
+  constructor(on: { heard: (said: Said) => void; pages: (count: number) => void }, options: { keysFile?: string; linger?: number; running?: { dir: string; cwd: string }; site?: { dir: string } } = {}) {
     this.on = on;
+    if (options.site) this.sites = new Sites(options.site.dir);
     this.running = options.running;
     this.linger = options.linger ?? LINGER;
     this.keysFile = options.keysFile;
@@ -304,6 +322,7 @@ export class Channel {
         made.listen(port, "127.0.0.1", done);
       });
       this.server = made;
+      this.unwatch = this.sites?.watch((tweaks) => this.sendTweaks(tweaks));
     }
     const at = this.server.address();
     return typeof at === "object" && at ? at.port : port;
@@ -325,7 +344,7 @@ export class Channel {
       this.knocking = setInterval(() => this.knock(door), KNOCK);
       this.knocking.unref();
     }
-    if (this.running) write(this.running.dir, { pid: process.pid, cwd: this.running.cwd, port, started: Date.now() });
+    if (this.running) write(this.running.dir, { pid: process.pid, cwd: this.running.cwd, port, started: Date.now(), ...(this.sites ? { site: true as const } : {}) });
     return port;
   }
 
@@ -339,6 +358,21 @@ export class Channel {
       this.door = made;
       clearInterval(this.knocking);
     });
+  }
+
+  /** The port of the pi for websites: of those in the records, the one started last. Alone, this one, when it is for websites. */
+  private forSites(): number | null {
+    const own = this.server?.address();
+    if (!this.running) return this.sites && typeof own === "object" && own ? own.port : null;
+    return forSites(all(this.running.dir))?.port ?? null;
+  }
+
+  /** Sends a site's tweaks to every page listening. What is wrong with its changes is said once, until it is put right. */
+  private sendTweaks(tweaks: Tweaks): void {
+    if (tweaks.bad && this.bad.get(tweaks.host) !== tweaks.bad) this.log("trouble", `${tweaks.host}/changes.json cannot be read: ${tweaks.bad}`);
+    if (tweaks.bad) this.bad.set(tweaks.host, tweaks.bad);
+    else this.bad.delete(tweaks.host);
+    for (const page of this.listening) page.write(`event: tweaks\ndata: ${JSON.stringify(tweaks)}\n\n`);
   }
 
   /** The port of the pi whose app a page at `origin` is of, or null when there is none. Alone, this is the pi. */
@@ -373,6 +407,8 @@ export class Channel {
     const had = this.listening.size;
     this.listening.clear();
     clearInterval(this.knocking);
+    this.unwatch?.();
+    this.unwatch = undefined;
     for (const server of [this.server, this.door]) {
       server?.closeAllConnections();
       server?.close();
@@ -403,15 +439,20 @@ export class Channel {
   private async answer(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const origin = request.headers.origin;
+    // In site mode the extension speaks for the pages of any site, and is let in as this machine's pages are.
+    const extension = origin !== undefined && EXTENSION.test(origin);
+    const allowed = local(origin) || (extension && this.sites !== undefined);
     const end = (code: number, body = "", type = "text/plain; charset=utf-8") => {
-      response.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store", ...(origin && local(origin) ? { "Access-Control-Allow-Origin": origin, Vary: "Origin" } : {}) });
+      response.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store", ...(origin && (allowed || extension) ? { "Access-Control-Allow-Origin": origin, Vary: "Origin" } : {}) });
       response.end(body);
     };
     // Only this machine is answered, by its own name: a page from elsewhere cannot reach in under another name.
     if (!HERE.test(request.headers.host ?? "")) return end(403, "Not allowed.");
     // The scripts say nothing of the project, and a tag fetches them without saying whose page it is.
     if (request.method === "GET" && Object.hasOwn(SCRIPTS, url.pathname)) return end(200, readFileSync(SCRIPTS[url.pathname], "utf8"), "text/javascript; charset=utf-8");
-    if (!local(origin)) return end(403, "Not allowed.");
+    // Any channel may hold the front door, so any says which pi is for websites.
+    if (request.method === "GET" && url.pathname === "/mine" && url.searchParams.get("site") === "1" && (allowed || extension)) return end(200, JSON.stringify({ port: this.forSites() }), "application/json; charset=utf-8");
+    if (!allowed) return end(403, "Not allowed.");
     // Which pi is this page's own. Only a browser's page says whose it is, so no one else is told of any.
     if (request.method === "GET" && url.pathname === "/mine") return end(200, JSON.stringify({ port: origin ? await this.mine(origin) : null }), "application/json; charset=utf-8");
     if (request.method === "GET" && url.pathname === "/events") {
@@ -501,6 +542,30 @@ export class Channel {
       }
       this.on.heard({ type: "drawing", ...drawing });
       return end(200, JSON.stringify({ taken: true }), "application/json; charset=utf-8");
+    }
+    // A page of a site says which it is, and, now and then, how it is drawn.
+    if (request.method === "POST" && url.pathname === "/site" && this.sites) {
+      let raw = "";
+      let long = false;
+      for await (const part of request) {
+        if (!long) raw += part;
+        if (raw.length > MAX_SITE) {
+          long = true;
+          raw = "";
+        }
+      }
+      if (long) return end(400, "Too long.");
+      let sent: { url?: unknown; html?: unknown } | null = null;
+      try {
+        sent = JSON.parse(raw);
+      } catch {}
+      const host = sent && typeof sent === "object" && typeof sent.url === "string" ? folderFor(sent.url) : null;
+      if (!sent || !host) return end(400, "Not understood.");
+      this.sites.ensure(host);
+      this.sitePage = { url: sent.url as string, host, folder: host };
+      if (typeof sent.html === "string") this.sites.picture(host, sent.html);
+      this.sendTweaks(this.sites.tweaks(host));
+      return end(200, JSON.stringify({ host }), "application/json; charset=utf-8");
     }
     if (request.method === "POST" && url.pathname === "/say") {
       let raw = "";

@@ -21,11 +21,16 @@ export type Pointed = {
   box?: [number, number, number, number];
   /** The pointer is only over it: it was not chosen with a click. */
   hover?: true;
+  /** On a website, where there is no code to point to: a CSS selector that finds it, and a few words on how it looks. */
+  select?: string;
+  look?: string;
 };
 
 /** The most letters kept of an element's words, and of anything else said of it. */
 const MOST_TEXT = 80;
 const MOST_NAME = 200;
+/** The most letters kept of a selector, and of how an element looks. */
+const MOST_SELECT = 300;
 
 /** Words on one line, and not at any length. */
 function words(value: unknown, most: number): string | undefined {
@@ -54,6 +59,10 @@ export function taken(said: Record<string, unknown>): Pointed | null {
   }
   if (Array.isArray(said.box) && said.box.length === 4 && said.box.every((part) => typeof part === "number" && Number.isFinite(part))) pointed.box = said.box.map(Math.round) as Pointed["box"];
   if (said.hover === true) pointed.hover = true;
+  const select = words(said.select, MOST_SELECT);
+  const look = words(said.look, MOST_SELECT);
+  if (select) pointed.select = select;
+  if (look) pointed.look = look;
   return pointed;
 }
 
@@ -76,6 +85,8 @@ export function describe(pointed: Partial<Pointed> | null, lead?: string): strin
     const which = pointed.line && pointed.nth && pointed.of && pointed.of > 1 ? `, ${ordinal(pointed.nth)} of ${pointed.of} drawn from this line` : "";
     line += ` (${where}${which})`;
   }
+  const site = [pointed.select ? `selector: ${pointed.select}` : "", pointed.look ? `look: ${pointed.look}` : ""].filter(Boolean);
+  if (site.length) line += ` (${site.join("; ")})`;
   return line;
 }
 

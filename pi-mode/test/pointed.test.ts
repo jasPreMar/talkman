@@ -102,3 +102,16 @@ test("comments are kept as their notes and what each was left on, and told with 
   assert.equal(describeComments([]), null);
   assert.deepEqual(takenComments(null), []);
 });
+
+test("on a website, an element is told by a selector that finds it and how it looks", () => {
+  const said = taken({ tag: "button", text: "Choose", select: "main > section:nth-of-type(2) button.cta", look: "14px/500 #fff on #2563eb, padding 8px 16px, radius 6px" });
+  assert.deepEqual(said, { tag: "button", text: "Choose", select: "main > section:nth-of-type(2) button.cta", look: "14px/500 #fff on #2563eb, padding 8px 16px, radius 6px" });
+  assert.equal(describe(said), 'Pointed at: <button> "Choose" (selector: main > section:nth-of-type(2) button.cta; look: 14px/500 #fff on #2563eb, padding 8px 16px, radius 6px)');
+  assert.equal(describe({ tag: "h1", select: "#title" }), "Pointed at: <h1> (selector: #title)");
+  // Not at any length, and only words.
+  const long = taken({ tag: "p", select: "x".repeat(400), look: 5 });
+  assert.equal(long?.select?.length, 301);
+  assert.equal(long?.look, undefined);
+  // Without them, nothing is different.
+  assert.equal(describe(taken({ tag: "h1", text: "Welcome" })), 'Pointed at: <h1> "Welcome"');
+});
