@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "description": "Talkman on the page of any website: point, ask, and see the site change.",
   "background": { "service_worker": "background.js" },
+  "permissions": ["storage"],
   "host_permissions": ["http://127.0.0.1/*"],
   "content_scripts": [{ "matches": ["<all_urls>"], "js": ["content.js"], "run_at": "document_idle" }]
 }

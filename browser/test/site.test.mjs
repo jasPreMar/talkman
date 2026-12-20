@@ -1,16 +1,14 @@
 // Talkman's extension on a page of a site that is not on this machine, end to end: a real Chromium with the
-// extension loaded, a site served under another name with a strict Content Security Policy, and pi in site
-// mode with the scripted stand-in.
+// extension loaded, a site served under another name with a strict Content Security Policy, and Talkman's
+// hub for websites, which starts a pi for each tab with the scripted stand-in as its model.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { build } from "../build.mjs";
-import { freePort } from "../../pi-mode/test/listen.mjs";
-import { start } from "../../pi-mode/test/rpc.mjs";
+import { alive, eventually, hub, post, prepare, remove, tabs } from "../../pi-mode/test/hubs.mjs";
 
 let chromium = null;
 try {
@@ -24,22 +22,17 @@ const PAGE = `<!doctype html><html><head><title>A site</title><link rel="stylesh
 <body><main><h1 class="title">Welcome to the test site</h1><p class="lead">Old words</p><ul class="links"><li>One</li><li>Two</li></ul><aside class="banner">Sale!</aside></main></body></html>`;
 const SITE_CSS = "h1 { color: rgb(0, 0, 0); font-size: 20px; } p { color: rgb(51, 51, 51); }";
 const SHOTS = "/tmp/talkman-site";
+const TAB_SHOTS = "/tmp/talkman-tabs";
 
-const made = [];
 let server;
 let sitePort;
-let pi;
+let prepared;
+let running;
 let context;
-let sites;
 let host;
-let door;
 
 before(async () => {
   if (skip) return;
-  const temp = realpathSync(mkdtempSync(join(tmpdir(), "talkman-browser-")));
-  made.push(temp);
-  sites = join(temp, "sites");
-  mkdirSync(sites);
   server = createServer((request, response) => {
     if (request.url === "/site.css") {
       response.writeHead(200, { "Content-Type": "text/css" });
@@ -51,8 +44,6 @@ before(async () => {
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   sitePort = server.address().port;
   host = `site.test_${sitePort}`;
-  door = await freePort();
-  const extension = build({ out: join(temp, "extension"), door });
   const css = `html[data-talkman-path="/"] h1.title { color: rgb(220, 38, 38) !important; }\n.lead { font-size: 30px; }\n`;
   const changes = JSON.stringify([
     { select: "p.lead", text: "New words" },
@@ -60,13 +51,15 @@ before(async () => {
     { select: ".banner", remove: true },
     { select: "h1", attrs: { title: "Hello" } },
   ]);
-  pi = await start({
-    cwd: sites,
-    args: ["--talkman"],
-    script: [{ says: "make it red", then: [{ calls: [{ name: "write", arguments: { path: `${host}/tweaks.css`, content: css } }, { name: "write", arguments: { path: `${host}/changes.json`, content: changes } }] }, { text: "" }] }],
-    env: { TALKMAN_SITE: "1", TALKMAN_SITES: sites, TALKMAN_PAGE_PORT: String(door), TALKMAN_RUNNING: join(temp, "running") },
-  });
-  context = await chromium.launchPersistentContext(join(temp, "profile"), {
+  const blue = `h1.title { color: rgb(37, 99, 235) !important; }\n`;
+  const blueChanges = JSON.stringify([{ select: "p.lead", text: "Blue words" }]);
+  prepared = await prepare([
+    { says: "make it red", then: [{ calls: [{ name: "write", arguments: { path: `${host}/tweaks.css`, content: css } }, { name: "write", arguments: { path: `${host}/changes.json`, content: changes } }] }, { text: "" }] },
+    { says: "make it blue", then: [{ calls: [{ name: "write", arguments: { path: `${host}/tweaks.css`, content: blue } }, { name: "write", arguments: { path: `${host}/changes.json`, content: blueChanges } }] }, { text: "" }] },
+  ]);
+  running = await hub(prepared);
+  const extension = build({ out: join(prepared.root, "extension"), door: running.port });
+  context = await chromium.launchPersistentContext(join(prepared.root, "profile"), {
     channel: "chromium",
     headless: true,
     deviceScaleFactor: 2,
@@ -77,20 +70,10 @@ before(async () => {
 
 after(async () => {
   await context?.close();
-  await pi?.stop();
+  await running?.close();
   server?.close();
-  for (const dir of made) rmSync(dir, { recursive: true, force: true });
+  if (prepared) await remove(prepared);
 });
-
-/** Waits until something is so. */
-async function eventually(test, ms = 10_000) {
-  const until = Date.now() + ms;
-  for (;;) {
-    const found = await test();
-    if (found || Date.now() > until) return found;
-    await new Promise((done) => setTimeout(done, 50));
-  }
-}
 
 /** How the page looks, as far as the tweaks touch it. */
 const looks = (page) =>
@@ -104,25 +87,50 @@ const looks = (page) =>
   }));
 const PLAIN = { h1: "rgb(0, 0, 0)", title: null, lead: "Old words", size: "16px", items: ["One", "Two"], banner: true };
 const TWEAKED = { h1: "rgb(220, 38, 38)", title: "Hello", lead: "New words", size: "30px", items: ["One", "Two", "Three"], banner: false };
+const BLUE = { h1: "rgb(37, 99, 235)", title: null, lead: "Blue words", size: "16px", items: ["One", "Two"], banner: true };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const toolbar = (page) => eventually(() => page.evaluate(() => Boolean(document.querySelector("talkman-overlay")?.shadowRoot?.childElementCount)));
+/** What the stand-in was asked, one entry for each request. */
+const requests = () => {
+  const log = join(prepared.home, "requests.jsonl");
+  return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+};
+
+/** Opens the site in a new tab, and gives the page with the pi the hub started for it. */
+async function opened(path = "/") {
+  const before = new Set((await tabs(running.at)).map((one) => one.tab));
+  const page = await context.newPage();
+  await page.goto(`http://site.test:${sitePort}${path}`);
+  assert.ok(await toolbar(page), "the toolbar was not drawn");
+  const pi = await eventually(async () => (await tabs(running.at)).find((one) => !before.has(one.tab) && one.port));
+  assert.ok(pi, "no pi was started for the tab");
+  return { page, pi, at: `http://127.0.0.1:${pi.port}`, files: join(pi.folder, host) };
+}
+
+/** Asks a tab's pi something, as the line typed in the page's status panel does, and waits for the run to be over. */
+async function ask(tab, text) {
+  const from = requests().length;
+  await post(`${tab.at}/say`, { type: "ask", text });
+  // The edit, and what the model says after it.
+  await eventually(() => requests().length >= from + 2);
+  await new Promise((done) => setTimeout(done, 300));
+}
 
 test("on a site of the internet, Talkman's toolbar is there, the page is pictured, an ask changes it, a reload keeps it, and undo takes it back", { skip }, async () => {
-  const page = await context.newPage();
-  await page.goto(`http://site.test:${sitePort}/`);
-  // The toolbar: Talkman's own element, with what it draws inside.
-  assert.ok(await eventually(() => page.evaluate(() => Boolean(document.querySelector("talkman-overlay")?.shadowRoot?.childElementCount))), "the toolbar was not drawn");
-  // The page is pictured for the model, in its site's folder.
-  const pictured = join(sites, host, "page.html");
+  const tab = await opened();
+  const { page } = tab;
+  // The page is pictured for the model, in its site's folder, in the tab's own folder.
+  const pictured = join(tab.files, "page.html");
   assert.ok(await eventually(() => existsSync(pictured) && readFileSync(pictured, "utf8").includes("Welcome to the test site")), "the picture of the page was not written");
   const picture = readFileSync(pictured, "utf8");
   assert.doesNotMatch(picture, /talkman-overlay/);
   assert.match(picture, /^ *<h1 class="title">Welcome to the test site<\/h1>$/m);
   assert.deepEqual(await looks(page), PLAIN);
 
-  await pi.prompt("make it red");
+  await ask(tab, "make it red");
   assert.ok(await eventually(async () => same(await looks(page), TWEAKED)), `the page did not change: ${JSON.stringify(await looks(page))}`);
   // The model was told the page and its site's folder.
-  const asked = pi.requests().find((request) => JSON.stringify(request.messages).includes("make it red"));
+  const asked = requests().find((request) => JSON.stringify(request.messages).includes("make it red"));
   assert.match(JSON.stringify(asked.messages), new RegExp(`Page: http://site\\.test:${sitePort}/ \\(its files are in ${host.replace(/\./g, "\\.")}/\\)`));
 
   mkdirSync(SHOTS, { recursive: true });
@@ -131,21 +139,80 @@ test("on a site of the internet, Talkman's toolbar is there, the page is picture
   await page.waitForTimeout(600);
   await page.screenshot({ path: join(SHOTS, "tweaked.png") });
 
-  // After a reload the tweaks are put on again.
+  // After a reload the tweaks are put on again, by the same pi: a reload is the same tab.
   await page.reload();
   assert.ok(await eventually(async () => same(await looks(page), TWEAKED)), `the tweaks were not put on again: ${JSON.stringify(await looks(page))}`);
-  // And the picture is of the page with them on.
   assert.ok(await eventually(() => readFileSync(pictured, "utf8").includes("New words")), "the picture is not of the tweaked page");
+  assert.deepEqual((await tabs(running.at)).find((one) => one.tab === tab.pi.tab).pid, tab.pi.pid);
 
-  await pi.prompt("/undo");
+  await post(`${tab.at}/say`, { type: "undo" });
   assert.ok(await eventually(async () => same(await looks(page), PLAIN)), `undo did not take the change back: ${JSON.stringify(await looks(page))}`);
+  await page.close();
+});
+
+test("two tabs on the same site are two Talkmans: what is asked in one changes that tab alone, and closing one ends only its own", { skip }, async () => {
+  const a = await opened();
+  const b = await opened();
+  assert.notEqual(a.pi.pid, b.pi.pid);
+  assert.notEqual(a.pi.folder, b.pi.folder);
+  assert.deepEqual(await looks(a.page), PLAIN);
+  assert.deepEqual(await looks(b.page), PLAIN);
+  const bBefore = readFileSync(join(b.files, "tweaks.css"), "utf8");
+
+  await ask(a, "make it red");
+  assert.ok(await eventually(async () => same(await looks(a.page), TWEAKED)), `A did not change: ${JSON.stringify(await looks(a.page))}`);
+  assert.deepEqual(await looks(b.page), PLAIN);
+  assert.equal(readFileSync(join(b.files, "tweaks.css"), "utf8"), bBefore);
+  assert.equal(existsSync(join(b.files, "changes.json")) ? readFileSync(join(b.files, "changes.json"), "utf8").trim() : "[]", "[]");
+
+  await ask(b, "make it blue");
+  assert.ok(await eventually(async () => same(await looks(b.page), BLUE)), `B did not change: ${JSON.stringify(await looks(b.page))}`);
+  assert.deepEqual(await looks(a.page), TWEAKED);
+
+  // Side by side, each as its own Talkman made it.
+  mkdirSync(TAB_SHOTS, { recursive: true });
+  const shots = [];
+  for (const [name, tab] of [["a", a], ["b", b]]) {
+    await tab.page.bringToFront();
+    await tab.page.mouse.move(450, 590);
+    await tab.page.waitForTimeout(600);
+    const path = join(TAB_SHOTS, `tab-${name}.png`);
+    await tab.page.screenshot({ path });
+    shots.push(readFileSync(path).toString("base64"));
+  }
+  const both = await context.newPage();
+  await both.setViewportSize({ width: 1840, height: 660 });
+  const html = `<!doctype html><body style="margin:0;background:#e5e7eb;display:flex;gap:20px;padding:20px">${shots.map((shot, i) => `<figure style="margin:0"><img style="width:890px;display:block;box-shadow:0 1px 4px #0003" src="data:image/png;base64,${shot}"><figcaption style="font:14px system-ui;margin-top:6px">Tab ${"AB"[i]}</figcaption></figure>`).join("")}</body>`;
+  writeFileSync(join(TAB_SHOTS, "both.html"), html);
+  await both.goto(`file://${join(TAB_SHOTS, "both.html")}`);
+  await both.screenshot({ path: join(TAB_SHOTS, "side-by-side.png") });
+  await both.close();
+  rmSync(join(TAB_SHOTS, "both.html"));
+
+  // Undo in A takes back A's change only.
+  await post(`${a.at}/say`, { type: "undo" });
+  assert.ok(await eventually(async () => same(await looks(a.page), PLAIN)), `undo did not take A's change back: ${JSON.stringify(await looks(a.page))}`);
+  assert.deepEqual(await looks(b.page), BLUE);
+
+  // A reload of each keeps its own.
+  await a.page.reload();
+  await b.page.reload();
+  assert.ok(await toolbar(a.page));
+  assert.ok(await eventually(async () => same(await looks(b.page), BLUE)), `B's reload lost its change: ${JSON.stringify(await looks(b.page))}`);
+  await a.page.waitForTimeout(500);
+  assert.deepEqual(await looks(a.page), PLAIN);
+
+  // Closing A ends A's Talkman, and B's goes on.
+  await a.page.close();
+  assert.ok(await eventually(() => !alive(a.pi.pid)), "A's pi was not stopped when its tab was closed");
+  assert.ok(alive(b.pi.pid));
+  assert.deepEqual((await tabs(running.at)).map((one) => one.tab).includes(b.pi.tab), true);
+  assert.ok(existsSync(a.files), "A's files were taken away");
+  await b.page.close();
 });
 
 test("what is pointed at on a site is told with a selector that finds it and how it looks", { skip }, async () => {
-  const page = await context.newPage();
-  await page.goto(`http://site.test:${sitePort}/`);
-  assert.ok(await eventually(() => page.evaluate(() => Boolean(document.querySelector("talkman-overlay")?.shadowRoot?.childElementCount))));
-  const at = `http://127.0.0.1:${door}`;
+  const { page, at } = await opened();
   await fetch(`${at}/point`, { method: "POST", body: JSON.stringify({ on: true }) });
   const box = await page.evaluate(() => {
     const { left, top, width, height } = document.querySelector("li:nth-of-type(2)").getBoundingClientRect();
@@ -164,8 +231,10 @@ test("what is pointed at on a site is told with a selector that finds it and how
 });
 
 test("on this machine's own pages the extension does nothing: they bring the page script in with their tag", { skip }, async () => {
+  const before = new Set((await tabs(running.at)).map((one) => one.tab));
   const page = await context.newPage();
   await page.goto(`http://127.0.0.1:${sitePort}/`);
   await page.waitForTimeout(1500);
   assert.equal(await page.evaluate(() => Boolean(document.querySelector("talkman-overlay"))), false);
+  assert.deepEqual((await tabs(running.at)).filter((one) => !before.has(one.tab)), []);
 });

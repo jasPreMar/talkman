@@ -41,6 +41,11 @@ const LEVEL = Number(process.env.TALKMAN_VOICE_LEVEL ?? 0.015);
 /** A recording to play in place of the microphone. For the tests. */
 const RECORDING = process.env.TALKMAN_VOICE_FILE;
 /**
+ * A pi with no terminal that a person still speaks to: with "1" here it hears the microphone as a pi at a
+ * terminal does. Talkman for websites starts each tab's pi so, as the person is at the browser.
+ */
+const HEARS_ANYWAY = process.env.TALKMAN_VOICE_HEAR === "1";
+/**
  * The program that writes what the computer plays to its output (tap/, built by `setup.sh` and kept outside the
  * repository). Only macOS has one, unless another is named here.
  */
@@ -427,8 +432,9 @@ export default function voice(pi: ExtensionAPI): void {
       return;
     }
     if (on) return announce(ctx);
-    // The microphone is for a person at the terminal. Run by a script, pi has no one to hear, unless a recording is named.
-    const speaker = ctx.mode === "tui" || Boolean(RECORDING);
+    // The microphone is for a person at the terminal. Run by a script, pi has no one to hear, unless a recording is named,
+    // or it is said that a person speaks to it from elsewhere.
+    const speaker = ctx.mode === "tui" || Boolean(RECORDING) || HEARS_ANYWAY;
     if (DOOR !== undefined && !(await door(ctx))) return;
     if (speaker && !(ears = hear(ctx))) return close();
     if (!speaker && !server) return void ctx.ui.notify("Nothing to listen with: pi is not at a terminal.", "warning");

@@ -45,6 +45,8 @@ Talkman may be running in several apps at once. Every one of them opens the same
 - **When the Talkman that hears ends**, or leaves the mode, the one that began listening last of those left hears.
 - What the computer plays is shared out with the microphone: only the Talkman that hears takes it.
 
+A pi with no terminal (RPC mode) does not open the microphone, unless it is started with `TALKMAN_VOICE_HEAR=1`, as Talkman for websites starts each tab's pi: there the person is at the browser.
+
 How (`turn.mjs`): each pi that is listening keeps a small file in `~/.talkman/running/` (`TALKMAN_RUNNING` names another folder), and one more file there names the pi that hears. Each pi looks four times a second. One that is not named tells its listener to pause: the microphone stays open, so hearing again is at once, but no sound is turned into words, and what was half heard is dropped. Words are also checked against the turn at the moment they would be given to pi.
 
 ## Settings
