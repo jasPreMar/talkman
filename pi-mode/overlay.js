@@ -665,6 +665,8 @@
       .toolbar .handle svg { width: 8px; height: 14px; fill: currentColor; stroke: none; }
       /* Folded to one button: put away, or at rest in a corner. Only its last button is left. */
       .toolbar.folded > :not(.last) { display: none; }
+      /* On a site, put away it is gone altogether: the extension's button in Chrome's toolbar brings it back. */
+      .toolbar.away { display: none; }
       .ink { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; overflow: visible; pointer-events: none; touch-action: none; opacity: 1; }
       .ink.open { pointer-events: auto; cursor: crosshair; }
       .ink .gone { opacity: 0; transition: opacity 2.5s ease-in; }
@@ -1914,6 +1916,7 @@
     bar.classList.toggle("folded", fold);
     const state = talkman.state;
     const stops = Boolean(state && state.working && !state.resting);
+    bar.classList.toggle("away", forSites && Boolean(state && state.resting));
     toolOf("end").classList.toggle("stops", stops);
     toolOf("end").setAttribute("aria-label", state && state.resting ? "Start Talkman" : fold ? "Talkman" : stops ? "Stop" : "Pause");
     const endHint = toolOf("end").parentElement.querySelector(".hint");

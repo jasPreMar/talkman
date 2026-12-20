@@ -355,6 +355,15 @@
     had = Boolean(state);
   });
   addEventListener("focus", () => tell());
+
+  // The extension's button in Chrome's toolbar: put away, Talkman starts again; on, it does what the X does
+  // with the toolbar open. With no pi for this page there is nothing to do.
+  chrome.runtime.onMessage.addListener((message, sender) => {
+    if (sender.id !== chrome.runtime.id || message?.talkman !== "button") return;
+    const state = talkman.state;
+    if (!state) return;
+    talkman.say(state.resting ? "start" : state.working ? "stop" : "end");
+  });
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && tell());
 
   // A site that changes its page without loading another: the page's own address is looked at every second.
