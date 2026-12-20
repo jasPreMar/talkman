@@ -30,8 +30,13 @@
 // goes wrong on the page it only listens for, and when pi is not there it draws nothing and quietly keeps trying.
 (() => {
   if (window.__talkman) return;
-  /** The address in the tag: where the scripts come from, and where the page asks which pi is its own. */
-  const door = new URL(document.currentScript.src).origin;
+  /**
+   * The address in the tag: where the scripts come from, and where the page asks which pi is its own. Where
+   * the script is brought in some other way, as Talkman's extension for the browser brings it into a page of
+   * any site, whatever brings it says the address (`__talkmanDoor`), and says it is for websites (`__talkmanSite`).
+   */
+  const door = window.__talkmanDoor ?? new URL(document.currentScript.src).origin;
+  const forSites = window.__talkmanSite === true;
   /** Where this page's own pi answers, or null while no Talkman is found for this page's app. */
   let base = null;
 
@@ -40,6 +45,13 @@
   const lineFollowers = new Set();
   /** What is told when pi asks for what is drawn on the page, to go with something asked. */
   const drawFollowers = new Set();
+  /** What is told of anything else pi sends under a name of its own, by the name. */
+  const named = new Map();
+  const hear = (name) => (event) => {
+    for (const fn of named.get(name) ?? []) fn(event);
+  };
+  /** What this page listens to pi with, while it does. */
+  let listened = null;
   const talkman = {
     /** How things stand in pi, or null while pi is not there: { working, file, line, at }. */
     state: null,
@@ -72,6 +84,22 @@
       if (!source || !source.fileName || BUILT.test(source.fileName)) return null;
       return { filePath: library.normalizeFileName(source.fileName), lineNumber: source.lineNumber };
     },
+    /** Calls `fn(event)` with each thing pi sends under the name `name`, whichever pi this page comes to listen to. Gives a function that stops it. */
+    on(name, fn) {
+      if (!named.has(name)) {
+        named.set(name, new Set());
+        listened?.addEventListener(name, hear(name));
+      }
+      named.get(name).add(fn);
+      return () => named.get(name).delete(fn);
+    },
+    /** Sends JSON to one of this page's pi's addresses. Gives a promise of the answer, or of null when there is no pi or no answer. */
+    post(path, body) {
+      if (!base) return Promise.resolve(null);
+      return fetch(`${base}${path}`, { method: "POST", body: JSON.stringify(body) }).then((response) => (response.ok ? response.json() : null)).catch(() => null);
+    },
+    /** Anything more a page knows of an element, to go with what is said of it when it is pointed at: a function given the element, or null. */
+    extra: null,
     /** Says something to pi: a kind, and whatever goes with it. */
     say(type, more = {}) {
       // Sent as plain text so the browser asks no leave first; pi reads it as JSON.
@@ -101,7 +129,7 @@
   async function find() {
     let port = null;
     try {
-      const answer = await fetch(`${door}/mine`);
+      const answer = await fetch(`${door}/mine${forSites ? "?site=1" : ""}`);
       if (answer.ok) port = (await answer.json()).port;
     } catch {
       // No pi is in the mode at all.
@@ -111,6 +139,8 @@
     mine.port = port;
     base = mine.origin;
     const source = new EventSource(`${base}/events`);
+    listened = source;
+    for (const name of named.keys()) source.addEventListener(name, hear(name));
     source.addEventListener("log", (event) => {
       for (const fn of lineFollowers) fn(event);
     });
@@ -130,6 +160,7 @@
     // Its pi is gone, or has left the mode. Another may be this app's by now, so it is asked for afresh.
     source.onerror = () => {
       source.close();
+      if (listened === source) listened = null;
       base = null;
       setTimeout(find, LOST);
       set(null);
@@ -489,15 +520,18 @@
   }
 
   // The library that reads where elements were written. Asking once about everything, when it has loaded,
-  // means the first outline does not wait for what the library has to fetch.
-  const library = document.createElement("script");
-  library.src = `${door}/source.js`;
-  library.async = true;
-  library.onload = () => {
-    for (const element of document.querySelectorAll("body *")) talkman.sourceOf(element).catch(() => {});
-    library.remove();
-  };
-  (document.head || document.documentElement).appendChild(library);
+  // means the first outline does not wait for what the library has to fetch. A website's page has no code of
+  // its own here to find, and is not to be given a script from this machine.
+  const library = forSites ? null : document.createElement("script");
+  if (library) {
+    library.src = `${door}/source.js`;
+    library.async = true;
+    library.onload = () => {
+      for (const element of document.querySelectorAll("body *")) talkman.sourceOf(element).catch(() => {});
+      library.remove();
+    };
+    (document.head || document.documentElement).appendChild(library);
+  }
 
   // The toolbar, and the outlines, which lie wherever their elements are.
   const host = document.createElement("talkman-overlay");
@@ -1432,6 +1466,10 @@
         }
       }
     }
+    // What else whatever brought this script in knows of it.
+    try {
+      Object.assign(record, talkman.extra?.(element) ?? {});
+    } catch {}
     const rect = element.getBoundingClientRect();
     record.box = [rect.left, rect.top, rect.width, rect.height].map(Math.round);
     return record;

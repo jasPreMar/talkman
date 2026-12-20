@@ -32,6 +32,7 @@ import { changed, found, pathOf } from "./where.ts";
 import { RULES, RULES_BY_LINE } from "./rules.ts";
 import { quiet } from "./quiet.ts";
 import { runningDir } from "./running.ts";
+import { copyNotes, sitesDir } from "./site.ts";
 import { disk, type Entry, History, type Step } from "./steps.ts";
 import { Records } from "./stream/record.ts";
 import { type Early, Speculator } from "./stream/speculate.ts";
@@ -57,8 +58,14 @@ const BY_LINE = process.env.TALKMAN_EDIT === "lines";
  * not go with the edit by line, and needs the app to have TypeScript: where it cannot be, the mode works as
  * it does without. Asked for by name, with TALKMAN_STREAM=1, the mode also says once why it cannot be.
  */
-const STREAM = process.env.TALKMAN_STREAM !== "0";
-const STREAM_ASKED = process.env.TALKMAN_STREAM === "1";
+/**
+ * Talkman for websites in the browser, with TALKMAN_SITE=1 (see site.ts): pi is in the folder kept for sites,
+ * and each site's stylesheet and changes stand in for its source. Without it nothing here is different.
+ */
+const SITE = process.env.TALKMAN_SITE === "1";
+// A site's files are no code that could be drawn while it is typed.
+const STREAM = !SITE && process.env.TALKMAN_STREAM !== "0";
+const STREAM_ASKED = !SITE && process.env.TALKMAN_STREAM === "1";
 /**
  * How long the next piece of a change waits for the page to say that it drew the last one, in ms, when the
  * page says nothing: a piece that changes nothing to see is never said to be drawn.
@@ -216,7 +223,16 @@ export default function talkman(pi: ExtensionAPI): void {
       if (count === 0) ui?.setStatus(PAGE_STATUS, undefined);
       watch();
     },
-    }, { keysFile: settingsFile(), running: { dir: runningDir(), cwd: process.cwd() } });
+    }, { keysFile: settingsFile(), running: { dir: runningDir(), cwd: process.cwd() }, ...(SITE ? { site: { dir: sitesDir() } } : {}) });
+  // The notes that tell the model what a site's files are, where pi finds a project's notes.
+  if (SITE) copyNotes(sitesDir());
+  /** In site mode, the line that says which page the designer is on and where its site's files are, or null while none has said. */
+  function pageLine(): string | null {
+    const page = SITE ? channel.sitePage : null;
+    if (!page) return null;
+    const folder = relative(process.cwd(), join(sitesDir(), page.folder)) || ".";
+    return `Page: ${page.url} (its files are in ${folder}/)`;
+  }
   /**
    * What the mode says in the terminal is also a line of the page's status panel: whoever looks only at the
    * page sees it there. What says how a run ended is not said here, but as an outcome.
@@ -692,10 +708,11 @@ export default function talkman(pi: ExtensionAPI): void {
     const drawn = sketch ? describeMarks(sketch.marks) : null;
     const picture = sketch?.picture && ctx.model?.input?.includes("image") === true ? sketch.picture : null;
     if (sketch?.picture && !picture) notice(ctx.ui, "This model takes no pictures. pi was told what was drawn over.", "warning");
-    if (!line && !drawn && !picture) return { action: "continue" as const };
+    const page = pageLine();
+    if (!page && !line && !drawn && !picture) return { action: "continue" as const };
     for (const one of [...(line?.split("\n") ?? []), ...(drawn?.split("\n") ?? [])]) channel.log("pointed", one);
     const along = drawn || picture ? [picture ? ALONG_WITH : ALONG_WITHOUT, ...(drawn ? [drawn] : [])] : [];
-    const text = [...(line ? [line] : []), ...along, event.text].join("\n");
+    const text = [...(page ? [page] : []), ...(line ? [line] : []), ...along, event.text].join("\n");
     return { action: "transform" as const, text, ...(picture ? { images: [...(event.images ?? []), { type: "image" as const, data: picture.data, mimeType: picture.mimeType }] } : {}) };
   });
 

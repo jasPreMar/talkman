@@ -195,6 +195,17 @@ test("with TALKMAN_STREAM=0 nothing is written before pi's own edit, and nothing
   assert.deepEqual(notices(records), ["Changed app/page.tsx."]);
 });
 
+test("for websites (TALKMAN_SITE=1) nothing is written before pi's own edit", { skip }, async () => {
+  const sites = mkdtempSync(join(tmpdir(), "talkman-sites-"));
+  open.push(async () => rmSync(sites, { recursive: true, force: true }));
+  const { pi, cwd, file } = await project(adds, { env: { TALKMAN_SITE: "1", TALKMAN_SITES: sites } });
+  await pi.prompt("/talkman");
+  const stop = watch(file);
+  await pi.prompt("add a list");
+  assert.deepEqual([...new Set(stop().filter((text) => text !== ""))], [PAGE, LISTED]);
+  assert.equal(beside(cwd), null);
+});
+
 test("TALKMAN_STREAM=1 is the same as nothing set: the change is drawn early", { skip }, async () => {
   const { pi, file } = await project(adds, { env: { TALKMAN_STREAM: "1" } });
   const switched = await pi.prompt("/talkman");

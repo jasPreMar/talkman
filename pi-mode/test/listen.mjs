@@ -12,6 +12,8 @@ export async function listen(url, origin) {
   const lines = [];
   /** Each time it was asked for what is drawn on it, in order. */
   const asks = [];
+  /** Each site's tweaks it was sent, in order. */
+  const tweaks = [];
   (async () => {
     let buffer = "";
     const decoder = new TextDecoder();
@@ -32,6 +34,10 @@ export async function listen(url, origin) {
           }
           if (block.includes("event: draw")) {
             asks.push(value);
+            continue;
+          }
+          if (block.includes("event: tweaks")) {
+            tweaks.push(value);
             continue;
           }
           const wait = waiting.shift();
@@ -56,6 +62,7 @@ export async function listen(url, origin) {
           }),
     lines,
     asks,
+    tweaks,
     close: () => stop.abort(),
   };
 }
