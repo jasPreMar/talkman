@@ -785,3 +785,54 @@ test("reset takes back the moves with the change, and one undo brings both back"
   assert.deepEqual(history.current?.layer?.latest, { box: { size: 2 } });
   assert.deepEqual(history.undo()?.dial, { from: { box: { size: 2 } }, to: { box: { size: 1 } } });
 });
+
+// A site's dials are a file: a dial move is an ordinary step of it, said by its values, and the dials the dial
+// agent adds go into the step they were made for.
+
+test("a step of a dial move carries the move: its undo and redo say the values, and the files move as for any step", () => {
+  const { held, files } = memory({ "/s/dials.json": "40" });
+  const recorded: Entry[] = [];
+  const history = new History(files, [], (entry) => recorded.push(entry));
+  history.touch("/s/dials.json");
+  held.set("/s/dials.json", "44");
+  const move = { from: { title: { size: 40 } }, to: { title: { size: 44 } } };
+  const step = history.end(undefined, move);
+  assert.deepEqual(step, { changes: [{ path: "/s/dials.json", before: "40", after: "44" }], dial: move });
+  assert.deepEqual(history.undo(), { moved: true, restored: ["/s/dials.json"], left: [], dial: { from: move.to, to: move.from } });
+  assert.equal(held.get("/s/dials.json"), "40");
+  assert.deepEqual(history.redo(), { moved: true, restored: ["/s/dials.json"], left: [], dial: move });
+  assert.equal(held.get("/s/dials.json"), "44");
+  // Read back, the step still carries its move.
+  const again = new History(files, recorded);
+  assert.deepEqual(again.undo()?.dial, { from: move.to, to: move.from });
+});
+
+test("files amended into the step that is current become part of it: one undo takes the request and what was added to it back", () => {
+  const { held, files } = memory({ "/s/tweaks.css": "h1 { font-size: 40px; }" });
+  const recorded: Entry[] = [];
+  const history = new History(files, [], (entry) => recorded.push(entry));
+  run(history, held, { "/s/tweaks.css": "h1 { font-size: 48px; }" });
+  const turn = history.turn;
+  assert.equal(history.amend([{ path: "/s/tweaks.css", text: "h1 { font-size: var(--tm-size); }" }, { path: "/s/dials.json", text: "[48]" }]), true);
+  assert.equal(history.turn, turn, "the same change, still current");
+  assert.deepEqual(Object.fromEntries(held), { "/s/tweaks.css": "h1 { font-size: var(--tm-size); }", "/s/dials.json": "[48]" });
+  assert.deepEqual(history.current?.changes, [
+    { path: "/s/tweaks.css", before: "h1 { font-size: 40px; }", after: "h1 { font-size: var(--tm-size); }" },
+    { path: "/s/dials.json", before: null, after: "[48]" },
+  ]);
+  // Read back, the step is the amended one.
+  const again = new History(files, recorded);
+  assert.deepEqual(again.current, history.current);
+  history.undo();
+  assert.deepEqual(Object.fromEntries(held), { "/s/tweaks.css": "h1 { font-size: 40px; }" });
+  // With no step, nothing is amended.
+  assert.equal(new History(files).amend([{ path: "/s/x", text: "x" }]), false);
+});
+
+test("the files a run has touched so far are known", () => {
+  const { files } = memory({ "/a": "a" });
+  const history = new History(files);
+  history.touch("/a");
+  history.touch("/b");
+  assert.deepEqual(history.touching, ["/a", "/b"]);
+});

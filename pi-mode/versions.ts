@@ -61,10 +61,10 @@ export class Versions {
     this.record(entry);
   }
 
-  /** A step's files are known from it on, with what they held first. */
+  /** A step's files, or those amended into one, are known from it on, with what they held first. */
   private saw(entry: Entry): void {
-    if (entry.kind !== "step") return;
-    for (const change of entry.step.changes) if (!this.firsts.has(change.path)) this.firsts.set(change.path, change.before);
+    const changes = entry.kind === "step" ? entry.step.changes : entry.kind === "amend" ? entry.changes : [];
+    for (const change of changes) if (!this.firsts.has(change.path)) this.firsts.set(change.path, change.before);
   }
 
   private replay(entry: VersionEntry): void {

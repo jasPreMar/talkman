@@ -265,3 +265,19 @@ test("a version made with a panel up is rebuilt with its base, its layer off", (
   assert.equal(again.line.layerOn, true);
   assert.equal(held.get("/a"), "dialled");
 });
+
+test("a file first written by an amend is known from then: another version selected takes it back to what it first was", () => {
+  const { held, versions, recorded, files } = made({ "/s/tweaks.css": "a" });
+  run(versions, held, { "/s/tweaks.css": "b" }, "bigger");
+  versions.add();
+  // In V2 a request, and the dials made for it, which make the dials file.
+  run(versions, held, { "/s/tweaks.css": "c" }, "smaller");
+  versions.line.amend([{ path: "/s/dials.json", text: "[1]" }]);
+  assert.deepEqual(versions.first.get("/s/dials.json"), null);
+  versions.select(1);
+  assert.deepEqual(Object.fromEntries(held), { "/s/tweaks.css": "b" });
+  versions.select(2);
+  assert.deepEqual(Object.fromEntries(held), { "/s/tweaks.css": "c", "/s/dials.json": "[1]" });
+  // Read back, the same.
+  assert.deepEqual(new Versions(files, recorded).first.get("/s/dials.json"), null);
+});
