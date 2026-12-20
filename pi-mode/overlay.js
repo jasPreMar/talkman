@@ -125,16 +125,29 @@
   /** How long until the page asks again which pi is its own, in ms: when it has none, and when the one it had is gone. */
   const ASK_AGAIN = 2000;
   const LOST = 1000;
-  /** Asks at the tag's address which pi is this page's app's, and listens to it. With none, or no answer, asks again later. */
+  /** The next ask, while one is waited for, and whether an ask is under way. */
+  let nextAsk = null;
+  let finding = false;
+  /**
+   * Asks at the tag's address which pi is this page's app's, and listens to it. With none, or no answer, asks
+   * again later. On a site the address is the hub's, which has a pi for each tab of the browser: the page says
+   * which tab it is (`__talkmanTab`, given by the extension), and whether it is in view, as only a tab in view
+   * has a pi started for it.
+   */
   async function find() {
+    clearTimeout(nextAsk);
+    nextAsk = null;
+    finding = true;
     let port = null;
+    const asked = forSites ? `?site=1${window.__talkmanTab ? `&tab=${encodeURIComponent(window.__talkmanTab)}&visible=${document.visibilityState === "visible" ? 1 : 0}` : ""}` : "";
     try {
-      const answer = await fetch(`${door}/mine${forSites ? "?site=1" : ""}`);
+      const answer = await fetch(`${door}/mine${asked}`);
       if (answer.ok) port = (await answer.json()).port;
     } catch {
       // No pi is in the mode at all.
     }
-    if (!port) return void setTimeout(find, ASK_AGAIN);
+    finding = false;
+    if (!port) return void (nextAsk = setTimeout(find, ASK_AGAIN));
     const mine = new URL(door);
     mine.port = port;
     base = mine.origin;
@@ -162,11 +175,17 @@
       source.close();
       if (listened === source) listened = null;
       base = null;
-      setTimeout(find, LOST);
+      nextAsk = setTimeout(find, LOST);
       set(null);
     };
   }
   find();
+  // A tab of a site that comes into view with no pi asks at once, for one to be started for it.
+  if (forSites) {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && !base && !finding) find();
+    });
+  }
 
   // With more than one Talkman, the one that hears is the one last turned to. A page whose pi is not hearing
   // says when it is turned to: brought to the front, or clicked. A pi that was muted stays muted for that.

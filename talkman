@@ -2,8 +2,10 @@
 # Starts Talkman: pi in Talkman mode, listening, in the folder you are in (an app whose dev server is running).
 # Anything after it is passed on to pi, such as --model ID or --continue.
 #
-# `talkman site` starts it for websites in the browser instead: the extension in browser/ is built, and pi is
-# started in the folder kept for sites (~/.talkman/sites, or TALKMAN_SITES), where each site's tweaks are kept.
+# `talkman site` starts it for websites in the browser instead: the extension in browser/ is built, and Talkman's
+# hub for websites is started, which starts a pi of its own for each tab of the browser, in a folder for that tab
+# in the one kept for sites (~/.talkman/sites/tabs/<tab>, or in TALKMAN_SITES). Anything after it is passed on
+# to each of those pis.
 # Talkman was called Pablo once. A setting still named the old way (PABLO_STREAM=0) is taken as the new one, unless the new one is set.
 for old in $(compgen -v PABLO_); do
   new="TALKMAN_${old#PABLO_}"
@@ -14,12 +16,8 @@ if [ "$1" = "site" ]; then
   shift
   built="$(node "$here/browser/build.mjs")" || exit 1
   echo "Talkman's extension is in $built: load it unpacked at chrome://extensions, with Developer mode on."
-  home="$HOME/.talkman"
-  [ ! -d "$home" ] && [ -d "$HOME/.pablo" ] && home="$HOME/.pablo"
-  export TALKMAN_SITES="${TALKMAN_SITES:-$home/sites}"
-  mkdir -p "$TALKMAN_SITES" || exit 1
-  cp "$here/pi-mode/site/AGENTS.md" "$TALKMAN_SITES/AGENTS.md" || exit 1
-  cd "$TALKMAN_SITES" || exit 1
-  export TALKMAN_SITE=1
+  echo "Each tab gets its own Talkman, with its own changes and undo, started when you look at the tab."
+  echo "Ctrl+C ends them all."
+  exec node "$here/pi-mode/site/hub.ts" "$@"
 fi
 exec pi -e "$here/pi-mode" --talkman "$@"

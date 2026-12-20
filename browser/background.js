@@ -6,7 +6,44 @@
 //
 // Two kinds of port: "fetch", one question and its answer, and "events", which listens to pi's channel and
 // sends on each thing told, for as long as the port is open. Nothing but pi's channel on this machine is asked.
+//
+// Each tab of the browser has a Talkman of its own, started for it by Talkman's hub (pi-mode/site/hub.ts). So
+// each tab is given a name here: kept through its reloads and wherever it goes, never the same as another
+// tab's (a tab copied from another is a new one), and forgotten when the browser ends. The page asks for its
+// tab's name before the page script starts, and when a tab is closed the hub is told, to end its Talkman.
+//
+// `DOOR`, the hub's address, is put before this by build.mjs.
 const PI = /^http:\/\/127\.0\.0\.1:\d{1,5}\//;
+/** The letters a tab's name is made of, and how many. */
+const LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
+const NAME_LENGTH = 10;
+/** The names being given, by tab, so that two asks at once are given one. */
+const naming = new Map();
+
+const keyOf = (tabId) => `tab:${tabId}`;
+
+/** A new name for a tab. */
+function newName() {
+  const random = crypto.getRandomValues(new Uint8Array(NAME_LENGTH));
+  return [...random].map((n) => LETTERS[n % LETTERS.length]).join("");
+}
+
+/** A tab's name, given it the first time it is asked for. Kept for as long as the browser runs, even while this part of the extension sleeps. */
+function nameOf(tabId) {
+  if (!naming.has(tabId)) {
+    const named = (async () => {
+      const key = keyOf(tabId);
+      const kept = (await chrome.storage.session.get(key))[key];
+      if (kept) return kept;
+      const name = newName();
+      await chrome.storage.session.set({ [key]: name });
+      return name;
+    })();
+    naming.set(tabId, named);
+    named.finally(() => naming.delete(tabId));
+  }
+  return naming.get(tabId);
+}
 
 /** Sends on a port that may have closed meanwhile. */
 function send(port, message) {
@@ -72,6 +109,33 @@ chrome.runtime.onConnect.addListener((port) => {
   if (port.name === "fetch") answer(port);
   else if (port.name === "events") listen(port);
   else port.disconnect();
+});
+
+// A page asks which tab it is in.
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || message?.ask !== "tab" || typeof sender.tab?.id !== "number") return;
+  nameOf(sender.tab.id).then(
+    (tab) => reply({ tab }),
+    () => reply({ tab: null }),
+  );
+  return true;
+});
+
+// A closed tab's Talkman is ended. Its files stay.
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const key = keyOf(tabId);
+  const tab = (await chrome.storage.session.get(key))[key];
+  if (!tab) return;
+  await chrome.storage.session.remove(key);
+  fetch(`${DOOR}/gone`, { method: "POST", body: JSON.stringify({ tab }), cache: "no-store" }).catch(() => {});
+});
+
+// The browser may put one tab in another's place, as when it loads a page ahead: the name goes with it.
+chrome.tabs.onReplaced.addListener(async (added, removed) => {
+  const tab = (await chrome.storage.session.get(keyOf(removed)))[keyOf(removed)];
+  if (!tab) return;
+  await chrome.storage.session.set({ [keyOf(added)]: tab });
+  await chrome.storage.session.remove(keyOf(removed));
 });
 
 // The extension's button in Chrome's toolbar: on a site, the X puts Talkman away altogether, and this brings it
