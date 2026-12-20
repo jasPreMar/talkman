@@ -6,6 +6,8 @@
 // the site's own, and each change in turn, having first taken back those made before. When the site draws
 // its page anew and a change is lost, the changes are made again.
 //
+// The site's dials come with its tweaks, and are put on by dials.js.
+//
 // It tells pi which page this is, and sends a picture of the page as it is drawn, with the tweaks on and
 // nothing of Talkman's: one element to a line, without scripts or styles, for the model to search. And what
 // is pointed at is told with a selector that finds it and a few words on how it looks.
@@ -13,8 +15,8 @@
   const talkman = window.__talkman;
   if (!talkman) return;
 
-  /** Talkman's own elements: never pointed at, changed, or put in the picture. */
-  const OWN = "talkman-overlay, talkman-flash";
+  /** Talkman's own elements, and DialKit's that it puts on the body: never pointed at, changed, or put in the picture. */
+  const OWN = "talkman-overlay, talkman-flash, talkman-dials, .dialkit-version-overlay, .dialkit-appshot";
   const ownOf = (node) => {
     const element = node instanceof Element ? node : node?.parentElement;
     return Boolean(element && element.closest(OWN));
@@ -215,6 +217,8 @@
     if (tweaks.css !== shown.css) sheet.replaceSync(tweaks.css);
     adopt();
     applyAll(Array.isArray(tweaks.changes) ? tweaks.changes : []);
+    // The site's dials: their variables, and DialKit's panel for them (dials.js).
+    talkman.putDials?.(tweaks.dials);
     shown = { css: tweaks.css, changes: Array.isArray(tweaks.changes) ? tweaks.changes : [] };
     if (!first) {
       const flashed = new Set();

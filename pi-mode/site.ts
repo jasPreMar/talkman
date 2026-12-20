@@ -3,7 +3,8 @@
 // On a site the designer does not have the code of, there is no source to change. So each site, by its host,
 // has a folder of its own in one folder for all sites, and in it two files that stand in for the source: a
 // stylesheet that is put over every page of the site (tweaks.css), and a list of changes to what is on its
-// pages, each found by a selector (changes.json). The model edits those as it edits any code, so undoing, the
+// pages, each found by a selector (changes.json). A third, the site's dials (dials.json, see site/dials.ts),
+// is written by Talkman alone. The model edits the first two as it edits any code, so undoing, the
 // line that says what changed, and the rules all work as they do for an app. A page in the browser puts them
 // on, and puts them on again when it is loaded anew.
 //
@@ -15,13 +16,18 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSy
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { talkmanHome } from "./home.ts";
+import { DIALS, type Group, readDials } from "./site/dials.ts";
 
-/** A site's tweaks, as a page is sent them: its stylesheet, its changes, and why its changes could not be read, when they could not. */
-export type Tweaks = { host: string; css: string; changes: unknown[]; bad?: string };
+/**
+ * A site's tweaks, as a page is sent them: its stylesheet, its changes, and its dials (see site/dials.ts), and
+ * why its changes or its dials could not be read, when they could not.
+ */
+export type Tweaks = { host: string; css: string; changes: unknown[]; dials: Group[]; bad?: string; dialsBad?: string };
 
 export const CSS = "tweaks.css";
 export const CHANGES = "changes.json";
 export const PICTURE = "page.html";
+export { DIALS };
 /** The notes the model is given in the sites' folder. */
 export const NOTES = join(dirname(fileURLToPath(import.meta.url)), "site", "AGENTS.md");
 /** The most letters of a page's picture that are kept. */
@@ -118,8 +124,9 @@ export function inside(file: string, dir: string): boolean {
 /** The sites in one folder. */
 export class Sites {
   readonly dir: string;
-  /** The last changes of each site that could be read. */
+  /** The last changes, and dials, of each site that could be read. */
   private good = new Map<string, unknown[]>();
+  private goodDials = new Map<string, Group[]>();
 
   constructor(dir: string) {
     this.dir = dir;
@@ -148,7 +155,9 @@ export class Sites {
       bad = (error as Error).message;
     }
     if (changes) this.good.set(host, changes);
-    return { host, css, changes: changes ?? this.good.get(host) ?? [], ...(bad ? { bad } : {}) };
+    const dials = readDials(readOr(join(folder, DIALS), ""));
+    if (dials.ok) this.goodDials.set(host, dials.groups);
+    return { host, css, changes: changes ?? this.good.get(host) ?? [], dials: dials.ok ? dials.groups : (this.goodDials.get(host) ?? []), ...(bad ? { bad } : {}), ...(dials.ok ? {} : { dialsBad: dials.why }) };
   }
 
   /** Writes the picture of a site's page, cut short when it is too long to be of use. */
@@ -159,7 +168,7 @@ export class Sites {
   }
 
   /**
-   * Watches every site's folder, and gives a site's tweaks each time its stylesheet or its changes are
+   * Watches every site's folder, and gives a site's tweaks each time its stylesheet, its changes or its dials are
    * written: once for what was written together. Where the folder cannot be watched it is looked at every
    * little while. Gives a function that stops it.
    */
@@ -168,7 +177,7 @@ export class Sites {
     const waiting = new Map<string, ReturnType<typeof setTimeout>>();
     const changed = (name: string | null) => {
       const parts = (name ?? "").split(/[/\\]/);
-      if (parts.length !== 2 || (parts[1] !== CSS && parts[1] !== CHANGES)) return;
+      if (parts.length !== 2 || (parts[1] !== CSS && parts[1] !== CHANGES && parts[1] !== DIALS)) return;
       const host = parts[0];
       clearTimeout(waiting.get(host));
       waiting.set(host, setTimeout(() => {
@@ -182,14 +191,14 @@ export class Sites {
       watcher.on("error", () => {});
       stop = () => watcher.close();
     } catch {
-      // Looked at instead: when each site's two files were last written.
+      // Looked at instead: when each site's files were last written.
       const seen = new Map<string, number>();
       const look = () => {
         let hosts: string[] = [];
         try {
           hosts = readdirSync(this.dir);
         } catch {}
-        for (const host of hosts) for (const file of [CSS, CHANGES]) {
+        for (const host of hosts) for (const file of [CSS, CHANGES, DIALS]) {
           let at = 0;
           try {
             at = statSync(join(this.dir, host, file)).mtimeMs;

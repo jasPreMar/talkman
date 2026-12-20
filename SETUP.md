@@ -78,10 +78,11 @@ Talkman's toolbar is at the bottom of the page: move the pointer to the bottom e
 | Draw | D draws on the page, in black on light and white on dark, T types a note on the page, C leaves a comment. Enter sends them. |
 | Undo, redo | Command Z and Shift Command Z on the page, or `/undo` and `/redo` in the terminal. |
 | See what it is doing | Press L, or click the light on the toolbar. Grey is ready, blue is hearing you, amber is working, green is done. |
+| DialKit | A switch in the toolbar's More menu. One DialKit panel, "Talkman", gets a folder of sliders for a change when they would help. DialKit's "+" makes a version, its reset arrow goes back to where the version started, and its Copy gives the full handoff. Undo and redo stay Talkman's. What you dial is written into the code at your next request. Needs a React app, or a website through the extension, where the dials are kept with the site's tweaks. |
 | Microphone | Off when Talkman starts. M, the microphone on the toolbar, or `/voice` turns it on and off. |
 | Stop | Escape stops what Talkman is doing. Escape again puts Talkman away. |
 
-The toolbar's More menu has every tool, a pin for each, and the toolbar's theme.
+The toolbar's More menu has every tool, a pin for each, the DialKit switch, and the toolbar's theme.
 
 Talkman edits the app's real files. Look at `git diff` before you commit.
 
@@ -110,6 +111,7 @@ sh ~/code/talkman/install.sh check
 ## What it does not do yet
 
 - Outlining what is being changed, and saying where a pointed-at thing is written, need a React app in development.
+- The dials are tried on a Next.js app only. Solid, Svelte and Vue apps cannot have them yet.
 - An app whose dev server runs in a container or on another machine is not found.
 - Safari and Firefox are untried: use Chrome.
 

@@ -51,7 +51,7 @@ before(async () => {
 
 // Each test starts with pi at rest and nothing heard.
 beforeEach(() => {
-  channel?.tell({ working: false, file: null, line: null, at: null, redo: undefined, reset: undefined, hearing: undefined, computer: undefined, model: undefined });
+  channel?.tell({ working: false, file: null, line: null, at: null, redo: undefined, reset: undefined, hearing: undefined, computer: undefined, model: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined });
   channel?.setTool("point");
   channel?.record(false);
   channel?.setKeys([["AltLeft"]]);
@@ -2022,7 +2022,7 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
   await keepHumanist(page);
   assert.equal((await menu(page, "more")).open, false);
   await tool(page, "more").click();
-  assert.deepEqual(await menu(page, "more"), { open: true, items: ["reset", "undo", "redo", "point*", "inspect", "pencil", "text", "comment", "theme"] });
+  assert.deepEqual(await menu(page, "more"), { open: true, items: ["reset", "undo", "redo", "point*", "inspect", "pencil", "text", "comment", "dials", "theme"] });
   // Each tool has its icon. Its keys are in a tip out to the left of its row, which shows while the pointer is on the row.
   assert.deepEqual(await ofBar(page, (bar) => [bar.querySelectorAll('.menu[data-menu="more"] .row:not(.theme) > [data-item] svg').length, bar.querySelectorAll('.menu[data-menu="more"] [data-item] kbd').length]), [5, 0]);
   const side = (name) => ofBar(page, `(bar) => {
@@ -2040,7 +2040,7 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
   assert.equal((await menu(page, "more")).open, false);
   // The tool that is on is lit in the panel as the microphone is: light blue, with its icon filled. Chosen again there, it is off, and the tool is Point.
   await tool(page, "more").click();
-  assert.deepEqual((await menu(page, "more")).items, ["reset", "undo", "redo", "point", "inspect", "pencil*", "text", "comment", "theme"]);
+  assert.deepEqual((await menu(page, "more")).items, ["reset", "undo", "redo", "point", "inspect", "pencil*", "text", "comment", "dials", "theme"]);
   assert.deepEqual(await ofBar(page, (bar) => {
     const row = bar.querySelector('.menu [data-item="pencil"]').closest(".row");
     return [getComputedStyle(row).backgroundColor, getComputedStyle(row.querySelector(".fills")).fill !== "none", getComputedStyle(bar.querySelector('.menu [data-item="text"]').closest(".row")).backgroundColor];
@@ -2797,6 +2797,455 @@ test("the toolbar's microphone says whether pi is listening, and asks pi to swit
   await toolbarIs(page, (bar) => !bar.tools.includes("voice"), "the microphone is gone");
   channel.tell({ hearing: undefined });
   await toolbarIs(page, (bar) => bar.tools.includes("voice") && !bar.pressed.includes("voice"), "listening again");
+  await page.close();
+});
+
+// The dials: a toggle like the microphone, and the page layer following the store of dials the app was given.
+
+/**
+ * Puts a pretend store of dials on the page, as the app's dial layer would. It behaves as DialKit 3's store
+ * does (spikes/dials shows it on the real one): panels as configs with flat values by path; the global
+ * listeners hear only panels come and go, and a panel's own listeners hear its values change; a write is
+ * taken only for a dial the panel has; and a panel with an id keeps its values when it goes, so that one
+ * registered again under that id gets back every value that was moved from the last one's start.
+ */
+const pretendDials = (page) =>
+  page.evaluate(() => {
+    /** By id: the values, the starting values, and whether the panel is there. */
+    const records = new Map();
+    const everyone = new Set();
+    const each = new Map();
+    const call = (listeners) => {
+      for (const listener of [...(listeners ?? [])]) listener();
+    };
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const live = (id) => (records.get(id)?.there ? records.get(id) : null);
+    window.dialCalls = [];
+    window.dialResets = [];
+    window.__talkmanDials = {
+      getPanels: () => [...records.values()].filter((record) => record.there).map((record) => ({ id: record.id, name: record.id, controls: [], values: record.values, shortcuts: {} })),
+      getPanel: (id) => (live(id) ? { id, name: id, controls: [], values: live(id).values, shortcuts: {} } : undefined),
+      getValues: (id) => ({ ...(records.get(id)?.values ?? {}) }),
+      getDefaults: (id) => (records.get(id) ? { ...records.get(id).defaults } : undefined),
+      updateValues: (id, values) => {
+        window.dialCalls.push([id, values]);
+        const record = live(id);
+        if (!record) return;
+        let changed = false;
+        for (const [path, value] of Object.entries(values)) {
+          if (!(path in record.values) || same(record.values[path], value)) continue;
+          record.values = { ...record.values, [path]: value };
+          changed = true;
+        }
+        if (changed) call(each.get(id));
+      },
+      resetValues: (id) => {
+        window.dialResets.push(id);
+        const record = live(id);
+        if (!record) return;
+        record.values = { ...record.defaults };
+        call(each.get(id));
+      },
+      subscribe: (id, listener) => {
+        if (!each.has(id)) each.set(id, new Set());
+        each.get(id).add(listener);
+        return () => each.get(id)?.delete(listener);
+      },
+      subscribeGlobal: (listener) => {
+        everyone.add(listener);
+        return () => everyone.delete(listener);
+      },
+    };
+    window.dialPanels = {
+      /** A panel registered with its starting values. One kept under its id keeps what was moved from the last start. */
+      add(id, defaults) {
+        const kept = records.get(id);
+        const values = {};
+        for (const [path, start] of Object.entries(defaults)) {
+          const was = kept?.values[path];
+          values[path] = was === undefined || same(was, start) || same(was, kept.defaults[path]) ? start : was;
+        }
+        records.set(id, { id, values, defaults: { ...defaults }, there: true });
+        call(each.get(id));
+        call(everyone);
+      },
+      /** A dial moved on the panel: only the panel's own listeners hear it. */
+      move(id, values) {
+        const record = live(id);
+        record.values = { ...record.values, ...values };
+        call(each.get(id));
+      },
+      /** The panel goes; its values are kept under its id. */
+      remove(id) {
+        if (records.get(id)) records.get(id).there = false;
+        call(everyone);
+      },
+    };
+  });
+/** What pi was told of dials, in order. */
+const dialsTold = () => heard.filter((said) => said.type === "dialValues").map((said) => said.values);
+
+/** The DialKit switch in the More panel, and the More button, as they look. */
+const dialKit = (page) =>
+  ofBar(page, (bar) => {
+    const item = bar.querySelector('.menu[data-menu="more"] [data-item="dials"]');
+    const more = bar.querySelector('[data-tool="more"]');
+    return {
+      role: item.getAttribute("role"),
+      words: item.firstElementChild.textContent,
+      checked: item.getAttribute("aria-checked"),
+      disabled: item.disabled,
+      making: [item.dataset.dials ?? null, more.dataset.dials ?? null],
+      pulses: [getComputedStyle(item.querySelector(".switch i")).animationName !== "none", getComputedStyle(more.querySelector("svg")).animationName !== "none"],
+      tip: item.querySelector(".side")?.textContent ?? null,
+    };
+  });
+
+test("the dials: a DialKit switch in the More panel, under the tools and above Theme, built as Computer audio's; no button or pin on the toolbar, and no key", { skip }, async () => {
+  const page = await toolbarPage();
+  assert.equal(await ofBar(page, (bar) => Boolean(bar.querySelector('[data-tool="dials"], [data-pin="dials"]'))), false);
+  await tool(page, "more").click();
+  assert.deepEqual((await menu(page, "more")).items, ["reset", "undo", "redo", "point*", "inspect", "pencil", "text", "comment", "dials", "theme"]);
+  // The same markup as Computer audio's switch: a checkbox item, its name, and the switch with its knob.
+  assert.deepEqual(await ofBar(page, (bar) => {
+    const item = bar.querySelector('.menu[data-menu="more"] [data-item="dials"]');
+    return [item.parentElement.classList.contains("menu"), [...item.children].map((child) => child.tagName + (child.className ? `.${child.className}` : "")), Boolean(item.querySelector(".switch > i"))];
+  }), [true, ["SPAN", "SPAN.switch"], true]);
+  let now = await dialKit(page);
+  assert.deepEqual([now.role, now.words, now.checked, now.disabled], ["menuitemcheckbox", "DialKit", "false", false]);
+  // A click says dials, changes nothing until pi says, and leaves the panel open, as Computer audio's does.
+  heard.length = 0;
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="dials"]').click();
+  assert.equal(await eventually(() => kinds().includes("dials")), true);
+  assert.deepEqual(kinds(), ["dials"]);
+  assert.equal((await dialKit(page)).checked, "false");
+  assert.equal((await menu(page, "more")).open, true);
+  channel.tell({ dials: "on" });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  assert.equal((await dialKit(page)).checked, "true");
+  // On, the switch is drawn as Computer audio's is on.
+  const look = (which) => ofBar(page, `(bar) => getComputedStyle(bar.querySelector('.menu [data-item="${which}"] .switch')).backgroundColor + " " + getComputedStyle(bar.querySelector('.menu [data-item="${which}"] .switch i')).transform`);
+  await page.waitForTimeout(250);
+  const dials = await look("dials");
+  channel.tell({ computer: "on" });
+  await tool(page, "voicemenu").click();
+  await page.waitForTimeout(250);
+  assert.equal(dials, await look("computer"));
+  await page.mouse.click(200, 100);
+  // No key: Option D is Draw's, and says nothing of the dials.
+  channel.tell({ dials: undefined, computer: undefined });
+  await page.waitForFunction(() => !window.__talkman.state?.dials);
+  heard.length = 0;
+  await page.keyboard.press("Alt+KeyD");
+  await page.waitForTimeout(200);
+  assert.equal(kinds().includes("dials"), false);
+  await page.close();
+});
+
+test("the dials: while a panel is made the DialKit switch and the More button pulse slowly; where the app cannot have them the switch is disabled with why", { skip }, async () => {
+  const page = await toolbarPage();
+  let now = await dialKit(page);
+  assert.deepEqual([now.making, now.pulses], [[null, null], [false, false]]);
+  // Making: the switch is on, and it and More pulse, so it is seen with the panel shut.
+  channel.tell({ dials: "making" });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "making");
+  now = await dialKit(page);
+  assert.deepEqual([now.checked, now.making, now.pulses], ["true", ["making", "making"], [true, true]]);
+  channel.tell({ dials: "on" });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  now = await dialKit(page);
+  assert.deepEqual([now.checked, now.making, now.pulses], ["true", [null, null], [false, false]]);
+  // Where the app cannot have them: disabled, off, and its tip says why.
+  channel.tell({ dials: "none", dialsWhy: "DialKit needs React, Solid, Svelte or Vue." });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "none");
+  now = await dialKit(page);
+  assert.deepEqual([now.checked, now.disabled, now.tip], ["false", true, "DialKit needs React, Solid, Svelte or Vue."]);
+  heard.length = 0;
+  await tool(page, "more").click();
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="dials"]').click({ force: true });
+  await page.waitForTimeout(150);
+  assert.equal(kinds().includes("dials"), false);
+  // Off again: back as it was, with no tip.
+  channel.tell({ dials: undefined, dialsWhy: undefined });
+  await page.waitForFunction(() => !window.__talkman.state?.dials);
+  now = await dialKit(page);
+  assert.deepEqual([now.checked, now.disabled, now.tip], ["false", false, null]);
+  await page.close();
+});
+
+test("the dials: a panel's values are told to pi as soon as it appears, and once after a change settles; a panel not of talkman is never told", { skip }, async () => {
+  const page = await toolbarPage();
+  await pretendDials(page);
+  channel.tell({ dials: "on" });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  heard.length = 0;
+  await page.evaluate(() => {
+    window.dialPanels.add("talkman:card", { radius: 12, shadow: true });
+    window.dialPanels.add("other", { size: 3 });
+  });
+  await page.waitForTimeout(300);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 12, shadow: true } }]);
+  // Moved twice within 50 ms: told once, with the last.
+  heard.length = 0;
+  await page.evaluate(async () => {
+    window.dialPanels.move("talkman:card", { radius: 14 });
+    await new Promise((done) => setTimeout(done, 40));
+    window.dialPanels.move("talkman:card", { radius: 18 });
+    window.dialPanels.move("other", { size: 9 });
+  });
+  await page.waitForTimeout(500);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 18, shadow: true } }]);
+  // Off, nothing is told.
+  channel.tell({ dials: undefined });
+  await page.waitForFunction(() => !window.__talkman.state?.dials);
+  heard.length = 0;
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30 }));
+  await page.waitForTimeout(400);
+  assert.deepEqual(dialsTold(), []);
+  await page.close();
+});
+
+test("the dials: values pi sets are put into the store once, when their panel is there", { skip }, async () => {
+  const page = await toolbarPage();
+  await pretendDials(page);
+  channel.tell({ dials: "on" });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  channel.tell({ dialSet: { "talkman:card": { radius: 20 } } });
+  await page.waitForFunction(() => window.dialCalls.length > 0);
+  // Told again, as every state is, the same values are not set a second time.
+  channel.tell({ line: "Changed src/card.jsx." });
+  await page.waitForTimeout(700);
+  assert.deepEqual(await page.evaluate(() => window.dialCalls), [["talkman:card", { radius: 20 }]]);
+  await page.close();
+  // Told before the panel is there, they are set when it appears, and what pi is first told of it is them.
+  channel.tell({ dialSet: undefined });
+  const later = await toolbarPage();
+  await pretendDials(later);
+  channel.tell({ dialSet: { "talkman:card": { radius: 24 } } });
+  await later.waitForFunction(() => window.__talkman.state?.dialSet);
+  await later.waitForTimeout(600);
+  assert.deepEqual(await later.evaluate(() => window.dialCalls), []);
+  heard.length = 0;
+  await later.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12, shadow: true }));
+  await later.waitForTimeout(300);
+  assert.deepEqual(await later.evaluate(() => window.dialCalls), [["talkman:card", { radius: 24 }]]);
+  assert.deepEqual(dialsTold()[0], { "talkman:card": { radius: 24, shadow: true } });
+  channel.tell({ line: "Nothing changed." });
+  await later.waitForTimeout(600);
+  assert.equal(await later.evaluate(() => window.dialCalls.length), 1);
+  await later.close();
+});
+
+/** A page with the pretend store and the dials on. */
+async function dialsPage() {
+  const page = await toolbarPage();
+  await pretendDials(page);
+  channel.tell({ dials: "on" });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  return page;
+}
+
+test("the dials: a panel that goes and comes back, as a fresh render does, gets back the values pi set, and pi is not told the file's", { skip }, async () => {
+  const page = await dialsPage();
+  channel.tell({ dialSet: { "talkman:card": { radius: 20 } } });
+  await page.waitForFunction(() => window.__talkman.state?.dialSet);
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForFunction(() => window.dialCalls.length === 1);
+  await page.waitForTimeout(300);
+  heard.length = 0;
+  await page.evaluate(async () => {
+    window.dialPanels.remove("talkman:card");
+    await new Promise((done) => setTimeout(done, 50));
+    window.dialPanels.add("talkman:card", { radius: 12 });
+  });
+  await page.waitForTimeout(500);
+  const calls = await page.evaluate(() => window.dialCalls);
+  assert.equal(calls.length, 2);
+  assert.deepEqual([calls[1][0], calls[1][1].radius], ["talkman:card", 20]);
+  assert.equal(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card").radius), 20);
+  assert.equal(dialsTold().some((told) => told["talkman:card"]?.radius === 12), false);
+  await page.close();
+});
+
+test("the dials: a panel that goes and comes back gets back where the designer moved it, and pi is not told the file's", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30 }));
+  await page.waitForTimeout(400);
+  heard.length = 0;
+  await page.evaluate(async () => {
+    window.dialPanels.remove("talkman:card");
+    await new Promise((done) => setTimeout(done, 50));
+    window.dialPanels.add("talkman:card", { radius: 12 });
+  });
+  await page.waitForTimeout(500);
+  const calls = await page.evaluate(() => window.dialCalls);
+  assert.deepEqual(calls.map(([id, values]) => [id, values.radius]), [["talkman:card", 30]]);
+  assert.equal(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card").radius), 30);
+  assert.equal(dialsTold().some((told) => told["talkman:card"]?.radius === 12), false);
+  await page.close();
+});
+
+test("the dials: once a run has started, a panel that comes back starts as its code starts it, though the store kept what was moved on the last, and nothing is set", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30 }));
+  await page.waitForTimeout(400);
+  channel.tell({ working: true });
+  await page.waitForFunction(() => window.__talkman.state?.working);
+  channel.tell({ working: false, line: "Changed src/card.jsx." });
+  await page.waitForFunction(() => !window.__talkman.state?.working);
+  await page.waitForTimeout(600);
+  heard.length = 0;
+  await page.evaluate(async () => {
+    window.dialPanels.remove("talkman:card");
+    await new Promise((done) => setTimeout(done, 50));
+    window.dialPanels.add("talkman:card", { radius: 16 });
+  });
+  await page.waitForTimeout(500);
+  assert.deepEqual(await page.evaluate(() => window.dialCalls), []);
+  assert.equal(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card").radius), 16);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 16 } }]);
+  await page.close();
+});
+
+test("the dials: a panel the dials were switched off and on again around starts as its code starts it, not as the store kept it", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12, shadow: true }));
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30, shadow: false }));
+  await page.waitForTimeout(400);
+  channel.tell({ dials: undefined });
+  await page.waitForFunction(() => !window.__talkman.state?.dials);
+  await page.evaluate(() => window.dialPanels.remove("talkman:card"));
+  channel.tell({ dials: "on" });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  heard.length = 0;
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 20, shadow: true }));
+  await page.waitForTimeout(400);
+  assert.deepEqual(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card")), { radius: 20, shadow: true });
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 20, shadow: true } }]);
+  await page.close();
+});
+
+test("the dials: a panel that goes and comes back at once, as a hot update does just after a dial was moved, keeps the move", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  heard.length = 0;
+  await page.evaluate(() => {
+    window.dialPanels.move("talkman:card", { radius: 30 });
+    window.dialPanels.remove("talkman:card");
+    window.dialPanels.add("talkman:card", { radius: 12 });
+  });
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card").radius), 30);
+  assert.equal(dialsTold().some((told) => told["talkman:card"]?.radius === 12), false);
+  assert.equal(dialsTold().at(-1)?.["talkman:card"]?.radius, 30);
+  await page.close();
+});
+
+test("the dials: a dial moved while a run is under way is not put back on the panel the run leaves", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  channel.tell({ working: true });
+  await page.waitForFunction(() => window.__talkman.state?.working);
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30 }));
+  await page.waitForTimeout(400);
+  channel.tell({ working: false, line: "Changed src/card.jsx." });
+  await page.waitForFunction(() => !window.__talkman.state?.working);
+  await page.waitForTimeout(300);
+  heard.length = 0;
+  await page.evaluate(async () => {
+    window.dialPanels.remove("talkman:card");
+    await new Promise((done) => setTimeout(done, 50));
+    window.dialPanels.add("talkman:card", { radius: 16 });
+  });
+  await page.waitForTimeout(500);
+  assert.deepEqual(await page.evaluate(() => window.dialCalls), []);
+  assert.equal(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card").radius), 16);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 16 } }]);
+  await page.close();
+});
+
+test("the dials: values pi sets are not told back to it, even with a move waiting to be told", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  heard.length = 0;
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 15 }));
+  channel.tell({ dialSet: { "talkman:card": { radius: 20 } } });
+  await page.waitForFunction(() => window.dialCalls.length === 1);
+  await page.waitForTimeout(500);
+  assert.deepEqual(dialsTold(), []);
+  await page.close();
+});
+
+test("the dials: a store that throws and gives odd things throws nothing out of the layer, and a good panel beside the bad ones is still told", { skip }, async () => {
+  const page = await toolbarPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await page.evaluate(() => {
+    const cyclic = { radius: 1 };
+    cyclic.self = cyclic;
+    const good = { "talkman:good": {}, "talkman:throws": {}, "talkman:function": {}, "talkman:cyclic": {}, other: {} };
+    // Each look gives something odder, and then the panels keyed by id for good: only there is the good panel.
+    const answers = [
+      () => {
+        throw new Error("no panels");
+      },
+      () => null,
+      () => "talkman:good",
+      () => [{}, { id: 5 }, null, { id: "talkman:throws" }, { id: "talkman:function" }, { id: "talkman:cyclic" }],
+      () => good,
+    ];
+    let asked = 0;
+    window.__talkmanDials = {
+      getPanels: () => answers[Math.min(asked++, answers.length - 1)](),
+      getValues: (id) => {
+        if (id === "talkman:throws") throw new Error("no values");
+        if (id === "talkman:function") return () => 1;
+        if (id === "talkman:cyclic") return cyclic;
+        return { radius: 4 };
+      },
+      updateValues: () => {
+        throw new Error("no setting");
+      },
+      subscribeGlobal: () => {
+        throw new Error("no following");
+      },
+    };
+  });
+  channel.tell({ dials: "on", dialSet: { "talkman:good": { radius: 9 }, "talkman:throws": { radius: 9 } } });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  await page.waitForTimeout(3200);
+  assert.deepEqual(errors, []);
+  const told = dialsTold();
+  assert.ok(told.length >= 1);
+  assert.deepEqual(told[0], { "talkman:good": { radius: 4 } });
+  assert.equal(told.every((values) => Object.keys(values).every((id) => id === "talkman:good")), true);
+  await page.close();
+});
+
+test("the dials: with no store on the page, nothing throws and nothing is posted", { skip }, async () => {
+  const page = await toolbarPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const posted = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/dials")) posted.push(request.url());
+  });
+  channel.tell({ dials: "on", dialSet: { "talkman:card": { radius: 20 } } });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  await page.waitForTimeout(1200);
+  assert.deepEqual([errors, posted, dialsTold()], [[], [], []]);
   await page.close();
 });
 
@@ -3791,5 +4240,425 @@ test("ink takes its colours from the toolbar's theme: Cyanic's marker, and its S
     return found;
   });
   assert.deepEqual(pink, []);
+  await page.close();
+});
+
+// One move: one movement of the designer's hand is told to pi once, since pi makes each telling a step.
+
+test("the dials: nothing is told while a press is held, however still; the move is told once, after it is let go", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  heard.length = 0;
+  await page.mouse.move(10, 10);
+  await page.mouse.down();
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 14 }));
+  await page.waitForTimeout(600);
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 18 }));
+  await page.waitForTimeout(600);
+  assert.deepEqual(dialsTold(), [], "held: nothing told");
+  await page.mouse.up();
+  await page.waitForTimeout(250);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 18 } }]);
+  await page.close();
+});
+
+test("the dials: with no press held, a move is told when nothing has changed for 350 ms", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  heard.length = 0;
+  await page.evaluate(async () => {
+    window.dialPanels.move("talkman:card", { radius: 13 });
+    await new Promise((done) => setTimeout(done, 250));
+    window.dialPanels.move("talkman:card", { radius: 14 });
+  });
+  await page.waitForTimeout(250);
+  assert.deepEqual(dialsTold(), [], "a pause shorter than 350 ms is the same move");
+  await page.waitForTimeout(300);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 14 } }]);
+  await page.close();
+});
+
+test("the dials: a move waiting to be told is told before anything the page says next, and a new press tells it at once", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  heard.length = 0;
+  await page.evaluate(() => {
+    window.dialPanels.move("talkman:card", { radius: 20 });
+    window.__talkman.say("undo");
+  });
+  await eventually(() => heard.some((said) => said.type === "undo"));
+  assert.deepEqual(heard.filter((said) => said.type === "dialValues" || said.type === "undo").map((said) => said.type), ["dialValues", "undo"]);
+  heard.length = 0;
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30 }));
+  await page.mouse.move(10, 10);
+  await page.mouse.down();
+  await page.waitForTimeout(100);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 30 } }], "the press began another move");
+  await page.mouse.up();
+  await page.close();
+});
+
+// The one Talkman panel of the app's mount: each dial call a folder in it, and DialKit's own buttons driving pi.
+
+/**
+ * Puts on the page a pretend of DialKit's store with the mount's one panel, as the real ones behave
+ * (spikes/dials shows them): one panel "talkman", registered only while the page shows it, with flat values
+ * by "<folder>.<path>" and a hidden row; folders that come and go with their calls; versions as DialKit keeps
+ * them, a base and presets, each holding its values, the one left keeping what it showed; a new preset
+ * selected at once, and the one before selected when the selected one is deleted. `window.dialHand` does
+ * what a person does with DialKit's buttons.
+ */
+const pretendPanel = (page) =>
+  page.evaluate(() => {
+    const HIDDEN = "talkmanChanges";
+    const listeners = new Set();
+    const everyone = new Set();
+    const call = (set) => {
+      for (const listener of [...set]) listener();
+    };
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const folders = new Map();
+    let shown = false;
+    let values = {};
+    let presets = [];
+    let active = null;
+    let baseName = "Version 1";
+    let baseValues = {};
+    let made = 0;
+    const defaults = () => {
+      const out = { [HIDDEN]: 0 };
+      for (const folder of folders.values()) for (const [path, value] of Object.entries(folder.defaults)) out[`${folder.key}.${path}`] = value;
+      return out;
+    };
+    const fit = (held) => Object.fromEntries(Object.entries(defaults()).map(([path, start]) => [path, held && path in held ? held[path] : start]));
+    const keep = () => {
+      if (active === null) baseValues = { ...values };
+      else presets.find((one) => one.id === active).values = { ...values };
+    };
+    const select = (id) => {
+      keep();
+      active = id;
+      values = fit(id === null ? baseValues : presets.find((one) => one.id === id).values);
+    };
+    window.storeCalls = [];
+    window.__talkmanDials = {
+      getPanels: () => (shown ? [{ id: "talkman", name: "Talkman", controls: [], values, shortcuts: {} }] : []),
+      getPanel: (id) => (shown && id === "talkman" ? { id, name: "Talkman", controls: [], values, shortcuts: {} } : undefined),
+      getValues: (id) => (shown && id === "talkman" ? { ...values } : {}),
+      getDefaults: (id) => (shown && id === "talkman" ? defaults() : undefined),
+      updateValues: (id, updates) => {
+        window.storeCalls.push(["updateValues", id, updates]);
+        if (!shown || id !== "talkman") return;
+        let changed = false;
+        for (const [path, value] of Object.entries(updates)) {
+          if (!(path in values) || same(values[path], value)) continue;
+          values = { ...values, [path]: value };
+          changed = true;
+        }
+        if (changed) call(listeners);
+      },
+      resetValues: () => {},
+      subscribe: (id, listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      subscribeGlobal: (listener) => {
+        everyone.add(listener);
+        return () => everyone.delete(listener);
+      },
+      getPresets: () => presets.map(({ id, name }) => ({ id, name })),
+      getActivePresetId: () => active,
+      getBaseName: () => baseName,
+      savePreset: (id, name) => {
+        window.storeCalls.push(["savePreset", name]);
+        keep();
+        const preset = { id: `preset-${++made}`, name, values: { ...values } };
+        presets.push(preset);
+        active = preset.id;
+        call(listeners);
+        return preset.id;
+      },
+      loadPreset: (id, preset) => {
+        window.storeCalls.push(["loadPreset", preset]);
+        select(preset);
+        call(listeners);
+      },
+      clearActivePreset: () => {
+        window.storeCalls.push(["loadPreset", null]);
+        select(null);
+        call(listeners);
+      },
+      deletePreset: (id, preset) => {
+        window.storeCalls.push(["deletePreset", preset]);
+        const at = presets.findIndex((one) => one.id === preset);
+        if (at < 0) return;
+        if (active === preset) {
+          active = at > 0 ? presets[at - 1].id : null;
+          values = fit(active === null ? baseValues : presets[at - 1].values);
+        }
+        presets.splice(at, 1);
+        call(listeners);
+      },
+      renamePreset: (id, preset, name) => {
+        window.storeCalls.push(["renamePreset", preset, name]);
+        if (preset === null) baseName = name;
+        else presets.find((one) => one.id === preset).name = name;
+        call(listeners);
+      },
+      keepEdits: () => {},
+    };
+    window.__talkmanPanel = {
+      id: "talkman",
+      hidden: HIDDEN,
+      show(on) {
+        if (on === shown) return;
+        shown = on;
+        values = on ? fit(values) : {};
+        call(everyone);
+        call(listeners);
+      },
+      shown: () => shown,
+      folders: () => [...folders].map(([id, folder]) => ({ id, key: folder.key, title: folder.title })),
+    };
+    window.dialFolders = {
+      add(id, key, starts) {
+        folders.set(id, { key, title: key, defaults: starts });
+        values = fit(values);
+        call(everyone);
+        call(listeners);
+      },
+    };
+    window.dialHand = {
+      /** DialKit's "+": a preset named as DialKit names one, selected. */
+      plus: () => window.__talkmanDials.savePreset("talkman", `Version ${presets.length + 2}`),
+      pick(preset) {
+        select(preset);
+        call(listeners);
+      },
+      remove: (preset) => window.__talkmanDials.deletePreset("talkman", preset),
+      rename(preset, name) {
+        if (preset === null) baseName = name;
+        else presets.find((one) => one.id === preset).name = name;
+        call(listeners);
+      },
+      /** The panel's reset arrow: every control to its config's start, the hidden row too. */
+      arrow() {
+        values = defaults();
+        call(listeners);
+      },
+      move(updates) {
+        values = { ...values, ...updates };
+        call(listeners);
+      },
+      presets: () => ({ list: presets.map(({ id, name }) => ({ id, name })), active, baseName }),
+      values: () => ({ ...values }),
+      shown: () => shown,
+    };
+  });
+/** What was said of versions, in order. */
+const versionsSaid = () => heard.filter((said) => ["version", "select", "remove", "rename", "reset"].includes(said.type)).map(({ type, id, name }) => ({ type, ...(id !== undefined ? { id } : {}), ...(name !== undefined ? { name } : {}) }));
+/** A page with the one panel, the dials on and one version, V1, with a card's folder. */
+async function onePanel() {
+  const page = await toolbarPage();
+  await pretendPanel(page);
+  channel.tell({ dials: "on", versions: [{ id: 1, name: "V1" }], version: 1 });
+  await page.waitForFunction(() => window.dialHand.shown());
+  await page.evaluate(() => window.dialFolders.add("talkman:card", "Card", { radius: 12, "inner.gap": 8 }));
+  await eventually(() => dialsTold().length === 1);
+  heard.length = 0;
+  return page;
+}
+const noVersions = () => channel.tell({ dials: undefined, versions: undefined, version: undefined, reset: undefined, dialSet: undefined });
+
+test("the one panel: shown while the dials are on; each folder told to pi as a panel of its own, by its call's id, and set from pi the same way; the hidden row never told", { skip }, async () => {
+  const page = await toolbarPage();
+  await pretendPanel(page);
+  assert.equal(await page.evaluate(() => window.dialHand.shown()), false);
+  channel.tell({ dials: "on", versions: [{ id: 1, name: "V1" }], version: 1 });
+  await page.waitForFunction(() => window.dialHand.shown());
+  await page.evaluate(() => window.dialFolders.add("talkman:card", "Card", { radius: 12, "inner.gap": 8 }));
+  await page.evaluate(() => window.dialFolders.add("talkman:tag", "Says Buy now", { size: 14 }));
+  assert.equal(await eventually(() => dialsTold().length === 2), true, JSON.stringify(dialsTold()));
+  assert.deepEqual(Object.assign({}, ...dialsTold()), { "talkman:card": { radius: 12, "inner.gap": 8 }, "talkman:tag": { size: 14 } });
+  heard.length = 0;
+  await page.evaluate(() => window.dialHand.move({ "Card.radius": 20 }));
+  await page.waitForTimeout(500);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 20, "inner.gap": 8 } }]);
+  channel.tell({ dialSet: { "talkman:tag": { size: 22 } } });
+  await page.waitForFunction(() => window.dialHand.values()["Says Buy now.size"] === 22);
+  await page.waitForTimeout(450);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 20, "inner.gap": 8 } }], "what pi set is not told back");
+  assert.equal(JSON.stringify(heard).includes("talkmanChanges"), false);
+  noVersions();
+  await page.waitForFunction(() => !window.dialHand.shown());
+  await page.close();
+});
+
+test("DialKit's +: version is said with DialKit's name once; when pi lists it, it is that preset, and nothing of it is a move", { skip }, async () => {
+  const page = await onePanel();
+  await page.evaluate(() => window.dialHand.plus());
+  assert.equal(await eventually(() => versionsSaid().length === 1), true);
+  await page.waitForTimeout(450);
+  assert.deepEqual(versionsSaid(), [{ type: "version", name: "Version 2" }]);
+  channel.tell({ versions: [{ id: 1, name: "V1" }, { id: 2, name: "Version 2" }], version: 2 });
+  await page.waitForTimeout(400);
+  const now = await page.evaluate(() => window.dialHand.presets());
+  assert.deepEqual(now.list, [{ id: "preset-1", name: "Version 2" }], "no second preset is made for it");
+  assert.equal(now.active, "preset-1");
+  assert.deepEqual(versionsSaid(), [{ type: "version", name: "Version 2" }]);
+  assert.deepEqual(dialsTold(), []);
+  noVersions();
+  await page.close();
+});
+
+test("a thumbnail picked: select is said, and the values DialKit kept for that version are no move; pi's values are set when pi tells the version", { skip }, async () => {
+  const page = await onePanel();
+  channel.tell({ versions: [{ id: 1, name: "V1" }, { id: 2, name: "V2" }], version: 2 });
+  await page.waitForFunction(() => window.dialHand.presets().active === "preset-1");
+  // A move in V2, told; DialKit keeps it with V2.
+  await page.evaluate(() => window.dialHand.move({ "Card.radius": 30 }));
+  await eventually(() => dialsTold().length === 1);
+  heard.length = 0;
+  // The base thumbnail: DialKit shows what it kept for V1.
+  await page.evaluate(() => window.dialHand.pick(null));
+  assert.equal(await eventually(() => versionsSaid().length === 1), true);
+  await page.waitForTimeout(450);
+  assert.deepEqual(versionsSaid(), [{ type: "select", id: 1 }]);
+  assert.deepEqual(dialsTold(), [], "a version switch is no move");
+  channel.tell({ dialSet: { "talkman:card": { radius: 16, "inner.gap": 8 } } });
+  channel.tell({ version: 1 });
+  await page.waitForFunction(() => window.dialHand.values()["Card.radius"] === 16);
+  await page.waitForTimeout(450);
+  assert.deepEqual(dialsTold(), []);
+  assert.equal(await page.evaluate(() => window.dialHand.presets().active), null);
+  noVersions();
+  await page.close();
+});
+
+test("pi's versions are made DialKit's: after a reload each is a preset with pi's name, the selected one loaded and pi's values set over it; one pi removes goes", { skip }, async () => {
+  const page = await toolbarPage();
+  await pretendPanel(page);
+  channel.tell({ dials: "on", versions: [{ id: 1, name: "V1" }, { id: 4, name: "Bold" }, { id: 7, name: "Calm" }], version: 4, dialSet: { "talkman:card": { radius: 40, "inner.gap": 8 } } });
+  await page.waitForFunction(() => window.dialHand.shown());
+  await page.evaluate(() => window.dialFolders.add("talkman:card", "Card", { radius: 12, "inner.gap": 8 }));
+  await page.waitForFunction(() => window.dialHand.presets().list.length === 2);
+  const now = await page.evaluate(() => window.dialHand.presets());
+  assert.deepEqual(now.list.map((one) => one.name), ["Bold", "Calm"]);
+  assert.equal(now.baseName, "V1");
+  assert.equal(now.active, now.list[0].id);
+  await page.waitForFunction(() => window.dialHand.values()["Card.radius"] === 40);
+  assert.deepEqual(versionsSaid(), [], "what pi told is not said back");
+  channel.tell({ versions: [{ id: 1, name: "V1" }, { id: 4, name: "Bold" }], version: 4 });
+  await page.waitForFunction(() => window.dialHand.presets().list.length === 1);
+  await page.waitForTimeout(300);
+  assert.deepEqual(versionsSaid(), []);
+  noVersions();
+  await page.close();
+});
+
+test("DialKit's x says remove, and a double-click's new name says rename, each once", { skip }, async () => {
+  const page = await onePanel();
+  channel.tell({ versions: [{ id: 1, name: "V1" }, { id: 2, name: "V2" }, { id: 3, name: "V3" }], version: 3 });
+  await page.waitForFunction(() => window.dialHand.presets().list.length === 2);
+  await page.evaluate(() => window.dialHand.rename("preset-1", "Warm"));
+  await page.evaluate(() => window.dialHand.rename(null, "Start"));
+  await eventually(() => versionsSaid().length === 2);
+  await page.waitForTimeout(600);
+  assert.deepEqual(versionsSaid(), [{ type: "rename", id: 2, name: "Warm" }, { type: "rename", id: 1, name: "Start" }]);
+  channel.tell({ versions: [{ id: 1, name: "Start" }, { id: 2, name: "Warm" }, { id: 3, name: "V3" }] });
+  heard.length = 0;
+  await page.evaluate(() => window.dialHand.remove("preset-2"));
+  await eventually(() => versionsSaid().length === 1);
+  await page.waitForTimeout(450);
+  assert.deepEqual(versionsSaid(), [{ type: "remove", id: 3 }], "DialKit selecting the one before is not a select");
+  assert.deepEqual(dialsTold(), []);
+  noVersions();
+  await page.close();
+});
+
+test("the reset arrow: the hidden row is 1 while pi says a reset could be made; the arrow says reset, its writes are no move, and pi's values are set after it", { skip }, async () => {
+  const page = await onePanel();
+  channel.tell({ reset: true, dialSet: { "talkman:card": { radius: 12, "inner.gap": 8 } } });
+  await page.waitForFunction(() => window.dialHand.values().talkmanChanges === 1);
+  await page.evaluate(() => window.dialHand.move({ "Card.radius": 30 }));
+  await eventually(() => dialsTold().length === 1);
+  heard.length = 0;
+  await page.evaluate(() => window.dialHand.arrow());
+  assert.equal(await eventually(() => versionsSaid().length === 1), true);
+  await page.waitForTimeout(450);
+  assert.deepEqual(versionsSaid(), [{ type: "reset" }]);
+  assert.deepEqual(dialsTold(), [], "the arrow's writes are no move");
+  // pi goes back to where the version started, which is what it set before, and says nothing more can be reset.
+  channel.tell({ reset: undefined, dialSet: { "talkman:card": { radius: 12, "inner.gap": 8 } } });
+  channel.tell({ reset: undefined, dialSet: { "talkman:card": { radius: 16, "inner.gap": 8 } } });
+  await page.waitForFunction(() => window.dialHand.values()["Card.radius"] === 16);
+  assert.equal(await page.evaluate(() => window.dialHand.values().talkmanChanges), 0);
+  noVersions();
+  await page.close();
+});
+
+test("DialKit's Copy on the one panel copies pi's handoff; other text, and DialKit's prompt when pi has no handoff, go through as they came", { skip }, async () => {
+  const page = await onePanel();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  channel.on.handoff = () => "The handoff, from pi.";
+  const copy = (text) => page.evaluate(async (text) => {
+    await navigator.clipboard.writeText(text);
+    return navigator.clipboard.readText();
+  }, text);
+  const prompt = 'Update the useDialKit configuration for "Talkman" with these values:\n\n{ "talkmanChanges": 1 }';
+  try {
+    assert.equal(await copy(prompt), "The handoff, from pi.");
+    assert.equal(await copy('Update the useDialKit configuration for "Mine" with these values:\n\n{ "size": 3 }'), 'Update the useDialKit configuration for "Mine" with these values:\n\n{ "size": 3 }');
+    assert.equal(await copy("plain words"), "plain words");
+    channel.on.handoff = () => null;
+    assert.equal(await copy(prompt), prompt);
+  } finally {
+    delete channel.on.handoff;
+  }
+  noVersions();
+  await page.close();
+});
+
+test("keys in DialKit are DialKit's: Escape closes its grid, a letter in its panel is no tool, Option over it is no pointing; Cmd/Ctrl+Z on a slider is still undo, in its field it is the field's", { skip }, async () => {
+  const page = await onePanel();
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML("beforeend", '<div class="dialkit-root" style="position:fixed;top:0;left:0;width:200px;height:200px;background:#333"><button id="dk-slider" role="slider">Radius</button><input id="dk-field"></div>');
+    window.gridKeys = [];
+  });
+  // The grid open: DialKit listens on the window, after this layer, and closes on Escape.
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML("beforeend", '<div class="dialkit-version-overlay"></div>');
+    addEventListener("keydown", (event) => window.gridKeys.push(event.key), true);
+  });
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await page.evaluate(() => window.gridKeys), ["Escape"]);
+  assert.equal(kinds().includes("end"), false);
+  await page.evaluate(() => document.querySelector(".dialkit-version-overlay").remove());
+  // A letter with focus in DialKit's panel.
+  await page.focus("#dk-slider");
+  await page.keyboard.press("KeyD");
+  await page.waitForTimeout(150);
+  assert.equal(await page.evaluate(() => window.__talkman.state?.pencil ?? null), null);
+  assert.equal(kinds().includes("pencil"), false);
+  // Undo on its slider is Talkman's; in its field it is the field's.
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  await page.keyboard.press(`${mod}+KeyZ`);
+  assert.equal(await eventually(() => kinds().includes("undo")), true);
+  heard.length = 0;
+  await page.focus("#dk-field");
+  await page.keyboard.press(`${mod}+KeyZ`);
+  await page.waitForTimeout(150);
+  assert.equal(kinds().includes("undo"), false);
+  // Option held over DialKit's panel: no pointing.
+  await page.evaluate(() => document.activeElement.blur());
+  await page.mouse.move(100, 100);
+  await page.keyboard.down("AltLeft");
+  await page.waitForTimeout(200);
+  assert.notEqual(await page.evaluate(() => window.__talkman.state?.pointing), true);
+  await page.keyboard.up("AltLeft");
+  noVersions();
   await page.close();
 });

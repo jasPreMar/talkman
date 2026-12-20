@@ -94,7 +94,7 @@ test("a page of a site says where it is: its folder is made, its picture written
   assert.equal(existsSync(join(dir, "www.example.com", "tweaks.css")), true);
   assert.deepEqual(made.sitePage, { url: SITE, host: "www.example.com", folder: "www.example.com" });
   await eventually(() => page.tweaks.length);
-  assert.deepEqual(page.tweaks[0], { host: "www.example.com", css: readFileSync(join(dir, "www.example.com", "tweaks.css"), "utf8"), changes: [] });
+  assert.deepEqual(page.tweaks[0], { host: "www.example.com", css: readFileSync(join(dir, "www.example.com", "tweaks.css"), "utf8"), changes: [], dials: [] });
   // Without a picture, the one there is kept.
   assert.equal((await post(`${at}/site`, { url: SITE })).status, 200);
   assert.equal(readFileSync(join(dir, "www.example.com", "page.html"), "utf8"), "<h1>Plans</h1>\n");
@@ -126,5 +126,25 @@ test("when a site's files are written, every page is sent its tweaks; changes th
   const troubles = logged.filter((one) => one.kind === "trouble");
   assert.equal(troubles.length, 1);
   assert.match(troubles[0].text, /www\.example\.com\/changes\.json cannot be read/);
+  page.close();
+});
+
+test("dials that cannot be read are said once, and the page keeps the last dials that could be", async () => {
+  const { dir, at, logged } = await channel();
+  const page = await listen(`${at}/events`, EXTENSION);
+  await page.next();
+  await post(`${at}/site`, { url: SITE });
+  await eventually(() => page.tweaks.length);
+  const group = { id: "title", title: "Title", controls: { size: { type: "slider", var: "--tm-title-size", value: 40, min: 16, max: 96, unit: "px" } } };
+  writeFileSync(join(dir, "www.example.com", "dials.json"), JSON.stringify([group]));
+  assert.ok(await eventually(() => page.tweaks.some((one: { dials?: unknown[] }) => one.dials?.length === 1)));
+  writeFileSync(join(dir, "www.example.com", "dials.json"), "[{");
+  assert.ok(await eventually(() => page.tweaks.some((one: { dialsBad?: string }) => one.dialsBad)));
+  assert.deepEqual(page.tweaks.at(-1).dials, [group]);
+  writeFileSync(join(dir, "www.example.com", "tweaks.css"), "h1 { color: blue; }");
+  await eventually(() => page.tweaks.some((one: { css: string }) => one.css === "h1 { color: blue; }"));
+  const troubles = logged.filter((one) => one.kind === "trouble");
+  assert.equal(troubles.length, 1);
+  assert.match(troubles[0].text, /www\.example\.com\/dials\.json cannot be read/);
   page.close();
 });

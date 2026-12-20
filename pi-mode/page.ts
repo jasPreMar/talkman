@@ -5,7 +5,8 @@
 // (overlay.js), tells every page that listens how things stand, and takes what a page says. The app's page
 // brings the script in with one tag, and the script finds its way back from its own address.
 //
-// It is plain HTTP: a page listens with EventSource and speaks with a POST, so nothing is installed.
+// It is plain HTTP: a page listens with EventSource and speaks with a POST, so nothing is installed. It can
+// also ask for the handoff (GET /handoff), the text that DialKit's Copy gives.
 // This file knows nothing of pi. extension.ts opens it with the mode and tells it what pi is doing.
 //
 // It also keeps the one switch for pointing, and what is pointed at. Anything on this machine may flip the
@@ -36,6 +37,7 @@ import { checked, DEFAULT_KEYS, type Keys, load, save } from "./keys.ts";
 import { describeAll, type Shape, takenAll, takenComments, type Mark, takenMarks, takenShapes, type Pointed } from "./pointed.ts";
 import { all, folderOf, forSites, nearest, portOf, remove, write } from "./running.ts";
 import { folderFor, Sites, type Tweaks } from "./site.ts";
+import type { Values } from "./steps.ts";
 
 /** How things stand: what every page is told, whole, each time any of it changes. */
 export type State = {
@@ -78,7 +80,22 @@ export type State = {
   /** The microphones there are to listen with, and the one in use. Not there where pi cannot say. */
   mics?: { id: string; name: string }[];
   mic?: string;
+  /** The dials: "on" while a panel is up or can be, "making" while one is made for the last change, "none" where this app cannot have them. Not there when the tool is off. */
+  dials?: "on" | "making" | "none";
+  /** Why the dials cannot be had here, in a few words, with "none". */
+  dialsWhy?: string;
+  /** Values a page is to put into its dials, for a panel that came back or a dial move taken back or put back. Not there otherwise. */
+  dialSet?: Values;
+  /** The versions, each by its id and name, in order, and the id of the one selected. Only while the dials are on. */
+  versions?: { id: number; name: string }[];
+  version?: number;
 };
+
+/** Whether what was sent is values for dials: an object of panels, each an object of dials. */
+function isValues(given: unknown): given is Values {
+  const plain = (one: unknown) => one !== null && typeof one === "object" && !Array.isArray(one);
+  return plain(given) && Object.values(given as object).every(plain);
+}
 
 /**
  * Where an edit is: the file by its whole path, since a page may know its code by that and not from the
@@ -173,7 +190,7 @@ export class Channel {
   /** In site mode, the page of a site last said to be looked at: its address, its host, and its folder from the sites' folder. */
   sitePage: { url: string; host: string; folder: string } | null = null;
   private state: State = { working: false, file: null, line: null, at: null };
-  private on: { heard: (said: Said) => void; pages: (count: number) => void };
+  private on: { heard: (said: Said) => void; pages: (count: number) => void; handoff?: () => string | null };
 
   /** `heard` is given what a page says. `pages` is given how many pages are listening, each time that changes. */
   /** The settings file the keys held to point are kept in, or none: they are then kept only while this lives. */
@@ -183,7 +200,7 @@ export class Channel {
   /** The keys held to point: each one key, or several held together. */
   keys: Keys[];
 
-  constructor(on: { heard: (said: Said) => void; pages: (count: number) => void }, options: { keysFile?: string; linger?: number; running?: { dir: string; cwd: string }; site?: { dir: string } } = {}) {
+  constructor(on: { heard: (said: Said) => void; pages: (count: number) => void; handoff?: () => string | null }, options: { keysFile?: string; linger?: number; running?: { dir: string; cwd: string }; site?: { dir: string } } = {}) {
     this.on = on;
     if (options.site) this.sites = new Sites(options.site.dir);
     this.running = options.running;
@@ -379,6 +396,10 @@ export class Channel {
     if (tweaks.bad && this.bad.get(tweaks.host) !== tweaks.bad) this.log("trouble", `${tweaks.host}/changes.json cannot be read: ${tweaks.bad}`);
     if (tweaks.bad) this.bad.set(tweaks.host, tweaks.bad);
     else this.bad.delete(tweaks.host);
+    const dials = `${tweaks.host}/dials.json`;
+    if (tweaks.dialsBad && this.bad.get(dials) !== tweaks.dialsBad) this.log("trouble", `${dials} cannot be read: ${tweaks.dialsBad}`);
+    if (tweaks.dialsBad) this.bad.set(dials, tweaks.dialsBad);
+    else this.bad.delete(dials);
     for (const page of this.listening) page.write(`event: tweaks\ndata: ${JSON.stringify(tweaks)}\n\n`);
   }
 
@@ -402,7 +423,7 @@ export class Channel {
     this.left = null;
     this.inked = false;
     for (const give of [...this.asked.values()]) give(null);
-    this.tell({ pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, working: false, file: null, at: null, resting: true });
+    this.tell({ pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined, versions: undefined, version: undefined, working: false, file: null, at: null, resting: true });
   }
 
   /** Talkman is started again. */
@@ -427,7 +448,7 @@ export class Channel {
     this.left = null;
     this.inked = false;
     for (const give of [...this.asked.values()]) give(null);
-    this.state = { ...this.state, pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, resting: undefined };
+    this.state = { ...this.state, pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, resting: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined, versions: undefined, version: undefined };
     if (had) this.on.pages(0);
   }
 
@@ -476,6 +497,11 @@ export class Channel {
       return;
     }
     if (request.method === "GET" && url.pathname === "/pointed") return end(200, JSON.stringify({ pointing: this.pointing, pointed: this.pointed, line: this.told() }), "application/json; charset=utf-8");
+    // The handoff for the version selected, for DialKit's Copy: plain text, or nothing when pi has none to give.
+    if (request.method === "GET" && url.pathname === "/handoff") {
+      const text = this.on.handoff?.() ?? null;
+      return text === null ? end(404, "No handoff.") : end(200, text);
+    }
     if (request.method === "GET" && url.pathname === "/keys") return end(200, JSON.stringify({ keys: this.keys }), "application/json; charset=utf-8");
     if (request.method === "POST" && ["/point", "/tool", "/record", "/keys"].includes(url.pathname)) {
       let raw = "";
@@ -517,6 +543,21 @@ export class Channel {
       const comments = sent && typeof sent === "object" ? takenComments(sent.comments) : [];
       if (!comments.length) return end(400, "Not understood.");
       this.on.heard({ type: "comments", comments });
+      return end(200, JSON.stringify({ taken: true }), "application/json; charset=utf-8");
+    }
+    // Where a page's dials are, said a little after they were last moved.
+    if (request.method === "POST" && url.pathname === "/dials") {
+      let raw = "";
+      for await (const part of request) {
+        raw += part;
+        if (raw.length > MAX_BYTES) return end(400, "Too long.");
+      }
+      let sent: { values?: unknown } | null = null;
+      try {
+        sent = JSON.parse(raw);
+      } catch {}
+      if (!sent || typeof sent !== "object" || !isValues(sent.values)) return end(400, "Not understood.");
+      this.on.heard({ type: "dialValues", values: sent.values });
       return end(200, JSON.stringify({ taken: true }), "application/json; charset=utf-8");
     }
     if (request.method === "POST" && url.pathname === "/draw") {
