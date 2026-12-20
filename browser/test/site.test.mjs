@@ -119,6 +119,8 @@ async function ask(tab, text) {
 test("on a site of the internet, Talkman's toolbar is there, the page is pictured, an ask changes it, a reload keeps it, and undo takes it back", { skip }, async () => {
   const tab = await opened();
   const { page } = tab;
+  // On a site that has kept no place for it, the toolbar rests at the top in the middle: a site's own bars and buttons are more often at the bottom.
+  assert.ok(await eventually(() => page.evaluate(() => document.querySelector("talkman-overlay")?.shadowRoot?.querySelector(".toolbar")?.dataset.place === "t")), "the toolbar was not at the top");
   // The page is pictured for the model, in its site's folder, in the tab's own folder.
   const pictured = join(tab.files, "page.html");
   assert.ok(await eventually(() => existsSync(pictured) && readFileSync(pictured, "utf8").includes("Welcome to the test site")), "the picture of the page was not written");
@@ -129,13 +131,13 @@ test("on a site of the internet, Talkman's toolbar is there, the page is picture
 
   await ask(tab, "make it red");
   assert.ok(await eventually(async () => same(await looks(page), TWEAKED)), `the page did not change: ${JSON.stringify(await looks(page))}`);
-  // The model was told the page and its site's folder.
+  // The model was told the page and its site's folder, by its whole path in the tab's own folder.
   const asked = requests().find((request) => JSON.stringify(request.messages).includes("make it red"));
-  assert.match(JSON.stringify(asked.messages), new RegExp(`Page: http://site\\.test:${sitePort}/ \\(its files are in ${host.replace(/\./g, "\\.")}/\\)`));
+  assert.ok(JSON.stringify(asked.messages).includes(JSON.stringify(`Page: http://site.test:${sitePort}/ (its files are in ${tab.files}/)`).slice(1, -1)), JSON.stringify(asked.messages));
 
   mkdirSync(SHOTS, { recursive: true });
   // The toolbar shows while the pointer is near it.
-  await page.mouse.move(450, 590);
+  await page.mouse.move(450, 10);
   await page.waitForTimeout(600);
   await page.screenshot({ path: join(SHOTS, "tweaked.png") });
 
@@ -147,6 +149,31 @@ test("on a site of the internet, Talkman's toolbar is there, the page is picture
 
   await post(`${tab.at}/say`, { type: "undo" });
   assert.ok(await eventually(async () => same(await looks(page), PLAIN)), `undo did not take the change back: ${JSON.stringify(await looks(page))}`);
+  await page.close();
+});
+
+test("on a site, Reset puts the page back as the site serves it after two asks, and one Undo brings both back", { skip }, async () => {
+  const tab = await opened();
+  const { page } = tab;
+  assert.deepEqual(await looks(page), PLAIN);
+  await ask(tab, "make it red");
+  assert.ok(await eventually(async () => same(await looks(page), TWEAKED)), `the first ask did not change the page: ${JSON.stringify(await looks(page))}`);
+  await ask(tab, "make it blue");
+  assert.ok(await eventually(async () => same(await looks(page), BLUE)), `the second ask did not change the page: ${JSON.stringify(await looks(page))}`);
+
+  // The page's Reset, as the More panel's button says it.
+  await post(`${tab.at}/say`, { type: "reset" });
+  assert.ok(await eventually(async () => same(await looks(page), PLAIN)), `reset did not put the page back: ${JSON.stringify(await looks(page))}`);
+  await page.reload();
+  await toolbar(page);
+  await page.waitForTimeout(500);
+  assert.deepEqual(await looks(page), PLAIN, "a reload after the reset shows the site as it serves it");
+
+  await post(`${tab.at}/say`, { type: "undo" });
+  assert.ok(await eventually(async () => same(await looks(page), BLUE)), `undo did not bring the changes back: ${JSON.stringify(await looks(page))}`);
+  // Under it, the first change is still a step of its own.
+  await post(`${tab.at}/say`, { type: "undo" });
+  assert.ok(await eventually(async () => same(await looks(page), TWEAKED)), `the next undo did not go back to the first change: ${JSON.stringify(await looks(page))}`);
   await page.close();
 });
 
@@ -174,7 +201,7 @@ test("two tabs on the same site are two Talkmans: what is asked in one changes t
   const shots = [];
   for (const [name, tab] of [["a", a], ["b", b]]) {
     await tab.page.bringToFront();
-    await tab.page.mouse.move(450, 590);
+    await tab.page.mouse.move(450, 10);
     await tab.page.waitForTimeout(600);
     const path = join(TAB_SHOTS, `tab-${name}.png`);
     await tab.page.screenshot({ path });
@@ -253,7 +280,7 @@ test("on a site, the X puts the toolbar away altogether, and the extension's but
   // The page script lives in the extension's own world, not the page's: whether Talkman rests is read off its last button.
   const resting = () => page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('[data-tool="end"]').getAttribute("aria-label") === "Start Talkman");
   assert.ok(await eventually(async () => (await seen()) === true), "the toolbar was not there");
-  await page.mouse.move(450, 590);
+  await page.mouse.move(450, 10);
   await page.waitForTimeout(600);
   await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('[data-tool="end"]').click());
   assert.ok(await eventually(resting), "pi did not put Talkman away");
@@ -273,7 +300,7 @@ test("on a site, the X puts the toolbar away altogether, and the extension's but
   await click();
   assert.ok(await eventually(async () => !(await resting())), "the extension's button did not start Talkman again");
   assert.ok(await eventually(async () => (await seen()) === true), "the toolbar did not come back");
-  await page.mouse.move(450, 590);
+  await page.mouse.move(450, 10);
   await page.waitForTimeout(600);
   await page.screenshot({ path: join(SHOTS, "back.png") });
 

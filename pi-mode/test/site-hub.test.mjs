@@ -2,7 +2,7 @@
 // in view asks for it, each in a folder of its own with its own session and its own tweaks, and stopped when
 // the tab is closed, when no page has been heard from for a while, and when the hub ends.
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -180,4 +180,45 @@ test("a tab's pi listens for a voice though no terminal is there: without a mode
   assert.ok(await eventually(() => one.notices.some((notice) => /cannot hear yet/.test(notice))), `it did not say what it lacks: ${JSON.stringify(one.notices)}`);
   assert.ok(!one.notices.some((notice) => /not at a terminal/.test(notice)), JSON.stringify(one.notices));
   assert.equal(typeof port, "number");
+});
+
+test("the hub starts a tab's pi with its microphone off: it tries to hear only once its page asks", async () => {
+  const prepared = await prepare(SCRIPT);
+  const running = await hub(prepared, { env: { ...prepared.env, TALKMAN_VOICE_START: undefined } });
+  open.push(async () => {
+    await running.close();
+    await remove(prepared);
+  });
+  const port = await mine(running.at, "tabaaaa001");
+  // What a tab's pi has said, as the hub now lists it.
+  const notices = () => running.tabs()[0].notices;
+  await new Promise((done) => setTimeout(done, 1500));
+  assert.ok(!notices().some((notice) => /cannot hear|Listening/.test(notice)), `it started listening: ${JSON.stringify(notices())}`);
+  await post(`http://127.0.0.1:${port}/say`, { type: "voice" });
+  assert.ok(await eventually(() => notices().some((notice) => /cannot hear yet/.test(notice))), `the page's microphone did not turn it on: ${JSON.stringify(notices())}`);
+});
+
+test("a hub that starts takes away Talkman's own notes left in the sites' folder from before tabs, and nothing else", async () => {
+  const prepared = await prepare(SCRIPT);
+  open.push(() => remove(prepared));
+  // What a single pi in the sites' folder left there: its notes, as they began before and as they begin now, and a site's folder.
+  mkdirSync(join(prepared.sites, "www.example.com"), { recursive: true });
+  writeFileSync(join(prepared.sites, "www.example.com", "tweaks.css"), "h1 { color: blue; }\n");
+  for (const first of ["# Talkman on a live website", readFileSync(new URL("../site/AGENTS.md", import.meta.url), "utf8").split("\n")[0]]) {
+    writeFileSync(join(prepared.sites, "AGENTS.md"), `${first}\n\nThe designer is looking at a live website.\n`);
+    const running = await hub(prepared);
+    await running.close();
+    assert.equal(existsSync(join(prepared.sites, "AGENTS.md")), false, `notes beginning "${first}" were left`);
+  }
+  assert.equal(readFileSync(join(prepared.sites, "www.example.com", "tweaks.css"), "utf8"), "h1 { color: blue; }\n");
+});
+
+test("a hub leaves notes in the sites' folder that are not Talkman's", async () => {
+  const prepared = await prepare(SCRIPT);
+  open.push(() => remove(prepared));
+  mkdirSync(prepared.sites, { recursive: true });
+  writeFileSync(join(prepared.sites, "AGENTS.md"), "# My own notes\n\nTalkman on a live website is mentioned here.\n");
+  const running = await hub(prepared);
+  await running.close();
+  assert.equal(readFileSync(join(prepared.sites, "AGENTS.md"), "utf8"), "# My own notes\n\nTalkman on a live website is mentioned here.\n");
 });

@@ -42,12 +42,12 @@ export function ended(run: { step: Step | null; failed: string[]; aborted: boole
   return said.join(" ");
 }
 
-/** The line for an undo or a redo. */
-export function went(kind: "undo" | "redo", moved: Moved | null, cwd: string): string {
+/** The line for an undo, a redo or a reset. */
+export function went(kind: "undo" | "redo" | "reset", moved: Moved | null, cwd: string): string {
   if (!moved) return `Nothing to ${kind}.`;
   const left = moved.left.length ? `Left ${listed(moved.left, cwd)} alone: ${moved.left.length > 1 ? "they were" : "it was"} changed since.` : "";
-  if (!moved.moved) return `Nothing was ${kind === "undo" ? "taken" : "put"} back. ${left}`;
-  const did = kind === "undo" ? "Took back the last change" : "Put the change back";
+  if (!moved.moved) return `Nothing was ${kind === "undo" ? "taken back" : kind === "redo" ? "put back" : "reset"}. ${left}`;
+  const did = kind === "undo" ? "Took back the last change" : kind === "redo" ? "Put the change back" : "Put everything back as it was at the start";
   return `${did}: ${listed(moved.restored, cwd)}.${left ? ` ${left}` : ""}`;
 }
 
@@ -65,12 +65,14 @@ export function recovered(found: { back: string[]; left: string[] }, cwd: string
 }
 
 /** What the model is told at its next turn, so it is at the same point as the designer. */
-export function note(kind: "undo" | "redo", moved: Moved, cwd: string): string {
+export function note(kind: "undo" | "redo" | "reset", moved: Moved, cwd: string): string {
   const files = moved.restored.map((path) => named(path, cwd)).join(", ");
   const left = moved.left.length ? ` ${moved.left.map((path) => named(path, cwd)).join(", ")} was left as it is, because something else changed it since.` : "";
   const what =
     kind === "undo"
       ? `The designer took back your last change. These files are as they were before it: ${files}.${left} Do not make that change again unless they ask.`
-      : `The designer put back the change they had taken back. These files hold it again: ${files}.${left}`;
+      : kind === "reset"
+        ? `The designer took back every change you made. These files are as they were at the start: ${files}.${left} Do not make those changes again unless they ask.`
+        : `The designer put back the change they had taken back. These files hold it again: ${files}.${left}`;
   return `${what} Read a file again before you edit it.`;
 }

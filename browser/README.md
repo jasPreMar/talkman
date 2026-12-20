@@ -2,7 +2,7 @@
 
 Talkman on the page of any website. With `talkman site` running, every site you visit in Chrome has Talkman's toolbar, and what you ask changes the site in front of you. Each tab has a Talkman of its own, with its own changes and undo, kept in `~/.talkman/sites/tabs/<tab>/<host>/`. How it fits with pi is in "Any website" in `pi-mode/README.md`.
 
-On a site, the toolbar's X puts Talkman away altogether: nothing of the toolbar is left on the page (on your own app it folds to one small button). Click the extension's button in Chrome's toolbar to bring it back, and again to put it away. Pin the extension to have its button at hand.
+On a site the toolbar rests at the top of the page in the middle until you move it, and each site keeps the place you gave it. The toolbar's X puts Talkman away altogether: nothing of the toolbar is left on the page (on your own app it folds to one small button). Click the extension's button in Chrome's toolbar to bring it back, and again to put it away. Pin the extension to have its button at hand.
 
 ## Load it
 
@@ -31,7 +31,7 @@ Under a strict policy (`default-src 'self'; style-src 'self'; script-src 'self';
 cd browser && node --test
 ```
 
-needs Node 24, pi installed (as for `pi-mode`'s tests) and Playwright with its Chromium (skipped without). It builds the extension into a temporary folder, serves a site under the name `site.test` with a strict policy, starts the hub with the scripted stand-in as every tab's model, and checks in Chromium that the toolbar shows, the page is pictured, an ask changes the page, a reload keeps the change, undo takes it back, and what is pointed at is told with a selector. With two tabs on the same site it checks that each has its own pi and folder, that what is asked in one changes that tab alone, that undo in one leaves the other's change, that a reload of each keeps its own, and that closing one ends its pi and not the other's. It saves a picture of the changed page to `/tmp/talkman-site/tweaked.png`, and of the two tabs side by side to `/tmp/talkman-tabs/side-by-side.png`.
+needs Node 24, pi installed (as for `pi-mode`'s tests) and Playwright with its Chromium (skipped without). It builds the extension into a temporary folder, serves a site under the name `site.test` with a strict policy, starts the hub with the scripted stand-in as every tab's model, and checks in Chromium that the toolbar shows, the page is pictured, an ask changes the page, a reload keeps the change, undo takes it back, Reset after two asks puts the page back as the site serves it and one undo brings both back, and what is pointed at is told with a selector. With two tabs on the same site it checks that each has its own pi and folder, that what is asked in one changes that tab alone, that undo in one leaves the other's change, that a reload of each keeps its own, and that closing one ends its pi and not the other's. It saves a picture of the changed page to `/tmp/talkman-site/tweaked.png`, and of the two tabs side by side to `/tmp/talkman-tabs/side-by-side.png`.
 
 ## What it cannot do yet
 

@@ -56,7 +56,7 @@ test("/talkman gives the model the role and only tools that read and edit", asyn
   assert.equal(status(turned.records), "talkman");
   await pi.prompt("hello");
   const [request] = pi.requests();
-  assert.deepEqual([...request.tools].sort(), ["edit", "find", "grep", "read", "redo", "undo", "write"]);
+  assert.deepEqual([...request.tools].sort(), ["edit", "find", "grep", "read", "redo", "reset", "undo", "write"]);
   assert.match(systemOf(request), ROLE);
   assert.match(systemOf(request), /You are not being spoken to/);
 });
@@ -425,6 +425,115 @@ test("/undo while a run has written nothing stops it, and leaves the change befo
   assert.equal(read("src/button.jsx"), BUTTON);
   await pi.prompt("/undo");
   assert.equal(read("src/page.jsx"), PAGE);
+});
+
+test("/reset puts every file back as it was at the start in one step, without asking the model, and one /undo brings it all back", async () => {
+  const { cwd, pi, read } = await project([
+    { says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "" }] },
+    { says: "begin, with a card", then: [{ calls: [edit("src/button.jsx", "Start", "Begin"), { name: "write", arguments: { path: "src/card.jsx", content: "export const Card = () => <div />;\n" } }] }, { text: "" }] },
+  ]);
+  await pi.prompt("/talkman");
+  await pi.prompt("say hello");
+  await pi.prompt("begin, with a card");
+  const reset = await pi.prompt("/reset");
+  assert.equal(read("src/page.jsx"), PAGE);
+  assert.equal(read("src/button.jsx"), BUTTON);
+  assert.ok(!existsSync(join(cwd, "src/card.jsx")));
+  assert.deepEqual(notices(reset.records), ["Put everything back as it was at the start: src/page.jsx, src/button.jsx and src/card.jsx."]);
+  assert.equal(pi.requests().length, 2, "reset does not ask the model");
+
+  const undone = await pi.prompt("/undo");
+  assert.match(read("src/page.jsx"), /Hello/);
+  assert.match(read("src/button.jsx"), /Begin/);
+  assert.ok(existsSync(join(cwd, "src/card.jsx")));
+  assert.deepEqual(notices(undone.records), ["Took back the last change: src/page.jsx, src/button.jsx and src/card.jsx."]);
+  await pi.prompt("/redo");
+  assert.equal(read("src/page.jsx"), PAGE);
+  assert.deepEqual(notices((await pi.prompt("/reset")).records), ["Nothing to reset."]);
+});
+
+test("/reset leaves alone a file changed by something else since, and says so", async () => {
+  const { cwd, pi, read } = await project([{ says: "say hello and begin", then: [both, { text: "" }] }]);
+  await pi.prompt("/talkman");
+  await pi.prompt("say hello and begin");
+  writeFileSync(join(cwd, "src/button.jsx"), "changed by hand\n");
+  const reset = await pi.prompt("/reset");
+  assert.equal(read("src/page.jsx"), PAGE);
+  assert.equal(read("src/button.jsx"), "changed by hand\n");
+  assert.deepEqual(notices(reset.records), ["Put everything back as it was at the start: src/page.jsx. Left src/button.jsx alone: it was changed since."]);
+});
+
+test("after a reset, the model is told at its next turn that every change went back", async () => {
+  const { pi } = await project([
+    { says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "" }] },
+    { says: "what now", then: [{ text: "nothing" }] },
+  ]);
+  await pi.prompt("/talkman");
+  await pi.prompt("say hello");
+  await pi.prompt("/reset");
+  await pi.prompt("what now");
+  const told = pi.requests()[1].messages.filter((message) => message.role === "user").map(wordsOf).filter((words) => /took back every change you made/.test(words));
+  assert.equal(told.length, 1);
+  assert.match(told[0], /as they were at the start: src\/page\.jsx\./);
+});
+
+test("/reset while a run is under way stops it, and puts back what it wrote with every change before it", async () => {
+  const { pi, read } = await project(
+    [
+      { says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "" }] },
+      { says: "and begin", then: [{ calls: [edit("src/button.jsx", "Start", "Begin"), { name: "read", arguments: { path: "src/page.jsx" } }] }, { edit: { path: "src/page.jsx", oldText: "Hello", newText: "Hi" } }, { text: "" }] },
+    ],
+    { delay: 400 },
+  );
+  await pi.prompt("/talkman");
+  await pi.prompt("say hello");
+  const wrote = pi.until((record) => record.type === "tool_execution_end" && record.toolName === "edit");
+  const running = pi.prompt("and begin");
+  await wrote;
+  assert.match(read("src/button.jsx"), /Begin/);
+  const reset = await pi.prompt("/reset");
+  await running;
+  assert.equal(read("src/page.jsx"), PAGE);
+  assert.equal(read("src/button.jsx"), BUTTON);
+  assert.deepEqual(notices(reset.records).slice(-1), ["Put everything back as it was at the start: src/page.jsx and src/button.jsx."]);
+});
+
+test("/reset while a run has written nothing stops it, and still puts back the changes before it", async () => {
+  const { pi, read } = await project(
+    [
+      { says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "" }] },
+      { says: "and begin", then: [{ edit: { path: "src/button.jsx", oldText: "Start", newText: "Begin" } }, { text: "" }] },
+    ],
+    { delay: 300 },
+  );
+  await pi.prompt("/talkman");
+  await pi.prompt("say hello");
+  const began = pi.until((record) => record.type === "agent_start");
+  const running = pi.prompt("and begin");
+  await began;
+  const reset = await pi.prompt("/reset");
+  await running;
+  assert.deepEqual(notices(reset.records).slice(-1), ["Put everything back as it was at the start: src/page.jsx."]);
+  assert.equal(read("src/page.jsx"), PAGE);
+  assert.equal(read("src/button.jsx"), BUTTON);
+});
+
+test("the model resets with the reset tool when asked to start over, and one /undo brings it back", async () => {
+  const { pi, read } = await project([
+    { says: "say hello", then: [{ edit: { path: "src/page.jsx", oldText: "Welcome", newText: "Hello" } }, { text: "" }] },
+    { says: "and begin", then: [{ edit: { path: "src/button.jsx", oldText: "Start", newText: "Begin" } }, { text: "" }] },
+    { says: "start over", then: [{ calls: [{ name: "reset", arguments: {} }] }, { text: "" }] },
+  ]);
+  await pi.prompt("/talkman");
+  await pi.prompt("say hello");
+  await pi.prompt("and begin");
+  const back = await pi.prompt("start over");
+  assert.equal(read("src/page.jsx"), PAGE);
+  assert.equal(read("src/button.jsx"), BUTTON);
+  assert.deepEqual(notices(back.records), ["Put everything back as it was at the start: src/page.jsx and src/button.jsx."]);
+  await pi.prompt("/undo");
+  assert.match(read("src/page.jsx"), /Hello/);
+  assert.match(read("src/button.jsx"), /Begin/);
 });
 
 test("a file named with another kind of space is the file that is kept", async () => {

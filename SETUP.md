@@ -63,7 +63,7 @@ The app needs a dev server that redraws the page when a file changes, as Next.js
 talkman
 ```
 
-The last line in the terminal should name your page and say `voice · listening`. The first time, macOS asks whether the terminal may use the microphone.
+The last line in the terminal should name your page and say `voice · off`: Talkman does not listen until you turn the microphone on. Click the microphone on the toolbar, press M on the page, or type `/voice` in the terminal, and it says `voice · listening`. It is off again each time Talkman starts. The first time it is on, macOS asks whether the terminal may use the microphone.
 
 3. Say what you want, or type it in the terminal.
 
@@ -75,10 +75,10 @@ Talkman's toolbar is at the bottom of the page: move the pointer to the bottom e
 | --- | --- |
 | Ask | Speak, or type in the terminal. Each thing asked is one undo step. |
 | Point | Hold the left Option key over the page, or press I. A click locks one thing or several. Then say "this" or "these". |
-| Draw | P is a pencil, T types a note on the page, C leaves a comment. Enter sends them. |
+| Draw | D draws on the page, in black on light and white on dark, T types a note on the page, C leaves a comment. Enter sends them. |
 | Undo, redo | Command Z and Shift Command Z on the page, or `/undo` and `/redo` in the terminal. |
 | See what it is doing | Press L, or click the light on the toolbar. Grey is ready, blue is hearing you, amber is working, green is done. |
-| Mute | M, or the microphone on the toolbar. |
+| Microphone | Off when Talkman starts. M, the microphone on the toolbar, or `/voice` turns it on and off. |
 | Stop | Escape stops what Talkman is doing. Escape again puts Talkman away. |
 
 The toolbar's More menu has every tool, a pin for each, and the toolbar's theme.
@@ -103,9 +103,9 @@ sh ~/code/talkman/install.sh check
 | --- | --- |
 | No toolbar on the page | Reload the page. Check the tag is in the page, and that `talkman` was started in the app's folder, where the dev server was started. |
 | The file changes but the page does not | The app is not on a dev server that redraws. Use the app's own dev script. |
-| It does not hear you | Type `/voice` in the terminal. Allow the terminal in System Settings, Privacy & Security, Microphone. If pi names a setup command, run it. |
+| It does not hear you | The microphone is off when Talkman starts: click it on the toolbar, or type `/voice` in the terminal. Allow the terminal in System Settings, Privacy & Security, Microphone. If pi names a setup command, run it. |
 | The same words arrive twice | Computer audio is on and the microphone hears the speakers. Use headphones, or switch it off in the menu beside the microphone. |
-| The terminal says `voice · listening elsewhere` | Another Talkman is running and has the hearing. Click this page, or type in this terminal. |
+| The terminal says `voice · paused · another Talkman hears` | Another Talkman is running and has the hearing. Click this page, or type in this terminal. |
 
 ## What it does not do yet
 

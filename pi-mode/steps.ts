@@ -2,7 +2,8 @@
 //
 // It knows nothing of pi. A run "touches" each file before writing it, so what the file held is kept; when
 // the run ends, the files that now differ are the step. Undo and redo move whole steps, and never write
-// over a file that something else has changed since.
+// over a file that something else has changed since. A reset puts every file back as it was before the first
+// step, and is itself one step, so that one undo takes it back.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -12,7 +13,7 @@ export type Step = { changes: Change[] };
 /** What is written down as it happens, so the history can be rebuilt. */
 export type Entry = { kind: "step"; step: Step } | { kind: "undo" } | { kind: "redo" };
 /**
- * What an undo or redo did: the files put back, and the ones left alone because they were changed since.
+ * What an undo, a redo or a reset did: the files put back, and the ones left alone because they were changed since.
  * `moved` is whether any file was put back. The history moves past the step either way, so a step whose
  * files were all changed by hand does not stand in the way of the one before it.
  */
@@ -117,6 +118,61 @@ export class History {
     this.at += 1;
     this.record({ kind: "redo" });
     return moved;
+  }
+
+  /** There is a change in the files that a reset would take back. */
+  get canReset() {
+    return this.since(0).some((change) => change.before !== change.after);
+  }
+
+  /**
+   * Puts every file back as it was before the first change now in the files, in one go. The reset is itself
+   * one new step, so one undo brings every change back. A file changed since Talkman last wrote it is left
+   * alone, and is not part of the reset. `null` when there is nothing to reset. A run still writing is ended first.
+   */
+  reset(): Moved | null {
+    if (this.writing) this.end();
+    return this.back(0);
+  }
+
+  /**
+   * Each file the steps from `from` up to where the history is changed: what it held before the first of
+   * them, and what the last of them left in it.
+   */
+  private since(from: number): Change[] {
+    const net = new Map<string, Change>();
+    for (const step of this.steps.slice(from, this.at)) {
+      for (const change of step.changes) {
+        const was = net.get(change.path);
+        net.set(change.path, { path: change.path, before: was ? was.before : change.before, after: change.after });
+      }
+    }
+    return [...net.values()];
+  }
+
+  /** Puts the files back as they were before step `from`, as one new step. */
+  private back(from: number): Moved | null {
+    const restored: string[] = [];
+    const left: string[] = [];
+    const changes: Change[] = [];
+    for (const change of this.since(from)) {
+      if (change.before === change.after) continue;
+      if (this.files.read(change.path) !== change.after) {
+        left.push(change.path);
+        continue;
+      }
+      if (change.before === null) this.files.remove(change.path);
+      else this.files.write(change.path, change.before);
+      changes.push({ path: change.path, before: change.after, after: change.before });
+      restored.push(change.path);
+    }
+    if (!restored.length && !left.length) return null;
+    if (changes.length) {
+      const step = { changes };
+      this.add(step);
+      this.record({ kind: "step", step });
+    }
+    return { moved: restored.length > 0, restored, left };
   }
 
   /** Each file that is still as the step left it goes to the other side of the step. */

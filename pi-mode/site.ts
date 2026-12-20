@@ -11,8 +11,8 @@
 // the model to find what to change in.
 //
 // This file knows nothing of pi, of the channel, or of a page.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, watch, writeFileSync } from "node:fs";
-import { dirname, join, sep } from "node:path";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { talkmanHome } from "./home.ts";
 
@@ -63,6 +63,57 @@ const readOr = (path: string, or: string) => {
     return or;
   }
 };
+
+/**
+ * The first line of the notes, as each Talkman has written it: what says that a notes file is Talkman's own
+ * and not someone else's. The newest last. A heading given to the notes is added here, never put in place of one.
+ */
+export const NOTES_HEADINGS = ["# Talkman on a live website", "# Talkman on a live website: notes for the model"];
+
+/**
+ * Takes away the notes in a folder when they are Talkman's own, by their first line, and leaves any other file
+ * of that name alone. pi gives the model the notes of every folder above the one it runs in, with where each
+ * is: notes left in the sites' folder from before tabs, beside the site folders of then, lead a tab's model to
+ * those folders in place of its own.
+ */
+export function removeOwnNotes(dir: string): boolean {
+  const file = join(dir, "AGENTS.md");
+  const first = readOr(file, "").split("\n")[0].replace(/\r$/, "");
+  if (!NOTES_HEADINGS.includes(first)) return false;
+  rmSync(file, { force: true });
+  return true;
+}
+
+/**
+ * Where a path truly is, once every link on the way is followed, for a file that may not be there yet: the
+ * nearest folder that is there, truly, and the rest of the path after it. Null for a link that leads nowhere,
+ * as where writing through it would go cannot be known.
+ */
+function trulyAt(path: string): string | null {
+  let at = resolve(path);
+  const rest: string[] = [];
+  for (;;) {
+    try {
+      return join(realpathSync(at), ...rest);
+    } catch {
+      try {
+        if (lstatSync(at).isSymbolicLink()) return null;
+      } catch {}
+      const up = dirname(at);
+      if (up === at) return null;
+      rest.unshift(basename(at));
+      at = up;
+    }
+  }
+}
+
+/** Whether a file is inside a folder, where each truly is: a link out of it, or `..`, is not inside. The folder itself is not. */
+export function inside(file: string, dir: string): boolean {
+  const [truly, folder] = [trulyAt(file), trulyAt(dir)];
+  if (!truly || !folder) return false;
+  const path = relative(folder, truly);
+  return path !== "" && path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
+}
 
 /** The sites in one folder. */
 export class Sites {

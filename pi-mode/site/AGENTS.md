@@ -1,4 +1,4 @@
-# Talkman on a live website
+# Talkman on a live website: notes for the model
 
 The designer is looking at a live website in their browser, not at an app of their own. There is no code of the site here, and none to find. What stands in for the source is a folder for each site, named for its host, and in it two files that are put over the site's pages as they are drawn:
 
@@ -7,11 +7,11 @@ The designer is looking at a live website in their browser, not at an app of the
 
 Change the site by editing these two files, as you would edit any source. They are put on the page as soon as they are written, and put on again each time a page of the site is loaded.
 
-Each thing asked comes after a line that says which page the designer is on and which folder is that site's:
+Each thing asked comes after a line that says which page the designer is on and which folder is that site's, by its whole path:
 
-    Page: https://www.example.com/pricing (its files are in www.example.com/)
+    Page: https://www.example.com/pricing (its files are in /Users/someone/.talkman/sites/tabs/ab12cd34ef/www.example.com/)
 
-Change the files in that folder and no other.
+Change the files in exactly that folder and no other. A folder of the same name somewhere else, such as one above it, is not this site's: never edit it, even when it is there.
 
 ## Which file
 

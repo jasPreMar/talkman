@@ -30,6 +30,8 @@ export async function prepare(script, { dir } = {}) {
     // No model to hear with is there, so the hearing says so and goes no further, on any machine.
     TALKMAN_VOICE_MODEL: join(root, "no-model"),
     TALKMAN_VOICE_PORT: undefined,
+    // Listening starts with the mode, as it did before the microphone was off at each start.
+    TALKMAN_VOICE_START: "on",
   };
   return { root, sites: join(root, "sites"), env, args: ["--provider", "standin", "--model", "scripted"], model, home };
 }

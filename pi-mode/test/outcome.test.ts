@@ -112,3 +112,19 @@ test("a file of it that was changed since is said to be left alone", () => {
 test("when nothing was left half drawn there is nothing to say", () => {
   assert.equal(recovered({ back: [], left: [] }, cwd), "");
 });
+
+test("a reset names the files it put back as they were at the start, and any it left alone", () => {
+  assert.equal(went("reset", null, cwd), "Nothing to reset.");
+  assert.equal(went("reset", { moved: true, restored: ["/work/app/a.tsx", "/work/app/b.css"], left: [] }, cwd), "Put everything back as it was at the start: a.tsx and b.css.");
+  assert.equal(went("reset", { moved: true, restored: ["/work/app/a.tsx"], left: ["/work/app/b.css"] }, cwd), "Put everything back as it was at the start: a.tsx. Left b.css alone: it was changed since.");
+  assert.equal(went("reset", { moved: false, restored: [], left: ["/work/app/a.tsx"] }, cwd), "Nothing was reset. Left a.tsx alone: it was changed since.");
+});
+
+test("the model is told that a reset took back every change, and to read before editing", () => {
+  const told = note("reset", { moved: true, restored: ["/work/app/a.tsx", "/work/app/b.css"], left: ["/work/app/c.css"] }, cwd);
+  assert.match(told, /took back every change you made/);
+  assert.match(told, /as they were at the start: a\.tsx, b\.css\./);
+  assert.match(told, /c\.css was left as it is/);
+  assert.match(told, /Do not make those changes again unless they ask/);
+  assert.match(told, /Read a file again before you edit it/);
+});

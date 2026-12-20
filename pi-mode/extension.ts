@@ -18,12 +18,12 @@ import { createEditToolDefinition, createReadToolDefinition, createWriteToolDefi
 import { constants, readFileSync, writeFileSync } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { Type } from "typebox";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { ended, note, recovered, went } from "./outcome.ts";
 import { settingsFile } from "./keys.ts";
 import { usedOf } from "./usage.ts";
-import { Channel, type Drawing, PORT, type Said } from "./page.ts";
-import { type Comment, describeComments, describeMarks, type Mark } from "./pointed.ts";
+import { Channel, type Drawing, type Picture, PORT, type Said } from "./page.ts";
+import { type Comment, describeComments, describeMarks, describeShapes, type Mark, type Shape } from "./pointed.ts";
 import { fileOf } from "./paths.ts";
 import { rangesOf } from "./lines.ts";
 import { lineTools } from "./linetools.ts";
@@ -32,7 +32,7 @@ import { changed, found, pathOf } from "./where.ts";
 import { RULES, RULES_BY_LINE } from "./rules.ts";
 import { quiet } from "./quiet.ts";
 import { runningDir } from "./running.ts";
-import { copyNotes, sitesDir } from "./site.ts";
+import { copyNotes, inside, sitesDir } from "./site.ts";
 import { disk, type Entry, History, type Step } from "./steps.ts";
 import { Records } from "./stream/record.ts";
 import { type Early, Speculator } from "./stream/speculate.ts";
@@ -43,7 +43,7 @@ import { asked as askedFor, type Choice, choicesFrom, offered } from "./picker.t
 
 /** What the model may use while the mode is on: reading, searching, editing, and going back. */
 const READ_AND_EDIT = ["read", "grep", "find", "edit", "write"];
-const BACK = ["undo", "redo"];
+const BACK = ["undo", "redo", "reset"];
 /** pi's own, for when what was active before the mode is not known. */
 const USUAL = ["read", "bash", "edit", "write"];
 const WRITES = new Set(["edit", "write"]);
@@ -190,8 +190,8 @@ export default function talkman(pi: ExtensionAPI): void {
       // Pointing may be switched from the page or from another tool: pi shows how it stands either way.
       if (said.type === "point") ui?.setStatus(POINT_STATUS, said.on ? "pointing" : undefined);
       if (said.type === "keys" && Array.isArray(said.keys) && ui) notice(ui, `Hold to point: ${(said.keys as string[][]).map((one) => one.join(" + ")).join(", or ")}. Saved.`, "info");
-      // A page may ask for the last change to be taken back or put back, as `/undo` and `/redo` do.
-      if ((said.type === "undo" || said.type === "redo") && on && last) void go(said.type, last);
+      // A page may ask for the last change to be taken back or put back, or for every change to be, as `/undo`, `/redo` and `/reset` do.
+      if ((said.type === "undo" || said.type === "redo" || said.type === "reset") && on && last) void go(said.type, last);
       // A page may pick the model, from those offered.
       if (said.type === "model" && on && last) void pick(said.id, last).catch((error) => ui?.notify(`The model could not be changed: ${error}`, "warning"));
       // A page may send what was drawn on it with the pencil.
@@ -226,13 +226,22 @@ export default function talkman(pi: ExtensionAPI): void {
     }, { keysFile: settingsFile(), running: { dir: runningDir(), cwd: process.cwd() }, ...(SITE ? { site: { dir: sitesDir() } } : {}) });
   // The notes that tell the model what a site's files are, where pi finds a project's notes.
   if (SITE) copyNotes(sitesDir());
-  /** In site mode, the line that says which page the designer is on and where its site's files are, or null while none has said. */
-  function pageLine(): string | null {
+  /** In site mode, the folder of the site of the page the designer is on, by its whole path, or null while no page has said. */
+  function siteFolder(): string | null {
     const page = SITE ? channel.sitePage : null;
-    if (!page) return null;
-    const folder = relative(process.cwd(), join(sitesDir(), page.folder)) || ".";
-    return `Page: ${page.url} (its files are in ${folder}/)`;
+    return page ? resolve(sitesDir(), page.folder) : null;
   }
+  /**
+   * In site mode, the line that says which page the designer is on and where its site's files are, or null
+   * while none has said. The folder is named by its whole path: pi shows the model notes from the folders
+   * above this one too, and a folder of the same name may be beside them, from before.
+   */
+  function pageLine(): string | null {
+    const folder = siteFolder();
+    return folder ? `Page: ${channel.sitePage!.url} (its files are in ${folder}/)` : null;
+  }
+  /** In site mode, whether a write to this file is refused: it is not in the sites' folder. */
+  const outside = (file: string) => SITE && !inside(file, sitesDir());
   /**
    * What the mode says in the terminal is also a line of the page's status panel: whoever looks only at the
    * page sees it there. What says how a run ended is not said here, but as an outcome.
@@ -256,8 +265,9 @@ export default function talkman(pi: ExtensionAPI): void {
     if (now !== heardAs && (hears || heardAs)) channel.log("notice", now);
     heardAs = now;
   });
-  /** What a page is told of whether a change can be put back. */
+  /** What a page is told of whether a change can be put back, and whether there is any change to reset. */
   const redo = () => (history.canRedo ? (true as const) : undefined);
+  const reset = () => (history.canReset ? (true as const) : undefined);
 
   pi.registerFlag("talkman", { description: "Start in Talkman mode", type: "boolean", default: false });
 
@@ -429,7 +439,7 @@ export default function talkman(pi: ExtensionAPI): void {
   /** The mode's line in pi's footer. A line that says what happened is also told to the page. */
   const show = (ctx: ExtensionContext, line?: string) => {
     ctx.ui.setStatus(STATUS, on ? (line ? `talkman · ${line}` : "talkman") : undefined);
-    if (on && line) channel.tell({ line, redo: redo() });
+    if (on && line) channel.tell({ line, redo: redo(), reset: reset() });
   };
 
   /** Tells other extensions the mode was switched, and waits for what they do about it. */
@@ -501,7 +511,7 @@ export default function talkman(pi: ExtensionAPI): void {
       }
     }
     history = new History(disk, entries, (entry) => pi.appendEntry(HISTORY, entry));
-    channel.tell({ redo: redo() });
+    channel.tell({ redo: redo(), reset: reset() });
     run = fresh();
     const flag = pi.getFlag("talkman") === true;
     // The flag is for the start of pi. After that the session says, so moving in its tree does not switch the mode back on.
@@ -575,23 +585,24 @@ export default function talkman(pi: ExtensionAPI): void {
     // The page is told the run is over and what it did at once, so it never sees one without the other.
     const said = step || !run.back;
     if (said || run.tried.size) channel.log("outcome", line, step && !failed.length ? { ok: true } : {});
-    channel.tell({ file: null, at: null, redo: redo(), ...(over ? { working: false } : {}), ...(said ? { line } : {}) });
+    channel.tell({ file: null, at: null, redo: redo(), reset: reset(), ...(over ? { working: false } : {}), ...(said ? { line } : {}) });
     if (said) show(ctx, line);
     run = fresh();
     return step;
   }
 
-  async function go(kind: "undo" | "redo", ctx: ExtensionContext) {
+  async function go(kind: "undo" | "redo" | "reset", ctx: ExtensionContext) {
     if (!ctx.isIdle()) {
-      // Only an undo, in the mode, stops a run: it takes back what that run wrote, and nothing before it.
-      if (kind !== "undo" || !on || !running) {
+      // Only an undo or a reset, in the mode, stops a run. An undo takes back what that run wrote, and nothing
+      // before it; a reset takes back that and every change before it.
+      if (kind === "redo" || !on || !running) {
         notice(ctx.ui, "pi is working. Try again when it has finished.", "warning");
         return;
       }
       const settled = new Promise<Step | null>((done) => settling.push(done));
       ctx.abort();
       const step = await Promise.race([settled, new Promise<null>((done) => setTimeout(() => done(null), STOP_WAIT_MS).unref())]);
-      if (!step) {
+      if (!step && kind === "undo") {
         const line = "Stopped before it changed anything.";
         ctx.ui.notify(line, "info");
         channel.log("outcome", line);
@@ -599,7 +610,7 @@ export default function talkman(pi: ExtensionAPI): void {
         return;
       }
     }
-    const moved = kind === "undo" ? history.undo() : history.redo();
+    const moved = kind === "undo" ? history.undo() : kind === "redo" ? history.redo() : history.reset();
     const line = went(kind, moved, ctx.cwd);
     ctx.ui.notify(line, moved?.moved ? "info" : "warning");
     channel.log("outcome", line, moved?.moved ? { ok: true } : {});
@@ -641,26 +652,40 @@ export default function talkman(pi: ExtensionAPI): void {
       notice(ctx.ui, `Press the keys to hold for pointing on the page, then Save there. Now: ${now}.`, "info");
     },
   });
-  // The pencil: a page sends a picture of itself with notes drawn on it, and what each note was drawn round
-  // or on. The model is given them as one message, and the drawing is itself what is asked. The picture goes
-  // only when there is one and the model in use is listed as taking pictures: what was drawn over, which says
-  // where each thing is written, goes either way.
-  const DRAWN_WITH = "Notes are drawn on the page in pink. Do what they ask.";
+  // The pencil: a page sends pictures of itself, with the notes drawn on it, without them, and the notes
+  // alone; where each stroke is; and what each note was drawn round or on. The model is given them as one
+  // message, and the drawing is itself what is asked. The pictures go only when there are some and the model
+  // in use is listed as taking pictures: where each stroke is, and what was drawn over, which says where each
+  // thing is written, go either way. Ink is white on what is dark and black on what is light, so
+  // its colour alone does not pick it out of the page: the page without it, and it alone, do.
+  const DRAWN_WITH = "Notes are drawn on the page by hand, in white on what is dark and black on what is light. Do what they ask.";
   const DRAWN_WITHOUT = "Notes were drawn on the page.";
+  /** The pictures of a drawing, in the order they are given, each with the words that say what it is. */
+  const PICTURES = [["picture", "the page with the notes"], ["clean", "the page without them"], ["ink", "the notes alone"]] as const;
+  /** The pictures of a drawing there are, in their order, and the line that says what they are. */
+  function picturesOf(sketch: Partial<Drawing>): { images: Picture[]; line: string | null } {
+    const there = PICTURES.filter(([name]) => sketch[name]);
+    const images = there.map(([name]) => sketch[name] as Picture);
+    const words = there.map(([, words]) => words);
+    const line = !words.length ? null : words.length === 1 ? `The picture is ${words[0]}.` : `Pictures, in order: ${words.join(", ")}.`;
+    return { images, line };
+  }
   /** The words of the drawing last given to pi: they are said to the panel here, and not again as something asked. */
   let drawnWords: string | null = null;
   function sendDrawing(said: Said, ctx: ExtensionContext) {
     const lines = describeMarks((said.marks ?? []) as Mark[]);
-    const given = said.picture as { data: string; mimeType: string } | null;
+    const shapes = describeShapes(((said.shapes ?? []) as Shape[]));
+    const given = picturesOf(said as Partial<Drawing>);
     const takes = ctx.model?.input?.includes("image") === true;
-    const picture = given && takes ? given : null;
-    if (!picture && !lines) return notice(ctx.ui, given ? "This model takes no pictures, and nothing on the page was drawn over. Nothing was sent." : "The picture could not be taken, and nothing on the page was drawn over. Nothing was sent.", "warning");
+    const { images, line } = takes ? given : { images: [], line: null };
+    const had = given.images.length > 0;
+    if (!images.length && !lines && !shapes) return notice(ctx.ui, had ? "This model takes no pictures, and nothing on the page was drawn over. Nothing was sent." : "The picture could not be taken, and nothing on the page was drawn over. Nothing was sent.", "warning");
     channel.log("asked", "Sent a drawing.");
-    if (!picture) notice(ctx.ui, `${given ? "This model takes no pictures." : "The picture could not be taken."} pi was told what was drawn over.`, "warning");
+    if (!images.length) notice(ctx.ui, `${had ? "This model takes no pictures." : "The picture could not be taken."} pi was told what was drawn over.`, "warning");
     for (const one of lines?.split("\n") ?? []) channel.log("pointed", one);
-    const words = [picture ? DRAWN_WITH : DRAWN_WITHOUT, ...(lines ? [lines] : [])].join("\n");
+    const words = [...(images.length ? [DRAWN_WITH, line!] : [DRAWN_WITHOUT]), ...(shapes ? [shapes] : []), ...(lines ? [lines] : [])].join("\n");
     drawnWords = words;
-    const content = picture ? [{ type: "text" as const, text: words }, { type: "image" as const, data: picture.data, mimeType: picture.mimeType }] : words;
+    const content = images.length ? [{ type: "text" as const, text: words }, ...images.map((one) => ({ type: "image" as const, data: one.data, mimeType: one.mimeType }))] : words;
     // While pi works, the drawing is what it does next.
     pi.sendUserMessage(content, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
   }
@@ -679,7 +704,7 @@ export default function talkman(pi: ExtensionAPI): void {
   // What is pointed at is put ahead of what is asked, typed or spoken, at the start of a run or within one.
   // Ink on the page goes with what is asked next, typed or spoken, as one message, and the page then rubs it
   // out: nobody has to press Send. What was drawn over goes always, the picture when the model takes pictures.
-  const ALONG_WITH = "Notes are drawn on the page in pink, and go with what is asked.";
+  const ALONG_WITH = "Notes are drawn on the page by hand, in white on what is dark and black on what is light, and go with what is asked.";
   const ALONG_WITHOUT = "Notes were drawn on the page, and go with what is asked.";
   /**
    * The drawing that last went with something asked, and those words. A voice that goes on speaking asks the
@@ -706,18 +731,22 @@ export default function talkman(pi: ExtensionAPI): void {
     if (!on || !words) return { action: "continue" as const };
     const sketch = await sketchFor(event.text.trim());
     const drawn = sketch ? describeMarks(sketch.marks) : null;
-    const picture = sketch?.picture && ctx.model?.input?.includes("image") === true ? sketch.picture : null;
-    if (sketch?.picture && !picture) notice(ctx.ui, "This model takes no pictures. pi was told what was drawn over.", "warning");
+    const shapes = sketch ? describeShapes(sketch.shapes ?? []) : null;
+    const given = sketch ? picturesOf(sketch) : { images: [], line: null };
+    const takes = ctx.model?.input?.includes("image") === true;
+    const { images, line: told } = takes ? given : { images: [], line: null };
+    if (given.images.length && !takes) notice(ctx.ui, "This model takes no pictures. pi was told what was drawn over.", "warning");
     const page = pageLine();
-    if (!page && !line && !drawn && !picture) return { action: "continue" as const };
+    if (!page && !line && !drawn && !shapes && !images.length) return { action: "continue" as const };
     for (const one of [...(line?.split("\n") ?? []), ...(drawn?.split("\n") ?? [])]) channel.log("pointed", one);
-    const along = drawn || picture ? [picture ? ALONG_WITH : ALONG_WITHOUT, ...(drawn ? [drawn] : [])] : [];
+    const along = drawn || shapes || images.length ? [...(images.length ? [ALONG_WITH, told!] : [ALONG_WITHOUT]), ...(shapes ? [shapes] : []), ...(drawn ? [drawn] : [])] : [];
     const text = [...(page ? [page] : []), ...(line ? [line] : []), ...along, event.text].join("\n");
-    return { action: "transform" as const, text, ...(picture ? { images: [...(event.images ?? []), { type: "image" as const, data: picture.data, mimeType: picture.mimeType }] } : {}) };
+    return { action: "transform" as const, text, ...(images.length ? { images: [...(event.images ?? []), ...images.map((one) => ({ type: "image" as const, data: one.data, mimeType: one.mimeType }))] } : {}) };
   });
 
   pi.registerCommand("undo", { description: "Take back the last change Talkman mode made, without asking the model", handler: async (_args, ctx) => go("undo", ctx) });
   pi.registerCommand("redo", { description: "Put back the change last taken back, without asking the model", handler: async (_args, ctx) => go("redo", ctx) });
+  pi.registerCommand("reset", { description: "Put every file back as it was before Talkman mode's first change, in one step that /undo takes back", handler: async (_args, ctx) => go("reset", ctx) });
   pi.registerShortcut("alt+z", { description: "Take back the last change (Talkman mode)", handler: async (ctx) => go("undo", ctx) });
   pi.registerShortcut("alt+shift+z", { description: "Put the change back (Talkman mode)", handler: async (ctx) => go("redo", ctx) });
 
@@ -786,17 +815,27 @@ export default function talkman(pi: ExtensionAPI): void {
   }
 
   // The model goes back with a tool, so that going back is one undo and never old code typed in again.
-  for (const kind of ["undo", "redo"] as const) {
+  const TOOL_WORDS = {
+    undo: ["Undo", "Take back the last change made to the files, whole, as it was before that change.", "Take back the last change to the files"],
+    redo: ["Redo", "Put back the change that was last taken back.", "Put back the change last taken back"],
+    reset: [
+      "Reset",
+      "Put every file back as it was before the first change, taking back every change at once. Only when asked to start over or to take everything back; to take back one change, use undo.",
+      "Take back every change, only when asked to start over",
+    ],
+  } as const;
+  for (const kind of ["undo", "redo", "reset"] as const) {
+    const [label, description, promptSnippet] = TOOL_WORDS[kind];
     pi.registerTool({
       name: kind,
-      label: kind === "undo" ? "Undo" : "Redo",
-      description: kind === "undo" ? "Take back the last change made to the files, whole, as it was before that change." : "Put back the change that was last taken back.",
-      promptSnippet: kind === "undo" ? "Take back the last change to the files" : "Put back the change last taken back",
+      label,
+      description,
+      promptSnippet,
       defaultActive: false,
       parameters: Type.Object({}),
       async execute(_id, _params, _signal, _onUpdate, ctx) {
         if (history.writing) throw new Error(`You have already edited files in this reply, so ${kind} cannot be used now. Put them right with the edit tool.`);
-        const moved = kind === "undo" ? history.undo() : history.redo();
+        const moved = kind === "undo" ? history.undo() : kind === "redo" ? history.redo() : history.reset();
         const line = went(kind, moved, ctx.cwd);
         run.back = true;
         ctx.ui.notify(line, moved?.moved ? "info" : "warning");
@@ -852,7 +891,9 @@ export default function talkman(pi: ExtensionAPI): void {
       notice(ctx.ui, "No page that has Talkman's tag is open, so changes are not drawn while they are typed.", "warning");
     }
     const path = pathOf(call.arguments, typed.type === "toolcall_end");
-    const file = path ? fileOf(path, ctx.cwd) : "";
+    const given = path ? fileOf(path, ctx.cwd) : "";
+    // A write outside the sites' folder is refused, so nothing of it is shown.
+    const file = given && outside(given) ? "" : given;
     // Once something of the change is drawn, the page has been told the lines as they are drawn.
     if (file && !early?.showing(file)) point(file, ctx.cwd, call.arguments);
   });
@@ -871,11 +912,14 @@ export default function talkman(pi: ExtensionAPI): void {
   });
 
   // Before a write: keep what the file holds. The path is made whole, so pi writes exactly the file that was kept.
+  // In site mode a write anywhere but the sites' folder is refused, with where to make it. It fails as an edit
+  // that could not be made does, so the run is carried on and the model makes it there.
   pi.on("tool_call", async (event, ctx) => {
     if (!on || !WRITES.has(event.toolName)) return undefined;
     const input = event.input as { path?: unknown };
     if (typeof input.path !== "string" || !input.path) return undefined;
     const file = fileOf(input.path, ctx.cwd);
+    if (outside(file)) return { block: true, reason: `This is outside the site's folder. A site's files are in ${siteFolder() ?? resolve(sitesDir())}/: make the change there.` };
     input.path = file;
     // What is kept is the file as it truly is, not as it is drawn.
     history.touch(file, truly(file));
@@ -887,7 +931,10 @@ export default function talkman(pi: ExtensionAPI): void {
     if (on) began(event.toolName, event.args, ctx.cwd);
     if (!on || !WRITES.has(event.toolName)) return;
     const path = (event.args as { path?: unknown } | undefined)?.path;
-    const file = typeof path === "string" && path ? fileOf(path, ctx.cwd) : "";
+    const given = typeof path === "string" && path ? fileOf(path, ctx.cwd) : "";
+    // One refused for being outside the sites' folder is as one that had no file: no file of the site's was
+    // touched, and an edit made after it answers for it.
+    const file = given && outside(given) ? "" : given;
     run.calls.set(event.toolCallId, file);
     if (file && !early?.showing(file)) point(file, ctx.cwd, event.args);
   });

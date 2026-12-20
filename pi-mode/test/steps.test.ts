@@ -222,3 +222,119 @@ test("it says whether a change can be put back: only after one is taken back, an
   run(history, held, { "/a": "a3" });
   assert.equal(history.canRedo, false);
 });
+
+test("reset puts every file back as it was before the first change, in one go: changed, made and removed", () => {
+  const { held, files } = memory({ "/a": "a1", "/b": "b1", "/gone": "kept" });
+  const history = new History(files);
+  run(history, held, { "/a": "a2", "/new": "made" });
+  run(history, held, { "/a": "a3", "/b": "b2" });
+  history.touch("/gone");
+  held.delete("/gone");
+  history.end();
+  assert.equal(history.canReset, true);
+  assert.deepEqual(history.reset(), { moved: true, restored: ["/a", "/new", "/b", "/gone"], left: [] });
+  assert.deepEqual(Object.fromEntries(held), { "/a": "a1", "/b": "b1", "/gone": "kept" });
+  assert.equal(history.canReset, false);
+});
+
+test("reset is one step: one undo brings every change back, and redo resets again", () => {
+  const { held, files } = memory({ "/a": "a1", "/b": "b1" });
+  const history = new History(files);
+  run(history, held, { "/a": "a2", "/new": "made" });
+  run(history, held, { "/a": "a3", "/b": "b2" });
+  history.reset();
+  assert.deepEqual(history.undo(), { moved: true, restored: ["/a", "/new", "/b"], left: [] });
+  assert.deepEqual(Object.fromEntries(held), { "/a": "a3", "/b": "b2", "/new": "made" });
+  assert.equal(history.canReset, true);
+  assert.deepEqual(history.redo(), { moved: true, restored: ["/a", "/new", "/b"], left: [] });
+  assert.deepEqual(Object.fromEntries(held), { "/a": "a1", "/b": "b1" });
+  // Undo twice more after the reset is undone walks the changes back one at a time, as before it.
+  history.undo();
+  history.undo();
+  assert.deepEqual(Object.fromEntries(held), { "/a": "a2", "/b": "b1", "/new": "made" });
+});
+
+test("reset leaves alone a file changed since Talkman last wrote it, and that file is not part of the reset", () => {
+  const { held, files } = memory({ "/a": "a1", "/b": "b1" });
+  const history = new History(files);
+  run(history, held, { "/a": "a2" });
+  run(history, held, { "/b": "b2" });
+  held.set("/b", "someone else's");
+  assert.deepEqual(history.reset(), { moved: true, restored: ["/a"], left: ["/b"] });
+  assert.deepEqual(Object.fromEntries(held), { "/a": "a1", "/b": "someone else's" });
+  // The undo of the reset puts back /a alone: /b was never part of it.
+  assert.deepEqual(history.undo(), { moved: true, restored: ["/a"], left: [] });
+  assert.equal(held.get("/b"), "someone else's");
+});
+
+test("reset with every file changed since writes nothing and adds no step", () => {
+  const { held, files } = memory({ "/a": "a1" });
+  const history = new History(files);
+  run(history, held, { "/a": "a2" });
+  held.set("/a", "someone else's");
+  assert.deepEqual(history.reset(), { moved: false, restored: [], left: ["/a"] });
+  assert.equal(held.get("/a"), "someone else's");
+  // What is undone next is still the change itself, which leaves the file alone too.
+  assert.deepEqual(history.undo(), { moved: false, restored: [], left: ["/a"] });
+});
+
+test("with nothing to reset, reset is null and adds nothing", () => {
+  const { held, files } = memory({ "/a": "a1" });
+  const recorded: Entry[] = [];
+  const history = new History(files, [], (entry) => recorded.push(entry));
+  assert.equal(history.canReset, false);
+  assert.equal(history.reset(), null);
+  // A file changed and changed back is no change to reset.
+  run(history, held, { "/a": "a2" });
+  run(history, held, { "/a": "a1" });
+  assert.equal(history.canReset, false);
+  assert.equal(history.reset(), null);
+  assert.deepEqual(recorded.map((entry) => entry.kind), ["step", "step"]);
+  // Every change taken back: nothing is left to reset.
+  history.undo();
+  history.undo();
+  assert.equal(history.canReset, false);
+  assert.equal(history.reset(), null);
+});
+
+test("reset goes back over the changes in the files only, and ends what could be redone", () => {
+  const { held, files } = memory({ "/a": "a1", "/b": "b1" });
+  const history = new History(files);
+  run(history, held, { "/a": "a2" });
+  run(history, held, { "/b": "b2" });
+  history.undo();
+  assert.deepEqual(history.reset(), { moved: true, restored: ["/a"], left: [] });
+  assert.deepEqual(Object.fromEntries(held), { "/a": "a1", "/b": "b1" });
+  assert.equal(history.canRedo, false);
+  assert.equal(history.redo(), null);
+});
+
+test("a reset while a run is writing ends the run first, and puts back what it wrote too", () => {
+  const { held, files } = memory({ "/a": "a1", "/b": "b1" });
+  const history = new History(files);
+  run(history, held, { "/a": "a2" });
+  history.touch("/b");
+  held.set("/b", "half done");
+  assert.deepEqual(history.reset(), { moved: true, restored: ["/a", "/b"], left: [] });
+  assert.deepEqual(Object.fromEntries(held), { "/a": "a1", "/b": "b1" });
+  assert.equal(history.writing, false);
+});
+
+test("a reset is recorded as a step, so a history rebuilt from what it recorded is at the same place", () => {
+  const { held, files } = memory({ "/a": "a1" });
+  const recorded: Entry[] = [];
+  const history = new History(files, [], (entry) => recorded.push(entry));
+  run(history, held, { "/a": "a2", "/new": "made" });
+  run(history, held, { "/a": "a3" });
+  history.reset();
+  assert.deepEqual(recorded.map((entry) => entry.kind), ["step", "step", "step"]);
+
+  const again = new History(files, recorded);
+  assert.equal(again.canReset, false);
+  assert.deepEqual(again.undo(), { moved: true, restored: ["/a", "/new"], left: [] });
+  assert.deepEqual(Object.fromEntries(held), { "/a": "a3", "/new": "made" });
+  assert.equal(again.canReset, true);
+  again.undo();
+  again.undo();
+  assert.deepEqual(Object.fromEntries(held), { "/a": "a1" });
+});
