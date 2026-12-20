@@ -1079,7 +1079,7 @@
       <span class="tools" role="radiogroup" aria-label="Tool">
         <span class="group"><button type="button" role="radio" data-tool="point" aria-label="Point" aria-checked="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="fills" d="M4 3l7 17 2.5-7.5L21 10z" /></svg></button></span>
         <span class="group"><button type="button" role="radio" data-tool="inspect" aria-label="Inspect" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="fills" d="M12.034 12.681a.498.498 0 0 1 .647-.647l9 3.5a.5.5 0 0 1-.033.943l-3.444 1.068a1 1 0 0 0-.66.66l-1.067 3.443a.5.5 0 0 1-.943.033z" /><path d="M21 11V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6" /></svg></button></span>
-        <span class="group"><button type="button" role="radio" data-tool="pencil" aria-label="Pencil" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="fills" d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg></button></span>
+        <span class="group"><button type="button" role="radio" data-tool="pencil" aria-label="Draw" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="fills" d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg></button></span>
         <span class="group"><button type="button" role="radio" data-tool="text" aria-label="Text" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16" /><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" /><path d="M9 20h6" /></svg></button></span>
         <span class="group"><button type="button" role="radio" data-tool="comment" aria-label="Comment" aria-checked="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="fills" d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" /></svg></button></span>
       </span>
@@ -1718,7 +1718,7 @@
   // The shortcuts. Each is a key by itself, known by the key's place on the keyboard. They are Talkman's only
   // while pi is there, and never while something of the page's is typed into: there every key is the field's.
   // Undo and redo are the keys they are everywhere.
-  const SHORTCUTS = { KeyV: "point", KeyI: "inspect", KeyP: "pencil", KeyT: "text", KeyC: "comment", Period: "more", KeyM: "voice", KeyH: "computer", KeyL: "panel" };
+  const SHORTCUTS = { KeyV: "point", KeyI: "inspect", KeyD: "pencil", KeyT: "text", KeyC: "comment", Period: "more", KeyM: "voice", KeyH: "computer", KeyL: "panel" };
   /** Whether a key was pressed in something of the page's that is typed into. */
   function typing(event) {
     const at = event.composedPath()[0];
@@ -2121,7 +2121,7 @@
   // Each tool has a tip above it: its name and its keys.
   const COMMAND = mac ? "⌘" : "Ctrl+";
   const SHIFT = mac ? "⇧" : "Shift+";
-  const HINTS = { point: ["Point", "V"], inspect: ["Inspect", "I"], pencil: ["Pencil", "P"], text: ["Text", "T"], comment: ["Comment", "C"], more: ["More", "."], voice: ["Microphone", "M"],
+  const HINTS = { point: ["Point", "V"], inspect: ["Inspect", "I"], pencil: ["Draw", "D"], text: ["Text", "T"], comment: ["Comment", "C"], more: ["More", "."], voice: ["Microphone", "M"],
     undo: ["Undo", `${COMMAND}Z`], redo: ["Redo", `${SHIFT}${COMMAND}Z`], end: ["Pause", "Esc"] };
   for (const [name, [words, keys]] of Object.entries(HINTS)) {
     // Undo and redo have no button on the toolbar: they are in the More panel, and have their keys.
@@ -2610,7 +2610,7 @@
    * How each is drawn: how wide, how solid, how much of the chalk skips the board, and the soft edge under it,
    * in the other colour, that keeps it seen on what is busy.
    */
-  const PENS = { chalk: { width: 7, alpha: 0.95, effect: 0.5, halo: "#000", haloAlpha: 0.18 }, marker: { width: 4.5, alpha: 1, effect: 0, halo: "#fff", haloAlpha: 0.35 } };
+  const PENS = { chalk: { width: 7, alpha: 0.95, effect: 0.45, halo: "#000", haloAlpha: 0.18 }, marker: { width: 4.5, alpha: 1, effect: 0, halo: "#fff", haloAlpha: 0.35 } };
   /** How soft that edge is, in the canvas's own pixels. */
   const HALO_BLUR = 3;
   /** The colour ink of a kind is drawn in, in the theme there is now. */
@@ -2648,6 +2648,18 @@
     trace(pen, points);
     pen.stroke();
     pen.globalAlpha = 1;
+    // The soft edge goes under what is drawn.
+    pen.globalCompositeOperation = "destination-over";
+    pen.shadowColor = look.halo;
+    pen.shadowBlur = HALO_BLUR;
+    pen.strokeStyle = look.halo;
+    pen.globalAlpha = look.haloAlpha;
+    trace(pen, points);
+    pen.stroke();
+    pen.shadowColor = "transparent";
+    pen.shadowBlur = 0;
+    pen.globalAlpha = 1;
+    // The flecks are rubbed out last, through the soft edge too: what shows in them is the page.
     if (look.effect) {
       const random = rng(seed);
       pen.globalCompositeOperation = "destination-out";
@@ -2661,14 +2673,6 @@
         }
       }
     }
-    // The soft edge goes under what is drawn.
-    pen.globalCompositeOperation = "destination-over";
-    pen.shadowColor = look.halo;
-    pen.shadowBlur = HALO_BLUR;
-    pen.strokeStyle = look.halo;
-    pen.globalAlpha = look.haloAlpha;
-    trace(pen, points);
-    pen.stroke();
     pen.restore();
   }
 

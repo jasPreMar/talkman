@@ -1474,13 +1474,13 @@ test("a letter by itself chooses a tool, and the page's own code is not given it
   await page.waitForFunction(() => window.__talkman.state?.pointing === true);
   assert.equal(channel.tool, "inspect");
   assert.equal((await toolbar(page)).on, "inspect");
-  await page.keyboard.press("KeyP");
+  await page.keyboard.press("KeyD");
   await page.waitForFunction(() => window.__talkman.state?.pencil === true);
   assert.equal(channel.tool, "pencil");
   await page.keyboard.press("KeyV");
   await page.waitForFunction(() => !window.__talkman.state?.pointing && !window.__talkman.state?.pencil);
   assert.equal(channel.tool, "point");
-  assert.equal((await page.evaluate(() => window.keys)).some((code) => ["KeyI", "KeyP", "KeyV"].includes(code)), false);
+  assert.equal((await page.evaluate(() => window.keys)).some((code) => ["KeyI", "KeyD", "KeyV"].includes(code)), false);
   // With Shift, Command or Control it is the page's own.
   await page.keyboard.press("Shift+KeyI");
   await page.keyboard.press("ControlOrMeta+KeyI");
@@ -1488,12 +1488,12 @@ test("a letter by itself chooses a tool, and the page's own code is not given it
   for (const field of ["#field", "#rich"]) {
     await page.focus(field);
     await page.keyboard.press("KeyI");
-    await page.keyboard.press("KeyP");
+    await page.keyboard.press("KeyD");
   }
   await page.waitForTimeout(200);
   assert.equal(channel.tool, "point");
-  assert.equal(await page.inputValue("#field"), "ip");
-  assert.deepEqual((await page.evaluate(() => window.keys)).filter((code) => code === "KeyI" || code === "KeyP"), ["KeyI", "KeyI", "KeyI", "KeyP", "KeyI", "KeyP"]);
+  assert.equal(await page.inputValue("#field"), "id");
+  assert.deepEqual((await page.evaluate(() => window.keys)).filter((code) => code === "KeyI" || code === "KeyD"), ["KeyI", "KeyI", "KeyI", "KeyD", "KeyI", "KeyD"]);
   await page.close();
 });
 
@@ -1653,7 +1653,7 @@ test("each tool has a tip with its name and its keys", { skip }, async () => {
   assert.deepEqual(tips, {
     point: ["Point", "V"],
     inspect: ["Inspect", "I"],
-    pencil: ["Pencil", "P"],
+    pencil: ["Draw", "D"],
     text: ["Text", "T"],
     comment: ["Comment", "C"],
     more: ["More", "."],
@@ -1923,10 +1923,10 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
     const tip = (item.closest(".row") ?? item).querySelector(".side");
     return { keys: tip.textContent, shows: getComputedStyle(tip).opacity === "1", left: tip.getBoundingClientRect().right <= bar.querySelector('.menu[data-menu="more"]').getBoundingClientRect().left };
   }`);
-  assert.deepEqual(await side("pencil"), { keys: "P", shows: false, left: true });
+  assert.deepEqual(await side("pencil"), { keys: "D", shows: false, left: true });
   await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="pencil"]').hover();
   await page.waitForTimeout(250);
-  assert.deepEqual(await side("pencil"), { keys: "P", shows: true, left: true });
+  assert.deepEqual(await side("pencil"), { keys: "D", shows: true, left: true });
   assert.match((await side("undo")).keys, /Z$/);
   await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="pencil"]').click();
   await page.waitForFunction(() => window.__talkman.state?.pencil === true);
@@ -2346,7 +2346,7 @@ test("put away, Talkman is one button that is always there: its X has turned to 
   assert.notDeepEqual(folded, open);
   // Its keys are the app's again.
   heard.length = 0;
-  await page.keyboard.press("KeyP");
+  await page.keyboard.press("KeyD");
   await page.keyboard.press("Escape");
   await page.waitForTimeout(150);
   assert.deepEqual(await page.evaluate(() => window.keys.length), 2);
@@ -2853,7 +2853,7 @@ async function groundPage(left, right = left) {
 test("the pencil is the third tool of the switch, with Option P, and the toolbar does not stay for it", { skip }, async () => {
   const page = await toolbarPage();
   assert.deepEqual((await toolbar(page)).tools.slice(0, 4), ["status", "point", "inspect", "pencil"]);
-  assert.match(await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('[data-tool="pencil"]').previousElementSibling.textContent), /^Pencil.*P$/);
+  assert.match(await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('[data-tool="pencil"]').previousElementSibling.textContent), /^Draw.*D$/);
   await tool(page, "pencil").click();
   await page.waitForFunction(() => window.__talkman.state?.pencil === true);
   assert.equal(channel.tool, "pencil");
@@ -2865,7 +2865,7 @@ test("the pencil is the third tool of the switch, with Option P, and the toolbar
   await page.waitForFunction(() => !window.__talkman.state?.pencil);
   await page.waitForTimeout(1800);
   await toolbarIs(page, (bar) => bar.on === "point" && !bar.shown, "with Point it goes again");
-  await page.keyboard.press("Alt+KeyP");
+  await page.keyboard.press("Alt+KeyD");
   await page.waitForFunction(() => window.__talkman.state?.pencil === true);
   assert.equal(channel.tool, "pencil");
   // The key held slides to Inspect, and back to the pencil.

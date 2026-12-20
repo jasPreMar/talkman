@@ -170,7 +170,7 @@ Everything on the toolbar has keys, on the page:
 | --- | --- |
 | V | Point |
 | I | Inspect. Pressed while the key is held, it stays on when the key is let go, with what was locked. |
-| P | Pencil |
+| D | Draw |
 | T | Text: a click on the page starts a note that is typed, written in a hand's letters, in marker or chalk as a stroke is: by what is under the place clicked while it is typed, and by what most of it lies on once it is kept. Enter keeps it, Escape gives it up. It is ink as a stroke is: sent, cleared, taken back and put back with the rest. Send is there from its first letter, and one still being typed is sent with the rest. A click on a note already written edits it where it stands: Enter keeps what it now says, Escape leaves it as it was. Undo in a note with no letters gives the note up and takes back the one before it. |
 | M | The microphone, on and off |
 | C | Comment |
@@ -219,9 +219,9 @@ The status panel's footer offers the models to pick from, with the one in use fi
 
 A page is told `model: { now, choices: [{ id, label }] }` and asks with `{"type": "model", "id": "…"}`.
 
-### The pencil
+### Draw
 
-Some things are quicker to draw than to say: this one, these three, this moved over there. With the pencil on (the third tool, or P) the pointer is a crosshair, and a drag anywhere on the app draws a stroke. The app is given none of the press.
+Some things are quicker to draw than to say: this one, these three, this moved over there. With Draw on (the third tool, or D; it was called the pencil, and is still `pencil` to `POST /tool`) the pointer is a crosshair, and a drag anywhere on the app draws a stroke. The app is given none of the press.
 
 - **Marker on light, chalk on dark.** Ink is black whiteboard marker on what is light and white chalk on what is dark, picked for each stroke from what the page shows under the pen where it begins: the point and four around it. Once it is lifted, a dozen places along the whole stroke are looked at again, and if two thirds of those that can be told say the other, it is the other. What the page shows at a place is found from the element there up through what it lies in, until something solid: a picture, canvas or film is read at that pixel where the page may read it, a gradient is taken as all its colours together, a background picture is read once it has been fetched, and a colour that is not solid lies over what is behind it. At the bottom is the page's own colour, white if it has none. Marker has a thin soft white edge and chalk a thin soft black one, so each is seen on what is busy.
 - **The theme tints it.** Chalk and marker are the toolbar's theme's own white and black: Graphite `#f7f7f5` and `#1c1c1e`, Humanist `#fbf5e9` and `#2b2622`, Cyanic `#e9f7ff` and `#0a2540`. Another theme draws the ink there is again in its colours. A stroke has a seed of its own, so it is drawn the same each time: while it is drawn, once it is kept, and in the pictures.
