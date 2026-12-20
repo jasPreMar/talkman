@@ -372,6 +372,36 @@ test("undo takes the layer off first, then the step; redo puts the step forward 
   assert.equal(history.layerOn, true);
 });
 
+test("reset takes the dials off first, then puts every file back; one undo brings the step back with its layer, ready to put on", () => {
+  const { held, history } = layered();
+  history.tellValues({ box: { size: 2 } });
+  assert.equal(history.canReset, true);
+  assert.deepEqual(history.reset(), { moved: true, restored: ["/a"], left: [] });
+  assert.equal(held.get("/a"), "a1");
+  assert.equal(history.layerOn, false);
+  // The reset is a step of its own, with no dials.
+  assert.equal(history.current?.layer, undefined);
+  assert.deepEqual(history.undo(), { moved: true, restored: ["/a"], left: [] });
+  assert.equal(held.get("/a"), "plain");
+  // The step is back with its layer and the values last moved on it, and putOn puts the dials back.
+  assert.deepEqual(history.current?.layer?.latest, { box: { size: 2 } });
+  assert.deepEqual(history.putOn(), { moved: true, restored: ["/a"], left: [] });
+  assert.equal(held.get("/a"), "dialled");
+});
+
+test("a reset with nothing to reset leaves the dials on", () => {
+  const { held, files } = memory({ "/a": "a1" });
+  const history = new History(files);
+  run(history, held, { "/a": "plain" });
+  run(history, held, { "/a": "a1" });
+  held.set("/a", "dialled");
+  history.setLayer({ files: [{ path: "/a", plain: "a1", dialled: "dialled" }], first: {}, latest: {} });
+  assert.equal(history.canReset, false);
+  assert.equal(history.reset(), null);
+  assert.equal(held.get("/a"), "dialled");
+  assert.equal(history.layerOn, true);
+});
+
 test("takeOff puts the plain text back, and putOn the dialled", () => {
   const { held, history } = layered();
   assert.deepEqual(history.takeOff(), { moved: true, restored: ["/a"], left: [] });

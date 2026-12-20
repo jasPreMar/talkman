@@ -829,6 +829,19 @@ test("undo brings back the panel the step before had, with its values; a redo af
   assert.deepEqual(again.dialSet, { "talkman:page": { size: 40 } });
 });
 
+test("reset takes the panel off without baking, then every change back; one undo brings the request back with its panel and the values moved on it", async () => {
+  const { pi, dials, read, seen } = await panelUp();
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
+  await pi.prompt("/reset");
+  await seen.line("Put everything back as it was at the start: src/page.jsx.");
+  assert.equal(read("src/page.jsx"), PAGE);
+  await pi.prompt("/undo");
+  assert.equal(read("src/page.jsx"), DIALLED, "the request is back with its panel");
+  const set = await seen.until((state) => state.dialSet);
+  assert.deepEqual(set.dialSet, { "talkman:page": { size: 40 } });
+});
+
 test("with the tool off, undo puts no panel back", async () => {
   const { pi, read, seen } = await panelUp([run("smaller", "<h1>Hello</h1>", "<h1>Hi</h1>")]);
   await pi.prompt("smaller");

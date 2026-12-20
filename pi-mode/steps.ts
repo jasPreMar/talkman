@@ -371,10 +371,15 @@ export class History {
    * Puts every file back as it was before the first change now in the files, in one go. The reset is itself
    * one new step, so one undo brings every change back. A file changed since Talkman last wrote it is left
    * alone, and is not part of the reset. `null` when there is nothing to reset. A run still writing is ended first.
+   * Dials are taken off first, as undo takes them off, so the files hold what the steps left. The reset has no
+   * dials of its own; its undo brings back the step before it with its layer, to be put on again.
    */
   reset(): Moved | null {
     if (this.writing) this.end();
-    return this.back(0);
+    if (!this.canReset) return null;
+    const off = this.current?.layer ? this.takeOff() : null;
+    const moved = this.back(0);
+    return moved ? joined(off, moved) : off;
   }
 
   /**
