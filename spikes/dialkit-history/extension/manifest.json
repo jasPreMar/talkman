@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Talkman changes in DialKit (trial)",
+  "version": "0.0.1",
+  "description": "A trial: DialKit's panel drawn by a content script, on any page.",
+  "permissions": ["clipboardWrite"],
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["dialkit.js", "content.js"],
+      "css": ["dialkit.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}
