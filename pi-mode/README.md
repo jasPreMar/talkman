@@ -90,7 +90,7 @@ Talkman also works on the page of any website, where there is no code of yours t
 /path/to/talkman/talkman site
 ```
 
-That builds Talkman's extension for Chrome into `browser/dist/` and says where it is. Load it once: open `chrome://extensions`, switch Developer mode on, choose "Load unpacked" and pick that folder. Then go to any site: the toolbar is there while `talkman site` runs. Pages of this machine (`localhost`, `127.0.0.1`) are left alone by the extension: they use the tag, as before. Anything after `site` (such as `--model ID`) is passed on to every tab's pi. Ctrl+C ends them all.
+That builds Talkman's extension for Chrome into `browser/dist/` and says where it is. Load it once: open `chrome://extensions`, switch Developer mode on, choose "Load unpacked" and pick that folder. Then go to any site: the toolbar is there while `talkman site` runs. Pages of this machine (`localhost`, `127.0.0.1`) are left alone by the extension: they use the tag, as before. Anything after `site` (such as `--model ID`) is passed on to every tab's pi. Ctrl+C ends them all. On a site the toolbar's X puts Talkman away altogether, with no small button left on the page, in that tab alone; the extension's button in Chrome's toolbar brings it back.
 
 **Each tab is a Talkman of its own.** What is asked in one tab changes that tab's page and nothing in another, even another tab on the same site; each tab has its own changes, its own session and its own undo. A reload, or going to another page or site in the same tab, keeps that tab's Talkman. A new tab, or a tab copied from another, starts with the site as it is.
 
