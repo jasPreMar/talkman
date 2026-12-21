@@ -32,6 +32,7 @@ import { shown } from "./shown.ts";
 import { changed, found, pathOf } from "./where.ts";
 import { RULES, RULES_BY_LINE } from "./rules.ts";
 import { quiet } from "./quiet.ts";
+import { phaseOf, started } from "./phase.ts";
 import { runningDir } from "./running.ts";
 import { copyNotes, inside, sitesDir } from "./site.ts";
 import { disk, type Move, type Step } from "./steps.ts";
@@ -132,6 +133,9 @@ function textOf(path: string): string | null {
 }
 
 export default function talkman(pi: ExtensionAPI): void {
+  // Asked first, so that where the run is has moved before any handler here reads it.
+  /** Where pi's run is, shared with the routing and the hearing. */
+  const piRun = phaseOf(pi);
   let on = false;
   /** The tools pi had before the mode was switched on, to give back when it is switched off. */
   let own: string[] | undefined;
@@ -144,8 +148,6 @@ export default function talkman(pi: ExtensionAPI): void {
   let notes: string[] = [];
   /** For each file, whether its last edit could not be made ("" is an edit that never had a file). */
   let run = fresh();
-  /** A run is under way. */
-  let running = false;
   /** Those waiting for a run that was stopped to be over, to be given the step it left. */
   let settling: ((step: Step | null) => void)[] = [];
   /** Those waiting for the run under way to be over, to do what was asked of the versions meanwhile. */
@@ -237,8 +239,9 @@ export default function talkman(pi: ExtensionAPI): void {
           if (on) resting = false;
         }, 0);
       }
-      // A page's Stop stops what pi is doing, as Escape here does. The mode stays on.
-      if (said.type === "stop" && on && last && !last.isIdle()) last.abort();
+      // A page's Stop stops what pi is doing, as Escape here does. The mode stays on. A run is stopped where its
+      // phase is kept, so that the routing and the hearing know it was; anything else pi is busy with, by pi.
+      if (said.type === "stop" && on && last && !last.isIdle() && !piRun.stop()) last.abort();
       if (said.type === "start" && !on && resting && last) {
         const ctx = last;
         setTimeout(() => void switchMode(true, ctx), 0);
@@ -690,12 +693,12 @@ export default function talkman(pi: ExtensionAPI): void {
     if (!ctx.isIdle()) {
       // Only an undo or a reset, in the mode, stops a run. An undo takes back what that run wrote, and nothing
       // before it; a reset takes back that and every change before it.
-      if (kind === "redo" || !on || !running) {
+      if (kind === "redo" || !on || !started(piRun.phase)) {
         notice(ctx.ui, "pi is working. Try again when it has finished.", "warning");
         return;
       }
       const settled = new Promise<Step | null>((done) => settling.push(done));
-      ctx.abort();
+      piRun.stop();
       const step = await Promise.race([settled, new Promise<null>((done) => setTimeout(() => done(null), STOP_WAIT_MS).unref())]);
       if (!step && kind === "undo") {
         const line = "Stopped before it changed anything.";
@@ -743,9 +746,9 @@ export default function talkman(pi: ExtensionAPI): void {
         else break;
       }
     } else if (!ctx.isIdle()) {
-      if (!running) return notice(ctx.ui, "pi is working. Try again when it has finished.", "warning");
+      if (!started(piRun.phase)) return notice(ctx.ui, "pi is working. Try again when it has finished.", "warning");
       const settled = new Promise<Step | null>((done) => settling.push(done));
-      ctx.abort();
+      piRun.stop();
       await Promise.race([settled, new Promise<null>((done) => setTimeout(() => done(null), STOP_WAIT_MS).unref())]);
     }
     if (!on || !dials.on) return;
@@ -1066,7 +1069,6 @@ export default function talkman(pi: ExtensionAPI): void {
   });
 
   pi.on("agent_start", async () => {
-    running = true;
     if (on) channel.tell({ working: true, file: null, line: null, at: null });
   });
 
@@ -1175,7 +1177,6 @@ export default function talkman(pi: ExtensionAPI): void {
   });
 
   pi.on("agent_settled", async (event, ctx) => {
-    running = false;
     const waiting = settling;
     settling = [];
     // A run stopped only to be started again on a larger model is not over: it changed nothing, and
