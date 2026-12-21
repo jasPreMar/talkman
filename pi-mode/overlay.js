@@ -2225,9 +2225,9 @@
   function drawTools() {
     // The switch: the one tool that is on, and the pill behind it.
     for (const name of SWITCH) toolOf(name).setAttribute("aria-checked", String(name === toolNow()));
-    // A tool on shows in its place while it is on, pinned or not. Point is the tool when no other is on, so
-    // unpinned it is not shown even then: with nothing pinned, the toolbar has no tools until one is on.
-    const shown = SWITCH.filter((name) => !unpinned.has(name) || (name === toolNow() && name !== "point"));
+    // A tool on shows in its place while it is on, pinned or not, and Point as any other: one tool is always on,
+    // so the toolbar always shows at least that one.
+    const shown = SWITCH.filter((name) => !unpinned.has(name) || name === toolNow());
     for (const name of PINNABLE) toolOf(name).parentElement.hidden = !shown.includes(name);
     bar.querySelector(".tools").hidden = shown.length === 0;
     bar.querySelector(".tools").classList.toggle("one", shown.length === 1);
