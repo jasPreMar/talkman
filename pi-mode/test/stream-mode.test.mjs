@@ -723,7 +723,7 @@ test("the page and pi's footer are told what they are told without it: working w
     for (const state of drawn) assert.deepEqual([state.working, state.file], [true, "app/page.tsx"], "while a part is drawn pi is working, on that file");
     ends.push({ last: states.at(-1), footer: status(run.records), said: notices(run.records) });
   }
-  assert.deepEqual(ends[0].last, { working: false, file: null, line: "Changed app/page.tsx.", at: null, reset: true });
+  assert.deepEqual(ends[0].last, { tool: "point", working: false, file: null, line: "Changed app/page.tsx.", at: null, reset: true });
   assert.equal(ends[0].footer, "talkman · Changed app/page.tsx.");
   assert.deepEqual(ends[0], ends[1]);
 });

@@ -1308,7 +1308,7 @@
   // page is the app's, and Inspect is pointing. There are two ways to have it on. A key held on this page:
   // the tool is Inspect while it is held, and when it is let go the tool is the one before, nothing is pointed
   // at any more and the page is the app's again. Or Inspect chosen, on the toolbar, with its keys, or by pi or
-  // any other program flipping the switch (`state.pointing`): then it is on until another tool is chosen,
+  // any other program flipping the switch (`state.tool`): then it is on until another tool is chosen,
   // and holding the key and letting it go changes nothing. The key uses that same switch, so whoever asks is
   // told the same.
   //
@@ -1333,27 +1333,67 @@
     ["band", "point", "label", "num", "radius", "arc", "wide", "tall"].map((name) => /** @type {HTMLElement} */ (root.querySelector(`.${name}`)));
   /** All that is drawn for what the pointer is over. */
   const drawn = [band, pointBox, label, num, radiusNum, arc, wide, tall];
-  let pointing = false;
-  /** Pointing was begun with the key on this page. */
-  let keyed = false;
-  /** A recorded key, or several recorded as one, is held now. */
-  let aiming = false;
-  /** The key was let go and pi has yet to say pointing is off: nothing shows meanwhile. */
-  let ending = false;
+  /**
+   * Where pointing stands on this page. "off": it is not on. "asked": the key is held, and pi has yet to say
+   * Inspect is on. "held": the key is held, and pi says Inspect is on. "ending": the key was let go, and pi has
+   * yet to say what the tool now is; nothing shows meanwhile. "on": Inspect is the tool, chosen, with no key.
+   * @typedef {"off" | "asked" | "held" | "ending" | "on"} Phase
+   */
+  /** @type {Phase} */
+  let phase = "off";
+  /**
+   * Where pointing stands after something happens, given whether pi says Inspect is on. "down": the key is
+   * pressed. "up": it is let go, another key is pressed with it, or the page is left. "stay": Inspect is chosen
+   * while it is held. "inspect" and "other": pi now says Inspect is on, or now says another tool is.
+   * "gone": pi is not there. "answered": pi answered what was asked when the key was let go, or could not.
+   * Every way pointing can go is here, and only here.
+   * @param {Phase} from
+   * @param {"down" | "up" | "stay" | "inspect" | "other" | "gone" | "answered"} event
+   * @param {boolean} inspect
+   * @returns {Phase}
+   */
+  function after(from, event, inspect) {
+    switch (from) {
+      case "off":
+        return event === "down" ? "asked" : event === "inspect" ? "on" : "off";
+      case "asked":
+        // Inspect chosen before pi says the key's Inspect is on: nothing until pi says so, then on as if chosen.
+        return event === "inspect" ? "held" : event === "up" ? "ending" : event === "stay" ? "off" : "asked";
+      case "held":
+        return event === "other" || event === "gone" ? "off" : event === "up" ? "ending" : event === "stay" ? "on" : "held";
+      case "ending":
+        // Pressed again while pi says another tool, it starts again; while pi still says Inspect, the key waits.
+        // pi's answer, or none, or pi gone, always ends it.
+        if (event === "down") return inspect ? "ending" : "asked";
+        if (event === "answered") return inspect ? "on" : "off";
+        return event === "other" || event === "gone" ? "off" : "ending";
+      case "on":
+        return event === "other" || event === "gone" ? "off" : "on";
+    }
+  }
+  /** Moves pointing on by what happened. */
+  const happen = (/** @type {Parameters<typeof after>[1]} */ event, inspect = toolNow() === "inspect") => (phase = after(phase, event, inspect));
+  /** A recorded key, or several recorded as one, is held now, and pointing was begun with it. */
+  const held = () => phase === "asked" || phase === "held";
   /** Where the pointer last was, or null before it has moved. */
   let lastAt = null;
   /** Pointing is on, or has been asked for from here and pi has yet to say so. */
-  const live = () => !ending && (pointing || aiming);
+  const live = () => phase === "asked" || phase === "held" || phase === "on";
   /** What was last asked of the switch: what is said to pi waits for it, so pi hears them in order. */
   /** @type {Promise<unknown>} */
   let switched = Promise.resolve();
-  const turn = (tool) => (switched = switched.then(() => (base ? fetch(`${base}/tool`, { method: "POST", body: JSON.stringify({ tool }) }) : undefined)).catch(() => {}));
+  /** Asks pi for a tool. Gives the tool pi then says is on, or null when pi could not be asked. */
+  const turn = (tool) => {
+    const asking = switched.then(() => (base ? fetch(`${base}/tool`, { method: "POST", body: JSON.stringify({ tool }) }).then((answer) => (answer.ok ? answer.json() : null)) : null)).then((got) => (got && TOOLS.includes(got.tool) ? got.tool : null)).catch(() => null);
+    switched = asking;
+    return asking;
+  };
   /** The tools, in the order the toolbar has them. */
   const TOOLS = ["point", "inspect", "pencil", "text", "comment"];
   /** The switch on the toolbar has all of them, in this order: each changes what a click on the page does. */
   const SWITCH = TOOLS;
   /** The tool pi says is on. */
-  const toolNow = () => (talkman.state && talkman.state.pointing ? "inspect" : talkman.state && talkman.state.pencil ? "pencil" : talkman.state && talkman.state.text ? "text" : talkman.state && talkman.state.comment ? "comment" : "point");
+  const toolNow = () => (talkman.state ? talkman.state.tool : "point");
   /** The tool to go back to when the key is let go. */
   let before = "point";
   /** What the pointer is over. */
@@ -1530,7 +1570,7 @@
       mark.className = "lock";
       root.appendChild(mark);
       // Locked while the key is held, it goes when the key is let go; locked with the tool chosen, it is kept.
-      locks.push({ held: aiming, element, mark, tag: element.tagName.toLowerCase(), text: wordsOf(element), box: element.getBoundingClientRect() });
+      locks.push({ held: held(), element, mark, tag: element.tagName.toLowerCase(), text: wordsOf(element), box: element.getBoundingClientRect() });
     }
     drawPoint();
     tell();
@@ -1625,14 +1665,18 @@
     if (wasDrawn && !now && (locks.length || aimed)) tellSoon(250);
     wasDrawn = now;
   });
+  /** Whether pi last said Inspect is on. */
+  let inspected = false;
   talkman.follow((state) => {
-    const on = Boolean(state && state.pointing);
-    if (on === pointing) return;
-    pointing = on;
+    const on = Boolean(state && state.tool === "inspect");
+    // With pi gone, a key let go is not waited on.
+    if (!state) happen("gone", false);
+    if (on === inspected) return;
+    inspected = on;
     // Switched off, from anywhere, nothing is pointed at. Switched on from elsewhere, it starts afresh.
-    if (!on) keyed = aiming = ending = false;
+    happen(on ? "inspect" : "other", on);
     // Switched off or on, from anywhere, nothing is under the pointer any more. What is locked is kept.
-    if (!keyed) {
+    if (!held()) {
       aimed = null;
       climbed = false;
       descent.length = 0;
@@ -1698,8 +1742,7 @@
   /** The key is down: the tool is Inspect, and pointing begins afresh, on what is under the pointer. */
   function begin() {
     before = toolNow();
-    aiming = keyed = true;
-    ending = false;
+    happen("down");
     climbed = false;
     descent.length = 0;
     aimed = lastAt ? under(...lastAt) : null;
@@ -1710,21 +1753,28 @@
   }
   /** The key is let go: the tool is the one before, and nothing locked while it was held stays. */
   function stop() {
-    aiming = keyed = false;
-    ending = true;
+    happen("up");
     // What was locked while the key was held goes; what was kept before it stays.
     for (const lock of locks.filter((lock) => lock.held)) unlock(lock);
     aimed = null;
     climbed = false;
     descent.length = 0;
     tellings += 1;
-    turn(before);
+    // pi's answer ends it, whatever the tool now is, and so does no answer. An answer to a key let go before is no answer to this one.
+    const letGo = ++lettings;
+    turn(before).then((tool) => {
+      if (letGo !== lettings || phase !== "ending") return;
+      happen("answered", (tool ?? toolNow()) === "inspect");
+      drawPoint();
+    });
     flash();
     drawPoint();
   }
+  /** Counts each letting go of the key. */
+  let lettings = 0;
   /** Inspect is chosen while the key is held: it stays on when the key is let go, with what is kept. */
   function stay() {
-    aiming = keyed = false;
+    happen("stay");
     for (const lock of locks) lock.held = false;
     flash();
   }
@@ -1759,7 +1809,7 @@
     if (command && !event.altKey && event.code === "KeyZ" && !typing(event)) return event.shiftKey ? "redo" : "undo";
     // A key with another held is something else, the page's or the browser's. But the key held to inspect
     // may itself be Option, and a shortcut pressed while it is held is still a shortcut.
-    if (event.metaKey || event.ctrlKey || event.shiftKey || (event.altKey && !aiming && !matched()) || typing(event)) return null;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || (event.altKey && !held() && !matched()) || typing(event)) return null;
     if (event.code === "Escape") {
       // Escape first rubs out the ink or lets go of what is kept, which is done where the key is taken; then
       // it closes the status panel; and only with none of those does it end Talkman.
@@ -1850,11 +1900,11 @@
     let turned = false;
     // With Inspect chosen and no key held, the key changes nothing.
     // The keys held to point, pressed over DialKit, are DialKit's: Option there is its fine drag.
-    if (match && !aiming && overDialKit()) return;
-    if (match && !aiming && !event.repeat && !(pointing && !keyed)) begin();
+    if (match && !held() && overDialKit()) return;
+    if (match && !held() && !event.repeat && after(phase, "down", toolNow() === "inspect") === "asked") begin();
     // Another key pressed with it means something else was meant: nothing is pointed at. Unless it is the
     // key for Inspect, which then stays; and the key for another tool is the tool to go back to.
-    else if (!match && aiming) {
+    else if (!match && held()) {
       turned = TOOLS.includes(short);
       if (short === "inspect") stay();
       else {
@@ -1873,14 +1923,14 @@
     down.delete(event.code);
     // A Mac does not say when a key held with Command is let go: when Command is, all are taken as let go.
     if (event.key === "Meta") down.clear();
-    if (aiming && !matched()) stop();
+    if (held() && !matched()) stop();
   }, true);
   // Keys let go while the page is not looked at are not seen: all are taken as let go.
   addEventListener("blur", () => {
     down.clear();
     pressed.clear();
     chord.length = 0;
-    if (aiming) stop();
+    if (held()) stop();
   });
 
   // The recorder: the keys there are, each to be taken out; a place that shows what is being pressed, which
@@ -1972,7 +2022,7 @@
     pressed.clear();
     chord.length = 0;
     down.clear();
-    if (aiming) stop();
+    if (held()) stop();
     if (!on) return drawRecorder();
     // It opens on the keys as pi has them.
     askKeys().then(() => {
@@ -3769,9 +3819,9 @@
   talkman.follow((state) => {
     // With pi gone there is nobody to send the ink to.
     if (!state) wipe();
-    if (state && (state.pencil || state.text)) getReady();
+    if (state && (state.tool === "pencil" || state.tool === "text")) getReady();
     // A note being typed when another tool is chosen is kept.
-    if (state && !state.text) keepNote();
+    if (state && state.tool !== "text") keepNote();
     drawInk();
   });
   /** Whether something happened on the ink, and not on the toolbar or the page. */

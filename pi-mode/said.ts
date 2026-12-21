@@ -13,6 +13,14 @@
 // This file knows nothing of pi, and needs nothing of Node: the page script (overlay.js) is checked against it.
 import { type Comment, type Mark, type Pointed, type Shape, takenAll } from "./pointed.ts";
 
+/**
+ * The tools, of which one is on at a time. With "point" nothing of the mode's is over the page. "inspect" is
+ * pointing switched on: the page shows what is under the pointer, and says what is pointed at. "pencil" draws
+ * a note with a drag, "text" starts a typed note with a click, and "comment" leaves a comment where clicked.
+ */
+export const TOOLS = ["point", "inspect", "pencil", "text", "comment"] as const;
+export type Tool = (typeof TOOLS)[number];
+
 /** The values of each panel of dials, by panel and then by key. */
 export type Values = Record<string, Record<string, unknown>>;
 
@@ -26,14 +34,8 @@ export type State = {
   line: string | null;
   /** Where in `file` the edit is, or null when that is not known. */
   at: At | null;
-  /** Pointing is switched on: the page shows what is under the pointer, and says what is pointed at. Not there when off. */
-  pointing?: true;
-  /** The pencil is the tool: a drag on the page draws a note. Never with `pointing`. Not there when it is not. */
-  pencil?: true;
-  /** Text is the tool: a click on the page starts a note that is typed. Never with `pointing` or `pencil`. Not there when it is not. */
-  text?: true;
-  /** The comment tool is on: a click on the page leaves a comment there. */
-  comment?: true;
+  /** The tool that is on, the one of them. */
+  tool: Tool;
   /** The recorder of the keys held to point is open on the page. Not there when closed. */
   recording?: true;
   /** How many times the keys held to point have been saved since the channel was made: a page that sees it change asks for them anew. Not there until they are. */

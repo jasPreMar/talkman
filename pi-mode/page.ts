@@ -35,7 +35,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checked, DEFAULT_KEYS, type Keys, load, save } from "./keys.ts";
 import { describeAll, takenComments, takenMarks, takenShapes, type Pointed } from "./pointed.ts";
-import { type At, type Drawing, isPageKind, type Level, type Line, type LineKind, type Picture, type Said, saidOf, type State, type Values } from "./said.ts";
+import { type At, type Drawing, isPageKind, type Level, type Line, type LineKind, type Picture, type Said, saidOf, type State, TOOLS, type Tool, type Values } from "./said.ts";
 import { all, folderOf, forSites, nearest, portOf, remove, write } from "./running.ts";
 import { folderFor, Sites, type Tweaks } from "./site.ts";
 
@@ -45,11 +45,7 @@ function isValues(given: unknown): given is Values {
   return plain(given) && Object.values(given as object).every(plain);
 }
 
-export type { At, Drawing, Level, Line, LineKind, Picture, Said, State };
-
-/** The tools, of which one is on at a time. With "point" nothing of the mode's is over the page; "inspect" is pointing; "pencil" draws notes. */
-export const TOOLS = ["point", "inspect", "pencil", "text", "comment"] as const;
-export type Tool = (typeof TOOLS)[number];
+export type { At, Drawing, Level, Line, LineKind, Picture, Said, State, Tool };
 
 /** One port every time, so the tag in the app's page never changes. */
 export const PORT = 3418;
@@ -110,7 +106,7 @@ export class Channel {
   private bad = new Map<string, string>();
   /** In site mode, the page of a site last said to be looked at: its address, its host, and its folder from the sites' folder. */
   sitePage: { url: string; host: string; folder: string } | null = null;
-  private standing: State = { working: false, file: null, line: null, at: null };
+  private standing: State = { working: false, file: null, line: null, at: null, tool: "point" };
   private on: { heard: (said: Said) => void; pages: (count: number) => void; handoff?: () => string | null };
 
   /** `heard` is given what a page says. `pages` is given how many pages are listening, each time that changes. */
@@ -163,7 +159,7 @@ export class Channel {
 
   /** Whether pointing is switched on. */
   get pointing(): boolean {
-    return this.standing.pointing === true;
+    return this.standing.tool === "inspect";
   }
 
   /** What a page last said it points at, while pointing is on: all that is locked, and what the pointer is over. */
@@ -187,12 +183,7 @@ export class Channel {
   /** Switches pointing on or off, or over when not told which. Off, nothing is pointed at any more. Gives how it now is. */
   point(to?: boolean): boolean {
     const next = to ?? !this.pointing;
-    if (next === this.pointing) return next;
-    if (next) this.left = null;
-    else this.pointed = [];
-    // Pointing takes the pencil's place, in one telling.
-    this.tell({ pointing: next ? true : undefined, ...(next ? { pencil: undefined, text: undefined, comment: undefined } : {}) });
-    this.on.heard({ type: "point", on: next });
+    if (next !== this.pointing) this.setTool(next ? "inspect" : "point");
     return next;
   }
 
@@ -245,22 +236,21 @@ export class Channel {
 
   /** The tool that is on. */
   get tool(): Tool {
-    return this.pointing ? "inspect" : this.standing.pencil ? "pencil" : this.standing.text ? "text" : this.standing.comment ? "comment" : "point";
+    return this.standing.tool;
   }
 
   /** Puts a tool on in place of the one that is. Gives the one now on. */
   setTool(to: Tool): Tool {
-    if (to !== "pencil" && to !== "text" && to !== "comment") {
-      this.point(to === "inspect");
-      this.tell({ pencil: undefined, text: undefined, comment: undefined });
-    } else if (this.tool !== to) {
-      // The pencil and text take pointing's place, and each other's, in one telling.
-      const was = this.pointing;
-      if (was) this.pointed = [];
-      this.tell({ pointing: undefined, pencil: to === "pencil" ? true : undefined, text: to === "text" ? true : undefined, comment: to === "comment" ? true : undefined });
-      if (was) this.on.heard({ type: "point", on: false });
-    }
-    return this.tool;
+    if (to === this.tool) return to;
+    const was = this.pointing;
+    const now = to === "inspect";
+    // Off, nothing is pointed at any more; on afresh, what was pointed at before is no longer told.
+    if (now) this.left = null;
+    else if (was) this.pointed = [];
+    // One tool takes another's place in one telling.
+    this.tell({ tool: to });
+    if (now !== was) this.on.heard({ type: "point", on: now });
+    return to;
   }
 
   /** Starts answering on this machine only, and gives the port. 0 is any free port. Fails when the port is taken. */
@@ -349,7 +339,7 @@ export class Channel {
     this.left = null;
     this.inked = false;
     for (const give of [...this.asked.values()]) give(null);
-    this.tell({ pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined, versions: undefined, version: undefined, working: false, file: null, at: null, resting: true });
+    this.tell({ tool: "point", recording: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined, versions: undefined, version: undefined, working: false, file: null, at: null, resting: true });
   }
 
   /** Talkman is started again. */
@@ -374,7 +364,7 @@ export class Channel {
     this.left = null;
     this.inked = false;
     for (const give of [...this.asked.values()]) give(null);
-    this.standing = { ...this.standing, pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, resting: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined, versions: undefined, version: undefined };
+    this.standing = { ...this.standing, tool: "point", recording: undefined, resting: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined, versions: undefined, version: undefined };
     if (had) this.on.pages(0);
   }
 

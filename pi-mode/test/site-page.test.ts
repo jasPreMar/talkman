@@ -65,7 +65,7 @@ test("a channel in site mode lets an extension in, as a page of this machine is"
   assert.equal(asked.headers.get("access-control-allow-origin"), EXTENSION);
   assert.deepEqual(await asked.json(), { port });
   const page = await listen(`${at}/events`, EXTENSION);
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "point" });
   page.close();
   // A page from somewhere else is still not let in.
   assert.equal((await fetch(`${at}/mine?site=1`, { headers: { Origin: "https://www.example.com" } })).status, 403);
