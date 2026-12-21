@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type Classify, judged, lastChange, type Seen } from "./judge.ts";
+import { CARRY_ON, type Classify, judged, lastChange, type Seen } from "./judge.ts";
 import { decide, type Decision, type Tier } from "./rule.ts";
 import { EFFORTS, judgeFrom, type JudgeSetting, nearest, type Tiers, tiersFrom } from "./tiers.ts";
 
@@ -51,7 +51,7 @@ export function moduleJudge(setting: JudgeSetting): Judge {
     try {
       const judge = await loaded;
       const said = judge ? await Promise.race([Promise.resolve(judge(seen)).catch(() => null), late]) : null;
-      return said ?? decide(seen.asked);
+      return said ? { by: "judge", ...said } : { ...decide(seen.asked), by: "rule", missed: judge ? "late" : "failed" };
     } finally {
       clearTimeout(timer);
     }
@@ -60,7 +60,6 @@ export function moduleJudge(setting: JudgeSetting): Judge {
 
 /** What a run that is moved up is restarted with: a note to the model, shown to no one. */
 const MOVED = "talkman-route";
-const CARRY_ON = "(Nothing has been done about the last thought yet. Act on it now.)";
 
 type Part = { type: string; text?: string };
 type Said = { role: string; content?: string | Part[] };

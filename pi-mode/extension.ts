@@ -39,6 +39,7 @@ import { handoff, siteHandoff } from "./handoff.ts";
 import { Records } from "./stream/record.ts";
 import { type Early, Speculator } from "./stream/speculate.ts";
 import { swapping } from "./stream/swap.ts";
+import { autoEffort } from "./route/auto.ts";
 import { DEFAULT_TIERS, routing } from "./route/router.ts";
 import { tiersFrom } from "./route/tiers.ts";
 import { asked as askedFor, type Choice, choicesFrom, offered } from "./picker.ts";
@@ -396,6 +397,9 @@ export default function talkman(pi: ExtensionAPI): void {
 
   // Sending each ask to the right size of model (a trial): it does something only when talkman/auto is the model chosen.
   const route = routing(pi);
+  // An effort called auto: how hard the model thinks is chosen for each ask, whatever the model. Off unless
+  // chosen (`/effort auto`, or TALKMAN_EFFORT=auto). A selector switches it through this.
+  const effort = autoEffort(pi);
 
   // Writing early. While the model is still typing an edit, what its file will most likely hold is written
   // each time that is safe, so the app's own dev server shows the change building. pi's own tool then runs

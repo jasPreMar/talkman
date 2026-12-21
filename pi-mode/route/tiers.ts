@@ -18,6 +18,10 @@
 // reached or is late, the rule (rule.ts) says. `race` is whether the fast model starts at once while the
 // judge decides (true unless said). In place of a decision model the judge may be `"module"`, the path of a
 // file whose default export answers the same question.
+//
+// And how hard each size of ask is thought about when the effort is on auto (effort.ts):
+//
+//     "effort":   { "small": "low", "middle": "medium", "large": "high" }
 import { TIERS, type Tier } from "./rule.ts";
 
 export const EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -43,7 +47,7 @@ export function tiersFrom(text: string): Tiers {
   if (!read || typeof read !== "object" || Array.isArray(read)) throw new Error(`The tier settings must name tiers: ${TIERS.join(", ")}.`);
   const tiers: Tiers = {};
   for (const [name, value] of Object.entries(read)) {
-    if (name === "judge") continue;
+    if (name === "judge" || name === "effort") continue;
     if (!TIERS.includes(name as Tier)) throw new Error(`"${name}" is not a tier. The tiers are ${TIERS.join(", ")}.`);
     const { provider, model, effort = "medium", label } = (value ?? {}) as Record<string, unknown>;
     if (typeof model !== "string" || !model) throw new Error(`The ${name} tier names no model.`);
