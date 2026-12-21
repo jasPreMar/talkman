@@ -2094,15 +2094,16 @@ test("on a page that has kept nothing, Point is the only tool on the toolbar and
   await page.close();
 });
 
-test("a page that kept its pins keeps exactly them: all five, or none at all with Point gone from the toolbar while it is the tool", { skip }, async () => {
+test("a page that kept its pins keeps exactly them: all five, or none at all, and then the tool that is on shows by itself, Point too", { skip }, async () => {
   const page = await toolbarPage();
   await keepPins(page, []);
   assert.deepEqual((await toolbar(page)).tools.slice(0, 7), ["status", "point", "inspect", "pencil", "text", "comment", "more"]);
-  // With Point unpinned too, nothing is on the toolbar while Point is the tool: Point is having no tool on.
+  // With Point unpinned too, it still shows while it is the tool, by itself, as any tool that is on does.
   await keepPins(page, ["point", "inspect", "pencil", "text", "comment"]);
   let bar = await toolbar(page);
-  assert.deepEqual(bar.tools.slice(0, 2), ["status", "more"]);
-  assert.equal(await ofBar(page, (bar) => bar.querySelector(".tools").hidden), true);
+  assert.equal(bar.on, "point");
+  assert.deepEqual(bar.tools.slice(0, 3), ["status", "point", "more"]);
+  assert.deepEqual(await ofBar(page, (bar) => [bar.querySelector(".tools").hidden, bar.querySelector(".tools").classList.contains("one")]), [false, true]);
   // A tool turned on shows by itself, drawn as the one on, until it is off again.
   await page.mouse.move(200, 100);
   await page.keyboard.press("KeyD");
@@ -2111,7 +2112,8 @@ test("a page that kept its pins keeps exactly them: all five, or none at all wit
   assert.deepEqual(bar.tools.slice(0, 3), ["status", "pencil", "more"]);
   assert.deepEqual(await ofBar(page, (bar) => [bar.querySelector(".tools").hidden, bar.querySelector(".tools").classList.contains("one")]), [false, true]);
   await page.keyboard.press("KeyV");
-  await toolbarIs(page, (now) => now.on === "point" && !now.tools.includes("pencil") && !now.tools.includes("point"), "the pencil leaves, and Point does not show");
+  bar = await toolbarIs(page, (now) => now.on === "point" && !now.tools.includes("pencil") && now.tools.includes("point"), "the pencil leaves, and Point shows in its stead");
+  assert.deepEqual(bar.tools.slice(0, 3), ["status", "point", "more"]);
   await page.close();
 });
 
