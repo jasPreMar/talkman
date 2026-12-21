@@ -614,10 +614,14 @@ const measured = (page) =>
   page.evaluate(() => {
     const root = document.querySelector("talkman-overlay").shadowRoot;
     const shown = {};
-    for (const name of ["margin", "edge", "padding", "point", "num", "edgenum", "radius", "arc", "wide", "tall", "label"]) {
+    for (const name of ["band", "point", "num", "radius", "arc", "wide", "tall", "label"]) {
       const part = root.querySelector(`.${name}`);
       shown[name] = part && getComputedStyle(part).display !== "none" ? part.textContent.replace(/\s+/g, " ").trim() : null;
     }
+    // The one band there is, and which measure it is tinting.
+    shown.zone = shown.band === null ? null : root.querySelector(".band").dataset.zone;
+    const colour = (part, of) => getComputedStyle(root.querySelector(part))[of];
+    shown.colours = [colour(".point", "outlineColor"), colour(".label", "backgroundColor"), colour(".num", "backgroundColor"), colour(".radius", "backgroundColor"), colour(".arc", "stroke"), colour(".wide", "backgroundColor"), colour(".tall", "backgroundColor"), colour(".wide .chip", "backgroundColor"), colour(".band", "borderTopColor").replace(/^rgba\((.*), [\d.]+\)$/, "rgb($1)")];
     const round = (rect) => [rect.left, rect.top, rect.width, rect.height].map(Math.round);
     shown.box = shown.point === null ? null : round(root.querySelector(".point").getBoundingClientRect());
     shown.rounding = shown.point === null ? null : getComputedStyle(root.querySelector(".point")).borderTopLeftRadius;
@@ -661,26 +665,27 @@ test("the box around what is pointed at is rounded as it is, and in its middle i
   assert.equal(shown.label, "<div>");
   assert.equal(shown.wide, String(Math.round(card.width)));
   assert.equal(shown.tall, String(Math.round(card.height)));
-  for (const name of ["margin", "edge", "padding", "num", "edgenum", "radius", "arc"]) assert.equal(shown[name], null, name);
+  for (const name of ["band", "num", "radius", "arc"]) assert.equal(shown[name], null, name);
   await page.close();
 });
 
-test("over its padding the padding is tinted with that side's size, over its border the border with its thickness, and near a corner that corner's rounding", { skip }, async () => {
+test("over its padding the padding is tinted and named with that side's size, over its border the border with its thickness, and near a corner that corner's rounding, all in one colour", { skip }, async () => {
   const page = await cardPage();
   const card = await page.locator("#card").boundingBox();
   // In the padding at the top, far from a corner.
   await page.mouse.move(card.x + card.width / 2, card.y + 12);
-  let shown = await measuredIs(page, (now) => now.padding !== null, "the padding shows");
-  assert.equal(shown.num, "24");
-  for (const name of ["margin", "edge", "edgenum", "wide", "tall", "radius"]) assert.equal(shown[name], null, name);
+  let shown = await measuredIs(page, (now) => now.zone === "padding", "the padding shows");
+  assert.equal(shown.num, "padding 24");
+  for (const name of ["wide", "tall", "radius"]) assert.equal(shown[name], null, name);
+  assert.deepEqual([...new Set(shown.colours)], ["rgb(13, 153, 255)"]);
   // In the padding at the left: that side's.
   await page.mouse.move(card.x + 12, card.y + card.height / 2);
-  await measuredIs(page, (now) => now.padding !== null && now.num === "20", "the left padding shows");
+  await measuredIs(page, (now) => now.zone === "padding" && now.num === "padding 20", "the left padding shows");
   // On the border itself.
   await page.mouse.move(card.x + card.width / 2, card.y + 1);
-  shown = await measuredIs(page, (now) => now.edge !== null, "the border shows");
-  assert.equal(shown.edgenum, "border 2");
-  for (const name of ["margin", "padding", "num", "wide", "tall"]) assert.equal(shown[name], null, name);
+  shown = await measuredIs(page, (now) => now.zone === "border", "the border shows");
+  assert.equal(shown.num, "border 2");
+  for (const name of ["point", "wide", "tall"]) assert.equal(shown[name], null, name);
   // Near the top left corner, inside its curve.
   await page.mouse.move(card.x + 8, card.y + 8);
   shown = await measuredIs(page, (now) => now.radius !== null, "the rounding shows");
@@ -689,14 +694,14 @@ test("over its padding the padding is tinted with that side's size, over its bor
   await page.close();
 });
 
-test("gone from a thing into its margin it is still what is pointed at: the margin is tinted with that side's size, and the label keeps clear of it", { skip }, async () => {
+test("gone from a thing into its margin it is still what is pointed at: the margin is tinted and named with that side's size, and the label keeps clear of it", { skip }, async () => {
   const page = await cardPage();
   const card = await page.locator("#card").boundingBox();
   await page.mouse.move(card.x + card.width / 2, card.y + 100);
   const inside = await measuredIs(page, (now) => now.wide !== null, "the card is pointed at");
   await page.mouse.move(card.x + card.width / 2, card.y - 8);
-  const shown = await measuredIs(page, (now) => now.margin !== null, "the margin shows");
-  assert.equal(shown.num, "16");
+  const shown = await measuredIs(page, (now) => now.zone === "margin", "the margin shows");
+  assert.equal(shown.num, "margin 16");
   assert.deepEqual(shown.box, inside.box);
   assert.equal(shown.labelTop, inside.labelTop - 16);
   await saidPointed("~div Grace Hopper");

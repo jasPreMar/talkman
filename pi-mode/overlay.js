@@ -580,22 +580,17 @@
       .mark::after { content: "Changing…"; }
       .mark.written::after { content: "✓ Changed"; }
       .lock::after { content: attr(data-label); }
-      .margin, .edge, .padding, .point, .label, .num, .edgenum, .radius, .arc, .wide, .tall { position: fixed; box-sizing: border-box; display: none; }
-      .margin, .edge, .padding { border: 0 solid; }
-      .margin { border-color: rgba(246, 178, 107, 0.66); }
-      .edge { border-color: rgba(255, 214, 102, 0.85); }
-      .padding { border-color: rgba(147, 196, 125, 0.55); }
-      .point { outline: 1px solid #0d99ff; }
-      .label { background: #0d99ff; max-width: 90vw; overflow: hidden; text-overflow: ellipsis; }
-      .num, .chip { font: 10px/16px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: nowrap; }
-      .num { color: #171717; transform: translate(-50%, -50%); }
-      .chip { padding: 0 4px; border-radius: 2px; color: #fff; background: #f24822; }
-      .edgenum { color: #171717; background: #ffd666; transform: translate(-50%, -50%); }
-      .arc { overflow: visible; fill: none; stroke: #f24822; stroke-width: 1.5; stroke-linecap: round; }
-      .wide, .tall { background: #f24822; }
+      .band, .point, .label, .num, .radius, .arc, .wide, .tall { position: fixed; box-sizing: border-box; display: none; --inspect: 13 153 255; }
+      .band { border: 0 solid rgb(var(--inspect) / 0.4); }
+      .point { outline: 1px solid rgb(var(--inspect)); }
+      .label { background: rgb(var(--inspect)); max-width: 90vw; overflow: hidden; text-overflow: ellipsis; }
+      .chip { padding: 0 4px; border-radius: 2px; font: 10px/16px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: nowrap; color: #fff; background: rgb(var(--inspect)); }
+      .num { transform: translate(-50%, -50%); }
+      .arc { overflow: visible; fill: none; stroke: rgb(var(--inspect)); stroke-width: 1.5; stroke-linecap: round; }
+      .wide, .tall { background: rgb(var(--inspect)); }
       .wide { height: 1px; }
       .tall { width: 1px; }
-      .wide i, .tall i { position: absolute; background: #f24822; }
+      .wide i, .tall i { position: absolute; background: inherit; }
       .wide i { top: -4px; width: 1px; height: 9px; }
       .tall i { left: -4px; width: 9px; height: 1px; }
       .wide i + i { right: 0; }
@@ -1065,8 +1060,8 @@
       }
       @media (prefers-reduced-motion: reduce) { .toolbar .light, .toolbar .cursor, .toolbar [data-tool="voice"] svg, .toolbar [data-dials="making"] :is(.switch i, svg), .mark::before { animation: none !important; } .toolbar, .toolbar .tip, .toolbar .hint, .toolbar [data-tool="end"] path, .ink .gone { transition: none; } button.send.refused { animation: none; } }
     </style>
-    <div class="margin"></div><div class="edge"></div><div class="padding"></div><div class="point"></div>
-    <span class="num"></span><span class="chip edgenum"></span><svg class="arc"><path /></svg><span class="chip radius"></span>
+    <div class="band"></div><div class="point"></div>
+    <span class="chip num"></span><svg class="arc"><path /></svg><span class="chip radius"></span>
     <div class="wide"><i></i><i></i><span class="chip"></span></div><div class="tall"><i></i><i></i><span class="chip"></span></div>
     <div class="label"></div>
     <div class="recorder" role="dialog" aria-label="Keys to hold for pointing">
@@ -1295,7 +1290,8 @@
   // padding: the padding tinted, and that side's size. On its border: the border tinted, and its thickness.
   // Near a corner: how round that corner is. And gone out into its margin, it is still what is pointed at:
   // the margin is tinted, with that side's size. What is pointed at is said to pi each time it changes, with
-  // where it is written, so that "this" can be understood.
+  // where it is written, so that "this" can be understood. All of it is in one colour: one measure shows at a
+  // time, and its name beside the number ("padding 24") is what tells it from the others.
   //
   // Pointing is one of the tools, of which one is on at a time: with Point nothing of this shows and the
   // page is the app's, and Inspect is pointing. There are two ways to have it on. A key held on this page:
@@ -1322,10 +1318,10 @@
   const CORNER = 24;
   /** How long the pointer rests on something before it is said, in milliseconds. */
   const REST = 120;
-  const [marginBox, edgeBox, paddingBox, pointBox, label, num, edgeNum, radiusNum, arc, wide, tall] =
-    ["margin", "edge", "padding", "point", "label", "num", "edgenum", "radius", "arc", "wide", "tall"].map((name) => root.querySelector(`.${name}`));
+  const [band, pointBox, label, num, radiusNum, arc, wide, tall] =
+    ["band", "point", "label", "num", "radius", "arc", "wide", "tall"].map((name) => root.querySelector(`.${name}`));
   /** All that is drawn for what the pointer is over. */
-  const drawn = [marginBox, edgeBox, paddingBox, pointBox, label, num, edgeNum, radiusNum, arc, wide, tall];
+  const drawn = [band, pointBox, label, num, radiusNum, arc, wide, tall];
   let pointing = false;
   /** Pointing was begun with the key on this page. */
   let keyed = false;
@@ -1449,34 +1445,25 @@
     const far = [y - rect.top, rect.right - x, rect.bottom - y, x - rect.left];
     const side = far.indexOf(Math.min(...far));
     const zone = !TINTS ? "" : far[side] < 0 ? "margin" : border[side] > 0 && far[side] <= border[side] + 1 ? "border" : far[side] <= border[side] + padding[side] ? "padding" : "middle";
-    /** Puts a number in the middle of a band along the nearest side, this far in from that edge. */
-    const number = (part, words, inward, along = 0.5) => {
-      part.textContent = words;
-      part.style.display = "block";
-      part.style.left = `${side === 1 ? rect.right - inward : side === 3 ? rect.left + inward : rect.left + rect.width / 2}px`;
-      part.style.top = `${side === 0 ? rect.top + inward : side === 2 ? rect.bottom - inward : rect.top + rect.height * along}px`;
+    /** Tints a band inside these edges, as wide on each side as given, and names it with that side's size, this far in from that edge. One band shows at a time, so its name is what tells them apart. */
+    const tint = (out, widths, round, inward, along = 0.5) => {
+      put(band, rect.left - out[3], rect.top - out[0], rect.width + out[1] + out[3], rect.height + out[0] + out[2]);
+      band.dataset.zone = zone;
+      band.style.borderWidth = widths.map((width) => `${width}px`).join(" ");
+      band.style.borderRadius = round;
+      if (!(widths[side] > 0)) return;
+      num.textContent = `${zone} ${Math.round(widths[side])}`;
+      num.style.display = "block";
+      num.style.left = `${side === 1 ? rect.right - inward : side === 3 ? rect.left + inward : rect.left + rect.width / 2}px`;
+      num.style.top = `${side === 0 ? rect.top + inward : side === 2 ? rect.bottom - inward : rect.top + rect.height * along}px`;
     };
-    /** Draws a band inside these edges, as wide on each side as given. */
-    const band = (part, out, widths, round) => {
-      put(part, rect.left - out[3], rect.top - out[0], rect.width + out[1] + out[3], rect.height + out[0] + out[2]);
-      part.style.borderWidth = widths.map((width) => `${width}px`).join(" ");
-      part.style.borderRadius = round;
-    };
-    if (zone === "margin") {
-      band(marginBox, margin, margin, radius(margin[0]));
-      if (margin[side] > 0) number(num, Math.round(margin[side]), -margin[side] / 2);
-    }
-    if (zone === "border") {
-      band(edgeBox, [0, 0, 0, 0], border, radius(0));
-      number(edgeNum, `border ${Math.round(border[side])}`, border[side] / 2, 0.3);
-    } else {
+    if (zone === "margin") tint(margin, margin, radius(margin[0]), -margin[side] / 2);
+    if (zone === "border") tint([0, 0, 0, 0], border, radius(0), border[side] / 2, 0.3);
+    else {
       put(pointBox, rect.left, rect.top, rect.width, rect.height);
       pointBox.style.borderRadius = radius(0);
     }
-    if (zone === "padding") {
-      band(paddingBox, border.map((width) => -width), padding, radius(-border[0]));
-      if (padding[side] > 0) number(num, Math.round(padding[side]), border[side] + padding[side] / 2);
-    }
+    if (zone === "padding") tint(border.map((width) => -width), padding, radius(-border[0]), border[side] + padding[side] / 2);
     if (zone === "middle") {
       put(wide, rect.left, rect.bottom + 24, rect.width, 1);
       wide.lastElementChild.textContent = Math.round(rect.width);
