@@ -339,6 +339,28 @@ What it does not do, and what to know before trusting it:
 - The app is the folder pi was started in.
 - The outline can land on a neighbouring element after an earlier change. This is so with drawing switched off too: React keeps the place an element was first written, and the development server answers with the lines of its newest build, so an element kept on the page while lines above it moved is taken for other lines. Drawing early adds cases, since an element first drawn from a piece is kept when the whole edit is made.
 
+## Auto effort
+
+How hard the model thinks can be left to Talkman: an effort called **auto**, beside the fixed ones. With it on, each thing asked is thought about as hard as it looks to need, on whatever model is chosen. No model is picked or changed by it.
+
+Switch it on with `/effort auto`, or start with `TALKMAN_EFFORT=auto`. `/effort low` (or any other effort pi has) goes back to a fixed one, and `/effort` alone says how it stands. A session carried on is as it was left. While auto is on the footer says `effort · auto`, and pi's own footer shows the effort the last ask was given. It is off unless chosen.
+
+How it decides:
+
+- A judge is asked how much code the ask will take. It is the decision model the tier settings name (`route/tiers.json`, the `judge` entry), shown the whole thought and the change before it. It is waited for, for as long as the settings say and no longer; it answers in about a tenth of a second.
+- **Small** (the judge is sure it is a line or three, and the thought is whole) is thought about a little. **Large** (the judge holds it may well be large, or the words ask for a rethink) is thought about hard. Everything else is **middle**.
+- It leans upward. When the judge cannot be asked or is late, when only the words are read, or when the thought ends on a word that leads to another ("add a"), the ask is never small. This is said once in a session when it happens.
+- A thought heard in pieces is judged whole: the pieces said since the model last answered, across replies that were stopped for more words.
+- The effort is chosen once, when a run begins. The run keeps it.
+
+Which effort each size gets is a setting, in the same file as the tiers: `"effort": { "small": "low", "middle": "medium", "large": "high" }` (these unless said). pi keeps an effort within what the model in use can do.
+
+Every decision is kept with the session, as a `talkman-effort` entry: what was asked, in how many pieces, the size, the effort, who said (the judge or the rule), why, and how long the judging took.
+
+The code is in `route/`: `effort.ts` (sizes and efforts, no harness), `auto.ts` (the join to pi). A selector switches it through what `autoEffort` gives back in `extension.ts`: `auto()`, `choose("auto" | effort, ctx)`, and `onChange` to follow it.
+
+What it is not yet: tried with a real model, or with a real judge on live speech. Words that arrive while a run is under way do not change that run's effort.
+
 ## Sending each ask to the right size of model (a trial)
 
 Most of what is asked is small, and a small, fast model is the natural one for it. A few asks need a larger model and more thought. With this, each ask goes to a model of the right size, and no model or host is named in the mode's code.

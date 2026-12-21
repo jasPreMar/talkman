@@ -134,6 +134,11 @@ export async function start({ cwd, script, args = [], bin = piBin(), extension =
     return { sent, records: records.slice(from) };
   }
 
+  /** Stops the run under way, as Escape does. */
+  function abort() {
+    child.stdin.write(`${JSON.stringify({ id: `a${++n}`, type: "abort" })}\n`);
+  }
+
   async function stop() {
     child.stdin.end();
     await exited;
@@ -149,6 +154,7 @@ export async function start({ cwd, script, args = [], bin = piBin(), extension =
 
   return {
     prompt,
+    abort,
     until,
     stop,
     kill,
