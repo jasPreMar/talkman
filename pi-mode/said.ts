@@ -54,6 +54,8 @@ export type State = {
   speaking?: true;
   /** The model in use, by its id, and those a page may pick from, each with the name to show it by. Not there when none is offered. */
   model?: { now: string; choices: { id: string; label: string }[] };
+  /** How hard the model thinks: what is chosen ("auto", or an effort), the effort in use, and those a page may pick from. Not there when none is offered. */
+  effort?: { now: string; level: string; choices: string[] };
   /** Whether what the computer plays is heard as well as the microphone: "on" while it is, "off" when it is not and could be. Not there when this pi has no way to hear it. */
   computer?: "on" | "off";
   /** The microphones there are to listen with, and the one in use. Not there where pi cannot say. */
@@ -123,6 +125,7 @@ export type PageSaid =
   | { type: "model"; id: string }
   /** The microphone picked, by its id. */
   | { type: "mic"; id: string }
+  | { type: "effort"; level: string }
   /** Listening switched, and hearing the computer switched. */
   | { type: "voice" }
   | { type: "computer" }
@@ -158,7 +161,7 @@ export type PageKind = PageSaid["type"];
 export type SaidOf<K extends Said["type"]> = Extract<Said, { type: K }>;
 
 /** Every kind a page may say. */
-export const PAGE_KINDS = ["hello", "page", "front", "error", "drawn", "pointed", "ink", "ask", "model", "mic", "voice", "computer", "undo", "redo", "reset", "dials", "end", "stop", "start", "version", "select", "remove", "rename"] as const satisfies readonly PageKind[];
+export const PAGE_KINDS = ["hello", "page", "front", "error", "drawn", "pointed", "ink", "ask", "model", "mic", "effort", "voice", "computer", "undo", "redo", "reset", "dials", "end", "stop", "start", "version", "select", "remove", "rename"] as const satisfies readonly PageKind[];
 // Each kind of PageSaid is in the list: this does not compile when one is missing.
 const _every: Exclude<PageKind, (typeof PAGE_KINDS)[number]> extends never ? true : never = true;
 void _every;
@@ -201,6 +204,8 @@ export function saidOf(given: unknown): PageSaid | null {
     case "model":
     case "mic":
       return isString(said.id) ? { type, id: said.id } : null;
+    case "effort":
+      return isString(said.level) ? { type, level: said.level } : null;
     case "version":
       if (said.name !== undefined && !isString(said.name)) return null;
       return { type, ...(isString(said.name) ? { name: said.name } : {}) };

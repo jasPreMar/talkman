@@ -42,6 +42,7 @@ import { Records } from "./stream/record.ts";
 import { type Early, Speculator } from "./stream/speculate.ts";
 import { swapping } from "./stream/swap.ts";
 import { autoEffort } from "./route/auto.ts";
+import { chosenEffort, offeredEfforts } from "./route/effort.ts";
 import { DEFAULT_TIERS, routing } from "./route/router.ts";
 import { tiersFrom } from "./route/tiers.ts";
 import { asked as askedFor, type Choice, choicesFrom, offered } from "./picker.ts";
@@ -218,6 +219,11 @@ export default function talkman(pi: ExtensionAPI): void {
       if ((said.type === "undo" || said.type === "redo" || said.type === "reset") && on && last) void go(said.type, last);
       // A page may pick the model, from those offered.
       if (said.type === "model" && on && last) void pick(said.id, last).catch((error) => ui?.notify(`The model could not be changed: ${error}`, "warning"));
+      // A page may pick the effort: auto, or a fixed one.
+      if (said.type === "effort" && on && last) {
+        const picked = chosenEffort(said.level);
+        if (picked) effort.choose(picked, last);
+      }
       // A page may send what was drawn on it with the pencil.
       if (said.type === "drawing" && on && last) sendDrawing(said, last);
       // A page may switch the dials tool, as `/dials` does.
@@ -397,6 +403,7 @@ export default function talkman(pi: ExtensionAPI): void {
     if (!on) return;
     channel.log("notice", `Model: ${modelName(event.model)}`);
     tellModel(ctx);
+    tellEffort();
   });
 
   // Sending each ask to the right size of model (a trial): it does something only when talkman/auto is the model chosen.
@@ -404,6 +411,11 @@ export default function talkman(pi: ExtensionAPI): void {
   // An effort called auto: how hard the model thinks is chosen for each ask, whatever the model. Off unless
   // chosen (`/effort auto`, or TALKMAN_EFFORT=auto). A selector switches it through this.
   const effort = autoEffort(pi);
+  // The effort selector, beside the model picker: the status panel offers auto and a few fixed efforts, and a
+  // click picks one, as `/effort` would.
+  // A model that cannot be told how hard to think is offered none.
+  const tellEffort = () => channel.tell({ effort: on && last?.model?.reasoning ? offeredEfforts(effort.auto(), effort.effort()) : undefined });
+  effort.onChange(tellEffort);
 
   // Writing early. While the model is still typing an edit, what its file will most likely hold is written
   // each time that is safe, so the app's own dev server shows the change building. pi's own tool then runs
@@ -617,6 +629,7 @@ export default function talkman(pi: ExtensionAPI): void {
     if (on) await findUsable(ctx);
     if (on && !mode && reason === "startup" && !MODEL_NAMED && usable[0]?.id === choices[0]?.id) await setModel(usable[0], ctx);
     tellModel(ctx);
+    tellEffort();
     if (on !== was) await announce(ctx);
   }
 
@@ -663,6 +676,7 @@ export default function talkman(pi: ExtensionAPI): void {
         tellVersions();
         if (on) await findUsable(ctx);
         tellModel(ctx);
+        tellEffort();
         await announce(ctx);
       }
       notice(ctx.ui, on ? "Talkman mode is on. Say what to change. /undo and /redo move one change at a time, and /talkman leaves." : "Talkman mode is off.", "info");

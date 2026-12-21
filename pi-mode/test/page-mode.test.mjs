@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { freePort, listen } from "./listen.mjs";
 import { notices, start, status } from "./rpc.mjs";
 import { talkmanHome } from "../../voice/home.mjs";
@@ -916,5 +917,51 @@ test("a drawing sent while pi works is the next thing it does", async () => {
   await first;
   await eventually(() => /Hello/.test(readFileSync(join(cwd, "src/page.jsx"), "utf8")), 8000);
   assert.equal(lastAsked(pi).at(-1), SHOT.slice(0, 40));
+  page.close();
+});
+
+// The effort selector: the status panel offers auto and the fixed efforts, and a click picks one.
+
+/** What a page is told of the effort, once that is so. */
+async function effortIs(page, test) {
+  for (;;) {
+    const told = await page.next(5000);
+    if (told.effort && test(told.effort)) return told.effort;
+  }
+}
+const JUDGED = { ...TIERS, judge: { module: join(dirname(fileURLToPath(import.meta.url)), "slow-judge.mjs"), within: 2000 } };
+
+test("a page is told the effort and those offered, and picks auto or a fixed one: the next thing asked is thought about so", async () => {
+  const { pi, at } = await picking({ tiers: JUDGED, model: ["standin", "middle"], args: ["--talkman", "--thinking", "high"], env: { JUDGE_MS: "20" } });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  assert.deepEqual(await effortIs(page, (effort) => effort.now === "high"), { now: "high", level: "high", choices: ["auto", "low", "medium", "high"] });
+  await pi.prompt("/point off");
+  await say(at, { type: "effort", level: "auto" });
+  await effortIs(page, (effort) => effort.now === "auto");
+  await pi.prompt("make it blue");
+  // The test's judge takes this to be small.
+  assert.deepEqual(pi.requests().map((request) => request.effort), ["low"]);
+  assert.deepEqual(await effortIs(page, (effort) => effort.level === "low"), { now: "auto", level: "low", choices: ["auto", "low", "medium", "high"] });
+  await say(at, { type: "effort", level: "medium" });
+  await effortIs(page, (effort) => effort.now === "medium");
+  await pi.prompt("blue again");
+  assert.equal(pi.requests().at(-1).effort, "medium");
+  // One that is no effort is not picked.
+  await say(at, { type: "effort", level: "enormous" });
+  await say(at, { type: "effort" });
+  await new Promise((done) => setTimeout(done, 150));
+  await pi.prompt("blue once more");
+  assert.equal(pi.requests().at(-1).effort, "medium");
+  page.close();
+});
+
+test("an effort in use that is not one of those offered is offered as one more, and pi's own change of effort is told", async () => {
+  const { pi, at } = await picking({ model: ["standin", "middle"], args: ["--talkman", "--thinking", "minimal"] });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  assert.deepEqual(await effortIs(page, (effort) => effort.now === "minimal"), { now: "minimal", level: "minimal", choices: ["auto", "low", "medium", "high", "minimal"] });
+  await pi.prompt("/effort low");
+  await effortIs(page, (effort) => effort.now === "low" && effort.choices.length === 4);
   page.close();
 });

@@ -212,10 +212,10 @@ The lines are the channel's (`page.ts`): pi keeps the last 200, each cut to 400 
 
 ### Picking the model
 
-The status panel's footer offers the models to pick from, with the one in use filled. A click asks pi for another, as `/model` would, and the filled one moves when pi says the model changed; the panel then says `Model: …`.
+The status panel's footer has a button that shows the model in use. A click opens a menu of the models to pick from, drawn as the toolbar's other menus are, with a tick by the one in use. A click there asks pi for another, as `/model` would, and the button changes when pi says the model changed; the panel then says `Model: …`. A click elsewhere closes the menu, and so does closing the panel.
 
 - **Which models**: whoever plays the `standard`, `deep` and `fast` tiers in the tier settings (`route/tiers.json`, or the file `TALKMAN_TIERS` names; see below), in that order. As it comes that is Sonnet, Opus and Haiku. Each is shown by its `"label"` there, or else by its name. No model is named in the mode's code, and nothing in the mode asks which is in use.
-- **Only what pi can use** is offered: a model pi does not know, or is not signed in to, is left out, and with none left there is no footer.
+- **Only what pi can use** is offered: a model pi does not know, or is not signed in to, is left out, and with none left there is no button.
 - **A new session started in the mode begins on the standard tier's model** (`./talkman`, `--talkman`), whatever pi's own default is, unless pi was started with `--model`, `--provider` or `--models`. A session carried on (`--continue`) keeps the model it had, and so does a pi whose mode is switched on later with `/talkman`. pi's own default is not changed.
 - **A pick lasts for the session.** It is pi's own change of model, which pi keeps with the session.
 - **Between runs only.** A run stays with the model it began on: a pick while pi works is refused, and the panel says so.
@@ -224,12 +224,23 @@ The status panel's footer offers the models to pick from, with the one in use fi
 
 A page is told `model: { now, choices: [{ id, label }] }` and asks with `{"type": "model", "id": "…"}`.
 
+### Picking the effort
+
+Beside the model's button is one for how hard the model thinks. It works the same way. Its menu offers **Auto**, **Low**, **Medium** and **High**, and an effort in use that is none of those as one more. On auto the button says how hard the last thing asked was thought about (`Auto · low`). What auto does is under "Auto effort" below.
+
+- A pick is what `/effort` does, and lasts for the session.
+- It may be picked while pi works: the run under way keeps its effort, and the next one has the new one.
+- A model that cannot be told how hard to think is offered no efforts, and the button is not there.
+- The button follows pi's own changes of effort too (`/thinking`, or a model that cannot think as hard).
+
+A page is told `effort: { now, level, choices }`, where `now` is `"auto"` or an effort and `level` is the effort in use, and asks with `{"type": "effort", "level": "…"}`.
+
 ### Draw
 
 Some things are quicker to draw than to say: this one, these three, this moved over there. With Draw on (the third tool, or D; it was called the pencil, and is still `pencil` to `POST /tool`) the pointer is a crosshair, and a drag anywhere on the app draws a stroke. The app is given none of the press.
 
 - **Black on light, white on dark.** Ink is a smooth line, black on what is light and white on what is dark (the code calls them marker and chalk), picked for each stroke from what the page shows under the pen where it begins: the point and four around it. Once it is lifted, a dozen places along the whole stroke are looked at again, and if two thirds of those that can be told say the other, it is the other. What the page shows at a place is found from the element there up through what it lies in, until something solid: a picture, canvas or film is read at that pixel where the page may read it, a gradient is taken as all its colours together, a background picture is read once it has been fetched, and a colour that is not solid lies over what is behind it. At the bottom is the page's own colour, white if it has none. Marker has a thin soft white edge and chalk a thin soft black one, so each is seen on what is busy.
-- **The theme tints it.** Chalk and marker are the toolbar's theme's own white and black: Graphite `#f7f7f5` and `#1c1c1e`, Humanist `#fbf5e9` and `#2b2622`, Cyanic `#e9f7ff` and `#0a2540`. Another theme draws the ink there is again in its colours. A stroke has a seed of its own, so it is drawn the same each time: while it is drawn, once it is kept, and in the pictures.
+- **The theme tints it.** Chalk and marker are the toolbar's theme's own white and black: Graphite `oklch(0.976 0.003 106.4)` and `oklch(0.227 0.004 286.1)`, Humanist `oklch(0.9715 0.0171 84.59)` and `oklch(0.2727 0.0104 61.03)`, Cyanic `oklch(0.9681 0.0183 232.5)` and `oklch(0.2599 0.0604 251.32)`. Another theme draws the ink there is again in its colours. A stroke has a seed of its own, so it is drawn the same each time: while it is drawn, once it is kept, and in the pictures.
 
 - **Ink stays** through anything said, through pi working, and through another tool and back. It is fixed to the window, so while there is ink the wheel does not scroll the page from under it. Escape rubs all of it out, as does the Clear button beside Send, and so does loading the page afresh. While there is ink, undo takes back the last stroke and redo puts it back, by the keys and by the toolbar; with no stroke left to take back or put back they are pi's again, and take back or put back a change to the app. A press with no drag is no stroke.
 - **Send.** While there is ink and the pencil is on, one button, "Send" with a return key on it, in marker with words in chalk beside a light toolbar and the other way round beside a dark one, sits where the toolbar is, and the toolbar and the status panel move up to make room. Enter, or a click on it, sends. Enter in a field of the app's is the field's own.
@@ -357,7 +368,7 @@ Which effort each size gets is a setting, in the same file as the tiers: `"effor
 
 Every decision is kept with the session, as a `talkman-effort` entry: what was asked, in how many pieces, the size, the effort, who said (the judge or the rule), why, and how long the judging took.
 
-The code is in `route/`: `effort.ts` (sizes and efforts, no harness), `auto.ts` (the join to pi). A selector switches it through what `autoEffort` gives back in `extension.ts`: `auto()`, `choose("auto" | effort, ctx)`, and `onChange` to follow it.
+The code is in `route/`: `effort.ts` (sizes and efforts, no harness), `auto.ts` (the join to pi). The status panel's effort button switches it ("Picking the effort", above), through what `autoEffort` gives back in `extension.ts`.
 
 What it is not yet: tried with a real model, or with a real judge on live speech. Words that arrive while a run is under way do not change that run's effort.
 

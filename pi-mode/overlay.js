@@ -574,31 +574,33 @@
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `
     <style>
+      /* The blue that marks what is chosen, as its three numbers, so that it can be written with a see-through alpha too. */
+      :host > * { --accent: 0.623 0.188 259.8; }
       @keyframes pulse { 50% { opacity: 0.25; } }
-      .mark, .lock { position: fixed; box-sizing: border-box; --tint: 245 158 11; --r: 4px; }
+      .mark, .lock { position: fixed; box-sizing: border-box; --tint: 0.76859 0.16466 70.08; --r: 4px; }
       .mark { opacity: 1; transition: opacity 0.35s ease-out; }
-      .mark.written { --tint: 34 197 94; }
+      .mark.written { --tint: 0.723 0.192 149.6; }
       .mark.out { opacity: 0; }
-      .lock { display: none; --tint: 59 130 246; }
-      .mark::before, .lock::before { content: ""; position: absolute; inset: -4px; box-sizing: border-box; border: 2px solid rgb(var(--tint));
-        background: rgb(var(--tint) / 0.1); border-radius: var(--r); transition: border-color 0.2s, background-color 0.2s; }
+      .lock { display: none; --tint: var(--accent); }
+      .mark::before, .lock::before { content: ""; position: absolute; inset: -4px; box-sizing: border-box; border: 2px solid oklch(var(--tint));
+        background: oklch(var(--tint) / 0.1); border-radius: var(--r); transition: border-color 0.2s, background-color 0.2s; }
       .mark:not(.written)::before { animation: glow 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
       @keyframes glow { 50% { opacity: 0.5; } }
-      .mark::after, .lock::after, .label { font: 11px/16.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; color: #fff;
+      .mark::after, .lock::after, .label { font: 11px/16.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; color: oklch(1 0 0);
         padding: 2px 6px; border-radius: 6px; white-space: nowrap; }
-      .mark::after, .lock::after { position: absolute; left: -4px; top: -28px; background: rgb(var(--tint)); transition: background-color 0.2s; }
+      .mark::after, .lock::after { position: absolute; left: -4px; top: -28px; background: oklch(var(--tint)); transition: background-color 0.2s; }
       .mark.low::after, .lock.low::after { left: 2px; top: 2px; }
       .mark::after { content: "Changing…"; }
       .mark.written::after { content: "✓ Changed"; }
       .lock::after { content: attr(data-label); }
-      .band, .point, .label, .num, .radius, .arc, .wide, .tall { position: fixed; box-sizing: border-box; display: none; --inspect: 13 153 255; }
-      .band { border: 0 solid rgb(var(--inspect) / 0.4); }
-      .point { outline: 1px solid rgb(var(--inspect)); }
-      .label { background: rgb(var(--inspect)); max-width: 90vw; overflow: hidden; text-overflow: ellipsis; }
-      .chip { padding: 0 4px; border-radius: 2px; font: 10px/16px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: nowrap; color: #fff; background: rgb(var(--inspect)); }
+      .band, .point, .label, .num, .radius, .arc, .wide, .tall { position: fixed; box-sizing: border-box; display: none; --inspect: 0.6698 0.1827 249.22; }
+      .band { border: 0 solid oklch(var(--inspect) / 0.4); }
+      .point { outline: 1px solid oklch(var(--inspect)); }
+      .label { background: oklch(var(--inspect)); max-width: 90vw; overflow: hidden; text-overflow: ellipsis; }
+      .chip { padding: 0 4px; border-radius: 2px; font: 10px/16px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: nowrap; color: oklch(1 0 0); background: oklch(var(--inspect)); }
       .num { transform: translate(-50%, -50%); }
-      .arc { overflow: visible; fill: none; stroke: rgb(var(--inspect)); stroke-width: 1.5; stroke-linecap: round; }
-      .wide, .tall { background: rgb(var(--inspect)); }
+      .arc { overflow: visible; fill: none; stroke: oklch(var(--inspect)); stroke-width: 1.5; stroke-linecap: round; }
+      .wide, .tall { background: oklch(var(--inspect)); }
       .wide { height: 1px; }
       .tall { width: 1px; }
       .wide i, .tall i { position: absolute; background: inherit; }
@@ -609,20 +611,20 @@
       .wide .chip { position: absolute; left: 50%; top: 4px; transform: translateX(-50%); }
       .tall .chip { position: absolute; left: 4px; top: 50%; transform: translateY(-50%); }
       .recorder { display: none; position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); pointer-events: auto;
-        min-width: 300px; max-width: 80vw; padding: 14px 16px; border-radius: 12px; color: #fff; background: rgba(20, 20, 20, 0.94);
-        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35); font: 13px/1.5 ui-sans-serif, system-ui, sans-serif; }
+        min-width: 300px; max-width: 80vw; padding: 14px 16px; border-radius: 12px; color: oklch(1 0 0); background: oklch(0.191 0 0 / 0.94);
+        box-shadow: 0 8px 30px oklch(0 0 0 / 0.35); font: 13px/1.5 ui-sans-serif, system-ui, sans-serif; }
       .recorder.open { display: block; }
       .recorder .title { font-weight: 600; margin-bottom: 8px; }
       .recorder .keys { display: flex; flex-wrap: wrap; gap: 6px; min-height: 26px; }
-      .recorder .key { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 9px; border-radius: 6px; background: #3b82f6; }
+      .recorder .key { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 9px; border-radius: 6px; background: oklch(var(--accent)); }
       .recorder .key button { all: unset; cursor: pointer; padding: 0 5px; border-radius: 4px; opacity: 0.8; }
-      .recorder .key button:hover { background: rgba(255, 255, 255, 0.2); opacity: 1; }
-      .recorder .pressing { margin: 10px 0; padding: 8px 10px; border: 1px dashed rgba(255, 255, 255, 0.35); border-radius: 8px; color: rgba(255, 255, 255, 0.6); }
-      .recorder .pressing.down { color: #fff; border-color: #3b82f6; }
+      .recorder .key button:hover { background: oklch(1 0 0 / 0.2); opacity: 1; }
+      .recorder .pressing { margin: 10px 0; padding: 8px 10px; border: 1px dashed oklch(1 0 0 / 0.35); border-radius: 8px; color: oklch(1 0 0 / 0.6); }
+      .recorder .pressing.down { color: oklch(1 0 0); border-color: oklch(var(--accent)); }
       .recorder .row { display: flex; align-items: center; gap: 8px; }
-      .recorder .hint { flex: 1; color: rgba(255, 255, 255, 0.5); font-size: 11px; }
-      .recorder .row button { all: unset; cursor: pointer; padding: 4px 12px; border-radius: 6px; background: rgba(255, 255, 255, 0.14); }
-      .recorder .row .save { background: #3b82f6; }
+      .recorder .hint { flex: 1; color: oklch(1 0 0 / 0.5); font-size: 11px; }
+      .recorder .row button { all: unset; cursor: pointer; padding: 4px 12px; border-radius: 6px; background: oklch(1 0 0 / 0.14); }
+      .recorder .row .save { background: oklch(var(--accent)); }
       .recorder .row .save[disabled] { opacity: 0.4; cursor: default; }
       /* Comments: with the tool on the page is clicked to leave one. Each is a pin where it was left, with a card for its thread. */
       .catch { display: none; position: fixed; inset: 0; pointer-events: auto; cursor: crosshair; }
@@ -632,41 +634,75 @@
       .comment.gone { opacity: 0; pointer-events: none; transition: opacity 2.5s ease-in; }
       .comment button { all: unset; box-sizing: border-box; cursor: pointer; }
       .comment .pin { position: absolute; left: 0; bottom: 0; width: 26px; height: 26px; border-radius: 50% 50% 50% 3px; text-align: center; font: 600 12px/26px ui-sans-serif, system-ui, sans-serif;
-        color: #fff; background: #3b82f6; box-shadow: 0 0 0 1.5px #fff, 0 2px 6px rgb(0 0 0 / 0.25); }
-      .comment .pin:focus-visible, .comment .card button:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
-      .comment .card { position: absolute; left: 34px; bottom: -4px; width: 240px; padding: 6px; border-radius: 12px; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.07), 0 8px 16px rgb(0 0 0 / 0.1); }
+        color: oklch(1 0 0); background: oklch(var(--accent)); box-shadow: 0 0 0 1.5px oklch(1 0 0), 0 2px 6px oklch(0 0 0 / 0.25); }
+      .comment .pin:focus-visible, .comment .card button:focus-visible { outline: 2px solid oklch(var(--accent)); outline-offset: 2px; }
+      .comment .card { position: absolute; left: 34px; bottom: -4px; width: 240px; padding: 6px; border-radius: 12px; background: oklch(1 0 0); box-shadow: 0 0 0 1px oklch(0 0 0 / 0.07), 0 8px 16px oklch(0 0 0 / 0.1); }
       .comment.left .card { left: auto; right: 8px; }
       .comment.low .card { bottom: auto; top: -30px; }
       .comment .card[hidden] { display: none; }
       .comment .said { padding: 3px 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
-      .comment .said + .said { border-top: 1px solid rgb(0 0 0 / 0.07); }
-      .comment textarea { all: unset; box-sizing: border-box; display: block; width: 100%; max-height: 120px; padding: 3px 6px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; caret-color: #3b82f6; }
+      .comment .said + .said { border-top: 1px solid oklch(0 0 0 / 0.07); }
+      .comment textarea { all: unset; box-sizing: border-box; display: block; width: 100%; max-height: 120px; padding: 3px 6px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; caret-color: oklch(var(--accent)); }
       .comment textarea::placeholder { color: oklch(0.205 0 0 / 0.4); }
       .comment .row { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
       .comment .row button { display: flex; padding: 5px; border-radius: 8px; color: oklch(0.205 0 0 / 0.5); }
-      .comment .row button:hover { color: oklch(0.205 0 0); background: rgb(0 0 0 / 0.07); }
-      .comment .row button.go, .comment .row button.go:hover { color: #fff; background: #3b82f6; }
+      .comment .row button:hover { color: oklch(0.205 0 0); background: oklch(0 0 0 / 0.07); }
+      .comment .row button.go, .comment .row button.go:hover { color: oklch(1 0 0); background: oklch(var(--accent)); }
       .comment .row button.go:hover { filter: brightness(0.94); }
       .comment svg { display: block; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
       button.sendall { all: unset; box-sizing: border-box; position: fixed; left: 50%; bottom: 64px; z-index: 1; transform: translateX(-50%); display: flex; align-items: center; gap: 6px;
-        height: 32px; padding: 0 12px; border-radius: 10px; cursor: pointer; pointer-events: auto; font: 500 13px/18px ui-sans-serif, system-ui, sans-serif; color: #fff; background: #3b82f6;
-        box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1); }
+        height: 32px; padding: 0 12px; border-radius: 10px; cursor: pointer; pointer-events: auto; font: 500 13px/18px ui-sans-serif, system-ui, sans-serif; color: oklch(1 0 0); background: oklch(var(--accent));
+        box-shadow: 0 1px 3px 0 oklch(0 0 0 / 0.1), 0 1px 2px -1px oklch(0 0 0 / 0.1); }
       button.sendall[hidden] { display: none; }
       button.sendall.over { bottom: 108px; }
       button.sendall:hover { filter: brightness(0.94); }
-      button.sendall b { padding: 0 6px; border-radius: 9999px; font-weight: 600; background: rgb(255 255 255 / 0.25); }
+      button.sendall b { padding: 0 6px; border-radius: 9999px; font-weight: 600; background: oklch(1 0 0 / 0.25); }
       @media (prefers-color-scheme: dark) {
-        .comment { color: #fff; }
-        .comment .card { background: oklch(0.205 0 0); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 8px 16px rgb(0 0 0 / 0.1); }
-        .comment .said + .said { border-top-color: rgb(255 255 255 / 0.1); }
-        .comment textarea::placeholder { color: rgb(255 255 255 / 0.4); }
-        .comment .row button { color: rgb(255 255 255 / 0.5); }
-        .comment .row button:hover { color: #fff; background: rgb(255 255 255 / 0.1); }
+        .comment { color: oklch(1 0 0); }
+        .comment .card { background: oklch(0.205 0 0); box-shadow: 0 0 0 1px oklch(1 0 0 / 0.1), 0 8px 16px oklch(0 0 0 / 0.1); }
+        .comment .said + .said { border-top-color: oklch(1 0 0 / 0.1); }
+        .comment textarea::placeholder { color: oklch(1 0 0 / 0.4); }
+        .comment .row button { color: oklch(1 0 0 / 0.5); }
+        .comment .row button:hover { color: oklch(1 0 0); background: oklch(1 0 0 / 0.1); }
       }
       @media (prefers-reduced-motion: reduce) { .comment.gone { transition: none; } }
+      /* The toolbar's colours, each named for what it paints. Every look sets these on the toolbar, in light and in dark, and the
+         rules below read them. These are Humanist's; Cyanic and Graphite set their own further down, and keep what is theirs alone
+         under their own short prefix. A look that leaves one out has Humanist's.
+         The bar: its surface, text and shadow; the line between groups; the dots it is dragged by; the ring's track; the last button.
+         Its buttons: at rest and hovered (the icon and the fill), pressed, open, and the one that is on; the focus ring.
+         Tips: the hint over a button and the name beside a menu row, with the keys in a hint.
+         Menus: surface, text, shadow, hovered row, title, line, keys, pins, and a switch with its knob.
+         The status panel: surface, text, shadow and edge, and what its lines and buttons are in. */
+      .toolbar {
+        --bar: oklch(1 0 0 / 0.9); --bar-text: oklch(0.205 0 0); --bar-shadow: 0 0 0 1px oklch(0 0 0 / 0.07), 0 0 3px oklch(0 0 0 / 0.02), 0 0 20px oklch(0 0 0 / 0.035);
+        --divider: oklch(0 0 0 / 0.15); --grip: oklch(0.205 0 0 / 0.3); --grip-hover: oklch(0.205 0 0 / 0.6); --track: oklch(0 0 0 / 0.15); --end: oklch(0 0 0 / 0.06);
+        --icon: oklch(0.205 0 0 / 0.7); --icon-hover: oklch(0.205 0 0); --bar-hover: oklch(0 0 0 / 0.1); --bar-press: oklch(0 0 0 / 0.15); --bar-open: var(--bar-hover);
+        --chosen: oklch(var(--accent) / 0.15); --on-chosen: oklch(0.488 0.217 264.4); --focus: oklch(var(--accent));
+        --hint: oklch(0.205 0 0); --hint-text: oklch(1 0 0); --hint-key: oklch(1 0 0 / 0.15); --hint-key-text: oklch(1 0 0 / 0.7);
+        --menu: oklch(1 0 0); --menu-text: oklch(0.205 0 0); --menu-shadow: 0 0 0 1px oklch(0 0 0 / 0.07), 0 8px 16px oklch(0 0 0 / 0.1); --menu-hover: oklch(0 0 0 / 0.05);
+        --menu-title: oklch(0.205 0 0 / 0.5); --menu-rule: oklch(0 0 0 / 0.1); --key: oklch(0 0 0 / 0.05); --key-text: oklch(0.205 0 0 / 0.5);
+        --pin: oklch(0.205 0 0 / 0.3); --pin-hover: oklch(0.205 0 0 / 0.7); --pin-on: oklch(0.371 0 0);
+        --switch: oklch(0 0 0 / 0.2); --switch-on: oklch(var(--accent)); --knob: oklch(1 0 0); --knob-shadow: 0 1px 3px oklch(0 0 0 / 0.1);
+        --panel: oklch(1 0 0); --panel-text: oklch(0.371 0 0); --panel-shadow: 0 0 0 1px oklch(0 0 0 / 0.1), 0 10px 15px -3px oklch(0 0 0 / 0.1), 0 4px 6px -4px oklch(0 0 0 / 0.1);
+        --rule: oklch(0 0 0 / 0.1); --dim: oklch(0.556 0 0); --plain: oklch(0.439 0 0); --strong: oklch(0.205 0 0); --hover: oklch(0 0 0 / 0.1);
+        --warn: oklch(0.5553 0.1455 49); --ok: oklch(0.627 0.17 149.2); --bad: oklch(0.577 0.215 27.3); --busy: oklch(0.6658 0.1574 58.32); --picked: oklch(0.371 0 0); --on-picked: oklch(1 0 0); }
+      @media (prefers-color-scheme: dark) {
+        .toolbar {
+          --bar: oklch(0.205 0 0 / 0.9); --bar-text: oklch(1 0 0); --bar-shadow: 0 0 0 1px oklch(1 0 0 / 0.1), 0 0 3px oklch(0 0 0 / 0.08), 0 0 20px oklch(0 0 0 / 0.14);
+          --divider: oklch(1 0 0 / 0.2); --grip: oklch(1 0 0 / 0.3); --grip-hover: oklch(1 0 0 / 0.6); --track: oklch(1 0 0 / 0.2); --end: oklch(1 0 0 / 0.1);
+          --icon: oklch(1 0 0 / 0.8); --icon-hover: oklch(1 0 0); --bar-hover: oklch(1 0 0 / 0.15); --bar-press: oklch(1 0 0 / 0.25); --on-chosen: oklch(var(--accent));
+          --hint: oklch(1 0 0); --hint-text: oklch(0.205 0 0); --hint-key: oklch(0 0 0 / 0.1); --hint-key-text: oklch(0.205 0 0 / 0.6);
+          --menu: oklch(0.205 0 0); --menu-text: oklch(1 0 0); --menu-shadow: 0 0 0 1px oklch(1 0 0 / 0.1), 0 8px 16px oklch(0 0 0 / 0.1); --menu-hover: oklch(1 0 0 / 0.1);
+          --menu-title: oklch(1 0 0 / 0.5); --menu-rule: oklch(1 0 0 / 0.1); --key: oklch(1 0 0 / 0.1); --key-text: oklch(1 0 0 / 0.5);
+          --pin: oklch(1 0 0 / 0.3); --pin-hover: oklch(1 0 0 / 0.7); --pin-on: oklch(0.87 0 0); --switch: oklch(1 0 0 / 0.25);
+          --panel: oklch(0.154 0 0); --panel-text: oklch(0.87 0 0); --panel-shadow: 0 0 0 1px oklch(1 0 0 / 0.1), 0 10px 15px -3px oklch(0 0 0 / 0.1), 0 4px 6px -4px oklch(0 0 0 / 0.1);
+          --rule: oklch(1 0 0 / 0.1); --plain: oklch(0.715 0 0); --strong: oklch(1 0 0); --hover: oklch(1 0 0 / 0.1);
+          --warn: oklch(0.8369 0.1644 84.43); --ok: oklch(0.8 0.182 151.7); --bad: oklch(0.711 0.166 22.2); --busy: oklch(0.76859 0.16466 70.08); --picked: oklch(0.87 0 0); --on-picked: oklch(0.154 0 0); }
+      }
       .toolbar { display: none; position: fixed; left: 50%; bottom: 16px; z-index: 1; align-items: center; gap: 4px; padding: 4px;
-        border-radius: 12px; font: 14px/20px ui-sans-serif, system-ui, sans-serif; color: oklch(0.205 0 0); background: rgb(255 255 255 / 0.9);
-        box-shadow: 0 0 0 1px rgb(0 0 0 / 0.07), 0 0 3px rgb(0 0 0 / 0.02), 0 0 20px rgb(0 0 0 / 0.035);
+        border-radius: 12px; font: 14px/20px ui-sans-serif, system-ui, sans-serif; color: var(--bar-text); background: var(--bar);
+        box-shadow: var(--bar-shadow);
         --x: -50%; --y: 0px; --away-x: 0px; --away-y: 6px;
         opacity: 0; visibility: hidden; transform: translate(calc(var(--x) + var(--away-x)), calc(var(--y) + var(--away-y))); pointer-events: none;
         transition: opacity 0.15s ease-out, transform 0.15s ease-out, visibility 0s 0.15s; }
@@ -689,8 +725,8 @@
       .toolbar.dragging { left: var(--drag-x); top: var(--drag-y); right: auto; bottom: auto; --x: 0px; --y: 0px; transition: none; }
       .toolbar.dragging :is(.hint, .tip, .menu, .panel) { display: none; }
       /* The dots it is dragged by. */
-      .toolbar .handle { display: flex; align-items: center; justify-content: center; align-self: stretch; width: 12px; cursor: grab; touch-action: none; color: oklch(0.205 0 0 / 0.3); }
-      .toolbar .handle:hover { color: oklch(0.205 0 0 / 0.6); }
+      .toolbar .handle { display: flex; align-items: center; justify-content: center; align-self: stretch; width: 12px; cursor: grab; touch-action: none; color: var(--grip); }
+      .toolbar .handle:hover { color: var(--grip-hover); }
       .toolbar.dragging .handle { cursor: grabbing; }
       .toolbar .handle svg { width: 8px; height: 14px; fill: currentColor; stroke: none; }
       /* Folded to one button: put away, or at rest in a corner. Only its last button is left. */
@@ -710,36 +746,35 @@
       @keyframes shake { 25% { transform: translateX(calc(-50% - 5px)); } 75% { transform: translateX(calc(-50% + 5px)); } }
       button.send { all: unset; box-sizing: border-box; position: fixed; left: 50%; bottom: 16px; z-index: 1; transform: translateX(-50%); display: flex; align-items: center; gap: 6px;
         height: 36px; padding: 0 12px 0 16px; border-radius: 9999px; cursor: pointer; pointer-events: auto; font: 500 14px/20px ui-sans-serif, system-ui, sans-serif;
-        color: var(--chalk, #f7f7f5); background: var(--marker, #1c1c1e); box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1); }
+        color: var(--chalk, oklch(0.976 0.003 106.4)); background: var(--marker, oklch(0.227 0.004 286.1)); box-shadow: 0 1px 3px 0 oklch(0 0 0 / 0.1), 0 1px 2px -1px oklch(0 0 0 / 0.1); }
       /* Send is in the ink's colours: marker with words in chalk beside a light toolbar, and the other way round beside a dark one. */
       @media (prefers-color-scheme: dark) {
-        button.send { color: var(--marker, #1c1c1e); background: var(--chalk, #f7f7f5); }
+        button.send { color: var(--marker, oklch(0.227 0.004 286.1)); background: var(--chalk, oklch(0.976 0.003 106.4)); }
       }
       button.send[hidden] { display: none; }
       button.send:hover { filter: brightness(0.94); }
-      button.send:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+      button.send:focus-visible { outline: 2px solid oklch(var(--accent)); outline-offset: 2px; }
       button.send.refused { animation: shake 0.3s ease-in-out; }
       button.clear { all: unset; box-sizing: border-box; position: fixed; right: calc(50% + var(--send-half, 43px) + 8px); bottom: 16px; z-index: 1; display: grid; place-items: center;
-        width: 36px; height: 36px; border-radius: 9999px; cursor: pointer; pointer-events: auto; color: #fff; background: #1f2937;
-        box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1); }
+        width: 36px; height: 36px; border-radius: 9999px; cursor: pointer; pointer-events: auto; color: oklch(1 0 0); background: oklch(0.278 0.03 256.8);
+        box-shadow: 0 1px 3px 0 oklch(0 0 0 / 0.1), 0 1px 2px -1px oklch(0 0 0 / 0.1); }
       button.clear[hidden] { display: none; }
       button.clear:hover { filter: brightness(1.25); }
-      button.clear:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+      button.clear:focus-visible { outline: 2px solid oklch(var(--accent)); outline-offset: 2px; }
       button.clear svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
       button.send svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
       .toolbar.near { opacity: 1; visibility: visible; --away-x: 0px; --away-y: 0px; pointer-events: auto; transition-delay: 0s; }
-      .toolbar { --tone: #9ca3af; }
-      .toolbar:has(.light[data-state="working"]) { --tone: #f59e0b; }
-      .toolbar:has(.light[data-state="hearing"]) { --tone: #3b82f6; }
+      .toolbar { --tone: oklch(0.714 0.019 261.3); }
+      .toolbar:has(.light[data-state="working"]) { --tone: oklch(0.76859 0.16466 70.08); }
+      .toolbar:has(.light[data-state="hearing"]) { --tone: oklch(var(--accent)); }
       .toolbar:has(.light[data-state="done"]) { --tone: oklch(0.723 0.219 149.579); }
       .toolbar button.status { position: relative; display: flex; align-items: center; align-self: stretch; padding: 0 12px; }
-      .toolbar .status[aria-expanded="true"] { background: rgb(0 0 0 / 0.1); }
+      .toolbar .status[aria-expanded="true"] { background: var(--bar-open); }
       .toolbar .status[aria-expanded="true"] .tip { display: none; }
-      .toolbar .tip::after { content: attr(data-keys); margin-left: 6px; padding: 0 4px; border-radius: 4px; font-size: 10px; color: rgb(255 255 255 / 0.8); background: rgb(255 255 255 / 0.2); }
+      .toolbar .tip::after { content: attr(data-keys); margin-left: 6px; padding: 0 4px; border-radius: 4px; font-size: 10px; color: oklch(1 0 0 / 0.8); background: oklch(1 0 0 / 0.2); }
       .toolbar .panel { position: absolute; bottom: 100%; left: 50%; width: max(100%, 340px); max-width: 94vw; transform: translateX(-50%); margin-bottom: 8px; overflow: hidden;
-        border-radius: 12px; text-align: left; font: 11px/1.625 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; color: #404040; background: #fff;
-        box-shadow: 0 0 0 1px rgb(0 0 0 / 0.1), 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
-        --rule: rgb(0 0 0 / 0.1); --dim: #737373; --plain: #525252; --strong: #171717; --hover: rgb(0 0 0 / 0.1); --warn: #b45309; --ok: #16a34a; --bad: #dc2626; --busy: #d97706; --picked: #404040; --on-picked: #fff; }
+        border-radius: 12px; text-align: left; font: 11px/1.625 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; color: var(--panel-text); background: var(--panel);
+        box-shadow: var(--panel-shadow); }
       .toolbar .panel .head { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--rule); color: var(--dim); }
       .toolbar .panel .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--tone); }
       .toolbar .panel button.shut { margin: 0 -4px 0 auto; padding: 4px; border-radius: 6px; color: var(--dim); }
@@ -756,6 +791,11 @@
       .toolbar .panel .foot button { padding: 1px 8px; border-radius: 6px; color: var(--dim); }
       .toolbar .panel .foot button:hover { color: var(--strong); background: var(--hover); }
       .toolbar .panel .foot button[aria-checked="true"] { color: var(--on-picked); background: var(--picked); }
+      /* The model and the effort are each a button that shows what is chosen, and opens a menu to choose from. */
+      .toolbar .panel .foot button[data-select] { display: flex; align-items: center; gap: 4px; }
+      .toolbar .panel .foot button[data-select][hidden] { display: none; }
+      .toolbar .panel .foot button[data-select] .chevron { width: 10px; height: 10px; opacity: 0.7; }
+      .toolbar .panel .foot button[data-select][aria-expanded="true"] { color: var(--strong); background: var(--hover); }
       .toolbar .panel .line, .toolbar .panel .now { flex: none; padding-left: 14px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--plain); }
       .toolbar .panel .sign { color: var(--dim); }
       .toolbar .panel [data-kind="asked"] { padding-left: 0; color: var(--strong); }
@@ -764,38 +804,34 @@
       .toolbar .panel [data-kind="outcome"] .sign { color: inherit; }
       .toolbar .panel [data-level="warning"] { color: var(--warn); }
       .toolbar .panel [data-kind="trouble"], .toolbar .panel [data-level="error"] { color: var(--bad); }
-      @media (prefers-color-scheme: dark) {
-        .toolbar .panel { color: #d4d4d4; background: #0c0c0c; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
-          --rule: rgb(255 255 255 / 0.1); --dim: #737373; --plain: #a3a3a3; --strong: #fff; --hover: rgb(255 255 255 / 0.1); --warn: #fbbf24; --ok: #4ade80; --bad: #f87171; --busy: #f59e0b; --picked: #d4d4d4; --on-picked: #0c0c0c; }
-      }
       .toolbar .panel [data-kind="model"] { font-style: italic; }
       .toolbar .panel .now { padding-left: 0; color: var(--strong); }
       .toolbar .panel .now[data-state="working"] { padding-left: 14px; color: var(--busy); }
-      .toolbar .panel .cursor { display: inline-block; width: 6px; height: 12px; margin-left: 6px; vertical-align: -2px; background: #a3a3a3; animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+      .toolbar .panel .cursor { display: inline-block; width: 6px; height: 12px; margin-left: 6px; vertical-align: -2px; background: oklch(0.715 0 0); animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
       .toolbar .light { width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
       .toolbar .light[data-state="working"] { animation: pulse 0.9s ease-in-out infinite; }
       /* Close round the light, a ring for how much of the model's limit is used: it fills from the top, and is red when little is left. */
       .toolbar .gauge { position: relative; display: flex; }
       .toolbar .ring { position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; transform: rotate(-90deg); overflow: visible; pointer-events: none; }
       .toolbar .ring[hidden] { display: none; }
-      .toolbar .ring .track { fill: none; stroke: rgb(0 0 0 / 0.15); stroke-width: 1.5; }
-      .toolbar .ring .used { fill: none; stroke: #22c55e; stroke-width: 1.5; stroke-linecap: butt; transition: stroke-dasharray 0.4s ease; }
-      .toolbar .ring[data-left="little"] .used { stroke: #ef4444; }
+      .toolbar .ring .track { fill: none; stroke: var(--track); stroke-width: 1.5; }
+      .toolbar .ring .used { fill: none; stroke: oklch(0.723 0.192 149.6); stroke-width: 1.5; stroke-linecap: butt; transition: stroke-dasharray 0.4s ease; }
+      .toolbar .ring[data-left="little"] .used { stroke: oklch(0.637 0.208 25.3); }
       .toolbar .tip { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 8px; padding: 4px 8px; border-radius: 6px; white-space: nowrap;
-        font-size: 12px; line-height: 16px; color: #fff; background: var(--tone); box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+        font-size: 12px; line-height: 16px; color: oklch(1 0 0); background: var(--tone); box-shadow: 0 1px 3px 0 oklch(0 0 0 / 0.1), 0 1px 2px -1px oklch(0 0 0 / 0.1);
         opacity: 0; pointer-events: none; transition: opacity 0.15s cubic-bezier(0.4, 0, 0.2, 1); }
       .toolbar .status:hover .tip { opacity: 1; }
-      .toolbar .rule { width: 1px; height: 16px; background: rgb(0 0 0 / 0.15); }
+      .toolbar .rule { width: 1px; height: 16px; background: var(--divider); }
       .toolbar .group { display: flex; align-items: center; gap: 4px; }
       .toolbar [hidden] { display: none; }
-      .toolbar button { all: unset; box-sizing: border-box; cursor: pointer; padding: 6px 8px; border-radius: 8px; color: oklch(0.205 0 0 / 0.7); }
-      .toolbar button:hover { color: oklch(0.205 0 0); background: rgb(0 0 0 / 0.1); }
-      .toolbar button:active { background: rgb(0 0 0 / 0.15); }
-      .toolbar button:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
+      .toolbar button { all: unset; box-sizing: border-box; cursor: pointer; padding: 6px 8px; border-radius: 8px; color: var(--icon); }
+      .toolbar button:hover { color: var(--icon-hover); background: var(--bar-hover); }
+      .toolbar button:active { background: var(--bar-press); }
+      .toolbar button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
       .toolbar .tools { display: flex; align-items: center; gap: 4px; }
       /* What is on: a light blue behind it, and its icon filled in a dark blue. So is the microphone while pi listens, and More while the tool that is on is not on the toolbar. */
       .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar .tools [role="radio"][aria-checked="true"],
-      .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover { color: #1d4ed8; background: rgb(59 130 246 / 0.15); }
+      .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover { color: var(--on-chosen); background: var(--chosen); }
       .toolbar [aria-checked="true"] .fills, .toolbar [data-tool="voice"][aria-pressed="false"] .fills { fill: currentColor; }
       /* While pi listens the microphone breathes, so that it is seen to be live. */
       .toolbar [data-tool="voice"][aria-pressed="false"] svg { animation: breathe 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
@@ -808,110 +844,142 @@
       .toolbar .group:has(> [data-tool="voicemenu"]) { align-self: stretch; }
       .toolbar button[data-tool="voicemenu"] { display: flex; align-items: center; align-self: stretch; margin-left: -4px; padding: 0 2px; }
       .toolbar [data-tool="voicemenu"] svg { width: 12px; height: 12px; }
-      .toolbar :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"] { background: rgb(0 0 0 / 0.1); }
+      .toolbar :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"] { background: var(--bar-open); }
       /* The panels over More and over the microphone's arrow. */
       .toolbar .menu { position: absolute; bottom: 100%; left: 50%; z-index: 1; transform: translateX(-50%); margin-bottom: 8px; width: 176px; padding: 2px; border-radius: 12px; text-align: left;
-        color: oklch(0.205 0 0); background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.07), 0 8px 16px rgb(0 0 0 / 0.1); }
+        color: var(--menu-text); background: var(--menu); box-shadow: var(--menu-shadow); }
       .toolbar .menu[data-menu="more"] { width: 208px; }
       .toolbar .menu[data-menu="voice"] { width: 192px; margin-bottom: 4px; }
       .toolbar .menu .name { display: flex; align-items: center; gap: 8px; }
       .toolbar .menu .name svg { flex: none; opacity: 0.6; }
       .toolbar .menu .row, .toolbar .menu .acts { position: relative; }
-      .toolbar .menu .row.on, .toolbar .menu .row.on:hover { color: #1d4ed8; background: rgb(59 130 246 / 0.15); }
+      .toolbar .menu .row.on, .toolbar .menu .row.on:hover { color: var(--on-chosen); background: var(--chosen); }
       .toolbar .menu .row.on .name svg { opacity: 1; }
       .toolbar .menu .row.on .fills { fill: currentColor; }
       .toolbar .menu .side { position: absolute; right: calc(100% + 10px); top: 50%; transform: translateY(-50%); padding: 2px 6px; border-radius: 6px; white-space: nowrap; font-size: 11px; line-height: 16px;
-        color: #fff; background: oklch(0.205 0 0); box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1); opacity: 0; pointer-events: none; transition: opacity 0.15s; }
+        color: var(--hint-text); background: var(--hint); box-shadow: 0 1px 3px 0 oklch(0 0 0 / 0.1); opacity: 0; pointer-events: none; transition: opacity 0.15s; }
       .toolbar .menu .row:hover > .side, .toolbar .menu .acts button:hover > .side, .toolbar .menu > button:hover > .side { opacity: 1; }
       .toolbar .menu > [data-item="dials"] { position: relative; }
       .toolbar .menu > button:disabled { opacity: 0.4; cursor: default; background: none; }
       .toolbar .menu .acts { display: flex; gap: 2px; }
       .toolbar .menu .acts button { flex: 1; justify-content: flex-start; gap: 8px; padding: 4px 12px; }
       .toolbar .menu .acts button svg { flex: none; opacity: 0.6; }
-      .toolbar .menu .acts button:hover { background: rgb(0 0 0 / 0.05); }
+      .toolbar .menu .acts button:hover { background: var(--menu-hover); }
       .toolbar .menu .acts button:disabled { opacity: 0.35; cursor: default; background: none; }
       .toolbar .menu .acts [data-item="redo"] svg { transform: scaleX(-1); }
       /* Reset has its word; Undo and Redo beside it are their arrows alone, square, with their names in their tips. */
       .toolbar .menu .acts :is([data-item="undo"], [data-item="redo"]) { flex: none; justify-content: center; padding: 4px 8px; }
-      .toolbar .menu .title { padding: 6px 12px 4px; font-size: 10px; line-height: 15px; letter-spacing: 0.025em; text-transform: uppercase; color: oklch(0.205 0 0 / 0.5); }
+      .toolbar .menu .title { padding: 6px 12px 4px; font-size: 10px; line-height: 15px; letter-spacing: 0.025em; text-transform: uppercase; color: var(--menu-title); }
       .toolbar .menu .row { display: flex; align-items: center; border-radius: 10px; }
-      .toolbar .menu .row:hover, .toolbar .menu > button:hover { background: rgb(0 0 0 / 0.05); }
+      .toolbar .menu .row:hover, .toolbar .menu > button:hover { background: var(--menu-hover); }
       .toolbar .menu button { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 12px; border-radius: 10px; color: inherit; }
       .toolbar .menu > button { width: 100%; }
       .toolbar .menu .row button:hover, .toolbar .menu .row button:active { background: none; }
       .toolbar .menu .row [data-item] { flex: 1; }
-      .toolbar .menu .row [data-pin] { margin-right: 4px; padding: 4px; border-radius: 8px; color: oklch(0.205 0 0 / 0.3); }
-      .toolbar .menu .row [data-pin]:hover { color: oklch(0.205 0 0 / 0.7); }
-      .toolbar .menu .row [data-pin][aria-pressed="true"] { color: #404040; }
+      .toolbar .menu .row [data-pin] { margin-right: 4px; padding: 4px; border-radius: 8px; color: var(--pin); }
+      .toolbar .menu .row [data-pin]:hover { color: var(--pin-hover); }
+      .toolbar .menu .row [data-pin][aria-pressed="true"] { color: var(--pin-on); }
       .toolbar .menu [data-pin] svg { width: 14px; height: 14px; }
       .toolbar .menu [data-pin][aria-pressed="true"] svg { fill: currentColor; }
-      .toolbar .menu kbd { color: oklch(0.205 0 0 / 0.5); background: rgb(0 0 0 / 0.05); }
+      .toolbar .menu kbd { color: var(--key-text); background: var(--key); }
       .toolbar .menu .tick { flex: none; visibility: hidden; }
       .toolbar .menu [aria-checked="true"] .tick { visibility: visible; }
-      .toolbar .menu hr { height: 1px; margin: 4px 8px; border: 0; background: rgb(0 0 0 / 0.1); }
+      .toolbar .menu hr { height: 1px; margin: 4px 8px; border: 0; background: var(--menu-rule); }
       /* Theme: a row with its choices in a menu beside it. */
       .toolbar .menu .row.theme > [data-item] { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
       .toolbar .menu .row.theme .now { margin-left: auto; font-size: 12px; opacity: 0.5; white-space: nowrap; }
       .toolbar .menu .row.theme .chevron { flex: none; width: 12px; height: 12px; opacity: 0.5; }
-      .toolbar .menu .sub { display: none; position: absolute; left: 100%; bottom: -2px; z-index: 2; width: 160px; padding: 2px; border-radius: 12px; color: oklch(0.205 0 0); background: #fff;
-        box-shadow: 0 0 0 1px rgb(0 0 0 / 0.07), 0 8px 16px rgb(0 0 0 / 0.1); }
+      .toolbar .menu .sub { display: none; position: absolute; left: 100%; bottom: -2px; z-index: 2; width: 160px; padding: 2px; border-radius: 12px; color: var(--menu-text); background: var(--menu);
+        box-shadow: var(--menu-shadow); }
       .toolbar .menu .row.theme.flip .sub { left: auto; right: 100%; }
       .toolbar .menu .row.theme:hover .sub, .toolbar .menu .row.theme.open .sub { display: block; }
       .toolbar .menu .sub button { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; padding: 4px 12px; border-radius: 10px; color: inherit; }
-      .toolbar .menu .sub button:hover { background: rgb(0 0 0 / 0.05); }
+      .toolbar .menu .sub button:hover { background: var(--menu-hover); }
       .toolbar .menu .sub .tick { visibility: hidden; }
       .toolbar .menu .sub [aria-checked="true"] .tick { visibility: visible; }
 
-      /* The Cyanic theme: a glossy blue capsule, gel buttons, pinstriped panels. */
+      /* The Cyanic theme: a glossy blue capsule, gel buttons, pinstriped panels. The capsule's stops and its shine are kept apart from
+         their direction, so that they lie across the toolbar and down it where it stands upright. */
+      .toolbar[data-theme="cyanic"] {
+        --cy-bar: oklch(0.933 0.035 244.2) 0%, oklch(0.7756 0.1035 247.65) 48%, oklch(0.6282 0.1504 252.35) 52%, oklch(0.831 0.0936 240.71) 100%; --bar: linear-gradient(180deg in srgb, var(--cy-bar));
+        --bar-text: oklch(1 0 0); --cy-bar-edge: oklch(0.4798 0.1364 254.99); --cy-gloss: oklch(1 0 0 / 0.85), oklch(1 0 0 / 0.2);
+        --bar-shadow: inset 0 1px 0 oklch(1 0 0 / 0.95), inset 0 -1px 2px oklch(0.3771 0.1443 258.73 / 0.45), 0 1px 0 oklch(1 0 0 / 0.3), 0 10px 24px oklch(0.379 0.1427 260.22 / 0.45);
+        --divider: oklch(0.3459 0.1436 260.32 / 0.35); --grip: oklch(1 0 0 / 0.8); --grip-hover: var(--grip); --track: oklch(0.304 0.129 260.7 / 0.35);
+        --icon: oklch(1 0 0); --icon-hover: oklch(1 0 0); --cy-emboss: drop-shadow(0 1px 1px oklch(0.304 0.129 260.7 / 0.65));
+        --bar-hover: radial-gradient(circle at 50% 30% in srgb, oklch(1 0 0 / 0.55), oklch(1 0 0 / 0.1));
+        --bar-open: oklch(0.272 0.128 262.2 / 0.35); --cy-well: inset 0 1px 2px oklch(0.229 0.113 262.8 / 0.6);
+        --cy-groove: oklch(0.3459 0.1436 260.32 / 0.28); --cy-groove-shadow: inset 0 1px 2px oklch(0.2616 0.1138 261.1 / 0.45);
+        --chosen: linear-gradient(180deg in srgb, oklch(0.752 0.131 251.7) 0%, oklch(0.526 0.191 259.6) 48%, oklch(0.425 0.168 260.63) 52%, oklch(0.6911 0.1653 254.57) 100%); --on-chosen: oklch(1 0 0);
+        --cy-chosen-shadow: inset 0 1px 0 oklch(1 0 0 / 0.8), 0 0 0 1px oklch(0.3684 0.1355 259.9), 0 1px 2px oklch(0.2616 0.1138 261.1 / 0.6);
+        --end: linear-gradient(180deg in srgb, oklch(0.8325 0.0929 19.22) 0%, oklch(0.6258 0.2155 24.81) 48%, oklch(0.493 0.1972 27.93) 52%, oklch(0.7314 0.1652 21.99) 100%);
+        --cy-end-text: oklch(1 0 0); --cy-end-shadow: inset 0 1px 0 oklch(1 0 0 / 0.85), 0 0 0 1px oklch(0.367 0.146 27.8);
+        --menu: repeating-linear-gradient(0deg in srgb, oklch(1 0 0) 0 2px, oklch(0.9605 0.0046 258.32) 2px 4px); --menu-text: oklch(0.218 0 0); --cy-menu-edge: oklch(0.6847 0.0354 256.79);
+        --menu-shadow: inset 0 1px 0 oklch(1 0 0), 0 10px 24px oklch(0.251 0.099 259.3 / 0.35); --cy-lit: linear-gradient(180deg in srgb, oklch(0.752 0.131 251.7), oklch(0.526 0.191 259.6));
+        --menu-title: oklch(0.218 0 0 / 0.55); --menu-rule: oklch(0 0 0 / 0.12); --pin: oklch(0.218 0 0 / 0.3); --pin-on: oklch(0.218 0 0 / 0.7); --cy-lit-pin-on: oklch(1 0 0 / 0.8);
+        /* The status panel is a dark terminal, whatever the page. */
+        --panel: linear-gradient(180deg in srgb, oklch(0.3661 0.0153 259.81), oklch(0.173 0.009 264.3) 12%, oklch(0.163 0.009 264.3)); --panel-edge: oklch(0.4798 0.1364 254.99);
+        --panel-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 10px 24px oklch(0.251 0.099 259.3 / 0.45);
+        --rule: oklch(1 0 0 / 0.1); --dim: oklch(0.556 0 0); --plain: oklch(0.715 0 0); --strong: oklch(1 0 0); --hover: oklch(1 0 0 / 0.1);
+        --warn: oklch(0.8369 0.1644 84.43); --ok: oklch(0.8 0.182 151.7); --bad: oklch(0.711 0.166 22.2); --busy: oklch(0.76859 0.16466 70.08); --picked: oklch(0.87 0 0); --on-picked: oklch(0.154 0 0); }
+      /* Cyanic with the lights off: the same gel and steel, unlit. The shine from above is nearly gone, the body is
+         deep and dark, and what light there is gathers low in the gel, where it always did. */
+      @media (prefers-color-scheme: dark) {
+        .toolbar[data-theme="cyanic"] {
+          --cy-bar: oklch(0.389 0.081 261) 0%, oklch(0.315 0.085 260.2) 48%, oklch(0.253 0.08 261.2) 52%, oklch(0.4683 0.1423 257.27) 100%; --cy-bar-edge: oklch(0.21 0.064 259.4);
+          --cy-gloss: oklch(1 0 0 / 0.2), oklch(1 0 0 / 0.02);
+          --bar-shadow: inset 0 1px 0 oklch(1 0 0 / 0.22), inset 0 -1px 2px oklch(0 0 0 / 0.55), 0 1px 0 oklch(1 0 0 / 0.05), 0 10px 24px oklch(0 0 0 / 0.6);
+          --divider: oklch(0 0 0 / 0.4); --grip: oklch(0.926 0.026 253.6 / 0.6); --track: oklch(0 0 0 / 0.45);
+          --icon: oklch(0.926 0.026 253.6); --cy-emboss: drop-shadow(0 1px 1px oklch(0 0 0 / 0.7)); --bar-hover: radial-gradient(circle at 50% 30% in srgb, oklch(1 0 0 / 0.22), oklch(1 0 0 / 0.04));
+          --bar-open: oklch(0 0 0 / 0.4); --cy-well: inset 0 1px 2px oklch(0 0 0 / 0.7); --cy-groove: oklch(0 0 0 / 0.35); --cy-groove-shadow: inset 0 1px 2px oklch(0 0 0 / 0.6);
+          --chosen: linear-gradient(180deg in srgb, oklch(0.5464 0.1397 256.59) 0%, oklch(0.401 0.152 260.91) 48%, oklch(0.3192 0.1276 261.65) 52%, oklch(0.561 0.167 257.4) 100%);
+          --cy-chosen-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3), 0 0 0 1px oklch(0.213 0.078 261), 0 1px 2px oklch(0 0 0 / 0.7);
+          --end: linear-gradient(180deg in srgb, oklch(0.56 0.102 17.7) 0%, oklch(0.4546 0.1594 24.16) 48%, oklch(0.334 0.1303 26.48) 52%, oklch(0.569 0.156 21.2) 100%);
+          --cy-end-text: oklch(0.9201 0.0265 17.64); --cy-end-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3), 0 0 0 1px oklch(0.2295 0.0893 26.06);
+          --menu: repeating-linear-gradient(0deg in srgb, oklch(0.251 0.0145 261.66) 0 2px, oklch(0.2217 0.0126 264.28) 2px 4px); --menu-text: oklch(0.9332 0.0075 260.73); --cy-menu-edge: oklch(0.391 0.031 257.7);
+          --menu-shadow: inset 0 1px 0 oklch(1 0 0 / 0.12), 0 10px 24px oklch(0 0 0 / 0.6); --cy-lit: linear-gradient(180deg in srgb, oklch(0.5464 0.1397 256.59), oklch(0.401 0.152 260.91));
+          --menu-title: oklch(0.9332 0.0075 260.73 / 0.55); --menu-rule: oklch(1 0 0 / 0.12); --pin: oklch(0.9332 0.0075 260.73 / 0.3); --pin-on: oklch(0.9332 0.0075 260.73 / 0.7); --cy-lit-pin-on: var(--pin-on);
+          --panel-edge: oklch(0.3161 0.1053 258.96); --panel-shadow: inset 0 1px 0 oklch(1 0 0 / 0.15), 0 10px 24px oklch(0 0 0 / 0.6); }
+      }
       .toolbar[data-theme="cyanic"], .toolbar[data-theme="cyanic"] > .group > button, .toolbar[data-theme="cyanic"] > button, .toolbar[data-theme="cyanic"] .tools button { border-radius: 9999px; }
-      .toolbar[data-theme="cyanic"] { color: #fff; background: linear-gradient(180deg, #d6ecff 0%, #7fbcf5 48%, #3a8be0 52%, #8fd0ff 100%); border: 1px solid #1c5da8;
-        box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.95), inset 0 -1px 2px rgb(0 60 140 / 0.45), 0 1px 0 rgb(255 255 255 / 0.3), 0 10px 24px rgb(10 60 140 / 0.45); }
-      .toolbar[data-theme="cyanic"]:is([data-place="l"], [data-place="r"]) { background: linear-gradient(90deg, #d6ecff 0%, #7fbcf5 48%, #3a8be0 52%, #8fd0ff 100%); }
-      .toolbar[data-theme="cyanic"]::before { content: ""; position: absolute; inset: 1px 6px 50% 6px; border-radius: 9999px; background: linear-gradient(180deg, rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.2)); pointer-events: none; }
-      .toolbar[data-theme="cyanic"]:is([data-place="l"], [data-place="r"])::before { inset: 6px 50% 6px 1px; background: linear-gradient(90deg, rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.2)); }
-      .toolbar[data-theme="cyanic"] > .group > button, .toolbar[data-theme="cyanic"] > button, .toolbar[data-theme="cyanic"] .tools button { color: #fff; filter: drop-shadow(0 1px 1px rgb(0 40 110 / 0.65)); }
-      .toolbar[data-theme="cyanic"] > .group > button:hover, .toolbar[data-theme="cyanic"] > button:hover, .toolbar[data-theme="cyanic"] .tools button:hover { color: #fff; background: radial-gradient(circle at 50% 30%, rgb(255 255 255 / 0.55), rgb(255 255 255 / 0.1)); }
-      .toolbar[data-theme="cyanic"] .handle, .toolbar[data-theme="cyanic"] .handle:hover { color: rgb(255 255 255 / 0.8); }
-      .toolbar[data-theme="cyanic"] .rule { background: rgb(0 50 130 / 0.35); }
+      .toolbar[data-theme="cyanic"] { border: 1px solid var(--cy-bar-edge); }
+      .toolbar[data-theme="cyanic"]:is([data-place="l"], [data-place="r"]) { --bar: linear-gradient(90deg in srgb, var(--cy-bar)); }
+      .toolbar[data-theme="cyanic"]::before { content: ""; position: absolute; inset: 1px 6px 50% 6px; border-radius: 9999px; background: linear-gradient(180deg in srgb, var(--cy-gloss)); pointer-events: none; }
+      .toolbar[data-theme="cyanic"]:is([data-place="l"], [data-place="r"])::before { inset: 6px 50% 6px 1px; background: linear-gradient(90deg in srgb, var(--cy-gloss)); }
+      .toolbar[data-theme="cyanic"] > .group > button, .toolbar[data-theme="cyanic"] > button, .toolbar[data-theme="cyanic"] .tools button { color: var(--icon); filter: var(--cy-emboss); }
+      .toolbar[data-theme="cyanic"] > .group > button:hover, .toolbar[data-theme="cyanic"] > button:hover, .toolbar[data-theme="cyanic"] .tools button:hover { color: var(--icon-hover); background: var(--bar-hover); }
       /* The tools lie in one track, and the one that is on is a deep blue drop of gel. One tool alone has no track. */
-      .toolbar[data-theme="cyanic"] .tools:not(.one) { padding: 2px; margin: -2px 0; border-radius: 9999px; background: rgb(0 50 130 / 0.28); box-shadow: inset 0 1px 2px rgb(0 30 90 / 0.45); }
+      .toolbar[data-theme="cyanic"] .tools:not(.one) { padding: 2px; margin: -2px 0; border-radius: 9999px; background: var(--cy-groove); box-shadow: var(--cy-groove-shadow); }
       .toolbar[data-theme="cyanic"]:is([data-place="l"], [data-place="r"]) .tools:not(.one) { margin: 0 -2px; }
-      .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"], .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"]:hover { color: #fff;
-        background: linear-gradient(180deg, #6db3ff 0%, #1763d6 48%, #0a46a8 52%, #4b9dff 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.8), 0 0 0 1px #0a3a85, 0 1px 2px rgb(0 30 90 / 0.6); }
+      .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"], .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"]:hover { color: var(--on-chosen);
+        background: var(--chosen); box-shadow: var(--cy-chosen-shadow); }
       .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
-      .toolbar[data-theme="cyanic"] [data-tool="voice"][aria-pressed="false"]:hover { color: #fff; background: rgb(0 30 100 / 0.35); box-shadow: inset 0 1px 2px rgb(0 20 80 / 0.6); }
-      .toolbar[data-theme="cyanic"] [data-tool="end"], .toolbar[data-theme="cyanic"] [data-tool="end"]:hover { color: #fff; background: linear-gradient(180deg, #ffb0b0 0%, #ee3a3f 48%, #b70a10 52%, #ff7878 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85), 0 0 0 1px #7a0508; }
-      .toolbar[data-theme="cyanic"] .ring .track { stroke: rgb(0 40 110 / 0.35); }
+      .toolbar[data-theme="cyanic"] [data-tool="voice"][aria-pressed="false"]:hover { color: oklch(1 0 0); background: var(--bar-open); box-shadow: var(--cy-well); }
+      .toolbar[data-theme="cyanic"] [data-tool="end"], .toolbar[data-theme="cyanic"] [data-tool="end"]:hover { color: var(--cy-end-text); background: var(--end); box-shadow: var(--cy-end-shadow); }
       /* Panels: white pinstripes, a thin steel border, a soft shadow. */
-      .toolbar[data-theme="cyanic"] :is(.menu, .menu .sub) { border-radius: 14px; color: #1a1a1a; background: repeating-linear-gradient(0deg, #ffffff 0 2px, #f0f2f5 2px 4px); border: 1px solid #8c9bb0; box-shadow: inset 0 1px 0 #fff, 0 10px 24px rgb(0 30 80 / 0.35); }
-      .toolbar[data-theme="cyanic"] .menu button { color: #1a1a1a; filter: none; border-radius: 10px; }
-      .toolbar[data-theme="cyanic"] .menu .title { color: rgb(26 26 26 / 0.55); }
-      .toolbar[data-theme="cyanic"] .menu hr { background: rgb(0 0 0 / 0.12); }
-      .toolbar[data-theme="cyanic"] .menu :is(.row:hover, .row.on, .row.on:hover, .acts button:hover:not(:disabled), .sub button:hover, > button:hover) { color: #fff; background: linear-gradient(180deg, #6db3ff, #1763d6); }
-      .toolbar[data-theme="cyanic"] .menu :is(.row:hover, .row.on) > button, .toolbar[data-theme="cyanic"] .menu :is(.acts button:hover:not(:disabled), .sub button:hover, > button:hover) { color: #fff; }
-      .toolbar[data-theme="cyanic"] .menu .row:hover .sub button:not(:hover) { color: #1a1a1a; }
-      .toolbar[data-theme="cyanic"] .menu .row [data-pin] { color: rgb(26 26 26 / 0.3); }
-      .toolbar[data-theme="cyanic"] .menu .row [data-pin][aria-pressed="true"] { color: rgb(26 26 26 / 0.7); }
-      .toolbar[data-theme="cyanic"] .menu :is(.row:hover, .row.on) [data-pin] { color: rgb(255 255 255 / 0.8); }
-      /* The status panel is a dark terminal, whatever the page. */
-      .toolbar[data-theme="cyanic"] .panel { border-radius: 14px; background: linear-gradient(180deg, #3a3f47, #0e1014 12%, #0c0e12); border: 1px solid #1c5da8; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), 0 10px 24px rgb(0 30 80 / 0.45);
-        --rule: rgb(255 255 255 / 0.1); --dim: #737373; --plain: #a3a3a3; --strong: #fff; --hover: rgb(255 255 255 / 0.1); --warn: #fbbf24; --ok: #4ade80; --bad: #f87171; --busy: #f59e0b; --picked: #d4d4d4; --on-picked: #0c0c0c; }
+      .toolbar[data-theme="cyanic"] :is(.menu, .menu .sub) { border-radius: 14px; border: 1px solid var(--cy-menu-edge); }
+      .toolbar[data-theme="cyanic"] .menu button { color: var(--menu-text); filter: none; border-radius: 10px; }
+      .toolbar[data-theme="cyanic"] .menu :is(.row:hover, .row.on, .row.on:hover, .acts button:hover:not(:disabled), .sub button:hover, > button:hover) { color: oklch(1 0 0); background: var(--cy-lit); }
+      .toolbar[data-theme="cyanic"] .menu :is(.row:hover, .row.on) > button, .toolbar[data-theme="cyanic"] .menu :is(.acts button:hover:not(:disabled), .sub button:hover, > button:hover) { color: oklch(1 0 0); }
+      .toolbar[data-theme="cyanic"] .menu .row:hover .sub button:not(:hover) { color: var(--menu-text); }
+      .toolbar[data-theme="cyanic"] .menu :is(.row:hover, .row.on) [data-pin] { color: oklch(1 0 0 / 0.8); }
+      .toolbar[data-theme="cyanic"] .menu :is(.row:hover, .row.on) [data-pin][aria-pressed="true"] { color: var(--cy-lit-pin-on); }
+      .toolbar[data-theme="cyanic"] .panel { border-radius: 14px; border: 1px solid var(--panel-edge); }
       .toolbar[data-theme="cyanic"] .panel button { color: var(--plain); filter: none; }
-      .toolbar .menu .switch { flex: none; display: flex; align-items: center; width: 36px; height: 20px; padding: 2px; box-sizing: border-box; border-radius: 9999px; background: rgb(0 0 0 / 0.2); transition: background 0.15s; }
-      .toolbar .menu .switch i { width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.1); transition: transform 0.15s; }
-      .toolbar .menu [aria-checked="true"] .switch { background: #3b82f6; }
+      .toolbar .menu .switch { flex: none; display: flex; align-items: center; width: 36px; height: 20px; padding: 2px; box-sizing: border-box; border-radius: 9999px; background: var(--switch); transition: background 0.15s; }
+      .toolbar .menu .switch i { width: 16px; height: 16px; border-radius: 50%; background: var(--knob); box-shadow: var(--knob-shadow); transition: transform 0.15s; }
+      .toolbar .menu [aria-checked="true"] .switch { background: var(--switch-on); }
       .toolbar .menu [aria-checked="true"] .switch i { transform: translateX(16px); }
       .toolbar [role="radio"] { position: relative; transition: color 0.2s; }
-      .toolbar [role="radio"][aria-checked="true"], .toolbar [role="radio"][aria-checked="true"]:hover { color: #fff; background: none; }
+      .toolbar [role="radio"][aria-checked="true"], .toolbar [role="radio"][aria-checked="true"]:hover { color: oklch(1 0 0); background: none; }
       .toolbar .group { position: relative; }
       .toolbar .hint { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 8px; display: flex; align-items: center; gap: 6px;
-        padding: 4px 8px; border-radius: 6px; white-space: nowrap; font-size: 12px; line-height: 16px; color: #fff; background: oklch(0.205 0 0);
-        box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1); opacity: 0; pointer-events: none; transition: opacity 0.15s cubic-bezier(0.4, 0, 0.2, 1); }
+        padding: 4px 8px; border-radius: 6px; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--hint-text); background: var(--hint);
+        box-shadow: 0 1px 3px 0 oklch(0 0 0 / 0.1), 0 1px 2px -1px oklch(0 0 0 / 0.1); opacity: 0; pointer-events: none; transition: opacity 0.15s cubic-bezier(0.4, 0, 0.2, 1); }
       .toolbar .group:has(> button:hover) > .hint { opacity: 1; }
       .toolbar .group:has(> .menu:not([hidden])) > .hint { display: none; }
-      .toolbar kbd { padding: 0 4px; border-radius: 4px; font: 10px/16px ui-sans-serif, system-ui, sans-serif; color: rgb(255 255 255 / 0.7); background: rgb(255 255 255 / 0.15); }
+      .toolbar kbd { padding: 0 4px; border-radius: 4px; font: 10px/16px ui-sans-serif, system-ui, sans-serif; color: var(--hint-key-text); background: var(--hint-key); }
       /* The last button puts Talkman away. It is an X, whose two lines turn to a T when the toolbar is folded to that one button. */
-      .toolbar [data-tool="end"] { background: rgb(0 0 0 / 0.06); }
+      .toolbar [data-tool="end"] { background: var(--end); }
       .toolbar [data-tool="end"] path { transform-box: view-box; transform-origin: 12px 12px; transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1); }
       /* While pi works it is a stop button: a square, in place of the lines. */
       .toolbar [data-tool="end"] .square { fill: currentColor; stroke: none; opacity: 0; transform-box: view-box; transform-origin: 12px 12px; transform: scale(0.4); transition: opacity 0.2s, transform 0.2s; }
@@ -934,63 +1002,11 @@
       .toolbar:is([data-place="br"], [data-place="tr"]) .menu[data-menu="voice"] { left: auto; right: -40px; transform: none; }
       .toolbar:is([data-place="l"], [data-place="bl"], [data-place="tl"]) .menu .side { right: auto; left: calc(100% + 10px); }
       .toolbar svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      /* In dark these come after the rules above that they would lose to in light: a hovered button in a menu is white, and Reset is
+         filled on hover even when it cannot be pressed. */
       @media (prefers-color-scheme: dark) {
-        .toolbar { color: #fff; background: oklch(0.205 0 0 / 0.9); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 0 3px rgb(0 0 0 / 0.08), 0 0 20px rgb(0 0 0 / 0.14); }
-        .toolbar .rule { background: rgb(255 255 255 / 0.2); }
-        .toolbar button { color: rgb(255 255 255 / 0.8); }
-        .toolbar button:hover { color: #fff; background: rgb(255 255 255 / 0.15); }
-        .toolbar button:active { background: rgb(255 255 255 / 0.25); }
-        .toolbar [data-tool="end"] { background: rgb(255 255 255 / 0.1); }
-        .toolbar .handle { color: rgb(255 255 255 / 0.3); }
-        .toolbar .ring .track { stroke: rgb(255 255 255 / 0.2); }
-        .toolbar .handle:hover { color: rgb(255 255 255 / 0.6); }
-        .toolbar .status[aria-expanded="true"] { background: rgb(255 255 255 / 0.15); }
-        .toolbar [data-tool="voice"][aria-pressed="false"], .toolbar .tools [role="radio"][aria-checked="true"],
-        .toolbar [data-tool="voice"][aria-pressed="false"]:hover, .toolbar .tools [role="radio"][aria-checked="true"]:hover { color: #3b82f6; background: rgb(59 130 246 / 0.15); }
-        .toolbar :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"] { background: rgb(255 255 255 / 0.15); }
-        .toolbar .menu { color: #fff; background: oklch(0.205 0 0); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 8px 16px rgb(0 0 0 / 0.1); }
-        .toolbar .menu .title { color: rgb(255 255 255 / 0.5); }
-        .toolbar .menu .acts button:hover { background: rgb(255 255 255 / 0.1); }
-        .toolbar .menu .row.on, .toolbar .menu .row.on:hover { color: #3b82f6; background: rgb(59 130 246 / 0.15); }
-        .toolbar .menu .side { color: oklch(0.205 0 0); background: #fff; }
-        .toolbar .menu .row:hover, .toolbar .menu > button:hover { background: rgb(255 255 255 / 0.1); }
-        .toolbar .menu .row [data-pin] { color: rgb(255 255 255 / 0.3); }
-        .toolbar .menu .row [data-pin]:hover { color: rgb(255 255 255 / 0.7); }
-        .toolbar .menu .row [data-pin][aria-pressed="true"] { color: #d4d4d4; }
-        .toolbar .menu kbd { color: rgb(255 255 255 / 0.5); background: rgb(255 255 255 / 0.1); }
-        .toolbar .menu hr { background: rgb(255 255 255 / 0.1); }
-        .toolbar:not([data-theme="cyanic"], [data-theme="graphite"]) .menu .sub { color: #fff; background: oklch(0.205 0 0); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 8px 16px rgb(0 0 0 / 0.1); }
-        .toolbar .menu .sub button:hover { background: rgb(255 255 255 / 0.1); }
-        /* Cyanic with the lights off: the same gel and steel, unlit. The shine from above is nearly gone, the body is
-           deep and dark, and what light there is gathers low in the gel, where it always did. */
-        .toolbar[data-theme="cyanic"] { background: linear-gradient(180deg, #2b4470 0%, #16305c 48%, #0a2048 52%, #1c58a8 100%); border-color: #051735;
-          box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), inset 0 -1px 2px rgb(0 0 0 / 0.55), 0 1px 0 rgb(255 255 255 / 0.05), 0 10px 24px rgb(0 0 0 / 0.6); }
-        .toolbar[data-theme="cyanic"]:is([data-place="l"], [data-place="r"]) { background: linear-gradient(90deg, #2b4470 0%, #16305c 48%, #0a2048 52%, #1c58a8 100%); }
-        .toolbar[data-theme="cyanic"]::before { background: linear-gradient(180deg, rgb(255 255 255 / 0.2), rgb(255 255 255 / 0.02)); }
-        .toolbar[data-theme="cyanic"]:is([data-place="l"], [data-place="r"])::before { background: linear-gradient(90deg, rgb(255 255 255 / 0.2), rgb(255 255 255 / 0.02)); }
-        .toolbar[data-theme="cyanic"] > .group > button, .toolbar[data-theme="cyanic"] > button, .toolbar[data-theme="cyanic"] .tools button { color: #dbe8f8; filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.7)); }
-        .toolbar[data-theme="cyanic"] > .group > button:hover, .toolbar[data-theme="cyanic"] > button:hover, .toolbar[data-theme="cyanic"] .tools button:hover { color: #fff; background: radial-gradient(circle at 50% 30%, rgb(255 255 255 / 0.22), rgb(255 255 255 / 0.04)); }
-        .toolbar[data-theme="cyanic"] .handle, .toolbar[data-theme="cyanic"] .handle:hover { color: rgb(219 232 248 / 0.6); }
-        .toolbar[data-theme="cyanic"] .rule { background: rgb(0 0 0 / 0.4); }
-        .toolbar[data-theme="cyanic"] .tools:not(.one) { background: rgb(0 0 0 / 0.35); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.6); }
-        .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"], .toolbar[data-theme="cyanic"] .tools [role="radio"][aria-checked="true"]:hover { color: #fff;
-          background: linear-gradient(180deg, #3470c0 0%, #0f4198 48%, #072c72 52%, #2a72d4 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 0 0 1px #03163c, 0 1px 2px rgb(0 0 0 / 0.7); }
-        .toolbar[data-theme="cyanic"] :is([data-tool="voice"][aria-pressed="false"], .status[aria-expanded="true"], :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"]),
-        .toolbar[data-theme="cyanic"] [data-tool="voice"][aria-pressed="false"]:hover { color: #fff; background: rgb(0 0 0 / 0.4); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.7); }
-        .toolbar[data-theme="cyanic"] [data-tool="end"], .toolbar[data-theme="cyanic"] [data-tool="end"]:hover { color: #f6dede; background: linear-gradient(180deg, #a85a5e 0%, #9c2026 48%, #6a060b 52%, #c2484d 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 0 0 1px #3d0204; }
-        .toolbar[data-theme="cyanic"] .ring .track { stroke: rgb(0 0 0 / 0.45); }
-        .toolbar[data-theme="cyanic"] :is(.menu, .menu .sub) { color: #e6e9ee; background: repeating-linear-gradient(0deg, #1e2229 0 2px, #181b21 2px 4px); border-color: #3b4656; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 10px 24px rgb(0 0 0 / 0.6); }
-        .toolbar[data-theme="cyanic"] .menu button { color: #e6e9ee; }
-        .toolbar[data-theme="cyanic"] .menu .title { color: rgb(230 233 238 / 0.55); }
-        .toolbar[data-theme="cyanic"] .menu hr { background: rgb(255 255 255 / 0.12); }
-        .toolbar[data-theme="cyanic"] .menu :is(.row:hover, .row.on, .row.on:hover, .acts button:hover:not(:disabled), .sub button:hover, > button:hover) { color: #fff; background: linear-gradient(180deg, #3470c0, #0f4198); }
-        .toolbar[data-theme="cyanic"] .menu .row:hover .sub button:not(:hover) { color: #e6e9ee; }
-        .toolbar[data-theme="cyanic"] .menu .row [data-pin] { color: rgb(230 233 238 / 0.3); }
-        .toolbar[data-theme="cyanic"] .menu .row [data-pin][aria-pressed="true"] { color: rgb(230 233 238 / 0.7); }
-        .toolbar[data-theme="cyanic"] .panel { border-color: #0a2f66; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.15), 0 10px 24px rgb(0 0 0 / 0.6); }
-        .toolbar .menu .switch { background: rgb(255 255 255 / 0.25); }
-        .toolbar .hint { color: oklch(0.205 0 0); background: #fff; }
-        .toolbar .hint kbd { color: oklch(0.205 0 0 / 0.6); background: rgb(0 0 0 / 0.1); }
+        .toolbar button:hover { color: oklch(1 0 0); }
+        .toolbar .menu .acts button:hover { background: var(--menu-hover); }
       }
       /* The Graphite theme: the look of DialKit (the dialkit package by Josh Puckett, MIT, joshpuckett/dialkit), from the values in its
          stylesheet. The toolbar is its panel, the menus its dropdowns, the buttons its controls, the tool that is on its chosen option, the
@@ -999,58 +1015,55 @@
          looks, so that each rule here wins where it says the same as theirs. Its edge is drawn inside, as DialKit draws its panel's while it
          opens and closes, so the toolbar is the size it is in the other looks. */
       .toolbar[data-theme="graphite"] {
-        --gr-glass: #f0f0f1; --gr-border: rgb(0 0 0 / 0.1); --gr-border-hover: rgb(0 0 0 / 0.15); --gr-surface: rgb(0 0 0 / 0.075); --gr-hover: rgb(0 0 0 / 0.1); --gr-active: rgb(0 0 0 / 0.12); --gr-subtle: rgb(0 0 0 / 0.06);
-        --gr-primary: rgb(0 0 0 / 0.9); --gr-label: rgb(0 0 0 / 0.6); --gr-tertiary: rgb(0 0 0 / 0.35); --gr-icon: #262626; --gr-focus: rgb(0 0 0 / 0.55);
-        --gr-shadow: 0 2px 10px rgb(0 0 0 / 0.06); --gr-shadow-panel: 0 4px 20px rgb(0 0 0 / 0.08); --gr-shadow-menu: 0 4px 16px rgb(0 0 0 / 0.13); --gr-thumb: 0 0 0 1px rgb(0 0 0 / 0.06), 0 1px 2px rgb(0 0 0 / 0.08);
-        color: var(--gr-primary); background: var(--gr-glass); border-radius: 14px; box-shadow: inset 0 0 0 1px var(--gr-border), var(--gr-shadow);
+        --bar: oklch(0.9554 0.0013 286.37); --divider: oklch(0 0 0 / 0.1); --track: oklch(0 0 0 / 0.15); --end: oklch(0 0 0 / 0.075); --bar-hover: oklch(0 0 0 / 0.1); --bar-press: oklch(0 0 0 / 0.12); --key: oklch(0 0 0 / 0.06);
+        --bar-text: oklch(0 0 0 / 0.9); --menu-text: oklch(0 0 0 / 0.6); --grip: oklch(0 0 0 / 0.35); --icon: oklch(0.269 0 0); --focus: oklch(0 0 0 / 0.55);
+        --bar-shadow: inset 0 0 0 1px var(--divider), 0 2px 10px oklch(0 0 0 / 0.06); --panel-shadow: 0 4px 20px oklch(0 0 0 / 0.08); --menu-shadow: inset 0 0 0 1px var(--divider), 0 4px 16px oklch(0 0 0 / 0.13);
+        --knob-shadow: 0 0 0 1px oklch(0 0 0 / 0.06), 0 1px 2px oklch(0 0 0 / 0.08);
+        /* DialKit has few colours, and each is in several roles here. */
+        --menu: var(--bar); --hint: var(--bar); --panel: var(--bar); --menu-rule: var(--divider); --panel-edge: var(--divider); --rule: var(--divider); --switch-on: var(--track);
+        --hover: var(--bar-hover); --bar-open: var(--bar-press); --chosen: var(--bar-press); --switch: var(--bar-press); --picked: var(--bar-press); --hint-key: var(--key);
+        --on-chosen: var(--bar-text); --hint-text: var(--bar-text); --knob: var(--bar-text); --strong: var(--bar-text); --on-picked: var(--bar-text);
+        --panel-text: var(--menu-text); --grip-hover: var(--menu-text); --pin-hover: var(--menu-text); --plain: var(--menu-text);
+        --menu-title: var(--grip); --pin: var(--grip); --dim: var(--grip); --key-text: var(--grip); --hint-key-text: var(--grip); --icon-hover: var(--icon); --pin-on: var(--icon);
+        border-radius: 14px;
         backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
         font: 500 13px/18px system-ui, sans-serif; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
       .toolbar[data-theme="graphite"] > button, .toolbar[data-theme="graphite"] > .group > button, .toolbar[data-theme="graphite"] .tools button {
-        color: var(--gr-icon); border-radius: 8px; transition: background-color 0.15s, color 0.15s; }
-      .toolbar[data-theme="graphite"] > button:hover, .toolbar[data-theme="graphite"] > .group > button:hover, .toolbar[data-theme="graphite"] .tools button:hover { color: var(--gr-icon); background: var(--gr-hover); }
-      .toolbar[data-theme="graphite"] > button:active, .toolbar[data-theme="graphite"] > .group > button:active, .toolbar[data-theme="graphite"] .tools button:active { background: var(--gr-active); }
-      .toolbar[data-theme="graphite"] button:focus-visible { outline: 2px solid var(--gr-focus); outline-offset: -2px; }
+        color: var(--icon); border-radius: 8px; transition: background-color 0.15s, color 0.15s; }
+      .toolbar[data-theme="graphite"] > button:hover, .toolbar[data-theme="graphite"] > .group > button:hover, .toolbar[data-theme="graphite"] .tools button:hover { color: var(--icon-hover); background: var(--bar-hover); }
+      .toolbar[data-theme="graphite"] > button:active, .toolbar[data-theme="graphite"] > .group > button:active, .toolbar[data-theme="graphite"] .tools button:active { background: var(--bar-press); }
+      .toolbar[data-theme="graphite"] button:focus-visible { outline-offset: -2px; }
       /* On: the tool that is on, the microphone while pi listens, More while the tool that is on is in it, and whatever is open. */
       .toolbar[data-theme="graphite"] :is(.tools [role="radio"][aria-checked="true"], [data-tool="voice"][aria-pressed="false"]),
-      .toolbar[data-theme="graphite"] :is(.tools [role="radio"][aria-checked="true"], [data-tool="voice"][aria-pressed="false"]):hover { color: var(--gr-primary); background: var(--gr-active); }
-      .toolbar[data-theme="graphite"] :is(.status, [data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"] { background: var(--gr-active); }
-      .toolbar[data-theme="graphite"] [data-tool="end"] { background: var(--gr-surface); }
-      .toolbar[data-theme="graphite"] .handle { color: var(--gr-tertiary); }
-      .toolbar[data-theme="graphite"] .handle:hover { color: var(--gr-label); }
-      .toolbar[data-theme="graphite"] .rule { background: var(--gr-border); }
-      .toolbar[data-theme="graphite"] .ring .track { stroke: var(--gr-border-hover); }
+      .toolbar[data-theme="graphite"] :is(.tools [role="radio"][aria-checked="true"], [data-tool="voice"][aria-pressed="false"]):hover { color: var(--on-chosen); background: var(--chosen); }
+      .toolbar[data-theme="graphite"] :is(.status, [data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"] { background: var(--bar-open); }
       /* Tips: a small panel of its own. Keys: DialKit's shortcut pill. */
-      .toolbar[data-theme="graphite"] :is(.hint, .menu .side) { border-radius: 8px; font-weight: 500; color: var(--gr-primary); background: var(--gr-glass); box-shadow: inset 0 0 0 1px var(--gr-border), var(--gr-shadow-menu); }
-      .toolbar[data-theme="graphite"] kbd { padding: 0 5px; font: 600 10px/16px system-ui, sans-serif; letter-spacing: 0.02em; color: var(--gr-tertiary); background: var(--gr-subtle); }
+      .toolbar[data-theme="graphite"] :is(.hint, .menu .side) { border-radius: 8px; font-weight: 500; box-shadow: var(--menu-shadow); }
+      .toolbar[data-theme="graphite"] kbd { padding: 0 5px; font: 600 10px/16px system-ui, sans-serif; letter-spacing: 0.02em; }
       /* Menus: DialKit's dropdown, its options a row tall. */
-      .toolbar[data-theme="graphite"] :is(.menu, .menu .sub) { padding: 6px; border-radius: 15px; color: var(--gr-label); background: var(--gr-glass); box-shadow: inset 0 0 0 1px var(--gr-border), var(--gr-shadow-menu); }
+      .toolbar[data-theme="graphite"] :is(.menu, .menu .sub) { padding: 6px; border-radius: 15px; }
       .toolbar[data-theme="graphite"] .menu :is(.row, > button, .acts button, .sub button) { min-height: 36px; border-radius: 8px; }
       .toolbar[data-theme="graphite"] .menu :is(> button, .row [data-item], .acts button, .sub button) { padding: 8px 10px; border-radius: 8px; color: inherit; transition: background-color 0.15s, color 0.15s; }
       .toolbar[data-theme="graphite"] .menu .acts :is([data-item="undo"], [data-item="redo"]) { width: 36px; padding: 8px; }
-      .toolbar[data-theme="graphite"] .menu :is(.row:hover, > button:hover, .acts button:hover:not(:disabled), .sub button:hover) { background: var(--gr-hover); }
-      .toolbar[data-theme="graphite"] .menu :is(.row.on, .row.on:hover) { color: var(--gr-primary); background: var(--gr-active); }
-      .toolbar[data-theme="graphite"] .menu [aria-checked="true"] { color: var(--gr-primary); }
-      .toolbar[data-theme="graphite"] .menu :is(.name svg, .acts button svg, .chevron, .tick) { color: var(--gr-icon); opacity: 1; }
-      .toolbar[data-theme="graphite"] .menu .row.on .name svg { color: var(--gr-primary); }
-      .toolbar[data-theme="graphite"] .menu .title { padding: 8px 10px 4px; font-size: 12px; font-weight: 550; line-height: 16px; letter-spacing: 0; text-transform: none; color: var(--gr-tertiary); }
-      .toolbar[data-theme="graphite"] .menu hr { margin: 4px 6px; background: var(--gr-border); }
-      .toolbar[data-theme="graphite"] .menu .row [data-pin] { margin-right: 4px; padding: 4px; border-radius: 6px; color: var(--gr-tertiary); }
-      .toolbar[data-theme="graphite"] .menu .row [data-pin]:hover { color: var(--gr-label); }
-      .toolbar[data-theme="graphite"] .menu .row [data-pin][aria-pressed="true"] { color: var(--gr-icon); }
-      .toolbar[data-theme="graphite"] .menu .row.theme .now { font-size: 13px; color: var(--gr-label); opacity: 1; }
+      .toolbar[data-theme="graphite"] .menu :is(.row:hover, > button:hover, .acts button:hover:not(:disabled), .sub button:hover) { background: var(--bar-hover); }
+      .toolbar[data-theme="graphite"] .menu :is(.row.on, .row.on:hover) { color: var(--on-chosen); background: var(--chosen); }
+      .toolbar[data-theme="graphite"] .menu [aria-checked="true"] { color: var(--on-chosen); }
+      .toolbar[data-theme="graphite"] .menu :is(.name svg, .acts button svg, .chevron, .tick) { color: var(--icon); opacity: 1; }
+      .toolbar[data-theme="graphite"] .menu .row.on .name svg { color: var(--on-chosen); }
+      .toolbar[data-theme="graphite"] .menu .title { padding: 8px 10px 4px; font-size: 12px; font-weight: 550; line-height: 16px; letter-spacing: 0; text-transform: none; }
+      .toolbar[data-theme="graphite"] .menu hr { margin: 4px 6px; }
+      .toolbar[data-theme="graphite"] .menu .row [data-pin] { margin-right: 4px; padding: 4px; border-radius: 6px; }
+      .toolbar[data-theme="graphite"] .menu .row.theme .now { font-size: 13px; color: var(--menu-text); opacity: 1; }
       .toolbar[data-theme="graphite"] .menu .row.theme .chevron { width: 16px; height: 16px; }
       /* The Theme menu stands out from its row, over the panel's edge, with a strip that keeps the row under the pointer on the way to it. */
       .toolbar[data-theme="graphite"] .menu .row.theme .sub { left: calc(100% + 3px); bottom: -6px; }
       .toolbar[data-theme="graphite"] .menu .row.theme.flip .sub { left: auto; right: calc(100% + 3px); }
       .toolbar[data-theme="graphite"] .menu .row.theme::after { content: ""; position: absolute; top: 0; bottom: 0; left: 100%; width: 4px; }
       .toolbar[data-theme="graphite"] .menu .row.theme.flip::after { left: auto; right: 100%; }
-      .toolbar[data-theme="graphite"] .menu .switch { border-radius: 10px; background: var(--gr-active); transition: background 0.2s; }
-      .toolbar[data-theme="graphite"] .menu [aria-checked="true"] .switch { background: var(--gr-border-hover); }
-      .toolbar[data-theme="graphite"] .menu .switch i { background: var(--gr-primary); box-shadow: var(--gr-thumb); }
+      .toolbar[data-theme="graphite"] .menu .switch { border-radius: 10px; transition: background 0.2s; }
       /* The status panel: DialKit's panel. What its lines say keeps its colours. */
-      .toolbar[data-theme="graphite"] .panel { border-radius: 14px; color: var(--gr-label); background: var(--gr-glass); border: 1px solid var(--gr-border); box-shadow: var(--gr-shadow-panel);
-        --rule: var(--gr-border); --dim: var(--gr-tertiary); --plain: var(--gr-label); --strong: var(--gr-primary); --hover: var(--gr-hover); --picked: var(--gr-active); --on-picked: var(--gr-primary); }
-      .toolbar[data-theme="graphite"] .panel button.shut { color: var(--gr-icon); }
+      .toolbar[data-theme="graphite"] .panel { border-radius: 14px; border: 1px solid var(--panel-edge); }
+      .toolbar[data-theme="graphite"] .panel button.shut { color: var(--icon); }
       /* Icons: DialKit draws on a 16 grid, 1.25 wide, and its plain line icons (chevron, close, check, reset) 1.5 wide, all in one solid
          colour. These are drawn on a 24 grid, so at 16px a stroke of 1.875 is DialKit's 1.25 and one of 2.25 its 1.5; at 12px and 14px,
          more again. Its chevron and close are these, at half as large again; its check is drawn below. */
@@ -1065,9 +1078,9 @@
       .toolbar[data-theme="graphite"] .restart path:last-child { d: path("M5.625 3.375V7.125H9.583"); }
       @media (prefers-color-scheme: dark) {
         .toolbar[data-theme="graphite"] {
-          --gr-glass: #202021; --gr-border: #ffffff1b; --gr-border-hover: rgb(255 255 255 / 0.15); --gr-surface: #ffffff0e; --gr-hover: rgb(255 255 255 / 0.1); --gr-active: rgb(255 255 255 / 0.11); --gr-subtle: rgb(255 255 255 / 0.06);
-          --gr-primary: #f7f7f7; --gr-label: rgb(255 255 255 / 0.7); --gr-tertiary: rgb(255 255 255 / 0.4); --gr-icon: #d9d9d9; --gr-focus: rgb(255 255 255 / 0.6);
-          --gr-shadow: 0 4px 16px rgb(0 0 0 / 0.25); --gr-shadow-panel: 0 8px 32px rgb(0 0 0 / 0.5); --gr-shadow-menu: 0 4px 16px rgb(0 0 0 / 0.13); --gr-thumb: none; }
+          --bar: oklch(0.244 0.002 286.3); --divider: oklch(1 0 0 / 0.106); --track: oklch(1 0 0 / 0.15); --end: oklch(1 0 0 / 0.055); --bar-hover: oklch(1 0 0 / 0.1); --bar-press: oklch(1 0 0 / 0.11); --key: oklch(1 0 0 / 0.06);
+          --bar-text: oklch(0.976 0 0); --menu-text: oklch(1 0 0 / 0.7); --grip: oklch(1 0 0 / 0.4); --icon: oklch(0.885 0 0); --focus: oklch(1 0 0 / 0.6);
+          --bar-shadow: inset 0 0 0 1px var(--divider), 0 4px 16px oklch(0 0 0 / 0.25); --panel-shadow: 0 8px 32px oklch(0 0 0 / 0.5); --knob-shadow: none; }
       }
       @media (prefers-reduced-motion: reduce) { .toolbar .light, .toolbar .cursor, .toolbar [data-tool="voice"] svg, .toolbar [data-dials="making"] :is(.switch i, svg), .mark::before { animation: none !important; } .toolbar, .toolbar .tip, .toolbar .hint, .toolbar [data-tool="end"] path, .ink .gone { transition: none; } button.send.refused { animation: none; } }
     </style>
@@ -3351,29 +3364,100 @@
     if (working) ticking = setInterval(drawNow, 1000);
     drawNow();
   });
-  // The model picker, in the panel's footer: the models pi offers, with the one in use filled. A click asks
-  // pi for another, and the filled one moves only when pi says the model changed.
+  // The model and the effort, in the panel's footer. Each is a button that shows what is chosen; a click
+  // opens a menu of what pi offers, drawn as the other menus are, with a tick by the one chosen. A click in
+  // the menu asks pi, and what the button shows moves only when pi says it changed. The effort offers auto
+  // among the rest, and on auto says how hard the last thing asked was thought about.
+  //
+  // The menus are the toolbar's and not the panel's, which cuts off what passes its edge: each is put by its
+  // button when it opens, above it where there is room.
   const foot = /** @type {HTMLElement} */ (logPanel.querySelector(".foot"));
+  foot.setAttribute("role", "group");
+  foot.setAttribute("aria-label", "Model and effort");
+  const picks = {};
+  let pickOpen = null;
+  function openPick(name) {
+    pickOpen = name && picks[name] && !picks[name].button.hidden ? name : null;
+    for (const [key, { button, menu }] of Object.entries(picks)) {
+      const open = key === pickOpen;
+      menu.hidden = !open;
+      button.setAttribute("aria-expanded", String(open));
+      if (!open) continue;
+      const by = button.getBoundingClientRect();
+      const rect = bar.getBoundingClientRect();
+      const half = menu.offsetWidth / 2;
+      const middle = Math.min(Math.max(by.left + by.width / 2, half + 8), innerWidth - half - 8);
+      const up = by.top > menu.offsetHeight + 12;
+      menu.style.cssText = `left: ${middle - rect.left}px; right: auto; transform: translateX(-50%); margin: 0; ${up ? `top: auto; bottom: ${rect.bottom - by.top + 4}px` : `bottom: auto; top: ${by.bottom - rect.top + 4}px`};`;
+    }
+  }
+  function makePick(name, label) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.select = name;
+    button.setAttribute("aria-label", label);
+    button.setAttribute("aria-haspopup", "menu");
+    button.setAttribute("aria-expanded", "false");
+    button.hidden = true;
+    button.innerHTML = '<span class="now"></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>';
+    const menu = document.createElement("div");
+    menu.className = "menu";
+    menu.dataset.menu = name;
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", label);
+    menu.hidden = true;
+    foot.append(button);
+    bar.append(menu);
+    button.addEventListener("click", () => openPick(pickOpen === name ? null : name));
+    picks[name] = { button, menu };
+  }
+  /** Shows what is chosen on a pick's button and fills its menu: `items` are { id, label, chosen }, null when pi offers none. */
+  function fillPick(name, items, shown, ask) {
+    const { button, menu } = picks[name];
+    button.hidden = !items;
+    button.querySelector(".now").textContent = shown;
+    menu.textContent = "";
+    for (const item of items || []) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.setAttribute("role", "menuitemradio");
+      row.dataset[name] = item.id;
+      row.setAttribute("aria-checked", String(item.chosen));
+      row.innerHTML = `<span class="name"></span>${TICK_ICON}`;
+      row.querySelector(".name").textContent = item.label;
+      row.addEventListener("click", () => {
+        if (!item.chosen) ask(item.id);
+        openPick(null);
+      });
+      menu.append(row);
+    }
+    if (!items && pickOpen === name) openPick(null);
+    foot.hidden = Object.values(picks).every((pick) => pick.button.hidden);
+  }
+  makePick("effort", "Effort");
+  makePick("model", "Model");
+  // A click anywhere else closes a menu, and so do the other one opening and the panel closing, as it does on Escape.
+  addEventListener("pointerdown", (event) => {
+    if (!pickOpen) return;
+    const path = event.composedPath();
+    if (path.includes(picks[pickOpen].menu) || path.includes(picks[pickOpen].button)) return;
+    openPick(null);
+  }, true);
+  new MutationObserver(() => {
+    if (logPanel.hidden) openPick(null);
+  }).observe(logPanel, { attributes: true, attributeFilter: ["hidden"] });
+  const titled = (word) => word.charAt(0).toUpperCase() + word.slice(1);
   let offeredAs = "";
   talkman.follow((state) => {
     const model = state && state.model && Array.isArray(state.model.choices) ? state.model : null;
-    const now = JSON.stringify(model);
+    const effort = state && state.effort && Array.isArray(state.effort.choices) ? state.effort : null;
+    const now = JSON.stringify([model, effort]);
     if (now === offeredAs) return;
     offeredAs = now;
-    foot.hidden = !model;
-    foot.textContent = "";
-    for (const choice of model ? model.choices : []) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.setAttribute("role", "radio");
-      button.dataset.model = String(choice.id);
-      button.setAttribute("aria-checked", String(choice.id === model.now));
-      button.textContent = String(choice.label);
-      button.addEventListener("click", () => {
-        if (button.getAttribute("aria-checked") !== "true") talkman.say("model", { id: choice.id });
-      });
-      foot.append(button);
-    }
+    const using = model && model.choices.find((choice) => choice.id === model.now);
+    fillPick("model", model && model.choices.map((choice) => ({ id: String(choice.id), label: String(choice.label), chosen: choice.id === model.now })), using ? String(using.label) : "Model", (id) => talkman.say("model", { id }));
+    const level = effort ? String(effort.now) : "";
+    fillPick("effort", effort && effort.choices.map((choice) => ({ id: String(choice), label: titled(String(choice)), chosen: choice === effort.now })), level === "auto" && effort.level ? `Auto · ${effort.level}` : titled(level), (id) => talkman.say("effort", { level: id }));
   });
   toolOf("status").addEventListener("click", () => openPanel(!panelOpen));
   logPanel.querySelector(".shut").addEventListener("click", () => openPanel(false));
@@ -3388,12 +3472,12 @@
   // Ink is black marker on what is light and white chalk on what is dark, picked for each stroke from what the
   // page shows under it, in the black and white of the toolbar's theme.
   /** Each theme's chalk and marker. */
-  const INKS = { graphite: ["#f7f7f5", "#1c1c1e"], humanist: ["#fbf5e9", "#2b2622"], cyanic: ["#e9f7ff", "#0a2540"] };
+  const INKS = { graphite: ["oklch(0.976 0.003 106.4)", "oklch(0.227 0.004 286.1)"], humanist: ["oklch(0.9715 0.0171 84.59)", "oklch(0.2727 0.0104 61.03)"], cyanic: ["oklch(0.9681 0.0183 232.5)", "oklch(0.2599 0.0604 251.32)"] };
   /**
    * How each is drawn: both a smooth line of one width, white (called chalk here) or black (marker), with a soft
    * edge under it in the other colour that keeps it seen on what is busy.
    */
-  const PENS = { chalk: { width: 4.5, alpha: 1, halo: "#000", haloAlpha: 0.3 }, marker: { width: 4.5, alpha: 1, halo: "#fff", haloAlpha: 0.35 } };
+  const PENS = { chalk: { width: 4.5, alpha: 1, halo: "oklch(0 0 0)", haloAlpha: 0.3 }, marker: { width: 4.5, alpha: 1, halo: "oklch(1 0 0)", haloAlpha: 0.35 } };
   /** How soft that edge is, in the canvas's own pixels. */
   const HALO_BLUR = 3;
   /** The colour ink of a kind is drawn in, in the theme there is now. */
@@ -3671,7 +3755,7 @@
     if (!entry) return;
     const { input, kind } = entry;
     input.style.color = input.style.caretColor = inkOf(kind);
-    input.style.textShadow = `0 0 ${HALO_BLUR}px ${kind === "chalk" ? "rgb(0 0 0 / 0.4)" : "rgb(255 255 255 / 0.6)"}`;
+    input.style.textShadow = `0 0 ${HALO_BLUR}px ${kind === "chalk" ? "oklch(0 0 0 / 0.4)" : "oklch(1 0 0 / 0.6)"}`;
   }
   function drawInk() {
     // A note still being typed is ink already: said along with something, it goes too.
@@ -4154,7 +4238,7 @@
     };
     const ink = canvas();
     const pen = ink.getContext("2d");
-    pen.fillStyle = "#808080";
+    pen.fillStyle = "oklch(0.6 0 0)";
     pen.fillRect(0, 0, ink.width, ink.height);
     paintInk(pen, size.scale, all);
     if (!page) return { picture: null, clean: null, ink: ink.toDataURL("image/jpeg", 0.8) };
