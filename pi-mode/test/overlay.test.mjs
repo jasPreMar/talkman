@@ -47,6 +47,13 @@ before(async () => {
   });
   await new Promise((done) => app.listen(0, "127.0.0.1", done));
   browser = await chromium.launch();
+  const open = browser.newPage.bind(browser);
+  browser.newPage = async (...how) => {
+    const page = await open(...how);
+    const ask = page.evaluate.bind(page);
+    page.evaluate = async (...what) => painted(await ask(...what));
+    return page;
+  };
 });
 
 // Each test starts with pi at rest and nothing heard.
@@ -57,6 +64,29 @@ beforeEach(() => {
   channel?.setKeys([["AltLeft"]]);
   heard.length = 0;
 });
+
+// The overlay writes its colours as oklch(), and a browser reads them back as written. These tests name each
+// colour as it is painted, in the rgb() a browser gives for sRGB, so what a page answers is turned to that first.
+/** An oklch() colour as the rgb() or rgba() that is painted for it. */
+function paintedOne(l, c, h, alpha) {
+  const a = c * Math.cos((h * Math.PI) / 180);
+  const b = c * Math.sin((h * Math.PI) / 180);
+  const cone = [l + 0.3963377774 * a + 0.2158037573 * b, l - 0.1055613458 * a - 0.0638541728 * b, l - 0.0894841775 * a - 1.291485548 * b].map((v) => v ** 3);
+  const linear = [
+    4.0767416621 * cone[0] - 3.3077115913 * cone[1] + 0.2309699292 * cone[2],
+    -1.2684380046 * cone[0] + 2.6097574011 * cone[1] - 0.3413193965 * cone[2],
+    -0.0041960863 * cone[0] - 0.7034186147 * cone[1] + 1.707614701 * cone[2],
+  ];
+  const rgb = linear.map((v) => Math.round(255 * Math.min(1, Math.max(0, v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055))));
+  return alpha === undefined ? `rgb(${rgb.join(", ")})` : `rgba(${rgb.join(", ")}, ${Number(alpha)})`;
+}
+/** Anything a page answered, with each oklch() in it as it is painted. */
+function painted(value) {
+  if (typeof value === "string") return value.replace(/oklch\(([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.e-]+))?\)/g, (_, l, c, h, alpha) => paintedOne(Number(l), Number(c), Number(h), alpha));
+  if (Array.isArray(value)) return value.map(painted);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, painted(one)]));
+  return value;
+}
 
 after(async () => {
   await browser?.close();
@@ -621,7 +651,7 @@ const measured = (page) =>
     // The one band there is, and which measure it is tinting.
     shown.zone = shown.band === null ? null : root.querySelector(".band").dataset.zone;
     const colour = (part, of) => getComputedStyle(root.querySelector(part))[of];
-    shown.colours = [colour(".point", "outlineColor"), colour(".label", "backgroundColor"), colour(".num", "backgroundColor"), colour(".radius", "backgroundColor"), colour(".arc", "stroke"), colour(".wide", "backgroundColor"), colour(".tall", "backgroundColor"), colour(".wide .chip", "backgroundColor"), colour(".band", "borderTopColor").replace(/^rgba\((.*), [\d.]+\)$/, "rgb($1)")];
+    shown.colours = [colour(".point", "outlineColor"), colour(".label", "backgroundColor"), colour(".num", "backgroundColor"), colour(".radius", "backgroundColor"), colour(".arc", "stroke"), colour(".wide", "backgroundColor"), colour(".tall", "backgroundColor"), colour(".wide .chip", "backgroundColor"), colour(".band", "borderTopColor").replace(/ \/ [\d.]+\)$/, ")")];
     const round = (rect) => [rect.left, rect.top, rect.width, rect.height].map(Math.round);
     shown.box = shown.point === null ? null : round(root.querySelector(".point").getBoundingClientRect());
     shown.rounding = shown.point === null ? null : getComputedStyle(root.querySelector(".point")).borderTopLeftRadius;
@@ -1234,8 +1264,8 @@ test("the same keys pressed again are not listed twice, and with none listed not
 /** How near the bottom edge the pointer must be for the toolbar to show: a place well inside that, and one well outside. */
 const nearBottom = (page) => page.evaluate(() => [innerWidth / 4, innerHeight - 20]);
 /** The toolbar as the page shows it: whether it shows, where it is, its tools, which are pressed, and what its light says. Null when it is not there at all. */
-const toolbar = (page) =>
-  page.evaluate(() => {
+const toolbar = async (page) => {
+  const bar = await page.evaluate(() => {
     const bar = document.querySelector("talkman-overlay").shadowRoot.querySelector(".toolbar");
     if (!bar || getComputedStyle(bar).display === "none") return null;
     const box = bar.getBoundingClientRect();
@@ -1251,7 +1281,7 @@ const toolbar = (page) =>
       on: bar.querySelector('[role="radio"][aria-checked="true"]')?.dataset.tool ?? null,
       lit: (() => {
         const on = bar.querySelector('[role="radio"][aria-checked="true"]');
-        return Boolean(on) && ["rgba(59, 130, 246, 0.15)", "rgba(255, 255, 255, 0.11)", "rgba(0, 0, 0, 0.12)"].includes(getComputedStyle(on).backgroundColor);
+        return on ? getComputedStyle(on).backgroundColor : null;
       })(),
       place: bar.dataset.place,
       folded: bar.classList.contains("folded"),
@@ -1266,6 +1296,9 @@ const toolbar = (page) =>
       })(),
     };
   });
+  if (bar) bar.lit = ["rgba(59, 130, 246, 0.15)", "rgba(255, 255, 255, 0.11)", "rgba(0, 0, 0, 0.12)"].includes(bar.lit);
+  return bar;
+};
 /** Waits for the toolbar to be so. */
 async function toolbarIs(page, test, what, ms = 3000) {
   const until = Date.now() + ms;
@@ -2310,7 +2343,7 @@ test("the microphone is filled and blue while pi listens and a plain outline whi
     return { back: getComputedStyle(button).backgroundColor, filled: getComputedStyle(button.querySelector(".fills")).fill !== "none", struck: Boolean(button.querySelector(".struck")), pressed: button.getAttribute("aria-pressed"), pulses: getComputedStyle(button.querySelector("svg")).animationName !== "none" };
   });
   let now = await look();
-  assert.match(now.back, /rgba\(59, 130, 246, 0\.15\)|oklch\(.* \/ 0\.15\)/);
+  assert.match(now.back, /rgba\(59, 130, 246, 0\.15\)/);
   assert.deepEqual([now.filled, now.struck, now.pressed, now.pulses], [true, false, "false", true]);
   // The computer has no button of its own any more.
   assert.equal((await toolbar(page)).tools.includes("computer"), false);
@@ -2587,7 +2620,7 @@ test("the toolbar ends with a grey button that puts Talkman away: pi is asked to
   // The light is beside the dots, with a divider between it and the tools.
   assert.deepEqual(await ofBar(page, (bar) => [...bar.children].filter((one) => !one.matches(".panel")).slice(0, 4).map((one) => one.className.split(" ")[0])), ["handle", "status", "rule", "tools"]);
   assert.equal(await tool(page, "end").getAttribute("aria-label"), "Pause");
-  const background = await tool(page, "end").evaluate((button) => getComputedStyle(button).backgroundColor);
+  const background = painted(await tool(page, "end").evaluate((button) => getComputedStyle(button).backgroundColor));
   assert.match(background, /^rgba\(0, 0, 0, 0\.0[4-9]\d*\)$/, `grey: ${background}`);
   await tool(page, "end").click();
   await page.waitForTimeout(150);
