@@ -214,12 +214,12 @@ The lines are the channel's (`page.ts`): pi keeps the last 200, each cut to 400 
 
 The status panel's footer has a button that shows the model in use. A click opens a menu of the models to pick from, drawn as the toolbar's other menus are, with a tick by the one in use. A click there asks pi for another, as `/model` would, and the button changes when pi says the model changed; the panel then says `Model: …`. A click elsewhere closes the menu, and so does closing the panel.
 
-- **Which models**: whoever plays the `standard`, `deep` and `fast` tiers in the tier settings (`route/tiers.json`, or the file `TALKMAN_TIERS` names; see below), in that order. As it comes that is Sonnet, Opus and Haiku. Each is shown by its `"label"` there, or else by its name. No model is named in the mode's code, and nothing in the mode asks which is in use.
+- **Which models**: whoever plays the `standard`, `deep` and `fast` tiers in the tier settings (`route/tiers.json`, or the file `TALKMAN_TIERS` names; see below), in that order. After them come any the settings offer besides, in their `"also"` list: models to pick that play no tier. As it comes that is Sonnet, Opus and Haiku, and then Fable. Each is shown by its `"label"` there, or else by its name. No model is named in the mode's code, and nothing in the mode asks which is in use.
 - **Only what pi can use** is offered: a model pi does not know, or is not signed in to, is left out, and with none left there is no button.
 - **A new session started in the mode begins on the standard tier's model** (`./talkman`, `--talkman`), whatever pi's own default is, unless pi was started with `--model`, `--provider` or `--models`. A session carried on (`--continue`) keeps the model it had, and so does a pi whose mode is switched on later with `/talkman`. pi's own default is not changed.
 - **A pick lasts for the session.** It is pi's own change of model, which pi keeps with the session.
 - **Between runs only.** A run stays with the model it began on: a pick while pi works is refused, and the panel says so.
-- A model in use that is none of the three (`--model talkman/auto`) is offered as one more, by its own name.
+- A model in use that is none of those offered (`--model talkman/auto`) is offered as one more, by its own name.
 - Only the model is changed. How hard it is to think stays as pi has it.
 
 A page is told `model: { now, choices: [{ id, label }] }` and asks with `{"type": "model", "id": "…"}`.

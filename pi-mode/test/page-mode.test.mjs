@@ -965,3 +965,18 @@ test("an effort in use that is not one of those offered is offered as one more, 
   await effortIs(page, (effort) => effort.now === "low" && effort.choices.length === 4);
   page.close();
 });
+
+test("a model the settings offer besides those that play the tiers is offered after them, and a page picks it", async () => {
+  const { pi, at } = await picking({ model: null, tiers: { standard: TIERS.standard, fast: TIERS.fast, also: [{ provider: "standin", model: "large", label: "Large" }, { provider: "standin", model: "gone" }] } });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  // One pi does not know is not offered.
+  const choices = [{ id: "standin/middle", label: "Middle" }, { id: "standin/small", label: "Small" }, { id: "standin/large", label: "Large" }];
+  assert.deepEqual(await modelIs(page, (model) => model.now === "standin/middle"), { now: "standin/middle", choices });
+  await pi.prompt("/point off");
+  await say(at, { type: "model", id: "standin/large" });
+  await modelIs(page, (model) => model.now === "standin/large");
+  await pi.prompt("make it blue");
+  assert.deepEqual(pi.requests().map((request) => request.model), ["large"]);
+  page.close();
+});
