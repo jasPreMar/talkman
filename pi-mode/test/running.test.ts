@@ -93,3 +93,16 @@ test("the folder a program listening on a port was started in is found, and none
   }
   assert.equal(await folderOf(free), null);
 });
+
+test("so is the folder of a program whose name has a bracket that is not closed, as a development server's may be cut short", async () => {
+  const dir = folder();
+  // Linux keeps the first 15 letters of a program's name: this one is kept as "a-server (v12.3", which some lsof cannot read past.
+  const server = spawn(process.execPath, ["-e", `process.title = "a-server (v12.3.4)"; const one = require("node:http").createServer().listen(0, "127.0.0.1", () => console.log(one.address().port))`], { cwd: dir, stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    const port = Number(await new Promise((done) => server.stdout.once("data", done)));
+    assert.equal(await folderOf(port), dir);
+  } finally {
+    server.kill();
+    await new Promise((done) => server.on("exit", done));
+  }
+});

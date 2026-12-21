@@ -37,6 +37,12 @@
    */
   const door = window.__talkmanDoor ?? new URL(document.currentScript.src).origin;
   const forSites = window.__talkmanSite === true;
+  /**
+   * The door is the one address everything of Talkman's is reached at, a path and all (`__talkmanOneAddress`):
+   * as when the app and pi are on another machine and the browser reaches both through one link, which takes
+   * the page to its own pi. The page still asks whether a pi is there, and then speaks to it at the door.
+   */
+  const oneAddress = window.__talkmanOneAddress === true;
   /** Where this page's own pi answers, or null while no Talkman is found for this page's app. */
   let base = null;
 
@@ -153,9 +159,12 @@
     }
     finding = false;
     if (!port) return void (nextAsk = setTimeout(find, ASK_AGAIN));
-    const mine = new URL(door);
-    mine.port = port;
-    base = mine.origin;
+    if (oneAddress) base = door;
+    else {
+      const mine = new URL(door);
+      mine.port = port;
+      base = mine.origin;
+    }
     const source = new EventSource(`${base}/events`);
     listened = source;
     for (const name of named.keys()) source.addEventListener(name, hear(name));

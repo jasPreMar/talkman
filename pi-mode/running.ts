@@ -8,7 +8,7 @@
 //
 // This file knows nothing of pi, of the channel, or of a page.
 import { execFile } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { talkmanHome } from "./home.ts";
 
@@ -123,13 +123,57 @@ const run = (program: string, args: string[]) => new Promise<string>((done) => e
 
 /**
  * The folder the program listening on a port of this machine was started in, or null when no one listens
- * there or it cannot be told. `lsof` is asked, which macOS and most Linux have.
+ * there or it cannot be told. `lsof` is asked, which macOS and most Linux have. Where it has no answer and
+ * there is `/proc`, as on Linux, that is read instead: some lsof cannot read a program whose name has a
+ * bracket it does not close, and Linux cuts a development server's name short just so ("next-server (v1").
  */
 export async function folderOf(port: number): Promise<string | null> {
   const listening = await run("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fp"]);
   const pid = listening.match(/^p(\d+)$/m)?.[1];
-  if (!pid) return null;
+  if (!pid) return procFolderOf(port);
   const where = await run("lsof", ["-a", "-p", pid, "-d", "cwd", "-Fn"]);
   const folder = where.match(/^n(.+)$/m)?.[1];
-  return folder ? truly(folder) : null;
+  return folder ? truly(folder) : procFolderOf(port);
+}
+
+/** The same, read from `/proc`: the listening socket's number, the program that holds it, and its folder. */
+function procFolderOf(port: number): string | null {
+  const hex = port.toString(16).toUpperCase().padStart(4, "0");
+  const sockets = new Set<string>();
+  for (const table of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+    let text = "";
+    try {
+      text = readFileSync(table, "utf8");
+    } catch {
+      continue;
+    }
+    for (const line of text.split("\n").slice(1)) {
+      const fields = line.trim().split(/\s+/);
+      // The local address, the state (0A is listening), and the socket's number.
+      if (fields.length > 9 && fields[1].endsWith(`:${hex}`) && fields[3] === "0A") sockets.add(`socket:[${fields[9]}]`);
+    }
+  }
+  if (!sockets.size) return null;
+  let pids: string[];
+  try {
+    pids = readdirSync("/proc").filter((name) => /^\d+$/.test(name));
+  } catch {
+    return null;
+  }
+  for (const pid of pids) {
+    let fds: string[];
+    try {
+      fds = readdirSync(`/proc/${pid}/fd`);
+    } catch {
+      continue;
+    }
+    for (const fd of fds) {
+      try {
+        if (sockets.has(readlinkSync(`/proc/${pid}/fd/${fd}`))) return truly(readlinkSync(`/proc/${pid}/cwd`));
+      } catch {
+        // Gone, or not ours to read.
+      }
+    }
+  }
+  return null;
 }
