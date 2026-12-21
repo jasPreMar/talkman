@@ -245,7 +245,7 @@
         const box = element.getBoundingClientRect();
         if (!box.width && !box.height) continue;
         const ring = document.createElement("div");
-        ring.style.cssText = `position:fixed;left:${box.left - 2}px;top:${box.top - 2}px;width:${box.width + 4}px;height:${box.height + 4}px;border:2px solid #16a34a;border-radius:4px;box-sizing:border-box;pointer-events:none;z-index:2147483646;transition:opacity 300ms;`;
+        ring.style.cssText = `position:fixed;left:${box.left - 2}px;top:${box.top - 2}px;width:${box.width + 4}px;height:${box.height + 4}px;border:2px solid oklch(0.627 0.17 149.2);border-radius:4px;box-sizing:border-box;pointer-events:none;z-index:2147483646;transition:opacity 300ms;`;
         root.appendChild(ring);
       }
       document.documentElement.appendChild(host);
