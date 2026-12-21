@@ -44,7 +44,7 @@ import { swapping } from "./stream/swap.ts";
 import { autoEffort } from "./route/auto.ts";
 import { chosenEffort, offeredEfforts } from "./route/effort.ts";
 import { DEFAULT_TIERS, routing } from "./route/router.ts";
-import { tiersFrom } from "./route/tiers.ts";
+import { alsoFrom, tiersFrom } from "./route/tiers.ts";
 import { asked as askedFor, type Choice, choicesFrom, offered } from "./picker.ts";
 import { DIALS, DialTool, type Kept as DialsKept, MADE, type Outcome, type Told as DialsTold, whyOf } from "./dials/tool.ts";
 import { outOf } from "./dials/held.ts";
@@ -359,7 +359,8 @@ export default function talkman(pi: ExtensionAPI): void {
   // settings cannot be read, none is.
   let choices: Choice[] = [];
   try {
-    choices = choicesFrom(tiersFrom(readFileSync(process.env.TALKMAN_TIERS || DEFAULT_TIERS, "utf8")));
+    const settings = readFileSync(process.env.TALKMAN_TIERS || DEFAULT_TIERS, "utf8");
+    choices = choicesFrom(tiersFrom(settings), alsoFrom(settings));
   } catch {
     // The routing says what is wrong with them.
   }

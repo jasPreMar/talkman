@@ -1,13 +1,13 @@
 // The models the status panel offers, to pick one with a click.
 //
 // They are whoever plays the tiers in the tier settings (route/tiers.ts): the standard tier's first, then the
-// deep one's, then the fast one's. So no model is named here, and changing what is offered is a change to
+// deep one's, then the fast one's; and after them any the settings offer besides (`also`), which play no tier. So no model is named here, and changing what is offered is a change to
 // those settings. Each is shown by the label the settings give it, or else by its name there.
 //
 // Picking is the designer's convenience and nothing more: nothing in the mode asks which model is in use.
 // This file knows nothing of pi or of the channel.
 import type { Tier } from "./route/rule.ts";
-import type { Tiers } from "./route/tiers.ts";
+import type { Also, Tiers } from "./route/tiers.ts";
 
 /** A model that can be picked: `id` is what a page asks for it by. */
 export type Choice = { id: string; label: string; provider: string; model: string };
@@ -17,11 +17,11 @@ export type Offered = { now: string; choices: { id: string; label: string }[] };
 /** The order they are offered in: the one a new session starts on first. */
 const ORDER: Tier[] = ["standard", "deep", "fast"];
 
-/** The models these tiers offer, each once. */
-export function choicesFrom(tiers: Tiers): Choice[] {
+/** The models these tiers offer, and those the settings offer besides, each once. */
+export function choicesFrom(tiers: Tiers, also: Also[] = []): Choice[] {
   const all: Choice[] = [];
-  for (const tier of ORDER) {
-    const player = tiers[tier];
+  // Those the settings offer besides come after those that play the tiers, in the order they are named.
+  for (const player of [...ORDER.map((tier) => tiers[tier]), ...also]) {
     if (!player) continue;
     const id = `${player.provider}/${player.model}`;
     const had = all.find((one) => one.id === id);
