@@ -68,6 +68,7 @@
     return hex.every((pair) => pair[0] === pair[1]) ? `#${hex.map((pair) => pair[0]).join("")}` : `#${hex.join("")}`;
   }
   /** Four sides as CSS writes them short. */
+  /** @type {(four: string[]) => string} */
   const sides = ([top, right, bottom, left]) => (top === right && top === bottom && top === left ? top : top === bottom && right === left ? `${top} ${right}` : `${top} ${right} ${bottom} ${left}`);
 
   /** A few words on how an element looks: its type and colors, its padding, border and corners, and its size. */
@@ -223,9 +224,10 @@
     if (!first) {
       const flashed = new Set();
       for (const rule of sheet.cssRules) {
-        if (rulesBefore.has(rule.cssText) || !rule.selectorText) continue;
+        const selector = /** @type {CSSStyleRule} */ (rule).selectorText;
+        if (rulesBefore.has(rule.cssText) || !selector) continue;
         try {
-          for (const element of document.querySelectorAll(rule.selectorText)) flashed.add(element);
+          for (const element of document.querySelectorAll(selector)) flashed.add(element);
         } catch {}
       }
       for (const one of made) if (!changesBefore.has(one.said)) for (const element of one.nodes) flashed.add(element);
@@ -250,7 +252,7 @@
       }
       document.documentElement.appendChild(host);
       setTimeout(() => {
-        for (const ring of root.children) ring.style.opacity = "0";
+        for (const ring of /** @type {HTMLCollectionOf<HTMLElement>} */ (root.children)) ring.style.opacity = "0";
       }, 400);
       setTimeout(() => quietly(() => host.remove()), 700);
     });
@@ -320,7 +322,7 @@
   async function tell() {
     if (!talkman.state) return;
     toldAt = Date.now();
-    const answer = await talkman.post("/site", { url: location.href, html: picture() });
+    const answer = /** @type {{ host?: unknown } | null} */ (await talkman.post("/site", { url: location.href, html: picture() }));
     if (!answer || typeof answer.host !== "string") return;
     const was = host;
     host = answer.host;

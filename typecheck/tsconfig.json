@@ -1,0 +1,26 @@
+// The check of the mode's and the hearing's TypeScript, and of the hearing's plain JavaScript, strict.
+// The packages are this folder's own: never in pi-mode, where a second copy of pi's can get in the way.
+// So pi's package and typebox are found here by `paths`, and Node's types by `typeRoots`.
+// The tests written in plain JavaScript (*.mjs) are left out, but for the helpers the TypeScript tests use.
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "allowJs": true,
+    "checkJs": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "typeRoots": ["./node_modules/@types"],
+    "paths": {
+      "@earendil-works/pi-coding-agent": ["./node_modules/@earendil-works/pi-coding-agent/dist/index.d.ts"],
+      "typebox": ["./node_modules/typebox/build/index.d.mts"]
+    }
+  },
+  "include": ["../pi-mode/**/*.ts", "../voice/**/*.ts", "../voice/*.mjs"],
+  "exclude": ["../pi-mode/vendor", "../voice/node_modules"]
+}

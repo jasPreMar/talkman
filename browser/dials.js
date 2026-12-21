@@ -114,7 +114,7 @@
     new MutationObserver((records) => {
       for (const record of records) {
         for (const node of record.addedNodes) {
-          if (!(node instanceof Element) || !node.classList.contains("dialkit-version-overlay") || node.hasAttribute("popover")) continue;
+          if (!(node instanceof HTMLElement) || !node.classList.contains("dialkit-version-overlay") || node.hasAttribute("popover")) continue;
           node.setAttribute("popover", "manual");
           try {
             node.showPopover();

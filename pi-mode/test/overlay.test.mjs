@@ -560,8 +560,11 @@ test("a page with the tag says hello, shows what pi is doing as it changes, and 
 
   // Anything else on the page can follow the same state, and speak.
   assert.equal(await page.evaluate(() => new Promise((done) => window.__talkman.follow((state) => done(state.line)))), "Changed src/page.jsx.");
-  assert.equal(await page.evaluate(() => window.__talkman.say("pointed", { at: "h1" })), true);
-  assert.deepEqual(heard.at(-1), { type: "pointed", at: "h1" });
+  assert.equal(await page.evaluate(() => window.__talkman.say("ask", { text: "make it blue" })), true);
+  assert.deepEqual(heard.at(-1), { type: "ask", text: "make it blue" });
+  // What it says is checked where it arrives: a kind pi does not know is refused.
+  assert.equal(await page.evaluate(() => window.__talkman.say("nonsense")), false);
+  assert.deepEqual(heard.at(-1), { type: "ask", text: "make it blue" });
 
   // The page's own content is as it was.
   assert.equal(await page.textContent("body"), "Welcome");
@@ -587,7 +590,7 @@ async function pointingPage(on = true) {
     document.addEventListener("click", () => (window.clicks += 1));
   });
   channel.point(on);
-  await page.waitForFunction((on) => Boolean(window.__talkman.state?.pointing) === on, on);
+  await page.waitForFunction((on) => (window.__talkman.state?.tool === "inspect") === on, on);
   return page;
 }
 /** The middle of the element with these words. */
@@ -681,7 +684,7 @@ async function cardPage() {
     };
   });
   channel.point(true);
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   return page;
 }
 
@@ -871,7 +874,7 @@ test("pointing switched off: the box under the pointer goes, what was locked sta
   await saidPointed("button Two");
   await page.mouse.move(...(await middle(page, "Welcome")));
   channel.point(false);
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   assert.equal(await boxed(page), null);
   assert.deepEqual(await locked(page), ["Two"]);
   await page.mouse.click(...(await middle(page, "Two")));
@@ -879,7 +882,7 @@ test("pointing switched off: the box under the pointer goes, what was locked sta
   assert.deepEqual(await locked(page), ["Two"]);
   // Switched on again, what was locked still is.
   channel.point(true);
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   await page.mouse.move(...(await middle(page, "Welcome")));
   await saidPointed("button Two", "~h1 Welcome");
   assert.deepEqual(await locked(page), ["Two"]);
@@ -1071,7 +1074,7 @@ test("while the key is held, pointing is on and the box follows the pointer", { 
   const page = await keyPage();
   await page.keyboard.down("AltLeft");
   assert.equal((await boxIs(page, "Welcome")).held, false);
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   assert.equal(channel.pointing, true);
   await page.mouse.move(...(await middle(page, "Words")));
   await boxIs(page, "Words");
@@ -1086,7 +1089,7 @@ test("when the key is let go, pointing is off: nothing stays pointed at, no box 
   await boxIs(page, "Two");
   await saidPointed("~button Two");
   await page.keyboard.up("AltLeft");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   assert.equal(channel.pointing, false);
   assert.deepEqual(channel.pointed, []);
   assert.equal(await boxed(page), null);
@@ -1109,7 +1112,7 @@ test("with the key held, clicks lock several things, and letting the key go lets
   assert.deepEqual(await locked(page), ["Two", "Welcome"]);
   assert.equal(await page.evaluate(() => window.clicks), 0);
   await page.keyboard.up("AltLeft");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   assert.deepEqual(await locked(page), []);
   assert.equal(await boxed(page), null);
   assert.deepEqual(channel.pointed, []);
@@ -1146,7 +1149,7 @@ test("the key pressed with another key is not pointing: nothing is pointed at", 
   await page.keyboard.down("KeyB");
   await page.keyboard.up("KeyB");
   await page.keyboard.up("AltLeft");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   assert.equal(await boxed(page), null);
   assert.deepEqual(channel.pointed, []);
   await page.close();
@@ -1173,7 +1176,7 @@ test("several keys held together point when they were recorded as one, and no on
   await saidPointed("~h1 Welcome");
   await page.keyboard.up("KeyD");
   await page.keyboard.up("ControlLeft");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   await page.close();
 });
 
@@ -1406,12 +1409,12 @@ test("one tool is on at a time, and is lit, wherever it was switched", { skip },
   assert.equal(first.on, "point");
   assert.equal(first.lit, true);
   await tool(page, "inspect").click();
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   assert.equal(channel.tool, "inspect");
   await toolbarIs(page, (bar) => bar.on === "inspect" && bar.lit, "Inspect is on, and it is lit");
   // With Inspect on a click on the page keeps what is under it, but a click on the toolbar is the toolbar's.
   await tool(page, "point").click();
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   assert.equal(channel.tool, "point");
   await toolbarIs(page, (bar) => bar.on === "point" && bar.lit, "Point is on again");
   channel.point(true);
@@ -1424,7 +1427,7 @@ test("what is clicked with Inspect on stays kept when another tool is chosen: it
   // The tools on the toolbar as a page had them before only Point was: all but Comment.
   await keepPins(page);
   await tool(page, "inspect").click();
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   await page.mouse.click(...(await middle(page, "Welcome")));
   await page.mouse.click(...(await middle(page, "Two")));
   await saidPointed("h1 Welcome", "button Two");
@@ -1432,7 +1435,7 @@ test("what is clicked with Inspect on stays kept when another tool is chosen: it
   assert.equal(await page.evaluate(() => window.clicks ?? 0), 0);
   await page.mouse.move(...(await nearBottom(page)));
   await tool(page, "point").click();
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   assert.deepEqual(await locked(page), ["Welcome", "Two"]);
   assert.equal(await eventually(() => channel.pointed.length === 2), true);
   assert.match(channel.told(), /^Pointed at: <h1> "Welcome".*\nPointed at: <button> "Two"/);
@@ -1443,14 +1446,14 @@ test("what is clicked with Inspect on stays kept when another tool is chosen: it
   assert.equal(channel.pointed.length, 2);
   // The pencil keeps them too, and Inspect again has them still.
   channel.setTool("pencil");
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   assert.deepEqual(await locked(page), ["Welcome", "Two"]);
   assert.equal(await eventually(() => channel.pointed.length === 2), true);
   channel.setTool("inspect");
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   assert.deepEqual(await locked(page), ["Welcome", "Two"]);
   channel.setTool("point");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   assert.equal(await eventually(() => channel.pointed.length === 2), true);
   // Escape lets go of them, and does not end Talkman.
   await page.keyboard.press("Escape");
@@ -1465,18 +1468,18 @@ test("what is locked while the key is held goes when it is let go, and what was 
   // The tools on the toolbar as a page had them before only Point was: all but Comment.
   await keepPins(page);
   await tool(page, "inspect").click();
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   await page.mouse.click(...(await middle(page, "Welcome")));
   await saidPointed("h1 Welcome");
   await page.mouse.move(...(await nearBottom(page)));
   await tool(page, "point").click();
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   await page.keyboard.down("AltLeft");
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   await page.mouse.click(...(await middle(page, "Two")));
   await saidPointed("h1 Welcome", "button Two");
   await page.keyboard.up("AltLeft");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   assert.equal(await eventually(() => channel.pointed.length === 1), true);
   assert.deepEqual(await locked(page), ["Welcome"]);
   await page.close();
@@ -1511,6 +1514,58 @@ test("with Inspect already on, holding the key and letting it go changes nothing
   await page.close();
 });
 
+test("the key held and let go while pi cannot be reached leaves nothing stuck: Inspect chosen after shows what is under the pointer", { skip }, async () => {
+  const page = await keyPage("Two");
+  await page.route("**/tool", (route) => route.abort());
+  await page.keyboard.down("AltLeft");
+  await page.keyboard.up("AltLeft");
+  await page.waitForTimeout(250);
+  assert.equal(channel.tool, "point");
+  await page.unroute("**/tool");
+  channel.setTool("inspect");
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
+  await page.mouse.move(...(await middle(page, "Words")));
+  await boxIs(page, "Words");
+  await page.close();
+});
+
+test("the key let go when pi cannot be told: pi still says Inspect, and the page shows it as Inspect", { skip }, async () => {
+  const page = await keyPage("Two");
+  await page.keyboard.down("AltLeft");
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
+  await boxIs(page, "Two");
+  await page.route("**/tool", (route) => route.abort());
+  await page.keyboard.up("AltLeft");
+  await page.waitForTimeout(250);
+  assert.equal(channel.tool, "inspect");
+  await page.unroute("**/tool");
+  await page.mouse.move(...(await middle(page, "Words")));
+  await boxIs(page, "Words");
+  // It is Inspect as chosen: the key held and let go again changes nothing.
+  await page.keyboard.down("AltLeft");
+  await page.keyboard.up("AltLeft");
+  await page.waitForTimeout(250);
+  assert.equal(channel.tool, "inspect");
+  await page.close();
+});
+
+test("the key let go while pi is gone leaves nothing stuck: with pi back, Inspect chosen shows what is under the pointer", { skip }, async () => {
+  const page = await keyPage("Two");
+  await page.route("**/tool", (route) => route.abort());
+  await page.keyboard.down("AltLeft");
+  channel.close();
+  await page.waitForFunction(() => window.__talkman.state === null);
+  await page.keyboard.up("AltLeft");
+  await page.unroute("**/tool");
+  await channel.open(port);
+  await page.waitForFunction(() => window.__talkman.state, null, { timeout: 15_000 });
+  channel.setTool("inspect");
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
+  await page.mouse.move(...(await middle(page, "Words")));
+  await boxIs(page, "Words");
+  await page.close();
+});
+
 /** A page that counts the keys its own code is given. */
 async function shortcutPage() {
   const page = await marksPage();
@@ -1530,14 +1585,14 @@ test("a letter by itself chooses a tool, and the page's own code is not given it
     document.body.insertAdjacentHTML("beforeend", '<input id="field"><div id="rich" contenteditable="true">words</div>');
   });
   await page.keyboard.press("KeyI");
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   assert.equal(channel.tool, "inspect");
   assert.equal((await toolbar(page)).on, "inspect");
   await page.keyboard.press("KeyD");
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   assert.equal(channel.tool, "pencil");
   await page.keyboard.press("KeyV");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing && !window.__talkman.state?.pencil);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect" && window.__talkman.state?.tool !== "pencil");
   assert.equal(channel.tool, "point");
   assert.equal((await page.evaluate(() => window.keys)).some((code) => ["KeyI", "KeyD", "KeyV"].includes(code)), false);
   // With Shift, Command or Control it is the page's own.
@@ -1576,7 +1631,7 @@ test("the key held and then V pressed: Point is on, and stays so when the key is
   const page = await pointingPage(true);
   await page.keyboard.down("AltLeft");
   await page.keyboard.press("KeyV");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   await page.keyboard.up("AltLeft");
   await page.waitForTimeout(250);
   assert.equal(channel.tool, "point");
@@ -1692,7 +1747,7 @@ test("the toolbar shows for a moment when a key changes the tool, so the pill is
   await page.keyboard.up("AltLeft");
   await toolbarIs(page, (bar) => !bar.shown, "gone");
   await page.keyboard.press("Alt+KeyV");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   await page.keyboard.down("AltLeft");
   await toolbarIs(page, (bar) => bar.shown && bar.on === "inspect", "it shows while the key is held from Point");
   await page.keyboard.up("AltLeft");
@@ -1884,7 +1939,7 @@ test("the toolbar's look: corners of 12 and 8, a hairline of shadow in place of 
   assert.match(look.shadow, /0px 0px 0px 1px/);
   assert.deepEqual([look.point, look.inspect, look.pencil], [true, false, false]);
   await tool(page, "pencil").click();
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   assert.deepEqual(await ofBar(page, (bar) => ["point", "pencil"].map((name) => getComputedStyle(bar.querySelector(`[data-tool="${name}"] .fills`)).fill !== "none")), [false, true]);
   await page.close();
 });
@@ -1938,7 +1993,7 @@ async function commentPage() {
   const page = await toolbarPage();
   await pinned(page, "comment");
   await tool(page, "comment").click();
-  await page.waitForFunction(() => window.__talkman.state?.comment === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "comment");
   await page.mouse.move(200, 100);
   await page.evaluate(() => {
     window.clicks = 0;
@@ -1967,7 +2022,7 @@ test("with Comment on a click leaves a comment to type at once; Enter leaves it 
   await page.keyboard.type("too loud");
   await page.keyboard.press("Enter");
   channel.setTool("point");
-  await page.waitForFunction(() => !window.__talkman.state?.comment);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "comment");
   now = await commentsAre(page, (now) => !now.card, "closed");
   assert.deepEqual([now.pins, now.all], [["1", "2"], "Send all 2"]);
   // A pin opens its thread, and what is typed there is added to it.
@@ -2074,7 +2129,7 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
   assert.deepEqual(await side("pencil"), { keys: "D", shows: true, left: true });
   assert.match((await side("undo")).keys, /Z$/);
   await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="pencil"]').click();
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   assert.equal((await menu(page, "more")).open, false);
   // The tool that is on is lit in the panel as the microphone is: light blue, with its icon filled. Chosen again there, it is off, and the tool is Point.
   await tool(page, "more").click();
@@ -2084,10 +2139,10 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
     return [getComputedStyle(row).backgroundColor, getComputedStyle(row.querySelector(".fills")).fill !== "none", getComputedStyle(bar.querySelector('.menu [data-item="text"]').closest(".row")).backgroundColor];
   }), ["rgba(59, 130, 246, 0.15)", true, "rgba(0, 0, 0, 0)"]);
   await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="pencil"]').click();
-  await page.waitForFunction(() => !window.__talkman.state?.pencil);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "pencil");
   assert.equal(channel.tool, "point");
   await fromMore(page, "pencil");
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   // Unpinned while it is the tool, the pencil stays on the toolbar, drawn as the one on, until another tool is.
   await tool(page, "more").click();
   await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="pencil"]').click();
@@ -2166,7 +2221,7 @@ test("the tool that is on shows on the toolbar even when it is not pinned, drawn
   await toolbarIs(page, (now) => now?.shown, "the toolbar shows");
   const unlit = await moreLook();
   await fromMore(page, "pencil");
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   const bar = await toolbarIs(page, (now) => now.tools.includes("pencil"), "the pencil shows while it is on");
   // In its own place among the tools, drawn as the one on.
   assert.deepEqual(bar.tools.slice(0, 4), ["status", "point", "pencil", "more"]);
@@ -2277,7 +2332,7 @@ test("a click on More keeps its panel open after the pointer leaves, and another
   await page.mouse.move(...(await middleOf(page, '.menu[data-menu="more"] [data-item="inspect"]')), { steps: 8 });
   await page.mouse.down();
   await page.mouse.up();
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   assert.equal((await menu(page, "more")).open, false, "a tool chosen closes it");
   await tool(page, "point").click();
   // A touch or a pen passing over it does not open it; a tap does.
@@ -3649,7 +3704,7 @@ async function pencilPage(open = marksPage) {
     for (const kind of ["click", "pointerdown", "mousedown"]) document.addEventListener(kind, () => (window.clicks += 1));
   });
   channel.setTool("pencil");
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   return page;
 }
 /** The drawing pi was last sent, once there are this many. */
@@ -3721,24 +3776,24 @@ test("the pencil is the third tool of the switch, with Option P, and the toolbar
   assert.deepEqual((await toolbar(page)).tools.slice(0, 4), ["status", "point", "inspect", "pencil"]);
   assert.match(await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('[data-tool="pencil"]').previousElementSibling.textContent), /^Draw.*D$/);
   await tool(page, "pencil").click();
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   assert.equal(channel.tool, "pencil");
   await toolbarIs(page, (bar) => bar.on === "pencil" && bar.lit, "the pencil is on, and it is lit");
   // With the pointer up the page the toolbar goes, as with any tool: it is not in the way of what is drawn.
   await page.mouse.move(200, 100);
   await toolbarIs(page, (bar) => !bar.shown, "it goes with the pointer up the page");
   await page.keyboard.press("Alt+KeyV");
-  await page.waitForFunction(() => !window.__talkman.state?.pencil);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "pencil");
   await page.waitForTimeout(1800);
   await toolbarIs(page, (bar) => bar.on === "point" && !bar.shown, "with Point it goes again");
   await page.keyboard.press("Alt+KeyD");
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   assert.equal(channel.tool, "pencil");
   // The key held slides to Inspect, and back to the pencil.
   await page.keyboard.down("AltLeft");
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   await page.keyboard.up("AltLeft");
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   await page.close();
 });
 
@@ -3876,7 +3931,7 @@ test("a stroke taken back is put back by redo, by the key and by the toolbar, un
   await page.keyboard.press("ControlOrMeta+KeyZ");
   assert.equal(await redoShown(page), true);
   channel.setTool("point");
-  await page.waitForFunction(() => !window.__talkman.state?.pencil);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "pencil");
   assert.equal(await redoShown(page), false);
   await page.close();
 });
@@ -3934,7 +3989,7 @@ const written = async (page) => (await notes(page)).texts.map((text) => text.wor
 test("a note can be sent as soon as it has a letter, and undo in a note with no letters takes back the note before it", { skip }, async () => {
   const page = await pencilPage();
   await page.keyboard.press("KeyT");
-  await page.waitForFunction(() => window.__talkman.state?.text === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "text");
   await page.mouse.click(300, 300);
   await page.waitForFunction(() => document.querySelector("talkman-overlay").shadowRoot.querySelector("input.note"));
   assert.equal((await ink(page)).send, null);
@@ -3970,7 +4025,7 @@ test("a note can be sent as soon as it has a letter, and undo in a note with no 
 test("a click on a note already written edits it where it is: Enter keeps what it now says, and Escape leaves it as it was", { skip }, async () => {
   const page = await pencilPage();
   await page.keyboard.press("KeyT");
-  await page.waitForFunction(() => window.__talkman.state?.text === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "text");
   for (const [y, words] of [[300, "one"], [400, "two"]]) {
     await page.mouse.click(300, y);
     await page.keyboard.type(words);
@@ -4006,7 +4061,7 @@ test("text is a tool of the switch, with T: a click starts a note, what is typed
   });
   assert.deepEqual((await toolbar(page)).tools.slice(0, 5), ["status", "point", "inspect", "pencil", "text"]);
   await page.keyboard.press("KeyT");
-  await page.waitForFunction(() => window.__talkman.state?.text === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "text");
   assert.equal(channel.tool, "text");
   // It is the fourth tool of the switch, with the pill behind it.
   await toolbarIs(page, (bar) => bar.on === "text" && bar.lit, "text is on, and it is lit");
@@ -4061,7 +4116,7 @@ test("text is a tool of the switch, with T: a click starts a note, what is typed
 test("a note being typed is kept when another tool is chosen, and goes with what is asked", { skip }, async () => {
   const page = await pencilPage();
   channel.setTool("text");
-  await page.waitForFunction(() => window.__talkman.state?.text === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "text");
   await page.mouse.click(...(await middle(page, "Welcome")));
   await page.keyboard.type("bigger");
   // Not yet kept, it is already ink to ask for.
@@ -4074,7 +4129,7 @@ test("a note being typed is kept when another tool is chosen, and goes with what
   await page.mouse.click(...(await middle(page, "Welcome")));
   await page.keyboard.type("smaller");
   channel.setTool("point");
-  await page.waitForFunction(() => !window.__talkman.state?.text);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "text");
   const now = await notes(page);
   assert.equal(now.entry, null);
   assert.deepEqual(now.texts.map((text) => text.words), ["smaller"]);
@@ -4181,7 +4236,7 @@ test("a window larger than a model takes is sent smaller, and one scrolled is dr
     scrollTo(0, 1400);
   });
   channel.setTool("pencil");
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   await stroke(page, line([900, 500], [1100, 500]));
   await page.keyboard.press("Enter");
   const sent = await drawn();
@@ -4285,7 +4340,7 @@ test("each stroke goes as a shape in the picture's pixels: a closed one a ring, 
   await stroke(page, ring(await boxOf(page, "Welcome")));
   await stroke(page, line([100, 400], [500, 460]));
   await page.keyboard.press("KeyT");
-  await page.waitForFunction(() => window.__talkman.state?.text === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "text");
   await page.mouse.click(600, 500);
   await page.keyboard.type("make this bigger");
   await page.keyboard.press("Enter");
@@ -4351,7 +4406,7 @@ test("ink takes its colours from the toolbar's theme: Cyanic's marker, and its S
   assert.equal(now.sendColour, "rgb(10, 37, 64)");
   assert.equal(now.sendWords, "rgb(233, 247, 255)");
   await page.keyboard.press("KeyT");
-  await page.waitForFunction(() => window.__talkman.state?.text === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "text");
   await page.mouse.click(900, 500);
   await page.keyboard.type("dark");
   assert.equal((await notes(page)).entry.colour, "rgb(233, 247, 255)");
@@ -4767,7 +4822,7 @@ test("keys in DialKit are DialKit's: Escape closes its grid, a letter in its pan
   await page.focus("#dk-slider");
   await page.keyboard.press("KeyD");
   await page.waitForTimeout(150);
-  assert.equal(await page.evaluate(() => window.__talkman.state?.pencil ?? null), null);
+  assert.equal(await page.evaluate(() => window.__talkman.state?.tool === "pencil"), false);
   assert.equal(kinds().includes("pencil"), false);
   // Undo on its slider is Talkman's; in its field it is the field's.
   const mod = process.platform === "darwin" ? "Meta" : "Control";
@@ -4783,7 +4838,7 @@ test("keys in DialKit are DialKit's: Escape closes its grid, a letter in its pan
   await page.mouse.move(100, 100);
   await page.keyboard.down("AltLeft");
   await page.waitForTimeout(200);
-  assert.notEqual(await page.evaluate(() => window.__talkman.state?.pointing), true);
+  assert.notEqual(await page.evaluate(() => window.__talkman.state?.tool), "inspect");
   await page.keyboard.up("AltLeft");
   noVersions();
   await page.close();

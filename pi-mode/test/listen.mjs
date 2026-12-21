@@ -1,24 +1,39 @@
 // Listens to the channel as a page would, for the tests: each thing told, in order.
 import { createServer } from "node:net";
 
-/** Starts listening at `url` as a page at `origin`. `next()` gives the next thing told, and waits for it. */
+/**
+ * @typedef {import("../page.ts").State} State
+ * @typedef {import("../page.ts").Line} Line
+ * @typedef {import("../site.ts").Tweaks} Tweaks
+ * @typedef {import("../said.ts").Said} Said
+ */
+
+/**
+ * Starts listening at `url` as a page at `origin`. `next()` gives the next thing told, and waits for it.
+ * @param {string} url
+ * @param {string} origin
+ */
 export async function listen(url, origin) {
   const stop = new AbortController();
   const response = await fetch(url, { headers: { Origin: origin, Accept: "text/event-stream" }, signal: stop.signal });
   if (response.status !== 200) throw new Error(`The channel answered ${response.status}.`);
+  /** @type {State[]} */
   const told = [];
+  /** @type {((state: State) => void)[]} */
   const waiting = [];
-  /** The lines of the status panel it was sent, in order. */
+  /** The lines of the status panel it was sent, in order. @type {Line[]} */
   const lines = [];
-  /** Each time it was asked for what is drawn on it, in order. */
+  /** Each time it was asked for what is drawn on it, in order. @type {{ n: number }[]} */
   const asks = [];
-  /** Each site's tweaks it was sent, in order. */
+  /** Each site's tweaks it was sent, in order. @type {Tweaks[]} */
   const tweaks = [];
+  const body = response.body;
+  if (!body) throw new Error("The channel sent nothing.");
   (async () => {
     let buffer = "";
     const decoder = new TextDecoder();
     try {
-      for await (const part of response.body) {
+      for await (const part of body) {
         buffer += decoder.decode(part, { stream: true });
         let end;
         while ((end = buffer.indexOf("\n\n")) >= 0) {
@@ -50,9 +65,10 @@ export async function listen(url, origin) {
     }
   })();
   return {
+    /** @returns {Promise<State>} */
     next: (ms = 5000) =>
       told.length
-        ? Promise.resolve(told.shift())
+        ? Promise.resolve(/** @type {State} */ (told.shift()))
         : new Promise((done, fail) => {
             const timer = setTimeout(() => fail(new Error(`Nothing was told in ${ms} ms.`)), ms);
             waiting.push((value) => {
@@ -75,12 +91,17 @@ export async function listen(url, origin) {
  * `say` says something more to pi, `told` is every state it was told with when (`heardAt`, in ms), `lines`
  * is every line of the status panel it was sent, and
  * `close` takes the page away.
+ * @param {string} at
+ * @param {string} origin
  */
 export function watcher(at, origin, { drawn = true, failing = false } = {}) {
+  /** @type {AbortController | null} */
   let open = null;
+  /** @type {(State & { heardAt: number })[]} */
   const told = [];
-  /** The lines of the status panel it was sent. */
+  /** The lines of the status panel it was sent. @type {Line[]} */
   const lines = [];
+  /** @param {Said} said */
   const say = (said) => fetch(`${at}/say`, { method: "POST", headers: { Origin: origin }, body: JSON.stringify(said) }).then((response) => response.ok, () => false);
   /** Listens, if pi is answering there and it is not listening already. Gives whether it is listening now. */
   async function join() {
@@ -92,13 +113,14 @@ export function watcher(at, origin, { drawn = true, failing = false } = {}) {
     } catch {
       return false;
     }
-    if (response.status !== 200) return false;
+    const body = response.body;
+    if (response.status !== 200 || !body) return false;
     open = mine;
     (async () => {
       let buffer = "";
       const decoder = new TextDecoder();
       try {
-        for await (const part of response.body) {
+        for await (const part of body) {
           buffer += decoder.decode(part, { stream: true });
           let end;
           while ((end = buffer.indexOf("\n\n")) >= 0) {
@@ -110,6 +132,7 @@ export function watcher(at, origin, { drawn = true, failing = false } = {}) {
               lines.push(JSON.parse(data));
               continue;
             }
+            /** @type {State} */
             const state = JSON.parse(data);
             told.push({ ...state, heardAt: performance.now() });
             if (drawn && state.at?.early && state.at.piece) void say({ type: "drawn", piece: state.at.piece });
@@ -136,13 +159,16 @@ export function watcher(at, origin, { drawn = true, failing = false } = {}) {
   return { join, joined, say, told, lines, close: () => open?.abort() };
 }
 
-/** A port nothing is using now. */
+/**
+ * A port nothing is using now.
+ * @returns {Promise<number>}
+ */
 export function freePort() {
   return new Promise((done, fail) => {
     const server = createServer();
     server.once("error", fail);
     server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
+      const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
       server.close(() => done(port));
     });
   });

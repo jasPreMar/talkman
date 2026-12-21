@@ -61,7 +61,7 @@ pi is in a terminal and the app is in a browser beside it (any browser; [termina
 ```
 
 - **pi tells the page how things stand** (`page.ts`): whether it is working, the file being edited and the lines the edit is on, and the last line the mode showed. Each change is sent whole, and a page that joins late is told at once.
-- **The page can speak** to pi. What it says is given to other extensions as the `talkman:page` event. When it says hello, pi's footer names the page.
+- **The page can speak** to pi. Each kind of thing it says, and what goes with it, is in `said.ts`, and is checked there as it arrives: a kind nobody knows, or one said wrong, is refused, and the status panel says so. What it says is given to other extensions as the `talkman:page` event. When it says hello, pi's footer names the page.
 - **On the page** (`overlay.js`), `window.__talkman` has `state`, `follow(fn)` and `say(type, more)`. Anything to be drawn on the page is built on those, in a shadow root of its own. It draws the toolbar, whose light says what pi is doing, and an outline over what is being edited.
 - **What is being edited is outlined** on the page. While the model is still typing an edit, pi finds the lines it will replace (`where.ts`) and the page outlines every element drawn from them: a filled amber box, rounded as the element is, with a label that says "Changing…". Once the edit is written, pi sends the lines that changed, and the box turns green and says "✓ Changed" on what the page then draws, and fades. A page not drawn by React is outlined nowhere yet. An edit to something that is not an element, such as a stylesheet, outlines nothing.
 - **Which element comes from which lines** is read on the page itself where it can be. A build for development writes, beside every element in a component's code, the file and line it is on, and the component's code is on the page and is new after every edit. So an element is found among the elements its component's code writes: the one of its kind, and where there are several, the one written as far down the code as React says the element was made. For what the server drew, whose code is not on the page, the app's development server is asked, which Next.js answers; and last, [bippy](https://www.npmjs.com/package/bippy), kept in `vendor/` and served beside the script, reads the source maps. React keeps for an element the place it was first drawn from and does not renew it when the element stays on the page through an edit, so the place is taken from what the element's parent was last given to draw, which is always of the code as it now is. Nothing is added to the app's build. `spikes/lines` checks this on a real development server: every element, after every edit.
@@ -129,7 +129,7 @@ Point at something on the page and say what to do with it. Nothing of it shows u
 - **Through an edit**, what is locked stays so, and its line is said anew when the edit moves it. When the page draws it anew as another element, the one of the same kind with the same words is taken instead.
 - **While a change is drawn a piece at a time** (below), the file holds code the model has not finished, and pi and the model go by what it truly holds. A line read off the page then is a line of neither. So of what is written in that file only the file is told, with no line, until the edit is made or the pieces are taken back; then the line is told again. In a browser, something pointed at on line 9 was told as line 11 partway through a change before this, and as line 19 only when the change was whole. The words told are the page's own at that moment, and may be a piece's.
 - **For anything else that wants it**, all of it is plain requests to the channel on this machine, so another harness or tool can use the same:
-  - `POST /tool` with `{"tool": "point"}`, `{"tool": "inspect"}` or `{"tool": "pencil"}` chooses the tool, and answers with the one now on. Inspect is pointing switched on, and the other two are it switched off: it is the one switch. A page is told `pencil: true` while the pencil is on, never together with `pointing`.
+  - `POST /tool` with `{"tool": "point"}`, `{"tool": "inspect"}` or `{"tool": "pencil"}` chooses the tool, and answers with the one now on. Inspect is pointing switched on, and the other two are it switched off: it is the one switch. A page is told the one tool that is on, as `tool`.
   - `POST /point` with `{"on": true}` or `{"on": false}` switches pointing without a key (with nothing sent, it is switched over); `/point on` and `/point off` in pi do the same. Switched on this way, it is as if the key were held until it is switched off.
   - `GET /pointed` gives `{ pointing, pointed, line }`: the records, as a list, and the same lines, ready to be put ahead of a prompt. A page says them as `{"type": "pointed", "all": [...]}`.
   - `GET /keys` and `POST /keys` with `{"keys": [...]}` read and set the keys; `POST /record` with `{"on": true}` opens the recorder.
@@ -458,3 +458,9 @@ The dials have their parts tested by themselves (`bake`, `setup`, `held`, and th
 ```
 
 This folder has no `node_modules` on purpose: pi supplies its own packages to an extension, and a second copy here could get in their way.
+
+The types are checked from a folder of their own, which has the packages the check needs. It covers this folder's TypeScript, `voice/`, and `overlay.js` with the extension's page scripts through their JSDoc comments. It must pass before and after a change:
+
+```bash
+(cd ../typecheck && npm install && npm run check)
+```

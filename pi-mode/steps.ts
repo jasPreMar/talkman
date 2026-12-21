@@ -25,11 +25,12 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import type { Values } from "./said.ts";
+
+export type { Values };
 
 /** One file of a step. `null` is "no such file". */
 export type Change = { path: string; before: string | null; after: string | null };
-/** The values of each panel of dials, by panel and then by key. */
-export type Values = Record<string, Record<string, unknown>>;
 /**
  * Only the dials that were moved: each value of `latest` that is not as it was in `first`. A dial not moved is
  * left out, so a file changed beside its dials is baked with what its config says now.
@@ -353,7 +354,7 @@ export class History {
    * becomes what the step left. With nothing moved, or when `baker` gives `null`, the file is put back as
    * plain. A file changed by something else is left alone. `null` with no layer.
    */
-  bakeLayer(baker: (plain: string, dialled: string, values: Values) => string | null): Baked | null {
+  bakeLayer(baker: Baker): Baked | null {
     const layer = this.current?.layer;
     if (!layer) return null;
     const moved = this.moved;

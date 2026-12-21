@@ -19,7 +19,7 @@ export interface Seen {
 /** How likely the judge holds each size to be. */
 export type Sizes = { small: number; middle: number; large: number };
 /** Puts a question to a decision model. Gives null when it has no answer. */
-export type Classify = (asking: ReturnType<typeof asking>, signal: AbortSignal) => Promise<Sizes | null>;
+export type Classify = (question: ReturnType<typeof asking>, signal: AbortSignal) => Promise<Sizes | null>;
 
 /**
  * An ask is sent to the fast tier only when the judge holds it this likely to be small. It is set high: on

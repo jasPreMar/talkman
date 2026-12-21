@@ -28,6 +28,11 @@
 //
 // It touches nothing of the page's own: what it draws is in a shadow root on one element of its own, what
 // goes wrong on the page it only listens for, and when pi is not there it draws nothing and quietly keeps trying.
+/**
+ * The types the check gives this file (typecheck/). They are comments, so the file is served as it is.
+ * @typedef {import("./said.ts").State} State
+ * @typedef {import("./said.ts").Say} Say
+ */
 (() => {
   if (window.__talkman) return;
   /**
@@ -35,7 +40,7 @@
    * the script is brought in some other way, as Talkman's extension for the browser brings it into a page of
    * any site, whatever brings it says the address (`__talkmanDoor`), and says it is for websites (`__talkmanSite`).
    */
-  const door = window.__talkmanDoor ?? new URL(document.currentScript.src).origin;
+  const door = window.__talkmanDoor ?? new URL(/** @type {HTMLScriptElement} */ (document.currentScript).src).origin;
   const forSites = window.__talkmanSite === true;
   /** Where this page's own pi answers, or null while no Talkman is found for this page's app. */
   let base = null;
@@ -53,7 +58,10 @@
   /** What this page listens to pi with, while it does. */
   let listened = null;
   const talkman = {
-    /** How things stand in pi, or null while pi is not there: { working, file, line, at }. */
+    /**
+     * How things stand in pi, or null while pi is not there: { working, file, line, at }.
+     * @type {State | null}
+     */
     state: null,
     /** Calls `fn(state)` now and each time the state changes. Gives a function that stops it. */
     follow(fn) {
@@ -100,8 +108,11 @@
     },
     /** Anything more a page knows of an element, to go with what is said of it when it is pointed at: a function given the element, or null. */
     extra: null,
-    /** Says something to pi: a kind, and whatever goes with it. */
-    say(type, more = {}) {
+    /**
+     * Says something to pi: a kind, and whatever goes with it.
+     * @type {Say}
+     */
+    say(type, more) {
       // Sent as plain text so the browser asks no leave first; pi reads it as JSON.
       if (!base) return Promise.resolve(false);
       // A dial move not yet told is told first, and what is said waits for it, so pi hears them in order.
@@ -1310,7 +1321,7 @@
   // page is the app's, and Inspect is pointing. There are two ways to have it on. A key held on this page:
   // the tool is Inspect while it is held, and when it is let go the tool is the one before, nothing is pointed
   // at any more and the page is the app's again. Or Inspect chosen, on the toolbar, with its keys, or by pi or
-  // any other program flipping the switch (`state.pointing`): then it is on until another tool is chosen,
+  // any other program flipping the switch (`state.tool`): then it is on until another tool is chosen,
   // and holding the key and letting it go changes nothing. The key uses that same switch, so whoever asks is
   // told the same.
   //
@@ -1332,29 +1343,70 @@
   /** How long the pointer rests on something before it is said, in milliseconds. */
   const REST = 120;
   const [band, pointBox, label, num, radiusNum, arc, wide, tall] =
-    ["band", "point", "label", "num", "radius", "arc", "wide", "tall"].map((name) => root.querySelector(`.${name}`));
+    ["band", "point", "label", "num", "radius", "arc", "wide", "tall"].map((name) => /** @type {HTMLElement} */ (root.querySelector(`.${name}`)));
   /** All that is drawn for what the pointer is over. */
   const drawn = [band, pointBox, label, num, radiusNum, arc, wide, tall];
-  let pointing = false;
-  /** Pointing was begun with the key on this page. */
-  let keyed = false;
-  /** A recorded key, or several recorded as one, is held now. */
-  let aiming = false;
-  /** The key was let go and pi has yet to say pointing is off: nothing shows meanwhile. */
-  let ending = false;
+  /**
+   * Where pointing stands on this page. "off": it is not on. "asked": the key is held, and pi has yet to say
+   * Inspect is on. "held": the key is held, and pi says Inspect is on. "ending": the key was let go, and pi has
+   * yet to say what the tool now is; nothing shows meanwhile. "on": Inspect is the tool, chosen, with no key.
+   * @typedef {"off" | "asked" | "held" | "ending" | "on"} Phase
+   */
+  /** @type {Phase} */
+  let phase = "off";
+  /**
+   * Where pointing stands after something happens, given whether pi says Inspect is on. "down": the key is
+   * pressed. "up": it is let go, another key is pressed with it, or the page is left. "stay": Inspect is chosen
+   * while it is held. "inspect" and "other": pi now says Inspect is on, or now says another tool is.
+   * "gone": pi is not there. "answered": pi answered what was asked when the key was let go, or could not.
+   * Every way pointing can go is here, and only here.
+   * @param {Phase} from
+   * @param {"down" | "up" | "stay" | "inspect" | "other" | "gone" | "answered"} event
+   * @param {boolean} inspect
+   * @returns {Phase}
+   */
+  function after(from, event, inspect) {
+    switch (from) {
+      case "off":
+        return event === "down" ? "asked" : event === "inspect" ? "on" : "off";
+      case "asked":
+        // Inspect chosen before pi says the key's Inspect is on: nothing until pi says so, then on as if chosen.
+        return event === "inspect" ? "held" : event === "up" ? "ending" : event === "stay" ? "off" : "asked";
+      case "held":
+        return event === "other" || event === "gone" ? "off" : event === "up" ? "ending" : event === "stay" ? "on" : "held";
+      case "ending":
+        // Pressed again while pi says another tool, it starts again; while pi still says Inspect, the key waits.
+        // pi's answer, or none, or pi gone, always ends it.
+        if (event === "down") return inspect ? "ending" : "asked";
+        if (event === "answered") return inspect ? "on" : "off";
+        return event === "other" || event === "gone" ? "off" : "ending";
+      case "on":
+        return event === "other" || event === "gone" ? "off" : "on";
+    }
+  }
+  /** Moves pointing on by what happened. */
+  const happen = (/** @type {Parameters<typeof after>[1]} */ event, inspect = toolNow() === "inspect") => (phase = after(phase, event, inspect));
+  /** A recorded key, or several recorded as one, is held now, and pointing was begun with it. */
+  const held = () => phase === "asked" || phase === "held";
   /** Where the pointer last was, or null before it has moved. */
   let lastAt = null;
   /** Pointing is on, or has been asked for from here and pi has yet to say so. */
-  const live = () => !ending && (pointing || aiming);
+  const live = () => phase === "asked" || phase === "held" || phase === "on";
   /** What was last asked of the switch: what is said to pi waits for it, so pi hears them in order. */
+  /** @type {Promise<unknown>} */
   let switched = Promise.resolve();
-  const turn = (tool) => (switched = switched.then(() => (base ? fetch(`${base}/tool`, { method: "POST", body: JSON.stringify({ tool }) }) : undefined)).catch(() => {}));
+  /** Asks pi for a tool. Gives the tool pi then says is on, or null when pi could not be asked. */
+  const turn = (tool) => {
+    const asking = switched.then(() => (base ? fetch(`${base}/tool`, { method: "POST", body: JSON.stringify({ tool }) }).then((answer) => (answer.ok ? answer.json() : null)) : null)).then((got) => (got && TOOLS.includes(got.tool) ? got.tool : null)).catch(() => null);
+    switched = asking;
+    return asking;
+  };
   /** The tools, in the order the toolbar has them. */
   const TOOLS = ["point", "inspect", "pencil", "text", "comment"];
   /** The switch on the toolbar has all of them, in this order: each changes what a click on the page does. */
   const SWITCH = TOOLS;
   /** The tool pi says is on. */
-  const toolNow = () => (talkman.state && talkman.state.pointing ? "inspect" : talkman.state && talkman.state.pencil ? "pencil" : talkman.state && talkman.state.text ? "text" : talkman.state && talkman.state.comment ? "comment" : "point");
+  const toolNow = () => (talkman.state ? talkman.state.tool : "point");
   /** The tool to go back to when the key is let go. */
   let before = "point";
   /** What the pointer is over. */
@@ -1479,9 +1531,9 @@
     if (zone === "padding") tint(border.map((width) => -width), padding, radius(-border[0]), border[side] + padding[side] / 2);
     if (zone === "middle") {
       put(wide, rect.left, rect.bottom + 24, rect.width, 1);
-      wide.lastElementChild.textContent = Math.round(rect.width);
+      wide.lastElementChild.textContent = String(Math.round(rect.width));
       put(tall, rect.right + 24, rect.top, 1, rect.height);
-      tall.lastElementChild.textContent = Math.round(rect.height);
+      tall.lastElementChild.textContent = String(Math.round(rect.height));
     }
     // Near a corner: a line curved as that corner is, a little outside it, and how round it is.
     const near = Math.min(CORNER, rect.width / 4, rect.height / 4);
@@ -1492,7 +1544,7 @@
       arc.style.display = "block";
       Object.assign(arc.style, { left: `${left ? rect.left - 4 : rect.right + 4}px`, top: `${top ? rect.top - 4 : rect.bottom + 4}px`, width: "1px", height: "1px", transform: `scale(${left ? 1 : -1}, ${top ? 1 : -1})`, transformOrigin: "0 0" });
       arc.firstElementChild.setAttribute("d", `M0 ${r + 10} V${r + 4} A${r + 4} ${r + 4} 0 0 1 ${r + 4} 0 H${r + 10}`);
-      radiusNum.textContent = r;
+      radiusNum.textContent = String(r);
       radiusNum.style.display = "block";
       radiusNum.style.left = `${left ? rect.left - 8 - radiusNum.offsetWidth : rect.right + 8}px`;
       radiusNum.style.top = `${top ? rect.top - 8 : rect.bottom - 8}px`;
@@ -1531,7 +1583,7 @@
       mark.className = "lock";
       root.appendChild(mark);
       // Locked while the key is held, it goes when the key is let go; locked with the tool chosen, it is kept.
-      locks.push({ held: aiming, element, mark, tag: element.tagName.toLowerCase(), text: wordsOf(element), box: element.getBoundingClientRect() });
+      locks.push({ held: held(), element, mark, tag: element.tagName.toLowerCase(), text: wordsOf(element), box: element.getBoundingClientRect() });
     }
     drawPoint();
     tell();
@@ -1626,14 +1678,18 @@
     if (wasDrawn && !now && (locks.length || aimed)) tellSoon(250);
     wasDrawn = now;
   });
+  /** Whether pi last said Inspect is on. */
+  let inspected = false;
   talkman.follow((state) => {
-    const on = Boolean(state && state.pointing);
-    if (on === pointing) return;
-    pointing = on;
+    const on = Boolean(state && state.tool === "inspect");
+    // With pi gone, a key let go is not waited on.
+    if (!state) happen("gone", false);
+    if (on === inspected) return;
+    inspected = on;
     // Switched off, from anywhere, nothing is pointed at. Switched on from elsewhere, it starts afresh.
-    if (!on) keyed = aiming = ending = false;
+    happen(on ? "inspect" : "other", on);
     // Switched off or on, from anywhere, nothing is under the pointer any more. What is locked is kept.
-    if (!keyed) {
+    if (!held()) {
       aimed = null;
       climbed = false;
       descent.length = 0;
@@ -1663,8 +1719,8 @@
     if (HOVER_COUNTS) tellSoon();
   }, true);
   // While pointing is on, a click locks or lets go and does nothing else: it does not reach the app.
-  for (const kind of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "auxclick", "contextmenu"]) {
-    addEventListener(kind, (event) => {
+  for (const kind of /** @type {const} */ (["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "auxclick", "contextmenu"])) {
+    addEventListener(kind, (/** @type {MouseEvent} */ event) => {
       if (mine(event) || !live()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -1699,8 +1755,7 @@
   /** The key is down: the tool is Inspect, and pointing begins afresh, on what is under the pointer. */
   function begin() {
     before = toolNow();
-    aiming = keyed = true;
-    ending = false;
+    happen("down");
     climbed = false;
     descent.length = 0;
     aimed = lastAt ? under(...lastAt) : null;
@@ -1711,21 +1766,28 @@
   }
   /** The key is let go: the tool is the one before, and nothing locked while it was held stays. */
   function stop() {
-    aiming = keyed = false;
-    ending = true;
+    happen("up");
     // What was locked while the key was held goes; what was kept before it stays.
     for (const lock of locks.filter((lock) => lock.held)) unlock(lock);
     aimed = null;
     climbed = false;
     descent.length = 0;
     tellings += 1;
-    turn(before);
+    // pi's answer ends it, whatever the tool now is, and so does no answer. An answer to a key let go before is no answer to this one.
+    const letGo = ++lettings;
+    turn(before).then((tool) => {
+      if (letGo !== lettings || phase !== "ending") return;
+      happen("answered", (tool ?? toolNow()) === "inspect");
+      drawPoint();
+    });
     flash();
     drawPoint();
   }
+  /** Counts each letting go of the key. */
+  let lettings = 0;
   /** Inspect is chosen while the key is held: it stays on when the key is let go, with what is kept. */
   function stay() {
-    aiming = keyed = false;
+    happen("stay");
     for (const lock of locks) lock.held = false;
     flash();
   }
@@ -1737,7 +1799,7 @@
   /** Whether a key was pressed in something of the page's that is typed into. */
   function typing(event) {
     const at = event.composedPath()[0];
-    return at instanceof Element && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
+    return at instanceof HTMLElement && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
   }
   /**
    * DialKit's panel and its "All versions" grid, known by DialKit's own classes (it uses them itself to tell
@@ -1760,7 +1822,7 @@
     if (command && !event.altKey && event.code === "KeyZ" && !typing(event)) return event.shiftKey ? "redo" : "undo";
     // A key with another held is something else, the page's or the browser's. But the key held to inspect
     // may itself be Option, and a shortcut pressed while it is held is still a shortcut.
-    if (event.metaKey || event.ctrlKey || event.shiftKey || (event.altKey && !aiming && !matched()) || typing(event)) return null;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || (event.altKey && !held() && !matched()) || typing(event)) return null;
     if (event.code === "Escape") {
       // Escape first rubs out the ink or lets go of what is kept, which is done where the key is taken; then
       // it closes the status panel; and only with none of those does it end Talkman.
@@ -1851,11 +1913,11 @@
     let turned = false;
     // With Inspect chosen and no key held, the key changes nothing.
     // The keys held to point, pressed over DialKit, are DialKit's: Option there is its fine drag.
-    if (match && !aiming && overDialKit()) return;
-    if (match && !aiming && !event.repeat && !(pointing && !keyed)) begin();
+    if (match && !held() && overDialKit()) return;
+    if (match && !held() && !event.repeat && after(phase, "down", toolNow() === "inspect") === "asked") begin();
     // Another key pressed with it means something else was meant: nothing is pointed at. Unless it is the
     // key for Inspect, which then stays; and the key for another tool is the tool to go back to.
-    else if (!match && aiming) {
+    else if (!match && held()) {
       turned = TOOLS.includes(short);
       if (short === "inspect") stay();
       else {
@@ -1874,22 +1936,22 @@
     down.delete(event.code);
     // A Mac does not say when a key held with Command is let go: when Command is, all are taken as let go.
     if (event.key === "Meta") down.clear();
-    if (aiming && !matched()) stop();
+    if (held() && !matched()) stop();
   }, true);
   // Keys let go while the page is not looked at are not seen: all are taken as let go.
   addEventListener("blur", () => {
     down.clear();
     pressed.clear();
     chord.length = 0;
-    if (aiming) stop();
+    if (held()) stop();
   });
 
   // The recorder: the keys there are, each to be taken out; a place that shows what is being pressed, which
   // is added when it is let go; and saving, which gives them to pi to keep. Nothing is kept until it is saved.
-  const panel = root.querySelector(".recorder");
-  const listed = panel.querySelector(".keys");
-  const pressing = panel.querySelector(".pressing");
-  const saveButton = panel.querySelector(".save");
+  const panel = /** @type {HTMLElement} */ (root.querySelector(".recorder"));
+  const listed = /** @type {HTMLElement} */ (panel.querySelector(".keys"));
+  const pressing = /** @type {HTMLElement} */ (panel.querySelector(".pressing"));
+  const saveButton = /** @type {HTMLButtonElement} */ (panel.querySelector(".save"));
   let recording = false;
   /** The keys as they will be saved. */
   let draft = [];
@@ -1973,7 +2035,7 @@
     pressed.clear();
     chord.length = 0;
     down.clear();
-    if (aiming) stop();
+    if (held()) stop();
     if (!on) return drawRecorder();
     // It opens on the keys as pi has them.
     askKeys().then(() => {
@@ -1989,10 +2051,10 @@
   // whether what the computer plays is heard too, take the last change back or put it back, and leave the mode. Each shows only what pi says is so: a click asks pi, and nothing here changes until pi answers.
   /** How near the bottom edge of the page the pointer must be for the toolbar to show, in pixels. */
   const NEAR = 72;
-  const bar = root.querySelector(".toolbar");
-  const light = bar.querySelector(".light");
-  const tip = bar.querySelector(".tip");
-  const toolOf = (name) => bar.querySelector(`[data-tool="${name}"]`);
+  const bar = /** @type {HTMLElement} */ (root.querySelector(".toolbar"));
+  const light = /** @type {HTMLElement} */ (bar.querySelector(".light"));
+  const tip = /** @type {HTMLElement} */ (bar.querySelector(".tip"));
+  const toolOf = (name) => /** @type {HTMLElement} */ (bar.querySelector(`[data-tool="${name}"]`));
   /** The pointer is near the bottom of the page. */
   let near = false;
   /** How long the toolbar shows after a key changed the tool, in milliseconds: long enough to see which is on. */
@@ -2062,16 +2124,17 @@
     bar.classList.toggle("near", fold || cornered() || dragged || (near && !heldDown) || flashing !== 0 || panelOpen || menuOpen !== null);
   };
   // Dragged by its dots, it follows the pointer, and let go it rests at the nearest of its places.
-  const barDots = bar.querySelector(".handle");
+  const barDots = /** @type {HTMLElement} */ (bar.querySelector(".handle"));
   /** The spot nearest a point: the page in thirds each way, and in the very middle the nearest side. */
   function placeAt(x, y) {
     const across = x < innerWidth / 3 ? "l" : x > (innerWidth * 2) / 3 ? "r" : "";
     const down = y < innerHeight / 3 ? "t" : y > (innerHeight * 2) / 3 ? "b" : "";
     if (across || down) return down + across;
+    /** @type {[string, number][]} */
     const sides = [["l", x / innerWidth], ["r", 1 - x / innerWidth], ["t", y / innerHeight], ["b", 1 - y / innerHeight]];
     return sides.sort((one, other) => one[1] - other[1])[0][0];
   }
-  barDots.addEventListener("pointerdown", (event) => {
+  barDots.addEventListener("pointerdown", (/** @type {PointerEvent} */ event) => {
     if (event.button !== 0) return;
     event.preventDefault();
     const box = bar.getBoundingClientRect();
@@ -2131,7 +2194,7 @@
     showBar();
   }
   // The ring round the light: how much of the model's limit is used, when pi has been told. Not there until then.
-  const ring = bar.querySelector(".status .ring");
+  const ring = /** @type {HTMLElement} */ (bar.querySelector(".status .ring"));
   /** From this share used and up, little is left, and the ring is red. */
   const LITTLE_LEFT = 0.9;
   talkman.follow((state) => {
@@ -2217,9 +2280,9 @@
     toolOf("voice").setAttribute("aria-pressed", String(state.hearing === "off"));
     toolOf("voice").setAttribute("aria-label", state.hearing === "off" ? "Unmute" : "Mute");
     drawVoiceMenu(state);
-    moreMenu.querySelector('[data-item="redo"]').disabled = !state.redo && !unstroked();
+    /** @type {HTMLButtonElement} */ (moreMenu.querySelector('[data-item="redo"]')).disabled = !state.redo && !unstroked();
     // Reset is pi's alone: the ink on the page is not a change to the files, and stays.
-    moreMenu.querySelector('[data-item="reset"]').disabled = !state.reset;
+    /** @type {HTMLButtonElement} */ (moreMenu.querySelector('[data-item="reset"]')).disabled = !state.reset;
   });
   /** The switch and Text, as the tool now is and as they are pinned. */
   function drawTools() {
@@ -2229,13 +2292,13 @@
     // so the toolbar always shows at least that one.
     const shown = SWITCH.filter((name) => !unpinned.has(name) || name === toolNow());
     for (const name of PINNABLE) toolOf(name).parentElement.hidden = !shown.includes(name);
-    bar.querySelector(".tools").hidden = shown.length === 0;
+    /** @type {HTMLElement} */ (bar.querySelector(".tools")).hidden = shown.length === 0;
     bar.querySelector(".tools").classList.toggle("one", shown.length === 1);
-    for (const item of moreMenu.querySelectorAll(".row:not(.theme) > [data-item]")) {
+    for (const item of /** @type {NodeListOf<HTMLElement>} */ (moreMenu.querySelectorAll(".row:not(.theme) > [data-item]"))) {
       item.setAttribute("aria-checked", String(item.dataset.item === toolNow()));
       item.parentElement.classList.toggle("on", item.dataset.item === toolNow());
     }
-    for (const pin of moreMenu.querySelectorAll("[data-pin]")) {
+    for (const pin of /** @type {NodeListOf<HTMLElement>} */ (moreMenu.querySelectorAll("[data-pin]"))) {
       const on = !unpinned.has(pin.dataset.pin);
       pin.setAttribute("aria-pressed", String(on));
       pin.setAttribute("aria-label", `${on ? "Unpin" : "Pin"} ${HINTS[pin.dataset.pin][0]}`);
@@ -2271,8 +2334,8 @@
   }
   // The panels: one over More with every tool, one over the microphone's arrow. One is open at a time, and
   // not with the status panel; a click anywhere else closes it, and so does Escape.
-  const moreMenu = bar.querySelector('.menu[data-menu="more"]');
-  const voiceMenu = bar.querySelector('.menu[data-menu="voice"]');
+  const moreMenu = /** @type {HTMLElement} */ (bar.querySelector('.menu[data-menu="more"]'));
+  const voiceMenu = /** @type {HTMLElement} */ (bar.querySelector('.menu[data-menu="voice"]'));
   let menuOpen = null;
   /** The More panel was opened by the pointer passing onto More, and closes when it has gone again. */
   let hovered = false;
@@ -2379,7 +2442,7 @@
    * the app cannot have them. While a panel is made it and More pulse, so that it is seen with the panel shut.
    */
   function drawDials(state) {
-    const item = moreMenu.querySelector('[data-item="dials"]');
+    const item = /** @type {HTMLButtonElement | null} */ (moreMenu.querySelector('[data-item="dials"]'));
     if (!item) return;
     const now = state && state.dials;
     item.setAttribute("aria-checked", String(now === "on" || now === "making"));
@@ -2429,7 +2492,7 @@
     // Light or dark by choice: the rules written for a dark system are then always so, or never.
     sheet.textContent = shade === "system" ? SHEET : SHEET.replaceAll("(prefers-color-scheme: dark)", shade === "dark" ? "all" : "not all");
     themeRow.querySelector(".now").textContent = THEMES.find(([name]) => name === theme)[1];
-    for (const item of themeRow.querySelectorAll(".sub [data-item]")) item.setAttribute("aria-checked", String(item.dataset.item === theme || item.dataset.item === shade));
+    for (const item of /** @type {NodeListOf<HTMLElement>} */ (themeRow.querySelectorAll(".sub [data-item]"))) item.setAttribute("aria-checked", String(item.dataset.item === theme || item.dataset.item === shade));
   }
   {
     themeRow.className = "row theme";
@@ -2707,6 +2770,7 @@
     }
   }
   /** What was last told, until pi has it: what is said next waits for it. */
+  /** @type {Promise<unknown>} */
   let dialsSending = Promise.resolve();
   /** A press is held: a move is not over until it is let go. */
   let dialsHeld = false;
@@ -3186,18 +3250,18 @@
   const MOST_LINES = 200;
   /** Where the page keeps whether the panel is open, for when it is loaded afresh. */
   const PANEL_KEPT = "__talkman_panel";
-  const logPanel = bar.querySelector(".panel");
-  const linesBox = logPanel.querySelector(".lines");
-  const nowLine = logPanel.querySelector(".now");
+  const logPanel = /** @type {HTMLElement} */ (bar.querySelector(".panel"));
+  const linesBox = /** @type {HTMLElement} */ (logPanel.querySelector(".lines"));
+  const nowLine = /** @type {HTMLElement} */ (logPanel.querySelector(".now"));
   // The panel's last line is typed on: Enter asks pi what was typed, as if it were typed in the terminal, and
   // Shift Enter is a new line of it. While pi works it is what pi does next. No key of it is the app's.
-  const askArea = logPanel.querySelector("textarea.ask");
+  const askArea = /** @type {HTMLTextAreaElement} */ (logPanel.querySelector("textarea.ask"));
   const fitAsk = () => {
     askArea.style.height = "auto";
     askArea.style.height = `${askArea.scrollHeight}px`;
   };
   askArea.addEventListener("input", fitAsk);
-  askArea.addEventListener("keydown", (event) => {
+  askArea.addEventListener("keydown", (/** @type {KeyboardEvent} */ event) => {
     // Escape closes the panel, with what is typed left on its line.
     if (event.key === "Escape") {
       event.preventDefault();
@@ -3307,7 +3371,7 @@
   //
   // The menus are the toolbar's and not the panel's, which cuts off what passes its edge: each is put by its
   // button when it opens, above it where there is room.
-  const foot = logPanel.querySelector(".foot");
+  const foot = /** @type {HTMLElement} */ (logPanel.querySelector(".foot"));
   foot.setAttribute("role", "group");
   foot.setAttribute("aria-label", "Model and effort");
   const picks = {};
@@ -3582,6 +3646,7 @@
     return light + dark ? (light >= dark ? "marker" : "chalk") : null;
   }
   /** A place and four around it: what a pen begins on. */
+  /** @type {(at: number[]) => number[][]} */
   const roundAbout = ([x, y]) => [[x, y], [x - 6, y], [x + 6, y], [x, y - 6], [x, y + 6]];
   /** How many places along a stroke are looked at once it is lifted, and how many of those must say otherwise for it to change. */
   const LOOKS = 12;
@@ -3607,9 +3672,9 @@
   const PICTURE_WAIT = 4000;
   /** How long sent ink takes to fade away, in milliseconds. It is the time in the style sheet. */
   const FADE = 2500;
-  const inkLayer = root.querySelector(".ink");
-  const sendButton = root.querySelector(".send");
-  const clearButton = root.querySelector(".clear");
+  const inkLayer = /** @type {HTMLElement} */ (root.querySelector(".ink"));
+  const sendButton = /** @type {HTMLButtonElement} */ (root.querySelector(".send"));
+  const clearButton = /** @type {HTMLButtonElement} */ (root.querySelector(".clear"));
   /** The strokes there are: the places each went through, in the window, and the line drawn for it. */
   let strokes = [];
   /** The strokes taken back with undo, the last taken first to be put back. A stroke drawn empties it. */
@@ -3633,7 +3698,7 @@
   const typed = () => Boolean(entry && entry.input.value.trim());
   const inked = () => markingOn() && (strokes.length > 0 || typed()) && !sending;
   const lengthOf = (points) => points.slice(1).reduce((sum, point, i) => sum + Math.hypot(point[0] - points[i][0], point[1] - points[i][1]), 0);
-  const liveCanvas = root.querySelector("canvas.live");
+  const liveCanvas = /** @type {HTMLCanvasElement} */ (root.querySelector("canvas.live"));
   const livePen = liveCanvas.getContext("2d");
   let liveFrame = 0;
   /** Draws the stroke being drawn, over the whole window, at the screen's own sharpness; or nothing when none is. */
@@ -3708,7 +3773,7 @@
     if (ready) clearButton.style.setProperty("--send-half", `${sendButton.offsetWidth / 2}px`);
     bar.classList.toggle("raised", ready);
     // Redo is there for a stroke to put back as it is for a change of pi's.
-    root.querySelector('.menu [data-item="redo"]').disabled = !(unstroked() || (talkman.state && talkman.state.redo));
+    /** @type {HTMLButtonElement} */ (root.querySelector('.menu [data-item="redo"]')).disabled = !(unstroked() || (talkman.state && talkman.state.redo));
   }
   /** Takes back the last stroke drawn. */
   function unstroke() {
@@ -3838,9 +3903,9 @@
   talkman.follow((state) => {
     // With pi gone there is nobody to send the ink to.
     if (!state) wipe();
-    if (state && (state.pencil || state.text)) getReady();
+    if (state && (state.tool === "pencil" || state.tool === "text")) getReady();
     // A note being typed when another tool is chosen is kept.
-    if (state && !state.text) keepNote();
+    if (state && state.tool !== "text") keepNote();
     drawInk();
   });
   /** Whether something happened on the ink, and not on the toolbar or the page. */
@@ -4086,7 +4151,7 @@
   async function pageOf({ scale, wide: across, tall: down }) {
     const [wide, tall] = [innerWidth, innerHeight];
     if (!wide || !tall) return null;
-    const copy = document.documentElement.cloneNode(true);
+    const copy = /** @type {HTMLElement} */ (document.documentElement.cloneNode(true));
     // What only the page as it stands knows is written onto the copy: pictures as they are, what is typed, what is drawn.
     const live = [...document.documentElement.querySelectorAll("img, canvas, video, input, textarea, select")];
     const copies = [...copy.querySelectorAll("img, canvas, video, input, textarea, select")];
@@ -4098,7 +4163,7 @@
         if (element.type === "checkbox" || element.type === "radio") element.checked ? twin.setAttribute("checked", "") : twin.removeAttribute("checked");
         else if (element.type !== "file" && element.type !== "password") twin.setAttribute("value", element.value);
       } else if (element instanceof HTMLTextAreaElement) twin.textContent = element.value;
-      else if (element instanceof HTMLSelectElement) [...twin.options].forEach((option, at) => (at === element.selectedIndex ? option.setAttribute("selected", "") : option.removeAttribute("selected")));
+      else if (element instanceof HTMLSelectElement) [.../** @type {HTMLSelectElement} */ (twin).options].forEach((option, at) => (at === element.selectedIndex ? option.setAttribute("selected", "") : option.removeAttribute("selected")));
       else {
         // A picture, a canvas or a film: as it shows now, where the page may read it, and else its place left empty.
         const ready = element instanceof HTMLImageElement ? element.complete && element.naturalWidth > 0 : element instanceof HTMLVideoElement ? element.readyState >= 2 : true;
@@ -4268,8 +4333,8 @@
   // pointer, and it is typed at once. Enter leaves it there; Command Enter, or its Send button, sends that
   // one to pi; Send all sends every one. They stay, whatever else is sent or whichever tool is on, until
   // they are sent, and then fade away. A pin opens its thread again, to add to it.
-  const catcher = root.querySelector(".catch");
-  const sendAllButton = root.querySelector("button.sendall");
+  const catcher = /** @type {HTMLElement} */ (root.querySelector(".catch"));
+  const sendAllButton = /** @type {HTMLButtonElement} */ (root.querySelector("button.sendall"));
   /** The comments there are, in the order they were left: where each is, its notes, and its pin and card. */
   let kept = [];
   let commentFrame = 0;
@@ -4363,7 +4428,7 @@
     const box = document.createElement("div");
     box.className = "comment";
     box.innerHTML = `<button type="button" class="pin" aria-label="Comment"></button><div class="card" hidden><textarea rows="1" aria-label="Comment" spellcheck="false"></textarea><div class="row"><button type="button" class="bin" aria-label="Delete comment" title="Delete">${BIN_ICON}</button><button type="button" class="go" aria-label="Send comment" title="Send (${mac ? "⌘" : "Ctrl+"}↵)">${SEND_ICON}</button></div></div>`;
-    const one = { element, fx: rect && rect.width ? (x - rect.left) / rect.width : 0, fy: rect && rect.height ? (y - rect.top) / rect.height : 0, x, y, notes: [], box, pin: box.querySelector(".pin"), card: box.querySelector(".card"), area: box.querySelector("textarea"), sending: false };
+    const one = { element, fx: rect && rect.width ? (x - rect.left) / rect.width : 0, fy: rect && rect.height ? (y - rect.top) / rect.height : 0, x, y, notes: [], box, pin: /** @type {HTMLButtonElement} */ (box.querySelector(".pin")), card: /** @type {HTMLElement} */ (box.querySelector(".card")), area: /** @type {HTMLTextAreaElement} */ (box.querySelector("textarea")), sending: false };
     one.pin.addEventListener("click", () => (one.card.hidden ? show(one) : shut(one)));
     box.querySelector(".bin").addEventListener("click", () => {
       forget(one);
@@ -4391,8 +4456,8 @@
     sendAllButton.before(box);
     show(one);
   }
-  for (const kind of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "contextmenu"]) {
-    catcher.addEventListener(kind, (event) => {
+  for (const kind of /** @type {const} */ (["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "contextmenu"])) {
+    catcher.addEventListener(kind, (/** @type {MouseEvent} */ event) => {
       event.stopPropagation();
       if (kind !== "click") return;
       // A click with a card open closes that one; with none open it leaves a new comment.
