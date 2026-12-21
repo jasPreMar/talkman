@@ -811,7 +811,7 @@ export function bake(plain: string, dialled: string, values: Values): string | n
 function folds(dialled: string, templates: Template[], reads: Read[], chosen: Map<string, Value>, edits: Edit[]): void {
   for (const template of templates) {
     if (template.tagged || !template.exprs.length || template.exprs.some(([, e]) => e < 0)) continue;
-    const parts: string[] = [];
+    const parts: (string | null)[] = [];
     const inner: Read[] = [];
     let at = template.s + 1;
     let fits = true;

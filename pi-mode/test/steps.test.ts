@@ -380,11 +380,12 @@ test("reset takes the dials off first, then puts every file back; one undo bring
   assert.equal(held.get("/a"), "a1");
   assert.equal(history.layerOn, false);
   // The reset is a step of its own, with no dials.
-  assert.equal(history.current?.layer, undefined);
+  const layer = () => history.current?.layer;
+  assert.equal(layer(), undefined);
   assert.deepEqual(history.undo(), { moved: true, restored: ["/a"], left: [] });
   assert.equal(held.get("/a"), "plain");
   // The step is back with its layer and the values last moved on it, and putOn puts the dials back.
-  assert.deepEqual(history.current?.layer?.latest, { box: { size: 2 } });
+  assert.deepEqual(layer()?.latest, { box: { size: 2 } });
   assert.deepEqual(history.putOn(), { moved: true, restored: ["/a"], left: [] });
   assert.equal(held.get("/a"), "dialled");
 });

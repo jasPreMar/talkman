@@ -530,8 +530,11 @@ test("a page with the tag says hello, shows what pi is doing as it changes, and 
 
   // Anything else on the page can follow the same state, and speak.
   assert.equal(await page.evaluate(() => new Promise((done) => window.__talkman.follow((state) => done(state.line)))), "Changed src/page.jsx.");
-  assert.equal(await page.evaluate(() => window.__talkman.say("pointed", { at: "h1" })), true);
-  assert.deepEqual(heard.at(-1), { type: "pointed", at: "h1" });
+  assert.equal(await page.evaluate(() => window.__talkman.say("ask", { text: "make it blue" })), true);
+  assert.deepEqual(heard.at(-1), { type: "ask", text: "make it blue" });
+  // What it says is checked where it arrives: a kind pi does not know is refused.
+  assert.equal(await page.evaluate(() => window.__talkman.say("nonsense")), false);
+  assert.deepEqual(heard.at(-1), { type: "ask", text: "make it blue" });
 
   // The page's own content is as it was.
   assert.equal(await page.textContent("body"), "Welcome");

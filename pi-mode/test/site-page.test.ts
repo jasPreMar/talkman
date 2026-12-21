@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { Channel } from "../page.ts";
+import { Channel, type LineKind } from "../page.ts";
 import { write } from "../running.ts";
 import { listen } from "./listen.mjs";
 
@@ -36,12 +36,12 @@ async function eventually<T>(test: () => T, ms = 3000): Promise<T> {
 /** A channel on any free port: in site mode, with its sites' folder, unless `site` is false. */
 async function channel({ site = true, running }: { site?: boolean; running?: { dir: string; cwd: string } } = {}) {
   const dir = folder();
-  const logged: { kind: string; text: string }[] = [];
+  const logged: { kind: LineKind; text: string }[] = [];
   const made = new Channel({ heard: () => {}, pages: () => {} }, { ...(site ? { site: { dir } } : {}), ...(running ? { running } : {}) });
   open.push(made);
   const port = running ? await made.join(0) : await made.open(0);
   const log = made.log.bind(made);
-  made.log = (kind: string, text: string, more = {}) => {
+  made.log = (kind: LineKind, text: string, more = {}) => {
     logged.push({ kind, text });
     log(kind, text, more);
   };
@@ -140,7 +140,7 @@ test("dials that cannot be read are said once, and the page keeps the last dials
   assert.ok(await eventually(() => page.tweaks.some((one: { dials?: unknown[] }) => one.dials?.length === 1)));
   writeFileSync(join(dir, "www.example.com", "dials.json"), "[{");
   assert.ok(await eventually(() => page.tweaks.some((one: { dialsBad?: string }) => one.dialsBad)));
-  assert.deepEqual(page.tweaks.at(-1).dials, [group]);
+  assert.deepEqual(page.tweaks.at(-1)?.dials, [group]);
   writeFileSync(join(dir, "www.example.com", "tweaks.css"), "h1 { color: blue; }");
   await eventually(() => page.tweaks.some((one: { css: string }) => one.css === "h1 { color: blue; }"));
   const troubles = logged.filter((one) => one.kind === "trouble");

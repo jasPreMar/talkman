@@ -16,7 +16,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { settings } from "./ear.mjs";
-import { connectEar } from "./ears.mjs";
+import type { Said } from "../pi-mode/said.ts";
+import { connectEar, type EarLink } from "./ears.mjs";
 import { talkmanHome } from "./home.mjs";
 import { Turn } from "./turn.mjs";
 
@@ -86,7 +87,7 @@ const MAX_BYTES = 20_000;
 const LOOK_MS = 250;
 
 /** The way to the ear (ears.mjs), which looks to this pi like the thread that heard once did. */
-type Ear = { on(event: "message", listener: (said: never) => void): unknown; postMessage(message: unknown): void };
+type Ear = EarLink;
 
 export default function voice(pi: ExtensionAPI): void {
   /** Listening is switched on. */
@@ -326,7 +327,7 @@ export default function voice(pi: ExtensionAPI): void {
       ctx.ui.notify(trouble(missing, MODEL), "warning");
       return null;
     }
-    const made: Ear = connectEar({ device: program ? null : chosen, program });
+    const made = connectEar({ device: program ? null : chosen, program });
     /** This is still the way to the ear for its source. */
     const mine = () => (program ? tap : ears) === made;
     made.on("message", (said: { kind: string; on?: boolean; text?: string; times?: Record<string, unknown>; why?: string; detail?: string; list?: { id: string; name: string; isDefault: boolean }[] }) => {
@@ -543,14 +544,15 @@ export default function voice(pi: ExtensionAPI): void {
 
   // A page may ask for listening to be switched, as `/voice` does.
   pi.events.on(PAGE, (data) => {
-    const type = (data as { type?: unknown }).type;
+    // Only the mode says this, and what it says was checked where the page said it (pi-mode/said.ts).
+    const said = data as Said;
     // A page that is brought to the front or clicked says so: its pi is the one turned to.
-    if (type === "front") turned();
+    if (said.type === "front") turned();
     // A pi that listens while another hears shows as muted on its page: the button there makes it the one that hears.
-    if (type === "voice" && last) on && !hearing ? turned() : void listen(!on, last, true);
+    if (said.type === "voice" && last) on && !hearing ? turned() : void listen(!on, last, true);
     // The page's switch for the computer is a setting: with the microphone off it is kept for when it is on again.
-    if (type === "computer" && last) void want(on ? !tap : !wanted, last);
-    if (type === "mic" && last && typeof (data as { id?: unknown }).id === "string") pick((data as { id: string }).id, last);
+    if (said.type === "computer" && last) void want(on ? !tap : !wanted, last);
+    if (said.type === "mic" && last) pick(said.id, last);
   });
 
   // Something typed in this pi's terminal turns to it too. What the hearing itself gives pi does not.

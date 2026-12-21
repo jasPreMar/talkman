@@ -34,62 +34,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checked, DEFAULT_KEYS, type Keys, load, save } from "./keys.ts";
-import { describeAll, type Shape, takenAll, takenComments, type Mark, takenMarks, takenShapes, type Pointed } from "./pointed.ts";
+import { describeAll, takenComments, takenMarks, takenShapes, type Pointed } from "./pointed.ts";
+import { type At, type Drawing, isPageKind, type Level, type Line, type LineKind, type Picture, type Said, saidOf, type State, type Values } from "./said.ts";
 import { all, folderOf, forSites, nearest, portOf, remove, write } from "./running.ts";
 import { folderFor, Sites, type Tweaks } from "./site.ts";
-import type { Values } from "./steps.ts";
-
-/** How things stand: what every page is told, whole, each time any of it changes. */
-export type State = {
-  /** pi is at work on something asked. */
-  working: boolean;
-  /** The file being edited, from the project's folder, or null. */
-  file: string | null;
-  /** The last line the mode showed: what changed, or what was taken back. */
-  line: string | null;
-  /** Where in `file` the edit is, or null when that is not known. */
-  at: At | null;
-  /** Pointing is switched on: the page shows what is under the pointer, and says what is pointed at. Not there when off. */
-  pointing?: true;
-  /** The pencil is the tool: a drag on the page draws a note. Never with `pointing`. Not there when it is not. */
-  pencil?: true;
-  /** Text is the tool: a click on the page starts a note that is typed. Never with `pointing` or `pencil`. Not there when it is not. */
-  text?: true;
-  /** The comment tool is on: a click on the page leaves a comment there. */
-  comment?: true;
-  /** The recorder of the keys held to point is open on the page. Not there when closed. */
-  recording?: true;
-  /** How many times the keys held to point have been saved since the channel was made: a page that sees it change asks for them anew. Not there until they are. */
-  keysSaved?: number;
-  /** A change was taken back and can be put back. Not there when none can. */
-  redo?: true;
-  /** There is a change in the files that a reset would take back: the page's Reset can be pressed. Not there when there is none. */
-  reset?: true;
-  /** Talkman rests: a page put it away, the mode is off, and the page may start it again. Not there otherwise. */
-  resting?: true;
-  /** How much of the model's limit is used, from 0 to 1, as the service last said. Not there until it has said. */
-  usage?: number;
-  /** pi is not listening for a voice: "off" when listening is switched off, "none" when this pi has no hearing at all. Not there while it listens. */
-  hearing?: "off" | "none";
-  /** A voice is being heard, now. Not there otherwise. */
-  speaking?: true;
-  /** The model in use, by its id, and those a page may pick from, each with the name to show it by. Not there when none is offered. */
-  model?: { now: string; choices: { id: string; label: string }[] };
-  /** Whether what the computer plays is heard as well as the microphone: "on" while it is, "off" when it is not and could be. Not there when this pi has no way to hear it. */
-  computer?: "on" | "off";
-  /** The microphones there are to listen with, and the one in use. Not there where pi cannot say. */
-  mics?: { id: string; name: string }[];
-  mic?: string;
-  /** The dials: "on" while a panel is up or can be, "making" while one is made for the last change, "none" where this app cannot have them. Not there when the tool is off. */
-  dials?: "on" | "making" | "none";
-  /** Why the dials cannot be had here, in a few words, with "none". */
-  dialsWhy?: string;
-  /** Values a page is to put into its dials, for a panel that came back or a dial move taken back or put back. Not there otherwise. */
-  dialSet?: Values;
-  /** The versions, each by its id and name, in order, and the id of the one selected. Only while the dials are on. */
-  versions?: { id: number; name: string }[];
-  version?: number;
-};
 
 /** Whether what was sent is values for dials: an object of panels, each an object of dials. */
 function isValues(given: unknown): given is Values {
@@ -97,38 +45,11 @@ function isValues(given: unknown): given is Values {
   return plain(given) && Object.values(given as object).every(plain);
 }
 
-/**
- * Where an edit is: the file by its whole path, since a page may know its code by that and not from the
- * project's folder, and ranges of lines, counted from 1, both ends in. Before the edit is `written` the lines
- * are of the file as it still is; after, of the file as it now is, which the page may take a moment to draw.
- * With `early` the edit is not written yet, but as much of it as is typed has been put in the file for the
- * page to draw: the lines are of that, and `piece` is the number of what was put there, counted through all
- * that ever were. A page says `drawn` with that number when it has drawn the piece and nothing failed.
- */
-export type At = { path: string; lines: [from: number, to: number][]; written: boolean; early?: boolean; piece?: number };
+export type { At, Drawing, Level, Line, LineKind, Picture, Said, State };
 
-/** A picture a page sends: the picture itself in base64, and what kind it is. */
-export type Picture = { data: string; mimeType: string };
-/**
- * What a page drew: a picture of itself with the notes on it, the same without them, and the notes alone,
- * each when it could be taken; where each stroke is; and what each note was drawn round or on.
- */
-export type Drawing = { picture: Picture | null; clean: Picture | null; ink: Picture | null; shapes: Shape[]; marks: Mark[] };
 /** The tools, of which one is on at a time. With "point" nothing of the mode's is over the page; "inspect" is pointing; "pencil" draws notes. */
 export const TOOLS = ["point", "inspect", "pencil", "text", "comment"] as const;
 export type Tool = (typeof TOOLS)[number];
-
-/**
- * A line of the status panel: something pi was given or did, said when it happened. `run` is the same for
- * every line of one pi and `n` counts them, so a page can tell a line it has from one it has not. `kind` says
- * what the line is: "asked" (what was asked), "pointed" (what was pointed at with it), "doing" (a tool of the
- * model's began), "outcome" (what changed, worked out from the files, with `ok` when a change was made),
- * "notice" (something the mode says, with its `level`), "model" (words the model wrote) and "trouble".
- */
-export type Line = { run: string; n: number; at: number; kind: string; text: string; ok?: boolean; level?: string };
-
-/** What a page says: a kind, and whatever goes with it. */
-export type Said = { type: string; [more: string]: unknown };
 
 /** One port every time, so the tag in the app's page never changes. */
 export const PORT = 3418;
@@ -189,7 +110,7 @@ export class Channel {
   private bad = new Map<string, string>();
   /** In site mode, the page of a site last said to be looked at: its address, its host, and its folder from the sites' folder. */
   sitePage: { url: string; host: string; folder: string } | null = null;
-  private state: State = { working: false, file: null, line: null, at: null };
+  private standing: State = { working: false, file: null, line: null, at: null };
   private on: { heard: (said: Said) => void; pages: (count: number) => void; handoff?: () => string | null };
 
   /** `heard` is given what a page says. `pages` is given how many pages are listening, each time that changes. */
@@ -209,9 +130,14 @@ export class Channel {
     this.keys = this.keysFile ? load(this.keysFile) : DEFAULT_KEYS.map((one) => [...one]);
   }
 
+  /** How things stand now, as every page was last told. */
+  get state(): Readonly<State> {
+    return this.standing;
+  }
+
   /** Whether the recorder of keys is open. */
   get recording(): boolean {
-    return this.state.recording === true;
+    return this.standing.recording === true;
   }
 
   /** Opens or closes the recorder of keys on every page. */
@@ -226,7 +152,7 @@ export class Channel {
     if (!keys.length) return false;
     this.keys = keys;
     if (this.keysFile) save(this.keysFile, keys);
-    this.tell({ keysSaved: (this.state.keysSaved ?? 0) + 1 });
+    this.tell({ keysSaved: (this.standing.keysSaved ?? 0) + 1 });
     this.on.heard({ type: "keys", keys });
     return true;
   }
@@ -237,7 +163,7 @@ export class Channel {
 
   /** Whether pointing is switched on. */
   get pointing(): boolean {
-    return this.state.pointing === true;
+    return this.standing.pointing === true;
   }
 
   /** What a page last said it points at, while pointing is on: all that is locked, and what the pointer is over. */
@@ -276,7 +202,7 @@ export class Channel {
   private count = 0;
 
   /** Adds a line to the status panel, and sends it to every page listening. Words on several lines are put on one, and cut short. Nothing is kept while the channel is closed. */
-  log(kind: string, text: string, more: { ok?: boolean; level?: string } = {}): void {
+  log(kind: LineKind, text: string, more: { ok?: boolean; level?: Level } = {}): void {
     const words = text.replace(/\s+/g, " ").trim();
     // With the channel closed there is no page to show a line to, now or later.
     if (!words || !this.server) return;
@@ -319,7 +245,7 @@ export class Channel {
 
   /** The tool that is on. */
   get tool(): Tool {
-    return this.pointing ? "inspect" : this.state.pencil ? "pencil" : this.state.text ? "text" : this.state.comment ? "comment" : "point";
+    return this.pointing ? "inspect" : this.standing.pencil ? "pencil" : this.standing.text ? "text" : this.standing.comment ? "comment" : "point";
   }
 
   /** Puts a tool on in place of the one that is. Gives the one now on. */
@@ -448,20 +374,20 @@ export class Channel {
     this.left = null;
     this.inked = false;
     for (const give of [...this.asked.values()]) give(null);
-    this.state = { ...this.state, pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, resting: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined, versions: undefined, version: undefined };
+    this.standing = { ...this.standing, pointing: undefined, pencil: undefined, text: undefined, comment: undefined, recording: undefined, resting: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined, versions: undefined, version: undefined };
     if (had) this.on.pages(0);
   }
 
   /** Changes how things stand, and tells every page listening, if anything is different. */
   tell(part: Partial<State>): void {
-    const next = { ...this.state, ...part };
-    if (JSON.stringify(next) === JSON.stringify(this.state)) return;
-    this.state = next;
+    const next = { ...this.standing, ...part };
+    if (JSON.stringify(next) === JSON.stringify(this.standing)) return;
+    this.standing = next;
     for (const page of this.listening) this.send(page);
   }
 
   private send(page: ServerResponse): void {
-    page.write(`data: ${JSON.stringify(this.state)}\n\n`);
+    page.write(`data: ${JSON.stringify(this.standing)}\n\n`);
   }
 
   private async answer(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -625,20 +551,28 @@ export class Channel {
         raw += part;
         if (raw.length > MAX_BYTES) return end(400, "Too long.");
       }
-      let said: unknown;
+      let given: unknown;
       try {
-        said = JSON.parse(raw);
+        given = JSON.parse(raw);
       } catch {
         return end(400, "Not understood.");
       }
-      if (!said || typeof said !== "object" || typeof (said as Said).type !== "string") return end(400, "Not understood.");
+      const type = given && typeof given === "object" ? (given as { type?: unknown }).type : undefined;
+      if (typeof type !== "string") return end(400, "Not understood.");
+      const said = saidOf(given);
+      // A kind nobody knows, or said in a way not understood, is refused, and the status panel says so.
+      if (!said) {
+        const named = JSON.stringify(type.slice(0, 60));
+        this.log("trouble", isPageKind(type) ? `A page said ${named} in a way that is not understood.` : `A page said ${named}, which is not known.`);
+        return end(400, "Not understood.");
+      }
       // What a page points at is kept here, for whoever asks. With pointing off, a page points at nothing.
       // And what it says it keeps locked after: that, and nothing the pointer is only over.
-      if ((said as Said).type === "pointed") this.pointed = this.pointing ? takenAll(said as Said) : (said as Said).kept === true ? takenAll(said as Said).filter((one) => !one.hover) : [];
-      if ((said as Said).type === "ink") this.inked = (said as Said).on === true;
+      if (said.type === "pointed") this.pointed = this.pointing ? said.all : said.kept ? said.all.filter((one) => !one.hover) : [];
+      if (said.type === "ink") this.inked = said.on;
       // A page just loaded has no ink: the page it took the place of may not have been seen to go yet.
-      if ((said as Said).type === "hello") this.inked = false;
-      this.on.heard(said as Said);
+      if (said.type === "hello") this.inked = false;
+      this.on.heard(said);
       return end(200, "ok");
     }
     return end(404, "Not here.");

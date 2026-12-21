@@ -96,6 +96,34 @@ test("what a page says must be an object with a type", async () => {
   assert.deepEqual(heard, []);
 });
 
+test("a kind nobody knows is refused, and the status panel says which", async () => {
+  const { heard, at } = await channel();
+  const page = await listen(`${at}/events`, PAGE);
+  await page.next();
+  const said = await post(`${at}/say`, { type: "nonsense" });
+  assert.equal(said.status, 400);
+  assert.deepEqual(heard, []);
+  await eventually(() => page.lines.length === 1);
+  assert.equal(page.lines[0].kind, "trouble");
+  assert.match(page.lines[0].text, /"nonsense"/);
+  page.close();
+});
+
+test("a kind said with what goes with it missing or wrong is refused, and the status panel says so", async () => {
+  const { heard, at } = await channel();
+  const page = await listen(`${at}/events`, PAGE);
+  await page.next();
+  assert.equal((await post(`${at}/say`, { type: "ask", text: 7 })).status, 400);
+  // What the channel says for itself is not to be said by a page.
+  assert.equal((await post(`${at}/say`, { type: "drawing", shapes: [] })).status, 400);
+  assert.deepEqual(heard, []);
+  await eventually(() => page.lines.length === 2);
+  assert.deepEqual(page.lines.map((line) => line.kind), ["trouble", "trouble"]);
+  assert.match(page.lines[0].text, /"ask"/);
+  assert.match(page.lines[1].text, /"drawing"/);
+  page.close();
+});
+
 test("a page that is not on this machine is told nothing and cannot speak", async () => {
   const { heard, at } = await channel();
   const elsewhere = "https://example.com";
@@ -210,7 +238,7 @@ test("when a page switches pointing off, what was pointed at is still told for a
   assert.equal(made.pointing, false);
   assert.deepEqual(made.pointed, []);
   assert.equal(made.told(), 'Pointed at: <button> "Choose"\nUnder the pointer: <h1>');
-  assert.equal((await (await fetch(`${at}/pointed`)).json()).line, 'Pointed at: <button> "Choose"\nUnder the pointer: <h1>');
+  assert.equal(((await (await fetch(`${at}/pointed`)).json()) as { line: string }).line, 'Pointed at: <button> "Choose"\nUnder the pointer: <h1>');
   await new Promise((done) => setTimeout(done, 250));
   assert.equal(made.told(), null);
   // Pointing begun again starts with nothing, at once.
@@ -414,13 +442,13 @@ test("a page that joins late is sent the lines it missed, after how things stand
   await eventually(() => page.lines.length === 200);
   assert.equal(page.lines.length, 200);
   assert.equal(page.lines[0].text, "step 7");
-  assert.equal(page.lines.at(-1).kind, "model");
-  assert.equal(page.lines.at(-1).text.length <= 401, true);
-  assert.equal(page.lines.at(-1).n, 206);
+  assert.equal(page.lines[page.lines.length - 1].kind, "model");
+  assert.equal(page.lines[page.lines.length - 1].text.length <= 401, true);
+  assert.equal(page.lines[page.lines.length - 1].n, 206);
   // Words on several lines are one line here.
   made.log("asked", "one\ntwo");
   await eventually(() => page.lines.length === 201);
-  assert.equal(page.lines.at(-1).text, "one two");
+  assert.equal(page.lines[page.lines.length - 1].text, "one two");
   page.close();
 });
 
@@ -483,7 +511,7 @@ test("a page with ink is asked for its drawing, and what it sends back is given 
   // With no ink on any page there is nothing to ask for.
   assert.equal(made.inked, false);
   assert.equal(await made.drawing(200), null);
-  assert.deepEqual(page.asks, []);
+  assert.equal(page.asks.length, 0);
   await post(`${at}/say`, { type: "ink", on: true });
   assert.equal(made.inked, true);
   const asked = made.drawing(2000);

@@ -32,8 +32,8 @@ test("a model that plays two tiers is offered once, and a tier that is not set i
 test("a page is told the model in use and those offered; one in use that is not offered is told last, by its own name", () => {
   const choices = choicesFrom(TIERS);
   assert.deepEqual(offered(choices, { provider: "q", id: "large", name: "Large One" }), { now: "q/large", choices: [{ id: "p/middle", label: "Middle" }, { id: "q/large", label: "large" }, { id: "p/small", label: "Small" }] });
-  assert.deepEqual(offered(choices, { provider: "x", id: "auto", name: "Auto" }).choices.at(-1), { id: "x/auto", label: "Auto" });
-  assert.deepEqual(offered(choices, { provider: "x", id: "auto" }).choices.at(-1), { id: "x/auto", label: "auto" });
+  assert.deepEqual(offered(choices, { provider: "x", id: "auto", name: "Auto" })?.choices.at(-1), { id: "x/auto", label: "Auto" });
+  assert.deepEqual(offered(choices, { provider: "x", id: "auto" })?.choices.at(-1), { id: "x/auto", label: "auto" });
   // With no model in use, only those offered are told.
   assert.deepEqual(offered(choices, undefined), { now: "", choices: [{ id: "p/middle", label: "Middle" }, { id: "q/large", label: "large" }, { id: "p/small", label: "Small" }] });
   // With nothing to offer there is nothing to tell.

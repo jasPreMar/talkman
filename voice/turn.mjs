@@ -19,17 +19,23 @@ export function turnDir() {
 
 /** The file that names the one that hears. */
 const HEARS = "hears";
+/** @type {(dir: string, pid: number) => string} */
 const fileOf = (dir, pid) => join(dir, `voice-${pid}.json`);
 
-/** Whether a process is still there. */
+/**
+ * Whether a process is still there.
+ * @param {number} pid
+ */
 export function alive(pid) {
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return error.code === "EPERM";
+    return /** @type {NodeJS.ErrnoException} */ (error).code === "EPERM";
   }
 }
+
+/** @typedef {{ pid: number, since: number }} Listening */
 
 export class Turn {
   /** `pid` is the pi this is the turn of, and `now` the clock that says when it began listening. */
@@ -70,7 +76,10 @@ export class Turn {
     writeFileSync(join(this.dir, HEARS), String(this.pid));
   }
 
-  /** Every pi that is listening, the one that began last first. The file of one that is gone is cleared away. */
+  /**
+   * Every pi that is listening, the one that began last first. The file of one that is gone is cleared away.
+   * @returns {Listening[]}
+   */
   listening() {
     let names;
     try {
@@ -78,6 +87,7 @@ export class Turn {
     } catch {
       return [];
     }
+    /** @type {Listening[]} */
     const found = [];
     for (const name of names) {
       if (!/^voice-\d+\.json$/.test(name)) continue;
