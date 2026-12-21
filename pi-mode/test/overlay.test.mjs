@@ -3450,56 +3450,142 @@ test("the panel stays open through a reload of the page", { skip }, async () => 
   await page.close();
 });
 
-// The model picker, in the status panel's footer.
+// The model and the effort, in the status panel's footer: each a button that shows what is chosen and opens a menu.
 
-/** The models the panel offers: each as [id, label, whether it is the one in use]; null when the footer does not show. */
-const pickerOf = (page) =>
-  page.evaluate(() => {
-    const foot = document.querySelector("talkman-overlay").shadowRoot.querySelector(".panel .foot");
-    if (!foot || getComputedStyle(foot).display === "none") return null;
-    return [...foot.querySelectorAll("[data-model]")].map((button) => [button.dataset.model, button.textContent.trim(), button.getAttribute("aria-checked") === "true"]);
-  });
-async function pickerIs(page, test, what) {
+/**
+ * A pick as the panel shows it: what its button says, whether its menu is open, and the menu's rows, each as
+ * [id, label, whether it is the one chosen]. Null when its button does not show.
+ */
+const pickOf = (page, name) =>
+  page.evaluate((name) => {
+    const root = document.querySelector("talkman-overlay").shadowRoot;
+    const button = root.querySelector(`.panel .foot [data-select="${name}"]`);
+    if (!button || getComputedStyle(button).display === "none" || getComputedStyle(button.parentElement).display === "none") return null;
+    const menu = root.querySelector(`.menu[data-menu="${name}"]`);
+    const open = getComputedStyle(menu).display !== "none";
+    const box = menu.getBoundingClientRect();
+    return {
+      shows: button.textContent.trim(),
+      open,
+      expanded: button.getAttribute("aria-expanded") === "true",
+      rows: [...menu.querySelectorAll(`[data-${name}]`)].map((row) => [row.dataset[name], row.textContent.trim(), row.getAttribute("aria-checked") === "true"]),
+      ticks: [...menu.querySelectorAll(".tick")].map((tick) => getComputedStyle(tick).visibility === "visible"),
+      inWindow: !open || (box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && box.height > 0),
+    };
+  }, name);
+async function pickIs(page, name, test, what) {
   const until = Date.now() + 3000;
   let now;
   do {
-    now = await pickerOf(page);
+    now = await pickOf(page, name);
     if (test(now)) return now;
     await page.waitForTimeout(25);
   } while (Date.now() < until);
   assert.fail(`${what}: ${JSON.stringify(now)}`);
 }
+const selectOf = (page, name) => page.locator("talkman-overlay").locator(`.panel .foot [data-select="${name}"]`);
+const rowOf = (page, name, id) => page.locator("talkman-overlay").locator(`.menu[data-menu="${name}"] [data-${name}="${id}"]`);
 const CHOICES = [{ id: "p/middle", label: "Middle" }, { id: "p/large", label: "Large" }, { id: "p/small", label: "Small" }];
+const EFFORTS = ["auto", "low", "medium", "high"];
 
-test("the panel's footer offers the models pi offers, with the one in use filled; a click asks pi, and only pi's word moves it", { skip }, async () => {
+test("the model is a button that shows the one in use; its menu offers those pi offers, a click asks pi, and only pi's word moves it", { skip }, async () => {
   const page = await toolbarPage();
   await tool(page, "status").click();
   await panelIs(page, (panel) => panel.open, "open");
-  // Nothing offered: no footer.
-  assert.equal(await pickerOf(page), null);
+  // Nothing offered: no button.
+  assert.equal(await pickOf(page, "model"), null);
   channel.tell({ model: { now: "p/middle", choices: CHOICES } });
-  const first = await pickerIs(page, (picker) => picker?.length === 3, "the three are offered");
-  assert.deepEqual(first, [["p/middle", "Middle", true], ["p/large", "Large", false], ["p/small", "Small", false]]);
-  const filled = (id) => page.evaluate((id) => getComputedStyle(document.querySelector("talkman-overlay").shadowRoot.querySelector(`.panel [data-model="${id}"]`)).backgroundColor, id);
-  assert.notEqual(await filled("p/middle"), await filled("p/large"));
+  const first = await pickIs(page, "model", (pick) => pick?.rows.length === 3, "the three are offered");
+  assert.equal(first.shows, "Middle");
+  assert.equal(first.open, false);
+  assert.deepEqual(first.rows, [["p/middle", "Middle", true], ["p/large", "Large", false], ["p/small", "Small", false]]);
+  // A click opens the menu, whole and in the window, with a tick by the one in use; the panel stays open.
+  await selectOf(page, "model").click();
+  const open = await pickIs(page, "model", (pick) => pick.open, "the menu opens");
+  assert.equal(open.expanded, true);
+  assert.equal(open.inWindow, true);
+  assert.deepEqual(open.ticks, [true, false, false]);
+  assert.equal((await panelOf(page)).open, true);
   heard.length = 0;
-  await page.locator("talkman-overlay").locator('.panel [data-model="p/large"]').click();
+  await rowOf(page, "model", "p/large").click();
   await eventually(() => kinds().length > 0);
   assert.deepEqual(heard.filter((said) => said.type === "model"), [{ type: "model", id: "p/large" }]);
-  await page.waitForTimeout(150);
-  assert.deepEqual((await pickerOf(page)).map((one) => one[2]), [true, false, false]);
+  // The menu closes, and the button still shows the one in use until pi says.
+  const after = await pickIs(page, "model", (pick) => !pick.open, "the menu closes");
+  assert.equal(after.shows, "Middle");
   channel.tell({ model: { now: "p/large", choices: CHOICES } });
-  await pickerIs(page, (picker) => picker[1][2] && !picker[0][2], "pi says it changed");
-  // A click on the one in use asks nothing.
+  await pickIs(page, "model", (pick) => pick.shows === "Large" && pick.rows[1][2] && !pick.rows[0][2], "pi says it changed");
+  // A click on the one in use asks nothing, and closes the menu.
+  await selectOf(page, "model").click();
+  await pickIs(page, "model", (pick) => pick.open, "open again");
   heard.length = 0;
-  await page.locator("talkman-overlay").locator('.panel [data-model="p/large"]').click();
+  await rowOf(page, "model", "p/large").click();
+  await pickIs(page, "model", (pick) => !pick.open, "closed");
   await page.waitForTimeout(150);
   assert.deepEqual(kinds(), []);
+  // A click elsewhere closes it, and a second click on the button does too.
+  await selectOf(page, "model").click();
+  await pickIs(page, "model", (pick) => pick.open, "open");
+  await page.mouse.click(5, 5);
+  await pickIs(page, "model", (pick) => !pick.open, "a click elsewhere closes it");
+  await selectOf(page, "model").click();
+  await pickIs(page, "model", (pick) => pick.open, "open");
+  // Escape closes the panel, and the menu with it.
+  await page.keyboard.press("Escape");
+  await panelIs(page, (panel) => !panel.open, "Escape closes the panel");
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("talkman-overlay").shadowRoot.querySelector('.menu[data-menu="model"]')).display), "none");
+  await tool(page, "status").click();
+  await panelIs(page, (panel) => panel.open, "open");
+  await selectOf(page, "model").click();
+  await selectOf(page, "model").click();
+  await pickIs(page, "model", (pick) => !pick.open, "the button closes it");
   // One in use that is not of the three is offered as one more.
   channel.tell({ model: { now: "x/auto", choices: [...CHOICES, { id: "x/auto", label: "auto" }] } });
-  await pickerIs(page, (picker) => picker.length === 4 && picker[3][2], "a fourth, in use");
+  await pickIs(page, "model", (pick) => pick.rows.length === 4 && pick.rows[3][2] && pick.shows === "auto", "a fourth, in use");
   channel.tell({ model: undefined });
-  await pickerIs(page, (picker) => picker === null, "none offered, no footer");
+  await pickIs(page, "model", (pick) => pick === null, "none offered, no button");
+  await page.close();
+});
+
+test("the effort is a button beside the model's that shows the one chosen, auto among those offered; on auto it says how hard the last ask was thought about", { skip }, async () => {
+  const page = await toolbarPage();
+  await tool(page, "status").click();
+  await panelIs(page, (panel) => panel.open, "open");
+  assert.equal(await pickOf(page, "effort"), null);
+  channel.tell({ effort: { now: "medium", level: "medium", choices: EFFORTS } });
+  const first = await pickIs(page, "effort", (pick) => pick?.rows.length === 4, "the four are offered");
+  assert.equal(first.shows, "Medium");
+  assert.deepEqual(first.rows, [["auto", "Auto", false], ["low", "Low", false], ["medium", "Medium", true], ["high", "High", false]]);
+  await selectOf(page, "effort").click();
+  const open = await pickIs(page, "effort", (pick) => pick.open, "the menu opens");
+  assert.equal(open.inWindow, true);
+  assert.deepEqual(open.ticks, [false, false, true, false]);
+  heard.length = 0;
+  await rowOf(page, "effort", "auto").click();
+  await eventually(() => kinds().length > 0);
+  assert.deepEqual(heard.filter((said) => said.type === "effort"), [{ type: "effort", level: "auto" }]);
+  assert.equal((await pickIs(page, "effort", (pick) => !pick.open, "the menu closes")).shows, "Medium");
+  channel.tell({ effort: { now: "auto", level: "low", choices: EFFORTS } });
+  const auto = await pickIs(page, "effort", (pick) => pick.rows[0][2], "pi says it is on auto");
+  assert.equal(auto.shows, "Auto · low");
+  assert.deepEqual(auto.rows.map((row) => row[2]), [true, false, false, false]);
+  // With the model offered too, both buttons show, and one menu is open at a time.
+  channel.tell({ model: { now: "p/middle", choices: CHOICES } });
+  await pickIs(page, "model", (pick) => pick?.shows === "Middle", "the model shows too");
+  await selectOf(page, "effort").click();
+  await pickIs(page, "effort", (pick) => pick.open, "the effort's menu");
+  await selectOf(page, "model").click();
+  await pickIs(page, "model", (pick) => pick.open, "the model's menu");
+  assert.equal((await pickOf(page, "effort")).open, false);
+  // Closing the panel closes the menu with it.
+  await tool(page, "status").click();
+  await panelIs(page, (panel) => !panel.open, "closed");
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("talkman-overlay").shadowRoot.querySelector('.menu[data-menu="model"]')).display), "none");
+  await tool(page, "status").click();
+  await panelIs(page, (panel) => panel.open, "open");
+  channel.tell({ effort: undefined });
+  await pickIs(page, "effort", (pick) => pick === null, "no effort offered, no button");
+  assert.equal((await pickOf(page, "model")).shows, "Middle");
   await page.close();
 });
 

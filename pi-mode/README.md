@@ -212,10 +212,10 @@ The lines are the channel's (`page.ts`): pi keeps the last 200, each cut to 400 
 
 ### Picking the model
 
-The status panel's footer offers the models to pick from, with the one in use filled. A click asks pi for another, as `/model` would, and the filled one moves when pi says the model changed; the panel then says `Model: …`.
+The status panel's footer has a button that shows the model in use. A click opens a menu of the models to pick from, drawn as the toolbar's other menus are, with a tick by the one in use. A click there asks pi for another, as `/model` would, and the button changes when pi says the model changed; the panel then says `Model: …`. A click elsewhere closes the menu, and so does closing the panel.
 
 - **Which models**: whoever plays the `standard`, `deep` and `fast` tiers in the tier settings (`route/tiers.json`, or the file `TALKMAN_TIERS` names; see below), in that order. As it comes that is Sonnet, Opus and Haiku. Each is shown by its `"label"` there, or else by its name. No model is named in the mode's code, and nothing in the mode asks which is in use.
-- **Only what pi can use** is offered: a model pi does not know, or is not signed in to, is left out, and with none left there is no footer.
+- **Only what pi can use** is offered: a model pi does not know, or is not signed in to, is left out, and with none left there is no button.
 - **A new session started in the mode begins on the standard tier's model** (`./talkman`, `--talkman`), whatever pi's own default is, unless pi was started with `--model`, `--provider` or `--models`. A session carried on (`--continue`) keeps the model it had, and so does a pi whose mode is switched on later with `/talkman`. pi's own default is not changed.
 - **A pick lasts for the session.** It is pi's own change of model, which pi keeps with the session.
 - **Between runs only.** A run stays with the model it began on: a pick while pi works is refused, and the panel says so.
@@ -223,6 +223,17 @@ The status panel's footer offers the models to pick from, with the one in use fi
 - Only the model is changed. How hard it is to think stays as pi has it.
 
 A page is told `model: { now, choices: [{ id, label }] }` and asks with `{"type": "model", "id": "…"}`.
+
+### Picking the effort
+
+Beside the model's button is one for how hard the model thinks. It works the same way. Its menu offers **Auto**, **Low**, **Medium** and **High**, and an effort in use that is none of those as one more. On auto the button says how hard the last thing asked was thought about (`Auto · low`). What auto does is under "Auto effort" below.
+
+- A pick is what `/effort` does, and lasts for the session.
+- It may be picked while pi works: the run under way keeps its effort, and the next one has the new one.
+- A model that cannot be told how hard to think is offered no efforts, and the button is not there.
+- The button follows pi's own changes of effort too (`/thinking`, or a model that cannot think as hard).
+
+A page is told `effort: { now, level, choices }`, where `now` is `"auto"` or an effort and `level` is the effort in use, and asks with `{"type": "effort", "level": "…"}`.
 
 ### Draw
 
@@ -357,7 +368,7 @@ Which effort each size gets is a setting, in the same file as the tiers: `"effor
 
 Every decision is kept with the session, as a `talkman-effort` entry: what was asked, in how many pieces, the size, the effort, who said (the judge or the rule), why, and how long the judging took.
 
-The code is in `route/`: `effort.ts` (sizes and efforts, no harness), `auto.ts` (the join to pi). A selector switches it through what `autoEffort` gives back in `extension.ts`: `auto()`, `choose("auto" | effort, ctx)`, and `onChange` to follow it.
+The code is in `route/`: `effort.ts` (sizes and efforts, no harness), `auto.ts` (the join to pi). The status panel's effort button switches it ("Picking the effort", above), through what `autoEffort` gives back in `extension.ts`.
 
 What it is not yet: tried with a real model, or with a real judge on live speech. Words that arrive while a run is under way do not change that run's effort.
 
