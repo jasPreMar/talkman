@@ -27,6 +27,8 @@ type Said = { role: string; content?: string | { type: string; text?: string }[]
 export interface AutoEffort {
   /** Whether the effort is on auto. */
   auto(): boolean;
+  /** The effort now in use. */
+  effort(): Effort;
   /** Puts the effort on auto, or on a fixed effort, which switches auto off. */
   choose(effort: "auto" | Effort, ctx: ExtensionContext): void;
   /** Told each time the choice changes, so whatever shows it can follow. */
@@ -53,10 +55,16 @@ export function autoEffort(pi: ExtensionAPI, env: NodeJS.ProcessEnv = process.en
   /** Said once in a session: the judge did not answer, so nothing is taken to be small. */
   let toldMissing = false;
 
-  const show = (ctx: ExtensionContext) => {
-    ctx.ui.setStatus(STATUS, auto ? "effort · auto" : undefined);
+  const tell = () => {
     for (const one of heard) one({ auto, effort: pi.getThinkingLevel() as Effort });
   };
+  const show = (ctx: ExtensionContext) => {
+    ctx.ui.setStatus(STATUS, auto ? "effort · auto" : undefined);
+    tell();
+  };
+  // The effort may be changed by pi itself (its own command, a key, a model that cannot think as hard):
+  // whatever shows it follows.
+  pi.on("thinking_level_select", async () => tell());
 
   function choose(effort: "auto" | Effort, ctx: ExtensionContext) {
     const was = auto;
@@ -112,8 +120,8 @@ export function autoEffort(pi: ExtensionAPI, env: NodeJS.ProcessEnv = process.en
       toldMissing = true;
       ctx.ui.notify(`Auto effort: the judge ${decision.missed === "late" ? "was late" : "could not be asked"}, so this ask is not taken to be small. Said once.`, "warning");
     }
-    for (const one of heard) one({ auto, effort: effort as Effort });
+    tell();
   });
 
-  return { auto: () => auto, choose, onChange: (one) => void heard.push(one) };
+  return { auto: () => auto, effort: () => pi.getThinkingLevel() as Effort, choose, onChange: (one) => void heard.push(one) };
 }

@@ -780,6 +780,11 @@
       .toolbar .panel .foot button { padding: 1px 8px; border-radius: 6px; color: var(--dim); }
       .toolbar .panel .foot button:hover { color: var(--strong); background: var(--hover); }
       .toolbar .panel .foot button[aria-checked="true"] { color: var(--on-picked); background: var(--picked); }
+      /* The model and the effort are each a button that shows what is chosen, and opens a menu to choose from. */
+      .toolbar .panel .foot button[data-select] { display: flex; align-items: center; gap: 4px; }
+      .toolbar .panel .foot button[data-select][hidden] { display: none; }
+      .toolbar .panel .foot button[data-select] .chevron { width: 10px; height: 10px; opacity: 0.7; }
+      .toolbar .panel .foot button[data-select][aria-expanded="true"] { color: var(--strong); background: var(--hover); }
       .toolbar .panel .line, .toolbar .panel .now { flex: none; padding-left: 14px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--plain); }
       .toolbar .panel .sign { color: var(--dim); }
       .toolbar .panel [data-kind="asked"] { padding-left: 0; color: var(--strong); }
@@ -3295,29 +3300,100 @@
     if (working) ticking = setInterval(drawNow, 1000);
     drawNow();
   });
-  // The model picker, in the panel's footer: the models pi offers, with the one in use filled. A click asks
-  // pi for another, and the filled one moves only when pi says the model changed.
+  // The model and the effort, in the panel's footer. Each is a button that shows what is chosen; a click
+  // opens a menu of what pi offers, drawn as the other menus are, with a tick by the one chosen. A click in
+  // the menu asks pi, and what the button shows moves only when pi says it changed. The effort offers auto
+  // among the rest, and on auto says how hard the last thing asked was thought about.
+  //
+  // The menus are the toolbar's and not the panel's, which cuts off what passes its edge: each is put by its
+  // button when it opens, above it where there is room.
   const foot = logPanel.querySelector(".foot");
+  foot.setAttribute("role", "group");
+  foot.setAttribute("aria-label", "Model and effort");
+  const picks = {};
+  let pickOpen = null;
+  function openPick(name) {
+    pickOpen = name && picks[name] && !picks[name].button.hidden ? name : null;
+    for (const [key, { button, menu }] of Object.entries(picks)) {
+      const open = key === pickOpen;
+      menu.hidden = !open;
+      button.setAttribute("aria-expanded", String(open));
+      if (!open) continue;
+      const by = button.getBoundingClientRect();
+      const rect = bar.getBoundingClientRect();
+      const half = menu.offsetWidth / 2;
+      const middle = Math.min(Math.max(by.left + by.width / 2, half + 8), innerWidth - half - 8);
+      const up = by.top > menu.offsetHeight + 12;
+      menu.style.cssText = `left: ${middle - rect.left}px; right: auto; transform: translateX(-50%); margin: 0; ${up ? `top: auto; bottom: ${rect.bottom - by.top + 4}px` : `bottom: auto; top: ${by.bottom - rect.top + 4}px`};`;
+    }
+  }
+  function makePick(name, label) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.select = name;
+    button.setAttribute("aria-label", label);
+    button.setAttribute("aria-haspopup", "menu");
+    button.setAttribute("aria-expanded", "false");
+    button.hidden = true;
+    button.innerHTML = '<span class="now"></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>';
+    const menu = document.createElement("div");
+    menu.className = "menu";
+    menu.dataset.menu = name;
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", label);
+    menu.hidden = true;
+    foot.append(button);
+    bar.append(menu);
+    button.addEventListener("click", () => openPick(pickOpen === name ? null : name));
+    picks[name] = { button, menu };
+  }
+  /** Shows what is chosen on a pick's button and fills its menu: `items` are { id, label, chosen }, null when pi offers none. */
+  function fillPick(name, items, shown, ask) {
+    const { button, menu } = picks[name];
+    button.hidden = !items;
+    button.querySelector(".now").textContent = shown;
+    menu.textContent = "";
+    for (const item of items || []) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.setAttribute("role", "menuitemradio");
+      row.dataset[name] = item.id;
+      row.setAttribute("aria-checked", String(item.chosen));
+      row.innerHTML = `<span class="name"></span>${TICK_ICON}`;
+      row.querySelector(".name").textContent = item.label;
+      row.addEventListener("click", () => {
+        if (!item.chosen) ask(item.id);
+        openPick(null);
+      });
+      menu.append(row);
+    }
+    if (!items && pickOpen === name) openPick(null);
+    foot.hidden = Object.values(picks).every((pick) => pick.button.hidden);
+  }
+  makePick("effort", "Effort");
+  makePick("model", "Model");
+  // A click anywhere else closes a menu, and so do the other one opening and the panel closing, as it does on Escape.
+  addEventListener("pointerdown", (event) => {
+    if (!pickOpen) return;
+    const path = event.composedPath();
+    if (path.includes(picks[pickOpen].menu) || path.includes(picks[pickOpen].button)) return;
+    openPick(null);
+  }, true);
+  new MutationObserver(() => {
+    if (logPanel.hidden) openPick(null);
+  }).observe(logPanel, { attributes: true, attributeFilter: ["hidden"] });
+  const titled = (word) => word.charAt(0).toUpperCase() + word.slice(1);
   let offeredAs = "";
   talkman.follow((state) => {
     const model = state && state.model && Array.isArray(state.model.choices) ? state.model : null;
-    const now = JSON.stringify(model);
+    const effort = state && state.effort && Array.isArray(state.effort.choices) ? state.effort : null;
+    const now = JSON.stringify([model, effort]);
     if (now === offeredAs) return;
     offeredAs = now;
-    foot.hidden = !model;
-    foot.textContent = "";
-    for (const choice of model ? model.choices : []) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.setAttribute("role", "radio");
-      button.dataset.model = String(choice.id);
-      button.setAttribute("aria-checked", String(choice.id === model.now));
-      button.textContent = String(choice.label);
-      button.addEventListener("click", () => {
-        if (button.getAttribute("aria-checked") !== "true") talkman.say("model", { id: choice.id });
-      });
-      foot.append(button);
-    }
+    const using = model && model.choices.find((choice) => choice.id === model.now);
+    fillPick("model", model && model.choices.map((choice) => ({ id: String(choice.id), label: String(choice.label), chosen: choice.id === model.now })), using ? String(using.label) : "Model", (id) => talkman.say("model", { id }));
+    const level = effort ? String(effort.now) : "";
+    fillPick("effort", effort && effort.choices.map((choice) => ({ id: String(choice), label: titled(String(choice)), chosen: choice === effort.now })), level === "auto" && effort.level ? `Auto · ${effort.level}` : titled(level), (id) => talkman.say("effort", { level: id }));
   });
   toolOf("status").addEventListener("click", () => openPanel(!panelOpen));
   logPanel.querySelector(".shut").addEventListener("click", () => openPanel(false));
