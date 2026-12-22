@@ -10,6 +10,7 @@ Talkman is Jason's live design tool. He says what he wants and sees a good, simp
 - `spikes/voice-in/` is the record of the first voice trial, which listened through a page in Chrome: `runs/` holds its saved test runs, `runs/all-runs.html` ranks them, and `measure/` measures a session.
 - `docs/superpowers/specs/2026-12-13-terminal-voice-design.md`, `2026-12-11-current-file-after-edit-design.md` and `2026-12-11-voice-take-back-design.md` are the newest designs.
 - `docs/superpowers/specs/2026-12-16-dialkit-mode-design.md` is the design of the dials: after each change, a panel of DialKit dials for it, baked into plain code at the next request. The code is in `pi-mode/dials/`, and "Dials" in `pi-mode/README.md` says what it does.
+- `pi-mode/memory/` is the design memory: each decision the designer makes is written down, a pattern agent keeps a book of patterns from them, what is settled goes to the model, and each correction puts the book right. "Patterns" in `pi-mode/README.md` says what it does.
 - `spikes/blank-app/` is an empty Next.js app on port 3400 for trying the mode on.
 
 ## Older directions: kept, not continued

@@ -298,6 +298,28 @@ With no panel, the entry also holds what is needed to see why afterwards: `tried
 
 **DialKit's own buttons.** Nothing of Talkman's is drawn in DialKit's panel. Its "+" says `version`, a thumbnail `select`, a thumbnail's x `remove`, a double-click rename `rename`; pi's versions are made DialKit's presets, and pi's values set over them are never told as moves. Its reset arrow says `reset`: a hidden slider (`talkmanChanges`) keeps the arrow alive while pi could reset. Its Copy puts `GET /handoff` on the clipboard in place of DialKit's prompt. Undo and redo stay Talkman's keys. With the grid open, Escape is DialKit's; with focus in DialKit, single letters are DialKit's; Option over DialKit is not pointing. The DialKit classes, attributes and store calls this leans on are listed in the design ("The page side").
 
+## Patterns: a memory of the designer's taste
+
+What a designer decides while they design is written down, and a second agent, the pattern agent, makes a book of patterns from it: each a problem that comes up again and again, and the way this designer solves it. What is settled is given to the model with every request, in every app, and what comes of that is the next decisions. So the book is tested by the work itself, and every correction is a sign that something in it is missing, wrong or not clear enough. The code is in `memory/`.
+
+**The record.** Each decision is one line of `decisions.jsonl`, written the moment it is made, from the files and with no model: a change that was asked for (the words, what was pointed at, and what changed), a dial moved, an undo, a redo, a reset, another version, and which patterns the model had when it did the work. Words that changed nothing are not written, since a microphone hears whole meetings. Nothing is said of what a decision means, or of whether it stood: the lines after it say that. The record is never changed. It is the truth, and the book is only a reading of it.
+
+**The pattern agent.** It is a second pi, as the dials' side agent is, and its one job is the book. It starts once five decisions have not been read, beside whatever is going on, and never holds up a change. For each correction it asks what should have prevented it. No page covers it: it writes one. A page is wrong: it puts it right. A page is right and the model did not have it: the decision is added to it, which is what brings it back. A page is right and the model had it: its words did not do their work, and are sharpened. Often there is nothing to learn, and it writes nothing. It works on a copy, can read nothing but the book and write nothing but pages, and has no shell. A page is taken only if it has its parts and every decision it names is in the record; otherwise it is sent back, twice at most, and then left out. When it cannot do its work, that is said once, and what it was reading is read the next time. It runs on the model the designer is on, so each reading counts towards their usage.
+
+**What is used, and forgetting.** A page is a hunch until two decisions agree on it, and is then used by itself. A request has little room for them, about 6,000 characters, so that nothing is lost in the middle: the strongest are given in full, a few more by their problem alone with the page to read, and the rest not at all. A page is as strong as the decisions it was seen in, each counting for half after 200 more. So a pattern never met again fades, and one more decision on it brings it back; nothing is deleted. The model is told to take them as leanings: what the designer says now comes first, and a pattern is never a reason to change what was not asked about.
+
+**Going over the book.** After every forty decisions read, the agent is given the whole book and nothing new, to leave it smaller and clearer: pages that say the same become one, pages that disagree are told apart, what has been overtaken is put right or retired. The pages as they were before are in `before-tidying/`.
+
+- `/patterns`: show them, each with how it stands and what it was seen in, to leave out or, for a hunch, to use at once. One left out is not written again. `/patterns use <name>` and `/patterns drop <name>` do so by its file's name.
+- `/patterns now`: read what is new at once. `/patterns tidy`: go over the whole book.
+- `/patterns off` and `/patterns on`: off, nothing is written down, read or used. What there is stays.
+- `/patterns model <provider> <id>` names the model that writes them; `/patterns model` alone goes back to the one the designer is on.
+- `TALKMAN_PATTERNS=0` switches it all off. `TALKMAN_PATTERNS_BATCH` is how many decisions are waited for, `TALKMAN_PATTERNS_WAIT` how long after a decision it is looked whether there are enough, `TALKMAN_PATTERNS_TIDY` after how many the book is gone over, and `TALKMAN_PATTERNS_LONGEST` how long the agent may take. The times are in ms.
+
+**Where it is.** `~/.talkman/memory/` (`TALKMAN_MEMORY` names another folder), one for all apps and on this machine only. The words and the changed lines are in it, and are sent to the model that writes the patterns. The book, `design-taste/`, is an [Agent Skill](https://agentskills.io): its `SKILL.md` holds what is in use, so another agent that reads skills can be given the folder. Each page in `patterns/` is in the Open Knowledge Format, a Markdown file with a head, linked to the pages it is near. A page may be edited or deleted by hand, and the next request goes by that.
+
+Not tried: a real model, so how good the patterns are is not known.
+
 ## Comments
 
 With Comment on, a click on the page leaves a comment where it was clicked, on what was under the pointer, and it is typed at once. They are like a design tool's comments: each is a numbered pin with a card for its thread.
@@ -458,6 +480,8 @@ The dials have their parts tested by themselves (`bake`, `setup`, `held`, and th
 ```bash
 (cd ../spikes/dials && node --test)
 ```
+
+The design memory has its parts tested by themselves (`memory-record`, `memory-book`, `memory-keeper`) and the whole through pi (`memory-mode`), where the pattern agent is a second pi against the stand-in. Each pi a test starts has a memory of its own, so no test writes to a designer's.
 
 This folder has no `node_modules` on purpose: pi supplies its own packages to an extension, and a second copy here could get in their way.
 

@@ -37,8 +37,9 @@ export async function start({ cwd, script, args = [], bin = piBin(), extension =
   // The channel to the page and the door for heard words take any free port unless a test names one, so pis run side by side never meet.
   // No tap unless a test names one: whether this machine has one built must change no test.
   // Each pi keeps its record of itself in its own folder unless a test names one to share: it never meets a real Talkman's.
+  // The same goes for the design memory: no test writes to a designer's own.
   // Listening starts with the mode, as it did before the microphone was off at each start: the tests that are about that start without it.
-  const env = { TALKMAN_PAGE_PORT: "0", TALKMAN_VOICE_PORT: "0", TALKMAN_VOICE_START: "on", ...process.env, TALKMAN_VOICE_TAP: "", TALKMAN_RUNNING: join(dir, "running"), ...more };
+  const env = { TALKMAN_PAGE_PORT: "0", TALKMAN_VOICE_PORT: "0", TALKMAN_VOICE_START: "on", ...process.env, TALKMAN_VOICE_TAP: "", TALKMAN_RUNNING: join(dir, "running"), TALKMAN_MEMORY: join(dir, "memory"), ...more };
   // A name given as undefined is taken away, so a test can start pi without it.
   for (const name of Object.keys(more)) if (more[name] === undefined) delete env[name];
   const chosen = [];
