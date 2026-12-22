@@ -18,6 +18,14 @@
 // reached or is late, the rule (rule.ts) says. `race` is whether the fast model starts at once while the
 // judge decides (true unless said). In place of a decision model the judge may be `"module"`, the path of a
 // file whose default export answers the same question.
+//
+// And how hard each size of ask is thought about when the effort is on auto (effort.ts):
+//
+//     "effort":   { "small": "low", "middle": "medium", "large": "high" }
+//
+// And models to offer for picking besides those that play the tiers (picker.ts), which play none:
+//
+//     "also":     [{ "provider": "…", "model": "…", "label": "…" }]
 import { TIERS, type Tier } from "./rule.ts";
 
 export const EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -43,7 +51,7 @@ export function tiersFrom(text: string): Tiers {
   if (!read || typeof read !== "object" || Array.isArray(read)) throw new Error(`The tier settings must name tiers: ${TIERS.join(", ")}.`);
   const tiers: Tiers = {};
   for (const [name, value] of Object.entries(read)) {
-    if (name === "judge") continue;
+    if (name === "judge" || name === "effort" || name === "also") continue;
     if (!TIERS.includes(name as Tier)) throw new Error(`"${name}" is not a tier. The tiers are ${TIERS.join(", ")}.`);
     const { provider, model, effort = "medium", label } = (value ?? {}) as Record<string, unknown>;
     if (typeof model !== "string" || !model) throw new Error(`The ${name} tier names no model.`);
@@ -92,4 +100,21 @@ export function judgeFrom(text: string): JudgeSetting | null {
   if (typeof model !== "string" || !model) throw new Error("The judge names no model.");
   if (typeof provider !== "string" || !provider) throw new Error("The judge names no provider.");
   return { provider, model, within, race };
+}
+
+/** A model offered for picking that plays no tier. */
+export type Also = { provider: string; model: string; label?: string };
+
+/** The models these settings offer besides those that play the tiers (their `also`). Throws, saying what is wrong, when it cannot be used. */
+export function alsoFrom(text: string): Also[] {
+  const read = JSON.parse(text) as { also?: unknown };
+  if (read?.also === undefined) return [];
+  if (!Array.isArray(read.also)) throw new Error("The settings' also must be a list of models.");
+  return read.also.map((value) => {
+    const { provider, model, label } = (value ?? {}) as Record<string, unknown>;
+    if (typeof model !== "string" || !model) throw new Error("A model in also names no model.");
+    if (typeof provider !== "string" || !provider) throw new Error("A model in also names no provider.");
+    if (label !== undefined && typeof label !== "string") throw new Error("A model in also has a label that is not words.");
+    return { provider, model, ...(typeof label === "string" ? { label: label.trim() } : {}) };
+  });
 }

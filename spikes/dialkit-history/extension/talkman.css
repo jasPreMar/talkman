@@ -1,0 +1,4 @@
+/* The Talkman panel's hidden row (content.js: MARKS): what changed since the version started, read only by the
+   reset arrow. Found by DialKit's own class for a row and the aria-label it gives the slider (from the key).
+   Neither is documented. */
+.dialkit-root .dialkit-lock-row:has([role="slider"][aria-label="Talkman Changes"]) { display: none; }

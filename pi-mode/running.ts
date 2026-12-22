@@ -12,8 +12,11 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { join, sep } from "node:path";
 import { talkmanHome } from "./home.ts";
 
-/** One pi with its channel open: its process, the folder it was started in, its channel's port, and when it opened. */
-export type Running = { pid: number; cwd: string; port: number; started: number };
+/**
+ * One pi with its channel open: its process, the folder it was started in, its channel's port, and when it
+ * opened. `site` is there for a pi that is for websites in the browser (see site.ts), not for an app.
+ */
+export type Running = { pid: number; cwd: string; port: number; started: number; site?: true };
 
 /** Where the records are kept: `TALKMAN_RUNNING` names another folder. */
 export function runningDir(): string {
@@ -99,6 +102,11 @@ export function nearest(folder: string, pis: Running[]): Running | null {
     if (!best || far < best.far || (far === best.far && pi.started > best.pi.started)) best = { pi, far };
   }
   return best ? best.pi : null;
+}
+
+/** The pi for websites in the browser: of those that are, the one started last. */
+export function forSites(pis: Running[]): Running | null {
+  return pis.filter((pi) => pi.site === true).reduce<Running | null>((best, pi) => (!best || pi.started > best.started ? pi : best), null);
 }
 
 /** The port in a page's address, or null when it is no address. */

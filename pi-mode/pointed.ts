@@ -21,11 +21,16 @@ export type Pointed = {
   box?: [number, number, number, number];
   /** The pointer is only over it: it was not chosen with a click. */
   hover?: true;
+  /** On a website, where there is no code to point to: a CSS selector that finds it, and a few words on how it looks. */
+  select?: string;
+  look?: string;
 };
 
 /** The most letters kept of an element's words, and of anything else said of it. */
 const MOST_TEXT = 80;
 const MOST_NAME = 200;
+/** The most letters kept of a selector, and of how an element looks. */
+const MOST_SELECT = 300;
 
 /** Words on one line, and not at any length. */
 function words(value: unknown, most: number): string | undefined {
@@ -54,6 +59,10 @@ export function taken(said: Record<string, unknown>): Pointed | null {
   }
   if (Array.isArray(said.box) && said.box.length === 4 && said.box.every((part) => typeof part === "number" && Number.isFinite(part))) pointed.box = said.box.map(Math.round) as Pointed["box"];
   if (said.hover === true) pointed.hover = true;
+  const select = words(said.select, MOST_SELECT);
+  const look = words(said.look, MOST_SELECT);
+  if (select) pointed.select = select;
+  if (look) pointed.look = look;
   return pointed;
 }
 
@@ -76,6 +85,8 @@ export function describe(pointed: Partial<Pointed> | null, lead?: string): strin
     const which = pointed.line && pointed.nth && pointed.of && pointed.of > 1 ? `, ${ordinal(pointed.nth)} of ${pointed.of} drawn from this line` : "";
     line += ` (${where}${which})`;
   }
+  const site = [pointed.select ? `selector: ${pointed.select}` : "", pointed.look ? `look: ${pointed.look}` : ""].filter(Boolean);
+  if (site.length) line += ` (${site.join("; ")})`;
   return line;
 }
 
@@ -126,6 +137,48 @@ export function describeMarks(marks: Mark[]): string | null {
     return mark.all.map((one) => describe(one, said ? `Written ${said} on` : mark.how === "around" ? "Drawn around" : "Drawn on"));
   }).filter((line): line is string => line !== null);
   return lines.length ? lines.join("\n") : null;
+}
+
+/**
+ * A stroke as it lies on the picture: a ring (a closed stroke), a line, or a note of words; whether it is in
+ * white chalk or black marker; and the places it goes through, in the picture's pixels. A note's places are
+ * the two ends of the line its letters stand on.
+ */
+export type Shape = { kind: "ring" | "line" | "note"; colour: "white" | "black"; points: [number, number][]; note?: string };
+/** The most strokes told, and the most places of one. */
+const MOST_SHAPES = 40;
+const MOST_PLACES = 16;
+/** How far from the picture a place may be said to be, in pixels: more than this is no place on it. */
+const FARTHEST = 100_000;
+
+/** What a page says of where its strokes are, kept as far as it can be trusted. What is not a stroke is left out. */
+export function takenShapes(given: unknown): Shape[] {
+  const shapes: Shape[] = [];
+  for (const one of Array.isArray(given) ? given : []) {
+    if (shapes.length >= MOST_SHAPES) break;
+    if (!one || typeof one !== "object" || !["ring", "line", "note"].includes(one.kind) || !["white", "black"].includes(one.colour) || !Array.isArray(one.points)) continue;
+    const place = (point: unknown) => Array.isArray(point) && point.length === 2 && point.every((part) => typeof part === "number" && Number.isFinite(part) && Math.abs(part) <= FARTHEST);
+    if (!one.points.length || !one.points.every(place)) continue;
+    const points = (one.points as [number, number][]).slice(0, MOST_PLACES).map(([x, y]) => [Math.round(x), Math.round(y)] as [number, number]);
+    if (one.kind !== "note") {
+      shapes.push({ kind: one.kind, colour: one.colour, points });
+      continue;
+    }
+    const note = typeof one.note === "string" ? one.note.replace(/\s+/g, " ").trim().slice(0, MOST_NOTE) : "";
+    if (note) shapes.push({ kind: "note", colour: one.colour, points: points.slice(0, 2), note });
+  }
+  return shapes;
+}
+
+/** What a model is told of where each stroke is: a line for each, in its turn, under one that says what the numbers are. Null when there are none. */
+export function describeShapes(shapes: Shape[]): string | null {
+  if (!shapes.length) return null;
+  const place = ([x, y]: [number, number]) => `${x},${y}`;
+  const lines = shapes.map((shape, i) => {
+    if (shape.kind === "note") return `${i + 1}. Written ${JSON.stringify(shape.note)}, ${shape.colour}, from ${place(shape.points[0])} to ${place(shape.points.at(-1)!)}`;
+    return `${i + 1}. A ${shape.kind}, ${shape.colour}: ${shape.points.map(place).join(" ")}`;
+  });
+  return ["Where each note is, in the picture's pixels:", ...lines].join("\n");
 }
 
 /** A comment left on the page: its notes, the first and those added after, and what it was left on. */

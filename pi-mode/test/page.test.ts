@@ -38,7 +38,7 @@ test("a page that starts listening is told how things stand at once", async () =
   const { made, at } = await channel();
   made.tell({ working: true, file: "src/page.jsx" });
   const page = await listen(`${at}/events`, PAGE);
-  assert.deepEqual(await page.next(), { working: true, file: "src/page.jsx", line: null, at: null });
+  assert.deepEqual(await page.next(), { working: true, file: "src/page.jsx", line: null, at: null, tool: "point" });
   page.close();
 });
 
@@ -52,9 +52,9 @@ test("every page listening is told each change, whole", async () => {
   made.tell({ file: "src/button.jsx" });
   made.tell({ working: false, file: null, line: "Changed src/button.jsx." });
   for (const page of [one, two]) {
-    assert.deepEqual(await page.next(), { working: true, file: null, line: null, at: null });
-    assert.deepEqual(await page.next(), { working: true, file: "src/button.jsx", line: null, at: null });
-    assert.deepEqual(await page.next(), { working: false, file: null, line: "Changed src/button.jsx.", at: null });
+    assert.deepEqual(await page.next(), { working: true, file: null, line: null, at: null, tool: "point" });
+    assert.deepEqual(await page.next(), { working: true, file: "src/button.jsx", line: null, at: null, tool: "point" });
+    assert.deepEqual(await page.next(), { working: false, file: null, line: "Changed src/button.jsx.", at: null, tool: "point" });
     page.close();
   }
 });
@@ -65,7 +65,7 @@ test("telling what is already so tells nothing", async () => {
   await page.next();
   made.tell({ working: false });
   made.tell({ working: true });
-  assert.deepEqual(await page.next(), { working: true, file: null, line: null, at: null });
+  assert.deepEqual(await page.next(), { working: true, file: null, line: null, at: null, tool: "point" });
   page.close();
 });
 
@@ -94,6 +94,34 @@ test("what a page says must be an object with a type", async () => {
     assert.equal(said.status, 400);
   }
   assert.deepEqual(heard, []);
+});
+
+test("a kind nobody knows is refused, and the status panel says which", async () => {
+  const { heard, at } = await channel();
+  const page = await listen(`${at}/events`, PAGE);
+  await page.next();
+  const said = await post(`${at}/say`, { type: "nonsense" });
+  assert.equal(said.status, 400);
+  assert.deepEqual(heard, []);
+  await eventually(() => page.lines.length === 1);
+  assert.equal(page.lines[0].kind, "trouble");
+  assert.match(page.lines[0].text, /"nonsense"/);
+  page.close();
+});
+
+test("a kind said with what goes with it missing or wrong is refused, and the status panel says so", async () => {
+  const { heard, at } = await channel();
+  const page = await listen(`${at}/events`, PAGE);
+  await page.next();
+  assert.equal((await post(`${at}/say`, { type: "ask", text: 7 })).status, 400);
+  // What the channel says for itself is not to be said by a page.
+  assert.equal((await post(`${at}/say`, { type: "drawing", shapes: [] })).status, 400);
+  assert.deepEqual(heard, []);
+  await eventually(() => page.lines.length === 2);
+  assert.deepEqual(page.lines.map((line) => line.kind), ["trouble", "trouble"]);
+  assert.match(page.lines[0].text, /"ask"/);
+  assert.match(page.lines[1].text, /"drawing"/);
+  page.close();
 });
 
 test("a page that is not on this machine is told nothing and cannot speak", async () => {
@@ -128,10 +156,10 @@ test("a page is told where in the file the edit is, and again when only that cha
   const page = await listen(`${at}/events`, PAGE);
   await page.next();
   made.tell({ working: true, file: "src/page.jsx", at: { path: "/app/src/page.jsx", lines: [[4, 5]], written: false } });
-  assert.deepEqual(await page.next(), { working: true, file: "src/page.jsx", line: null, at: { path: "/app/src/page.jsx", lines: [[4, 5]], written: false } });
+  assert.deepEqual(await page.next(), { tool: "point", working: true, file: "src/page.jsx", line: null, at: { path: "/app/src/page.jsx", lines: [[4, 5]], written: false } });
   made.tell({ at: { path: "/app/src/page.jsx", lines: [[4, 5]], written: false } });
   made.tell({ at: { path: "/app/src/page.jsx", lines: [[4, 6]], written: true } });
-  assert.deepEqual(await page.next(), { working: true, file: "src/page.jsx", line: null, at: { path: "/app/src/page.jsx", lines: [[4, 6]], written: true } });
+  assert.deepEqual(await page.next(), { tool: "point", working: true, file: "src/page.jsx", line: null, at: { path: "/app/src/page.jsx", lines: [[4, 6]], written: true } });
   page.close();
 });
 
@@ -148,15 +176,15 @@ const post = (url: string, body?: unknown, origin = PAGE) => fetch(url, { method
 test("pointing is switched on and off with a plain request, and every page is told", async () => {
   const { made, heard, at } = await channel();
   const page = await listen(`${at}/events`, PAGE);
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "point" });
   // With nothing said, it is switched over.
   assert.deepEqual(await (await post(`${at}/point`)).json(), { pointing: true });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pointing: true });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "inspect" });
   assert.equal(made.pointing, true);
   // Said what it is to be, it is that, and saying what is already so changes nothing.
   assert.deepEqual(await (await post(`${at}/point`, { on: true })).json(), { pointing: true });
   assert.deepEqual(await (await post(`${at}/point`, { on: false })).json(), { pointing: false });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "point" });
   // Something that is not a page of a browser, a tool or another harness, may switch it too.
   assert.deepEqual(await (await fetch(`${at}/point`, { method: "POST" })).json(), { pointing: true });
   assert.deepEqual(heard, [{ type: "point", on: true }, { type: "point", on: false }, { type: "point", on: true }]);
@@ -210,7 +238,7 @@ test("when a page switches pointing off, what was pointed at is still told for a
   assert.equal(made.pointing, false);
   assert.deepEqual(made.pointed, []);
   assert.equal(made.told(), 'Pointed at: <button> "Choose"\nUnder the pointer: <h1>');
-  assert.equal((await (await fetch(`${at}/pointed`)).json()).line, 'Pointed at: <button> "Choose"\nUnder the pointer: <h1>');
+  assert.equal(((await (await fetch(`${at}/pointed`)).json()) as { line: string }).line, 'Pointed at: <button> "Choose"\nUnder the pointer: <h1>');
   await new Promise((done) => setTimeout(done, 250));
   assert.equal(made.told(), null);
   // Pointing begun again starts with nothing, at once.
@@ -245,7 +273,7 @@ test("keys a page saves are kept in the settings file, and every page is told th
   const saved = await post(`${at}/keys`, { keys: [["AltLeft"], ["ControlLeft", "KeyD"], ["<bad>"]] });
   assert.deepEqual(await saved.json(), { keys: [["AltLeft"], ["ControlLeft", "KeyD"]] });
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).pointKeys, [["AltLeft"], ["ControlLeft", "KeyD"]]);
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, keysSaved: 1 });
+  assert.deepEqual(await page.next(), { tool: "point", working: false, file: null, line: null, at: null, keysSaved: 1 });
   assert.deepEqual(heard, [{ type: "keys", keys: [["AltLeft"], ["ControlLeft", "KeyD"]] }]);
   // A channel opened later on the same file has them.
   const later = new Channel({ heard: () => {}, pages: () => {} }, { keysFile: file });
@@ -266,10 +294,10 @@ test("the recorder of keys is opened and closed for every page, and closing the 
   const page = await listen(`${at}/events`, PAGE);
   await page.next();
   made.record(true);
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, recording: true });
+  assert.deepEqual(await page.next(), { tool: "point", working: false, file: null, line: null, at: null, recording: true });
   // A page closes it when the keys are saved or given up.
   assert.deepEqual(await (await post(`${at}/record`, { on: false })).json(), { recording: false });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "point" });
   made.record(true);
   made.close();
   await made.open(0);
@@ -319,12 +347,12 @@ test("the tool is switched with a plain request: Inspect is pointing, Point is n
   await page.next();
   assert.equal(made.tool, "point");
   assert.deepEqual(await (await post(`${at}/tool`, { tool: "inspect" })).json(), { tool: "inspect" });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pointing: true });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "inspect" });
   assert.equal(made.pointing, true);
   // Asked for what is already so, nothing is told.
   assert.deepEqual(await (await post(`${at}/tool`, { tool: "inspect" })).json(), { tool: "inspect" });
   assert.deepEqual(await (await post(`${at}/tool`, { tool: "point" })).json(), { tool: "point" });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "point" });
   // The switch for pointing is the same switch.
   await post(`${at}/point`, { on: true });
   assert.equal(made.tool, "inspect");
@@ -335,6 +363,22 @@ test("the tool is switched with a plain request: Inspect is pointing, Point is n
   assert.equal((await post(`${at}/tool`, { tool: "inspect" }, "https://example.com")).status, 403);
   assert.equal(made.tool, "point");
   assert.deepEqual(heard, [{ type: "point", on: true }, { type: "point", on: false }, { type: "point", on: true }, { type: "point", on: false }]);
+  page.close();
+});
+
+test("a page is told the one tool that is on, by its name, and nothing else of which is on", async () => {
+  const { made, at } = await channel();
+  const page = await listen(`${at}/events`, PAGE);
+  const tools = (state: Record<string, unknown>) => ({ tool: state.tool, old: ["pointing", "pencil", "text", "comment"].filter((key) => key in state) });
+  assert.deepEqual(tools(await page.next()), { tool: "point", old: [] });
+  for (const tool of ["inspect", "pencil", "text", "comment", "point"] as const) {
+    await post(`${at}/tool`, { tool });
+    assert.deepEqual(tools(await page.next()), { tool, old: [] });
+  }
+  await post(`${at}/point`, { on: true });
+  assert.deepEqual(tools(await page.next()), { tool: "inspect", old: [] });
+  made.rest();
+  assert.deepEqual(tools(await page.next()), { tool: "point", old: [] });
   page.close();
 });
 
@@ -400,7 +444,7 @@ test("a line of what pi is doing is sent to every page, numbered and timed, apar
   assert.equal(new Set(page.lines.map((line: { run: string }) => line.run)).size, 1);
   // How things stand was not told again.
   made.tell({ working: true });
-  assert.deepEqual(await page.next(), { working: true, file: null, line: null, at: null });
+  assert.deepEqual(await page.next(), { working: true, file: null, line: null, at: null, tool: "point" });
   page.close();
 });
 
@@ -414,13 +458,13 @@ test("a page that joins late is sent the lines it missed, after how things stand
   await eventually(() => page.lines.length === 200);
   assert.equal(page.lines.length, 200);
   assert.equal(page.lines[0].text, "step 7");
-  assert.equal(page.lines.at(-1).kind, "model");
-  assert.equal(page.lines.at(-1).text.length <= 401, true);
-  assert.equal(page.lines.at(-1).n, 206);
+  assert.equal(page.lines[page.lines.length - 1].kind, "model");
+  assert.equal(page.lines[page.lines.length - 1].text.length <= 401, true);
+  assert.equal(page.lines[page.lines.length - 1].n, 206);
   // Words on several lines are one line here.
   made.log("asked", "one\ntwo");
   await eventually(() => page.lines.length === 201);
-  assert.equal(page.lines.at(-1).text, "one two");
+  assert.equal(page.lines[page.lines.length - 1].text, "one two");
   page.close();
 });
 
@@ -429,17 +473,17 @@ test("the pencil is a tool: a page is told it is on, pointing is off while it is
   const page = await listen(`${at}/events`, PAGE);
   await page.next();
   assert.deepEqual(await (await post(`${at}/tool`, { tool: "pencil" })).json(), { tool: "pencil" });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pencil: true });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "pencil" });
   assert.equal(made.tool, "pencil");
   assert.equal(made.pointing, false);
   // Inspect takes its place in one telling: a page never sees both on.
   assert.deepEqual(await (await post(`${at}/tool`, { tool: "inspect" })).json(), { tool: "inspect" });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pointing: true });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "inspect" });
   assert.deepEqual(await (await post(`${at}/tool`, { tool: "pencil" })).json(), { tool: "pencil" });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pencil: true });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "pencil" });
   // The plain switch for pointing puts the pencil down too.
   await post(`${at}/point`, { on: true });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pointing: true });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "inspect" });
   assert.equal(made.setTool("pencil"), "pencil");
   assert.equal(made.setTool("point"), "point");
   made.setTool("pencil");
@@ -454,19 +498,19 @@ test("text is a tool as the pencil is: a page is told it is on, and it, the penc
   const page = await listen(`${at}/events`, PAGE);
   await page.next();
   assert.deepEqual(await (await post(`${at}/tool`, { tool: "text" })).json(), { tool: "text" });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, text: true });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "text" });
   assert.equal(made.tool, "text");
   assert.equal(made.pointing, false);
   assert.deepEqual(await (await post(`${at}/tool`, { tool: "pencil" })).json(), { tool: "pencil" });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pencil: true });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "pencil" });
   assert.deepEqual(await (await post(`${at}/tool`, { tool: "text" })).json(), { tool: "text" });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, text: true });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "text" });
   assert.deepEqual(await (await post(`${at}/tool`, { tool: "inspect" })).json(), { tool: "inspect" });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pointing: true });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "inspect" });
   assert.equal(made.setTool("text"), "text");
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, text: true });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "text" });
   assert.equal(made.setTool("point"), "point");
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "point" });
   made.setTool("text");
   made.close();
   await made.open(0);
@@ -483,14 +527,14 @@ test("a page with ink is asked for its drawing, and what it sends back is given 
   // With no ink on any page there is nothing to ask for.
   assert.equal(made.inked, false);
   assert.equal(await made.drawing(200), null);
-  assert.deepEqual(page.asks, []);
+  assert.equal(page.asks.length, 0);
   await post(`${at}/say`, { type: "ink", on: true });
   assert.equal(made.inked, true);
   const asked = made.drawing(2000);
   await eventually(() => page.asks.length === 1);
   const sent = await post(`${at}/draw`, { asked: page.asks[0].n, picture: PICTURE, marks: [{ how: "on", all: [{ tag: "h1", text: "Welcome" }] }] });
   assert.deepEqual(await sent.json(), { taken: true });
-  assert.deepEqual(await asked, { picture: { data: Buffer.from("not really a picture").toString("base64"), mimeType: "image/jpeg" }, marks: [{ how: "on", all: [{ tag: "h1", text: "Welcome" }] }] });
+  assert.deepEqual(await asked, { picture: { data: Buffer.from("not really a picture").toString("base64"), mimeType: "image/jpeg" }, clean: null, ink: null, shapes: [], marks: [{ how: "on", all: [{ tag: "h1", text: "Welcome" }] }] });
   // It was no drawing sent by itself.
   assert.equal(heard.some((said) => (said as { type: string }).type === "drawing"), false);
   // A page that takes too long is not waited for, and what it sends late is not taken: its ink stays.
@@ -530,6 +574,9 @@ test("a drawing is taken from a page: the picture, and what each stroke was draw
     {
       type: "drawing",
       picture: { data: Buffer.from("not really a picture").toString("base64"), mimeType: "image/jpeg" },
+      clean: null,
+      ink: null,
+      shapes: [],
       marks: [
         { how: "around", all: [{ tag: "div", text: "A card", file: "app/page.tsx", line: 9 }] },
         { how: "on", all: [{ tag: "h1", text: "Welcome" }] },
@@ -549,12 +596,58 @@ test("a drawing with no picture, or with what is no picture, is taken without on
   assert.equal((heard[1] as { picture: unknown }).picture, null);
 });
 
+test("a drawing is taken with the page without its notes, the notes alone, and where each stroke is; what is not so is left out", async () => {
+  const { heard, at } = await channel();
+  const other = `data:image/jpeg;base64,${Buffer.from("the page alone").toString("base64")}`;
+  const sent = await post(`${at}/draw`, {
+    picture: PICTURE,
+    clean: other,
+    ink: "data:text/html;base64,PGI+",
+    marks: [],
+    shapes: [
+      { kind: "ring", colour: "white", points: [[10, 20], [30.4, 40.6], [10, 21]] },
+      { kind: "line", colour: "black", points: [[1, 2], [3, 4]], note: "left out" },
+      { kind: "note", colour: "black", points: [[40, 200], [180, 200]], note: `  make   this ${"bigger ".repeat(60)}` },
+      { kind: "blob", colour: "white", points: [[1, 2], [3, 4]] },
+      { kind: "line", colour: "pink", points: [[1, 2], [3, 4]] },
+      { kind: "line", colour: "white", points: [[1, "2"], [3, 4]] },
+      { kind: "line", colour: "white", points: [[1, Infinity], [3, 4]] },
+      { kind: "line", colour: "white", points: [] },
+      { kind: "line", colour: "white", points: Array.from({ length: 30 }, (_, i) => [i, i]) },
+      { kind: "note", colour: "white", points: [[1, 2], [3, 4]], note: "   " },
+      { kind: "note", colour: "white", points: [[1, 2], [3, 4]] },
+      "a ring",
+      null,
+    ],
+  });
+  assert.equal(sent.status, 200);
+  const drawn = heard[0] as Record<string, unknown> & { shapes: { kind: string; colour: string; points: number[][]; note?: string }[] };
+  assert.deepEqual(drawn.clean, { data: Buffer.from("the page alone").toString("base64"), mimeType: "image/jpeg" });
+  assert.equal(drawn.ink, null);
+  assert.deepEqual(drawn.shapes.slice(0, 2), [
+    { kind: "ring", colour: "white", points: [[10, 20], [30, 41], [10, 21]] },
+    { kind: "line", colour: "black", points: [[1, 2], [3, 4]] },
+  ]);
+  assert.equal(drawn.shapes[2].kind, "note");
+  assert.equal(drawn.shapes[2].note, `make this ${"bigger ".repeat(60)}`.trim().slice(0, 200));
+  assert.equal(drawn.shapes[2].note?.length, 200);
+  // A stroke of more places than are told is cut to as many as are.
+  assert.deepEqual(drawn.shapes.slice(3).map((shape) => [shape.kind, shape.points.length]), [["line", 16]]);
+  // No more than forty in all.
+  assert.equal((await post(`${at}/draw`, { picture: null, marks: [], shapes: Array.from({ length: 50 }, () => ({ kind: "line", colour: "black", points: [[1, 2], [3, 4]] })) })).status, 200);
+  assert.equal((heard[1] as { shapes: unknown[] }).shapes.length, 40);
+  assert.equal((await post(`${at}/draw`, { picture: null, marks: [], shapes: "a ring" })).status, 200);
+  assert.deepEqual((heard[2] as { shapes: unknown[] }).shapes, []);
+});
+
 test("a drawing may be far longer than anything else a page says, but not without end, and only a page here may send one", async () => {
   const { heard, at } = await channel();
-  const big = `data:image/jpeg;base64,${"A".repeat(1_000_000)}`;
-  assert.equal((await post(`${at}/draw`, { picture: big, marks: [] })).status, 200);
-  assert.equal((heard[0] as { picture: { data: string } }).picture.data.length, 1_000_000);
-  assert.equal((await post(`${at}/draw`, { picture: `data:image/jpeg;base64,${"A".repeat(4_100_000)}`, marks: [] })).status, 400);
+  // It carries three pictures of the page: with the notes, without them, and the notes alone.
+  const big = `data:image/jpeg;base64,${"A".repeat(2_500_000)}`;
+  assert.equal((await post(`${at}/draw`, { picture: big, clean: big, ink: big, marks: [] })).status, 200);
+  assert.equal((heard[0] as { picture: { data: string } }).picture.data.length, 2_500_000);
+  assert.equal((heard[0] as { ink: { data: string } }).ink.data.length, 2_500_000);
+  assert.equal((await post(`${at}/draw`, { picture: `data:image/jpeg;base64,${"A".repeat(8_100_000)}`, marks: [] })).status, 400);
   assert.equal((await post(`${at}/draw`, { picture: PICTURE, marks: [] }, "https://example.com")).status, 403);
   assert.equal((await fetch(`${at}/draw`, { method: "POST", body: "{", headers: { Origin: PAGE } })).status, 400);
   assert.equal(heard.length, 1);
@@ -578,7 +671,7 @@ test("a channel that rests still answers its pages, with no tool on and nothing 
   made.setTool("pencil");
   made.rest();
   assert.equal(made.state.resting, true);
-  assert.equal(made.state.pencil, undefined);
+  assert.equal(made.state.tool, "point");
   assert.equal(made.tool, "point");
   assert.equal(made.told(), null);
   assert.equal(made.isOpen, true);
@@ -591,11 +684,83 @@ test("comment is a tool as the pencil and text are", async () => {
   const { made, at } = await channel();
   assert.equal((await post(`${at}/tool`, { tool: "comment" })).status, 200);
   assert.equal(made.tool, "comment");
-  assert.equal(made.state.comment, true);
-  assert.equal(made.state.pencil, undefined);
+  assert.equal(made.state.tool, "comment");
   await post(`${at}/tool`, { tool: "pencil" });
-  assert.equal(made.state.comment, undefined);
+  assert.equal(made.state.tool, "pencil");
   made.setTool("comment");
   made.point(true);
-  assert.equal(made.state.comment, undefined);
+  assert.equal(made.state.tool, "inspect");
+});
+
+test("a page is told how the dials stand: making, on, or none and why, and the values to put back", async () => {
+  const { made, at } = await channel();
+  const page = await listen(`${at}/events`, PAGE);
+  await page.next();
+  made.tell({ dials: "making" });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "point", dials: "making" });
+  made.tell({ dials: "on", dialSet: { "talkman:card": { radius: 12, "shadow.blur": 4 } } });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "point", dials: "on", dialSet: { "talkman:card": { radius: 12, "shadow.blur": 4 } } });
+  made.tell({ dials: "none", dialsWhy: "DialKit needs React", dialSet: undefined });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "point", dials: "none", dialsWhy: "DialKit needs React" });
+  page.close();
+});
+
+test("resting and closing put the dials away", async () => {
+  const { made } = await channel();
+  const all = { dials: "none", dialsWhy: "no React", dialSet: { "talkman:x": { a: 1 } } } as const;
+  made.tell(all);
+  made.rest();
+  assert.equal(made.state.dials, undefined);
+  assert.equal(made.state.dialsWhy, undefined);
+  assert.equal(made.state.dialSet, undefined);
+  made.wake();
+  made.tell(all);
+  made.close();
+  assert.equal(made.state.dials, undefined);
+  assert.equal(made.state.dialsWhy, undefined);
+  assert.equal(made.state.dialSet, undefined);
+});
+
+test("the values a page's dials are at are heard, by panel and then by path", async () => {
+  const { heard, at } = await channel();
+  const values = { "talkman:card": { radius: 16, "shadow.blur": 8, tint: "#ff0000", on: true, spring: { type: "spring", visualDuration: 0.3, bounce: 0.2 } } };
+  const sent = await post(`${at}/dials`, { values });
+  assert.equal(sent.status, 200);
+  assert.equal(sent.headers.get("access-control-allow-origin"), PAGE);
+  assert.deepEqual(heard, [{ type: "dialValues", values }]);
+});
+
+test("what is not values for dials is refused, and nothing is heard", async () => {
+  const { heard, at } = await channel();
+  for (const body of ["not json", JSON.stringify(null), JSON.stringify({}), JSON.stringify({ values: "x" }), JSON.stringify({ values: [] }), JSON.stringify({ values: null }), JSON.stringify({ values: { "talkman:x": 3 } }), JSON.stringify({ values: { "talkman:x": [1] } }), JSON.stringify({ values: { a: { b: "x".repeat(200_000) } } })]) {
+    const sent = await fetch(`${at}/dials`, { method: "POST", headers: { Origin: PAGE }, body });
+    assert.equal(sent.status, 400, body.slice(0, 60));
+  }
+  assert.deepEqual(heard, []);
+});
+
+test("a page from elsewhere cannot tell the dials' values", async () => {
+  const { heard, at } = await channel();
+  assert.equal((await post(`${at}/dials`, { values: { "talkman:x": { a: 1 } } }, "https://example.com")).status, 403);
+  assert.deepEqual(heard, []);
+});
+
+test("a page switches the dials with what it says, as anything else it says", async () => {
+  const { heard, at } = await channel();
+  assert.equal((await post(`${at}/say`, { type: "dials" })).status, 200);
+  assert.deepEqual(heard, [{ type: "dials" }]);
+});
+
+test("the handoff is given as plain text to this machine's pages, and is not there when pi has none", async () => {
+  let text: string | null = "Talkman's handoff.";
+  const made = new Channel({ heard: () => {}, pages: () => {}, handoff: () => text });
+  open.push(made);
+  const at = `http://127.0.0.1:${await made.open(0)}`;
+  const given = await fetch(`${at}/handoff`, { headers: { Origin: PAGE } });
+  assert.equal(given.status, 200);
+  assert.match(given.headers.get("content-type") ?? "", /text\/plain/);
+  assert.equal(await given.text(), "Talkman's handoff.");
+  assert.equal((await fetch(`${at}/handoff`, { headers: { Origin: "https://example.com" } })).status, 403);
+  text = null;
+  assert.equal((await fetch(`${at}/handoff`, { headers: { Origin: PAGE } })).status, 404);
 });

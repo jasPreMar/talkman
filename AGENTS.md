@@ -9,6 +9,7 @@ Talkman is Jason's live design tool. He says what he wants and sees a good, simp
 - `voice/` is Talkman's hearing: the microphone is heard from the terminal, a model on the machine turns it into words, and they reach pi as if typed. The mode's package brings it along. Start with `voice/README.md`. It needs `sh voice/setup.sh` run once.
 - `spikes/voice-in/` is the record of the first voice trial, which listened through a page in Chrome: `runs/` holds its saved test runs, `runs/all-runs.html` ranks them, and `measure/` measures a session.
 - `docs/superpowers/specs/2026-12-13-terminal-voice-design.md`, `2026-12-11-current-file-after-edit-design.md` and `2026-12-11-voice-take-back-design.md` are the newest designs.
+- `docs/superpowers/specs/2026-12-16-dialkit-mode-design.md` is the design of the dials: after each change, a panel of DialKit dials for it, baked into plain code at the next request. The code is in `pi-mode/dials/`, and "Dials" in `pi-mode/README.md` says what it does.
 - `spikes/blank-app/` is an empty Next.js app on port 3400 for trying the mode on.
 
 ## Older directions: kept, not continued
@@ -22,7 +23,7 @@ Talkman is Jason's live design tool. He says what he wants and sees a good, simp
 ## The order of the work
 
 1. Typing in pi with Talkman's rules, one instruction as one undo step, an outcome line worked out from the files, and a speed measurement. Built, and tried with real models by voice.
-2. Voice: the microphone is open while the mode is on, and what is said reaches pi close to word for word each time the speaker goes quiet. Built in `voice/` with a model on the machine (`docs/superpowers/specs/2026-12-13-terminal-voice-design.md`). Replies are text.
+2. Voice: the microphone is off until it is switched on (the page's microphone, or `/voice`), and from then what is said reaches pi close to word for word each time the speaker goes quiet. Built in `voice/` with a model on the machine (`docs/superpowers/specs/2026-12-13-terminal-voice-design.md`). Replies are text.
 3. Pointing: a thin layer over the designer's own page, with nothing showing unless asked for. The first part is built (`docs/superpowers/specs/2026-12-13-pointing-design.md`, and "Pointing" in `pi-mode/README.md`): a key held on the page, a box and label on what is under the pointer, a click to lock one thing or several, `/point` to set the keys, and what is pointed at told to the model with what is asked. Measuring, and the check that a change drew on screen, are not designed yet.
 
 Each stage gets a short design that Jason approves before it is built.
@@ -45,7 +46,9 @@ Each stage gets a short design that Jason approves before it is built.
 cd pi-mode && node --test
 ```
 
-This needs Node 24 and pi installed (the tests drive pi in its RPC mode against the stand-in; `PI_BIN` names a different pi to use). All tests should pass before and after a change. The hearing has its own: `cd voice && node --test`. Where the page says each element is written has a test on a real development server, to run after any change to how `overlay.js` finds lines: `cd spikes/lines && node --test`. What draws a change while it is typed (`pi-mode/stream`) has a second test, the recorded edits of real models typed again, to run after any change to that folder: `cd spikes/stream && node --test`.
+This needs Node 24 and pi installed (the tests drive pi in its RPC mode against the stand-in; `PI_BIN` names a different pi to use). All tests should pass before and after a change. The hearing has its own: `cd voice && node --test`. Where the page says each element is written has a test on a real development server, to run after any change to how `overlay.js` finds lines: `cd spikes/lines && node --test`. What draws a change while it is typed (`pi-mode/stream`) has a second test, the recorded edits of real models typed again, to run after any change to that folder: `cd spikes/stream && node --test`. The dials have a test on the real DialKit and a real development server, on a copy of the blank app on port 3417, to run after any change to the dials code in `overlay.js`, to `pi-mode/dials/setup.ts` or `rules.ts`, or to the DialKit version: `cd spikes/dials && node --test`.
+
+The types are checked too, from `typecheck/`, which has the packages the check needs so that `pi-mode/` has none: `cd typecheck && npm install && npm run check`. It covers the TypeScript of `pi-mode/` and `voice/`, the hearing's `.mjs` files, and `overlay.js` and the extension's page scripts through their JSDoc comments. It must pass with no errors before and after a change, and it runs on every pull request. What a page says to pi is one list of kinds in `pi-mode/said.ts`: a new kind goes there first.
 
 After changing the mode's code, `/reload` in pi loads the new version. `/talkman` switches the mode on and off. While the mode is on pi has no shell, so switch it off, or use a pi started without `--talkman`, to run the tests.
 

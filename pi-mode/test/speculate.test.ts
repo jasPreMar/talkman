@@ -25,6 +25,12 @@ const upTo = (text: string, mark: string) => text.slice(0, text.indexOf(mark) + 
 /** The arguments of an edit while its new text is typed as far as `typed`. */
 const edit = (path: string, oldText: string, typed: string) => ({ path, edits: [{ oldText, newText: typed }] });
 
+/** What an early write put in the file. None of those looked at here is a taking back, which has no text. */
+function textOf(write: Early): string {
+  assert.ok(write.text !== null, `${write.path} was taken back, not written`);
+  return write.text;
+}
+
 /** An app, and the one who writes early into it. `seen` is every early write. */
 function setup(files: Record<string, string> = { "app/page.tsx": PAGE }, { typescript = true, ...more }: { typescript?: boolean; hold?: number; watched?: boolean; clock?: () => number } = {}) {
   const dir = app(files, { typescript });
@@ -51,7 +57,7 @@ function setup(files: Record<string, string> = { "app/page.tsx": PAGE }, { types
 test("an edit is written into the file while it is typed, a piece at a time, and each piece is code that parses", { skip }, () => {
   const { at, early, seen, read, parses, type } = setup();
   type("c1", "app/page.tsx", TITLE, WITH_LIST);
-  const texts = seen.map((write) => write.text);
+  const texts = seen.map(textOf);
   assert.ok(texts.length >= 4, `the list, and each of its items as it came: ${texts.length} writes`);
   for (const text of texts) assert.ok(parses(text), `this was written, and does not parse:\n${text}`);
   assert.ok(texts.some((text) => squash(text) === squash(ONE_ITEM)), "the list with its first item, closed, was one of them");
@@ -65,7 +71,7 @@ test("an edit is written into the file while it is typed, a piece at a time, and
 test("an indent or a line break typed is no reason to write the file again", { skip }, () => {
   const { seen, type } = setup();
   type("c1", "app/page.tsx", TITLE, WITH_LIST);
-  const squashed = seen.map((write) => squash(write.text));
+  const squashed = seen.map((write) => squash(textOf(write)));
   assert.equal(new Set(squashed).size, squashed.length);
 });
 
@@ -79,7 +85,7 @@ test("it is not written more often than the gap between writes allows, and what 
   assert.equal(early.flush(1100), null, "still too soon");
   assert.equal(read("app/page.tsx"), ONE_ITEM);
   const late = early.flush(1120);
-  assert.ok(late?.text.includes("<li>Second</li>"));
+  assert.ok(late?.text?.includes("<li>Second</li>"));
   assert.equal(read("app/page.tsx"), late?.text);
   assert.equal(early.due(1130), null, "nothing is waiting any more");
 });
@@ -95,7 +101,7 @@ test("a path that may still be growing is not acted on", { skip }, () => {
   // Where the path comes last it grows while the rest is whole: `app/card.js` on the way to `app/card.jsx`.
   const { at, early, seen } = setup();
   early.update("c1", "write", { content: CARD, path: "app/card.js" }, false, 1000);
-  assert.deepEqual(seen, []);
+  assert.equal(seen.length, 0);
   assert.equal(existsSync(at("app/card.js")), false);
   early.update("c1", "write", { content: CARD, path: "app/card.jsx" }, true, 2000);
   assert.deepEqual(seen.map((write) => write.path), [at("app/card.jsx")]);
@@ -189,11 +195,11 @@ test("a whole file written again builds up from the top, and what is not reached
   let now = 0;
   for (let n = 0; n < again.length; n += 3) early.update("c1", "write", { path: "app/page.tsx", content: again.slice(0, n) }, false, (now += 200));
   assert.ok(seen.length >= 3);
-  for (const write of seen) {
-    assert.ok(parses(write.text));
-    assert.ok(write.text.includes("</main>") && write.text.trimEnd().endsWith("}"), `the end of the page was lost on the way:\n${write.text}`);
+  for (const text of seen.map(textOf)) {
+    assert.ok(parses(text));
+    assert.ok(text.includes("</main>") && text.trimEnd().endsWith("}"), `the end of the page was lost on the way:\n${text}`);
   }
-  assert.ok(seen.some((write) => write.text.includes("<h1>Hello</h1>") && !write.text.includes("Third")), "the new title was there before the list was whole");
+  assert.ok(seen.map(textOf).some((text) => text.includes("<h1>Hello</h1>") && !text.includes("Third")), "the new title was there before the list was whole");
   early.update("c1", "write", { path: "app/page.tsx", content: again }, true, (now += 200));
   assert.equal(read("app/page.tsx"), again);
 });
@@ -282,7 +288,7 @@ const WITH_CARD = `${TITLE}\n      <h2>New</h2>\n      <Card>\n${ROWS}\n      </
 test("a piece that uses something the file does not have yet is left out, and what is drawn already stays", { skip }, () => {
   const { early, seen, read, type } = setup();
   type("c1", "app/page.tsx", TITLE, WITH_CARD);
-  const texts = seen.map((write) => write.text);
+  const texts = seen.map(textOf);
   assert.ok(texts.some((text) => text.includes("<h2>New</h2>")), "the part before it was drawn");
   for (const text of texts) assert.ok(!text.includes("<Card"), `this would not build, and was written:\n${text}`);
   assert.ok(texts.slice(texts.findIndex((text) => text.includes("<h2"))).every((text) => text.includes("<h2")), "what was drawn was taken away again");
@@ -296,7 +302,7 @@ test("the same holds for a whole file written again", { skip }, () => {
   const again = PAGE.replace(TITLE, WITH_CARD.replace("Welcome", "Hello"));
   let now = 0;
   for (let n = 0; n < again.length; n += 3) early.update("c1", "write", { path: "app/page.tsx", content: again.slice(0, n) }, false, (now += 200));
-  const texts = seen.map((write) => write.text);
+  const texts = seen.map(textOf);
   assert.ok(texts.length >= 1);
   for (const text of texts) assert.ok(text.includes("<h1>Hello</h1>") && !text.includes("<Card"), `this was written:\n${text}`);
 });

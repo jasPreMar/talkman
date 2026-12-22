@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Talkman",
+  "version": "0.1.0",
+  "description": "Talkman on the page of any website: point, ask, and see the site change.",
+  "background": { "service_worker": "background.js" },
+  "permissions": ["storage"],
+  "action": { "default_title": "Show or put away Talkman" },
+  "host_permissions": ["http://127.0.0.1/*"],
+  "content_scripts": [{ "matches": ["<all_urls>"], "js": ["dialkit.js", "content.js"], "css": ["dialkit.css", "talkman-dials.css"], "run_at": "document_idle" }]
+}

@@ -47,21 +47,51 @@ before(async () => {
     // A page with the tag as an app carries it, asking at the port named.
     const asks = /^\/tag\/(\d+)$/.exec(request.url ?? "");
     if (asks) return response.end(`<!doctype html><html><head>${tag(Number(asks[1]), 100)}</head><body><h1>Welcome</h1></body></html>`);
-    const body = request.url === "/marks" ? MARKS : request.url === "/card" ? CARD : "<h1>Welcome</h1>";
+    const body = request.url === "/marks" ? MARKS : request.url === "/card" ? CARD : request.url === "/spaces" ? SPACES : "<h1>Welcome</h1>";
     response.end(`<!doctype html><html><head><script src="http://127.0.0.1:${port}/talkman.js" async></script></head><body>${body}</body></html>`);
   });
   await new Promise((done) => app.listen(0, "127.0.0.1", done));
   browser = await chromium.launch();
+  const open = browser.newPage.bind(browser);
+  browser.newPage = async (...how) => {
+    const page = await open(...how);
+    const ask = page.evaluate.bind(page);
+    page.evaluate = async (...what) => painted(await ask(...what));
+    return page;
+  };
 });
 
 // Each test starts with pi at rest and nothing heard.
 beforeEach(() => {
-  channel?.tell({ working: false, file: null, line: null, at: null, redo: undefined, hearing: undefined, computer: undefined, model: undefined });
+  channel?.tell({ working: false, file: null, line: null, at: null, redo: undefined, reset: undefined, hearing: undefined, computer: undefined, model: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined });
   channel?.setTool("point");
   channel?.record(false);
   channel?.setKeys([["AltLeft"]]);
   heard.length = 0;
 });
+
+// The overlay writes its colours as oklch(), and a browser reads them back as written. These tests name each
+// colour as it is painted, in the rgb() a browser gives for sRGB, so what a page answers is turned to that first.
+/** An oklch() colour as the rgb() or rgba() that is painted for it. */
+function paintedOne(l, c, h, alpha) {
+  const a = c * Math.cos((h * Math.PI) / 180);
+  const b = c * Math.sin((h * Math.PI) / 180);
+  const cone = [l + 0.3963377774 * a + 0.2158037573 * b, l - 0.1055613458 * a - 0.0638541728 * b, l - 0.0894841775 * a - 1.291485548 * b].map((v) => v ** 3);
+  const linear = [
+    4.0767416621 * cone[0] - 3.3077115913 * cone[1] + 0.2309699292 * cone[2],
+    -1.2684380046 * cone[0] + 2.6097574011 * cone[1] - 0.3413193965 * cone[2],
+    -0.0041960863 * cone[0] - 0.7034186147 * cone[1] + 1.707614701 * cone[2],
+  ];
+  const rgb = linear.map((v) => Math.round(255 * Math.min(1, Math.max(0, v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055))));
+  return alpha === undefined ? `rgb(${rgb.join(", ")})` : `rgba(${rgb.join(", ")}, ${Number(alpha)})`;
+}
+/** Anything a page answered, with each oklch() in it as it is painted. */
+function painted(value) {
+  if (typeof value === "string") return value.replace(/oklch\(([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.e-]+))?\)/g, (_, l, c, h, alpha) => paintedOne(Number(l), Number(c), Number(h), alpha));
+  if (Array.isArray(value)) return value.map(painted);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, painted(one)]));
+  return value;
+}
 
 after(async () => {
   await browser?.close();
@@ -85,6 +115,19 @@ const CARD = `
     <div id="card" data-at="/work/app/src/card.jsx:3" style="margin:16px;width:260px;height:120px;border:2px solid #999;border-radius:16px;padding:24px 20px;background:#fff">
       <p data-at="/work/app/src/card.jsx:4" style="margin:0">Grace Hopper</p>
     </div>
+  </div>`;
+
+// A page of things laid out in a row, in a column and in a grid, with the space between them set as a gap, as
+// what is left over shared out, and as one thing pushed away from the rest.
+const box = (more = "") => `<i style="display:block;width:60px;height:40px;background:#999;${more}"></i>`;
+const SPACES = `
+  <div style="padding:40px">
+    <div id="row" style="display:flex;gap:16px;width:400px;padding:10px;background:#eee">${box()}${box()}${box()}</div>
+    <div id="column" style="display:flex;flex-direction:column;gap:12px;width:400px;margin-top:20px;background:#eee">${box()}${box()}</div>
+    <div id="between" style="display:flex;justify-content:space-between;width:400px;margin-top:20px;background:#eee">${box()}${box()}${box()}</div>
+    <div id="pushed" style="display:flex;width:400px;margin-top:20px;background:#eee">${box()}${box("margin-left:auto")}</div>
+    <div id="grid" style="display:grid;grid-template-columns:60px 60px;gap:8px 24px;width:400px;margin-top:20px;background:#eee">${box("height:40px")}${box("height:20px")}${box()}${box()}</div>
+    <div id="touching" style="display:flex;width:400px;margin-top:20px;background:#eee">${box()}${box()}</div>
   </div>`;
 
 /** Opens the page of marked elements, with the place of each read from the page itself. */
@@ -535,8 +578,11 @@ test("a page with the tag says hello, shows what pi is doing as it changes, and 
 
   // Anything else on the page can follow the same state, and speak.
   assert.equal(await page.evaluate(() => new Promise((done) => window.__talkman.follow((state) => done(state.line)))), "Changed src/page.jsx.");
-  assert.equal(await page.evaluate(() => window.__talkman.say("pointed", { at: "h1" })), true);
-  assert.deepEqual(heard.at(-1), { type: "pointed", at: "h1" });
+  assert.equal(await page.evaluate(() => window.__talkman.say("ask", { text: "make it blue" })), true);
+  assert.deepEqual(heard.at(-1), { type: "ask", text: "make it blue" });
+  // What it says is checked where it arrives: a kind pi does not know is refused.
+  assert.equal(await page.evaluate(() => window.__talkman.say("nonsense")), false);
+  assert.deepEqual(heard.at(-1), { type: "ask", text: "make it blue" });
 
   // The page's own content is as it was.
   assert.equal(await page.textContent("body"), "Welcome");
@@ -562,7 +608,7 @@ async function pointingPage(on = true) {
     document.addEventListener("click", () => (window.clicks += 1));
   });
   channel.point(on);
-  await page.waitForFunction((on) => Boolean(window.__talkman.state?.pointing) === on, on);
+  await page.waitForFunction((on) => (window.__talkman.state?.tool === "inspect") === on, on);
   return page;
 }
 /** The middle of the element with these words. */
@@ -619,10 +665,14 @@ const measured = (page) =>
   page.evaluate(() => {
     const root = document.querySelector("talkman-overlay").shadowRoot;
     const shown = {};
-    for (const name of ["margin", "edge", "padding", "point", "num", "edgenum", "radius", "arc", "wide", "tall", "label"]) {
+    for (const name of ["band", "point", "num", "radius", "arc", "wide", "tall", "label"]) {
       const part = root.querySelector(`.${name}`);
       shown[name] = part && getComputedStyle(part).display !== "none" ? part.textContent.replace(/\s+/g, " ").trim() : null;
     }
+    // The one band there is, and which measure it is tinting.
+    shown.zone = shown.band === null ? null : root.querySelector(".band").dataset.zone;
+    const colour = (part, of) => getComputedStyle(root.querySelector(part))[of];
+    shown.colours = [colour(".point", "outlineColor"), colour(".label", "backgroundColor"), colour(".num", "backgroundColor"), colour(".radius", "backgroundColor"), colour(".arc", "stroke"), colour(".wide", "backgroundColor"), colour(".tall", "backgroundColor"), colour(".wide .chip", "backgroundColor"), colour(".band", "borderTopColor").replace(/ \/ [\d.]+\)$/, ")")];
     const round = (rect) => [rect.left, rect.top, rect.width, rect.height].map(Math.round);
     shown.box = shown.point === null ? null : round(root.querySelector(".point").getBoundingClientRect());
     shown.rounding = shown.point === null ? null : getComputedStyle(root.querySelector(".point")).borderTopLeftRadius;
@@ -652,7 +702,7 @@ async function cardPage() {
     };
   });
   channel.point(true);
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   return page;
 }
 
@@ -666,26 +716,27 @@ test("the box around what is pointed at is rounded as it is, and in its middle i
   assert.equal(shown.label, "<div>");
   assert.equal(shown.wide, String(Math.round(card.width)));
   assert.equal(shown.tall, String(Math.round(card.height)));
-  for (const name of ["margin", "edge", "padding", "num", "edgenum", "radius", "arc"]) assert.equal(shown[name], null, name);
+  for (const name of ["band", "num", "radius", "arc"]) assert.equal(shown[name], null, name);
   await page.close();
 });
 
-test("over its padding the padding is tinted with that side's size, over its border the border with its thickness, and near a corner that corner's rounding", { skip }, async () => {
+test("over its padding the padding is tinted and named with that side's size, over its border the border with its thickness, and near a corner that corner's rounding, all in one colour", { skip }, async () => {
   const page = await cardPage();
   const card = await page.locator("#card").boundingBox();
   // In the padding at the top, far from a corner.
   await page.mouse.move(card.x + card.width / 2, card.y + 12);
-  let shown = await measuredIs(page, (now) => now.padding !== null, "the padding shows");
-  assert.equal(shown.num, "24");
-  for (const name of ["margin", "edge", "edgenum", "wide", "tall", "radius"]) assert.equal(shown[name], null, name);
+  let shown = await measuredIs(page, (now) => now.zone === "padding", "the padding shows");
+  assert.equal(shown.num, "padding 24");
+  for (const name of ["wide", "tall", "radius"]) assert.equal(shown[name], null, name);
+  assert.deepEqual([...new Set(shown.colours)], ["rgb(13, 153, 255)"]);
   // In the padding at the left: that side's.
   await page.mouse.move(card.x + 12, card.y + card.height / 2);
-  await measuredIs(page, (now) => now.padding !== null && now.num === "20", "the left padding shows");
+  await measuredIs(page, (now) => now.zone === "padding" && now.num === "padding 20", "the left padding shows");
   // On the border itself.
   await page.mouse.move(card.x + card.width / 2, card.y + 1);
-  shown = await measuredIs(page, (now) => now.edge !== null, "the border shows");
-  assert.equal(shown.edgenum, "border 2");
-  for (const name of ["margin", "padding", "num", "wide", "tall"]) assert.equal(shown[name], null, name);
+  shown = await measuredIs(page, (now) => now.zone === "border", "the border shows");
+  assert.equal(shown.num, "border 2");
+  for (const name of ["point", "wide", "tall"]) assert.equal(shown[name], null, name);
   // Near the top left corner, inside its curve.
   await page.mouse.move(card.x + 8, card.y + 8);
   shown = await measuredIs(page, (now) => now.radius !== null, "the rounding shows");
@@ -694,20 +745,93 @@ test("over its padding the padding is tinted with that side's size, over its bor
   await page.close();
 });
 
-test("gone from a thing into its margin it is still what is pointed at: the margin is tinted with that side's size, and the label keeps clear of it", { skip }, async () => {
+test("gone from a thing into its margin it is still what is pointed at: the margin is tinted and named with that side's size, and the label keeps clear of it", { skip }, async () => {
   const page = await cardPage();
   const card = await page.locator("#card").boundingBox();
   await page.mouse.move(card.x + card.width / 2, card.y + 100);
   const inside = await measuredIs(page, (now) => now.wide !== null, "the card is pointed at");
   await page.mouse.move(card.x + card.width / 2, card.y - 8);
-  const shown = await measuredIs(page, (now) => now.margin !== null, "the margin shows");
-  assert.equal(shown.num, "16");
+  const shown = await measuredIs(page, (now) => now.zone === "margin", "the margin shows");
+  assert.equal(shown.num, "margin 16");
   assert.deepEqual(shown.box, inside.box);
   assert.equal(shown.labelTop, inside.labelTop - 16);
   await saidPointed("~div Grace Hopper");
   // Past the margin, it is what lies around it that is pointed at.
   await page.mouse.move(card.x + card.width / 2, card.y - 40);
   await measuredIs(page, (now) => now.box && now.box[1] < inside.box[1] - 16, "what is around it is pointed at");
+  await page.close();
+});
+
+/** The page of things with space between them, with pointing on. */
+async function spacesPage() {
+  const page = await browser.newPage();
+  await page.goto(`http://localhost:${app.address().port}/spaces`);
+  await page.waitForFunction(() => window.__talkman?.state);
+  channel.point(true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
+  return page;
+}
+/** Where the band of pointing lies, rounded: left, top, width and height. */
+const bandBox = (page) =>
+  page.evaluate(() => {
+    const rect = document.querySelector("talkman-overlay").shadowRoot.querySelector(".band").getBoundingClientRect();
+    return [rect.left, rect.top, rect.width, rect.height].map(Math.round);
+  });
+
+test("between two things laid out with a gap the gap is tinted and named with its size, across and down, in one colour, and the thing they lie in is what is pointed at", { skip }, async () => {
+  const page = await spacesPage();
+  const row = await page.locator("#row").boundingBox();
+  // Between the first and the second of the row: 10 of padding, 60 of the first, then 16 of gap.
+  await page.mouse.move(row.x + 10 + 60 + 8, row.y + 30);
+  let shown = await measuredIs(page, (now) => now.zone === "gap", "the gap shows");
+  assert.equal(shown.num, "gap 16");
+  assert.deepEqual(shown.box, [row.x, row.y, row.width, row.height].map(Math.round));
+  assert.deepEqual(await bandBox(page), [row.x + 70, row.y + 10, 16, 40].map(Math.round));
+  for (const name of ["wide", "tall", "radius"]) assert.equal(shown[name], null, name);
+  assert.deepEqual([...new Set(shown.colours)], ["rgb(13, 153, 255)"]);
+  // On one of the things themselves, no gap shows.
+  await page.mouse.move(row.x + 10 + 30, row.y + 30);
+  await measuredIs(page, (now) => now.zone === null && now.wide === "60", "the thing itself is pointed at");
+  // Down a column.
+  const column = await page.locator("#column").boundingBox();
+  await page.mouse.move(column.x + 30, column.y + 40 + 6);
+  shown = await measuredIs(page, (now) => now.zone === "gap" && now.num === "gap 12", "the gap of the column shows");
+  assert.deepEqual(await bandBox(page), [column.x, column.y + 40, 60, 12].map(Math.round));
+  // In a grid, across and down have each their own, and the gap runs on past a thing shorter than its row.
+  const grid = await page.locator("#grid").boundingBox();
+  await page.mouse.move(grid.x + 60 + 12, grid.y + 30);
+  await measuredIs(page, (now) => now.zone === "gap" && now.num === "gap 24", "the gap across the grid shows");
+  await page.mouse.move(grid.x + 30, grid.y + 40 + 4);
+  await measuredIs(page, (now) => now.zone === "gap" && now.num === "gap 8", "the gap down the grid shows");
+  await page.close();
+});
+
+test("space between things that is not a gap is tinted too: shared out, it is named as it is shared, and otherwise it is space; where things touch nothing shows", { skip }, async () => {
+  const page = await spacesPage();
+  // Three things of 60 in 400, with what is left shared between them: 110 each.
+  const between = await page.locator("#between").boundingBox();
+  await page.mouse.move(between.x + 60 + 50, between.y + 20);
+  let shown = await measuredIs(page, (now) => now.zone === "space", "the shared space shows");
+  assert.equal(shown.num, "space-between 110");
+  assert.deepEqual(await bandBox(page), [between.x + 60, between.y, 110, 40].map(Math.round));
+  assert.deepEqual(shown.box, [between.x, between.y, between.width, between.height].map(Math.round));
+  // One thing pushed to the far end: 280 between the two.
+  const pushed = await page.locator("#pushed").boundingBox();
+  await page.mouse.move(pushed.x + 200, pushed.y + 20);
+  shown = await measuredIs(page, (now) => now.zone === "space" && now.num === "space 280", "the space shows");
+  // Past the last thing of a row there is nothing on the other side: no space, the width and height as before.
+  const row = await page.locator("#row").boundingBox();
+  await page.mouse.move(row.x + 300, row.y + 30);
+  shown = await measuredIs(page, (now) => now.wide === "420", "the row is pointed at");
+  assert.equal(shown.zone, null);
+  assert.equal(shown.num, null);
+  // Two things that touch have nothing between them.
+  const touching = await page.locator("#touching").boundingBox();
+  await page.mouse.move(touching.x + 60, touching.y + 20);
+  await page.waitForTimeout(100);
+  shown = await measured(page);
+  assert.equal(shown.num, null);
+  assert.ok(shown.zone !== "gap" && shown.zone !== "space", shown.zone);
   await page.close();
 });
 
@@ -841,7 +965,7 @@ test("pointing switched off: the box under the pointer goes, what was locked sta
   await saidPointed("button Two");
   await page.mouse.move(...(await middle(page, "Welcome")));
   channel.point(false);
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   assert.equal(await boxed(page), null);
   assert.deepEqual(await locked(page), ["Two"]);
   await page.mouse.click(...(await middle(page, "Two")));
@@ -849,7 +973,7 @@ test("pointing switched off: the box under the pointer goes, what was locked sta
   assert.deepEqual(await locked(page), ["Two"]);
   // Switched on again, what was locked still is.
   channel.point(true);
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   await page.mouse.move(...(await middle(page, "Welcome")));
   await saidPointed("button Two", "~h1 Welcome");
   assert.deepEqual(await locked(page), ["Two"]);
@@ -1041,7 +1165,7 @@ test("while the key is held, pointing is on and the box follows the pointer", { 
   const page = await keyPage();
   await page.keyboard.down("AltLeft");
   assert.equal((await boxIs(page, "Welcome")).held, false);
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   assert.equal(channel.pointing, true);
   await page.mouse.move(...(await middle(page, "Words")));
   await boxIs(page, "Words");
@@ -1056,7 +1180,7 @@ test("when the key is let go, pointing is off: nothing stays pointed at, no box 
   await boxIs(page, "Two");
   await saidPointed("~button Two");
   await page.keyboard.up("AltLeft");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   assert.equal(channel.pointing, false);
   assert.deepEqual(channel.pointed, []);
   assert.equal(await boxed(page), null);
@@ -1079,7 +1203,7 @@ test("with the key held, clicks lock several things, and letting the key go lets
   assert.deepEqual(await locked(page), ["Two", "Welcome"]);
   assert.equal(await page.evaluate(() => window.clicks), 0);
   await page.keyboard.up("AltLeft");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   assert.deepEqual(await locked(page), []);
   assert.equal(await boxed(page), null);
   assert.deepEqual(channel.pointed, []);
@@ -1116,7 +1240,7 @@ test("the key pressed with another key is not pointing: nothing is pointed at", 
   await page.keyboard.down("KeyB");
   await page.keyboard.up("KeyB");
   await page.keyboard.up("AltLeft");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   assert.equal(await boxed(page), null);
   assert.deepEqual(channel.pointed, []);
   await page.close();
@@ -1143,7 +1267,7 @@ test("several keys held together point when they were recorded as one, and no on
   await saidPointed("~h1 Welcome");
   await page.keyboard.up("KeyD");
   await page.keyboard.up("ControlLeft");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   await page.close();
 });
 
@@ -1271,8 +1395,8 @@ test("with pi there from the start the tag brings the layer in at once", { skip 
 /** How near the bottom edge the pointer must be for the toolbar to show: a place well inside that, and one well outside. */
 const nearBottom = (page) => page.evaluate(() => [innerWidth / 4, innerHeight - 20]);
 /** The toolbar as the page shows it: whether it shows, where it is, its tools, which are pressed, and what its light says. Null when it is not there at all. */
-const toolbar = (page) =>
-  page.evaluate(() => {
+const toolbar = async (page) => {
+  const bar = await page.evaluate(() => {
     const bar = document.querySelector("talkman-overlay").shadowRoot.querySelector(".toolbar");
     if (!bar || getComputedStyle(bar).display === "none") return null;
     const box = bar.getBoundingClientRect();
@@ -1284,11 +1408,11 @@ const toolbar = (page) =>
       below: Math.round(innerHeight - box.bottom),
       tools: tools.map((tool) => tool.dataset.tool),
       pressed: tools.filter((tool) => tool.getAttribute("aria-pressed") === "true").map((tool) => tool.dataset.tool),
-      // Which of the tools is on, and whether it is lit: light blue behind it.
+      // Which of the tools is on, and whether it is lit: light blue behind it in Humanist, a quiet fill in Graphite.
       on: bar.querySelector('[role="radio"][aria-checked="true"]')?.dataset.tool ?? null,
       lit: (() => {
         const on = bar.querySelector('[role="radio"][aria-checked="true"]');
-        return Boolean(on) && getComputedStyle(on).backgroundColor === "rgba(59, 130, 246, 0.15)";
+        return on ? getComputedStyle(on).backgroundColor : null;
       })(),
       place: bar.dataset.place,
       folded: bar.classList.contains("folded"),
@@ -1303,6 +1427,9 @@ const toolbar = (page) =>
       })(),
     };
   });
+  if (bar) bar.lit = ["rgba(59, 130, 246, 0.15)", "rgba(255, 255, 255, 0.11)", "rgba(0, 0, 0, 0.12)"].includes(bar.lit);
+  return bar;
+};
 /** Waits for the toolbar to be so. */
 async function toolbarIs(page, test, what, ms = 3000) {
   const until = Date.now() + ms;
@@ -1338,6 +1465,39 @@ async function toolbarPage() {
   return page;
 }
 
+/** The page as one that kept Humanist and no shade, as every page did before Graphite: loaded again, with the toolbar showing. */
+async function keepHumanist(page) {
+  await page.evaluate(() => {
+    localStorage.setItem("__talkman_theme", "humanist");
+    localStorage.removeItem("__talkman_shade");
+  });
+  await page.reload();
+  await page.waitForFunction(() => window.__talkman?.state);
+  await page.evaluate(() => {
+    window.__talkman.sourceOf = async (element) => {
+      const [filePath, line] = (element.getAttribute("data-at") ?? "").split(":");
+      return filePath ? { filePath, lineNumber: Number(line) } : null;
+    };
+  });
+  await page.mouse.move(...(await nearBottom(page)));
+  await toolbarIs(page, (bar) => bar?.shown, "the toolbar shows again");
+}
+
+/** The page as one that kept these tools off the toolbar: loaded again, with the toolbar showing. The old default kept only Comment off. */
+async function keepPins(page, unpinned = ["comment"]) {
+  await page.evaluate((names) => localStorage.setItem("__talkman_unpinned", JSON.stringify(names)), unpinned);
+  await page.reload();
+  await page.waitForFunction(() => window.__talkman?.state);
+  await page.evaluate(() => {
+    window.__talkman.sourceOf = async (element) => {
+      const [filePath, line] = (element.getAttribute("data-at") ?? "").split(":");
+      return filePath ? { filePath, lineNumber: Number(line) } : null;
+    };
+  });
+  await page.mouse.move(...(await nearBottom(page)));
+  await toolbarIs(page, (bar) => bar?.shown, "the toolbar shows again");
+}
+
 test("the toolbar shows only while the pointer is near the bottom of the page, in the middle, and is gone when pi is", { skip }, async () => {
   const page = await marksPage();
   await page.mouse.move(200, 100);
@@ -1370,17 +1530,19 @@ test("the toolbar shows only while the pointer is near the bottom of the page, i
 
 test("one tool is on at a time, and is lit, wherever it was switched", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
   const first = await toolbar(page);
   assert.deepEqual(first.tools.slice(0, 4), ["status", "point", "inspect", "pencil"]);
   assert.equal(first.on, "point");
   assert.equal(first.lit, true);
   await tool(page, "inspect").click();
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   assert.equal(channel.tool, "inspect");
   await toolbarIs(page, (bar) => bar.on === "inspect" && bar.lit, "Inspect is on, and it is lit");
   // With Inspect on a click on the page keeps what is under it, but a click on the toolbar is the toolbar's.
   await tool(page, "point").click();
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   assert.equal(channel.tool, "point");
   await toolbarIs(page, (bar) => bar.on === "point" && bar.lit, "Point is on again");
   channel.point(true);
@@ -1390,8 +1552,10 @@ test("one tool is on at a time, and is lit, wherever it was switched", { skip },
 
 test("what is clicked with Inspect on stays kept when another tool is chosen: its box stays, pi is still told of it, and Escape lets go of it", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
   await tool(page, "inspect").click();
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   await page.mouse.click(...(await middle(page, "Welcome")));
   await page.mouse.click(...(await middle(page, "Two")));
   await saidPointed("h1 Welcome", "button Two");
@@ -1399,7 +1563,7 @@ test("what is clicked with Inspect on stays kept when another tool is chosen: it
   assert.equal(await page.evaluate(() => window.clicks ?? 0), 0);
   await page.mouse.move(...(await nearBottom(page)));
   await tool(page, "point").click();
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   assert.deepEqual(await locked(page), ["Welcome", "Two"]);
   assert.equal(await eventually(() => channel.pointed.length === 2), true);
   assert.match(channel.told(), /^Pointed at: <h1> "Welcome".*\nPointed at: <button> "Two"/);
@@ -1410,14 +1574,14 @@ test("what is clicked with Inspect on stays kept when another tool is chosen: it
   assert.equal(channel.pointed.length, 2);
   // The pencil keeps them too, and Inspect again has them still.
   channel.setTool("pencil");
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   assert.deepEqual(await locked(page), ["Welcome", "Two"]);
   assert.equal(await eventually(() => channel.pointed.length === 2), true);
   channel.setTool("inspect");
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   assert.deepEqual(await locked(page), ["Welcome", "Two"]);
   channel.setTool("point");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   assert.equal(await eventually(() => channel.pointed.length === 2), true);
   // Escape lets go of them, and does not end Talkman.
   await page.keyboard.press("Escape");
@@ -1429,19 +1593,21 @@ test("what is clicked with Inspect on stays kept when another tool is chosen: it
 
 test("what is locked while the key is held goes when it is let go, and what was kept before stays", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
   await tool(page, "inspect").click();
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   await page.mouse.click(...(await middle(page, "Welcome")));
   await saidPointed("h1 Welcome");
   await page.mouse.move(...(await nearBottom(page)));
   await tool(page, "point").click();
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   await page.keyboard.down("AltLeft");
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   await page.mouse.click(...(await middle(page, "Two")));
   await saidPointed("h1 Welcome", "button Two");
   await page.keyboard.up("AltLeft");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   assert.equal(await eventually(() => channel.pointed.length === 1), true);
   assert.deepEqual(await locked(page), ["Welcome"]);
   await page.close();
@@ -1476,6 +1642,58 @@ test("with Inspect already on, holding the key and letting it go changes nothing
   await page.close();
 });
 
+test("the key held and let go while pi cannot be reached leaves nothing stuck: Inspect chosen after shows what is under the pointer", { skip }, async () => {
+  const page = await keyPage("Two");
+  await page.route("**/tool", (route) => route.abort());
+  await page.keyboard.down("AltLeft");
+  await page.keyboard.up("AltLeft");
+  await page.waitForTimeout(250);
+  assert.equal(channel.tool, "point");
+  await page.unroute("**/tool");
+  channel.setTool("inspect");
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
+  await page.mouse.move(...(await middle(page, "Words")));
+  await boxIs(page, "Words");
+  await page.close();
+});
+
+test("the key let go when pi cannot be told: pi still says Inspect, and the page shows it as Inspect", { skip }, async () => {
+  const page = await keyPage("Two");
+  await page.keyboard.down("AltLeft");
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
+  await boxIs(page, "Two");
+  await page.route("**/tool", (route) => route.abort());
+  await page.keyboard.up("AltLeft");
+  await page.waitForTimeout(250);
+  assert.equal(channel.tool, "inspect");
+  await page.unroute("**/tool");
+  await page.mouse.move(...(await middle(page, "Words")));
+  await boxIs(page, "Words");
+  // It is Inspect as chosen: the key held and let go again changes nothing.
+  await page.keyboard.down("AltLeft");
+  await page.keyboard.up("AltLeft");
+  await page.waitForTimeout(250);
+  assert.equal(channel.tool, "inspect");
+  await page.close();
+});
+
+test("the key let go while pi is gone leaves nothing stuck: with pi back, Inspect chosen shows what is under the pointer", { skip }, async () => {
+  const page = await keyPage("Two");
+  await page.route("**/tool", (route) => route.abort());
+  await page.keyboard.down("AltLeft");
+  channel.close();
+  await page.waitForFunction(() => window.__talkman.state === null);
+  await page.keyboard.up("AltLeft");
+  await page.unroute("**/tool");
+  await channel.open(port);
+  await page.waitForFunction(() => window.__talkman.state, null, { timeout: 15_000 });
+  channel.setTool("inspect");
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
+  await page.mouse.move(...(await middle(page, "Words")));
+  await boxIs(page, "Words");
+  await page.close();
+});
+
 /** A page that counts the keys its own code is given. */
 async function shortcutPage() {
   const page = await marksPage();
@@ -1495,16 +1713,16 @@ test("a letter by itself chooses a tool, and the page's own code is not given it
     document.body.insertAdjacentHTML("beforeend", '<input id="field"><div id="rich" contenteditable="true">words</div>');
   });
   await page.keyboard.press("KeyI");
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   assert.equal(channel.tool, "inspect");
   assert.equal((await toolbar(page)).on, "inspect");
-  await page.keyboard.press("KeyP");
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.keyboard.press("KeyD");
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   assert.equal(channel.tool, "pencil");
   await page.keyboard.press("KeyV");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing && !window.__talkman.state?.pencil);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect" && window.__talkman.state?.tool !== "pencil");
   assert.equal(channel.tool, "point");
-  assert.equal((await page.evaluate(() => window.keys)).some((code) => ["KeyI", "KeyP", "KeyV"].includes(code)), false);
+  assert.equal((await page.evaluate(() => window.keys)).some((code) => ["KeyI", "KeyD", "KeyV"].includes(code)), false);
   // With Shift, Command or Control it is the page's own.
   await page.keyboard.press("Shift+KeyI");
   await page.keyboard.press("ControlOrMeta+KeyI");
@@ -1512,12 +1730,12 @@ test("a letter by itself chooses a tool, and the page's own code is not given it
   for (const field of ["#field", "#rich"]) {
     await page.focus(field);
     await page.keyboard.press("KeyI");
-    await page.keyboard.press("KeyP");
+    await page.keyboard.press("KeyD");
   }
   await page.waitForTimeout(200);
   assert.equal(channel.tool, "point");
-  assert.equal(await page.inputValue("#field"), "ip");
-  assert.deepEqual((await page.evaluate(() => window.keys)).filter((code) => code === "KeyI" || code === "KeyP"), ["KeyI", "KeyI", "KeyI", "KeyP", "KeyI", "KeyP"]);
+  assert.equal(await page.inputValue("#field"), "id");
+  assert.deepEqual((await page.evaluate(() => window.keys)).filter((code) => code === "KeyI" || code === "KeyD"), ["KeyI", "KeyI", "KeyI", "KeyD", "KeyI", "KeyD"]);
   await page.close();
 });
 
@@ -1541,7 +1759,7 @@ test("the key held and then V pressed: Point is on, and stays so when the key is
   const page = await pointingPage(true);
   await page.keyboard.down("AltLeft");
   await page.keyboard.press("KeyV");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   await page.keyboard.up("AltLeft");
   await page.waitForTimeout(250);
   assert.equal(channel.tool, "point");
@@ -1657,7 +1875,7 @@ test("the toolbar shows for a moment when a key changes the tool, so the pill is
   await page.keyboard.up("AltLeft");
   await toolbarIs(page, (bar) => !bar.shown, "gone");
   await page.keyboard.press("Alt+KeyV");
-  await page.waitForFunction(() => !window.__talkman.state?.pointing);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "inspect");
   await page.keyboard.down("AltLeft");
   await toolbarIs(page, (bar) => bar.shown && bar.on === "inspect", "it shows while the key is held from Point");
   await page.keyboard.up("AltLeft");
@@ -1666,6 +1884,8 @@ test("the toolbar shows for a moment when a key changes the tool, so the pill is
 
 test("each tool has a tip with its name and its keys", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
   channel.tell({ computer: "off", redo: true });
   const tips = await page.evaluate(() => {
     const bar = document.querySelector("talkman-overlay").shadowRoot.querySelector(".toolbar");
@@ -1677,7 +1897,7 @@ test("each tool has a tip with its name and its keys", { skip }, async () => {
   assert.deepEqual(tips, {
     point: ["Point", "V"],
     inspect: ["Inspect", "I"],
-    pencil: ["Pencil", "P"],
+    pencil: ["Draw", "D"],
     text: ["Text", "T"],
     comment: ["Comment", "C"],
     more: ["More", "."],
@@ -1713,6 +1933,84 @@ test("undo and redo are in the More panel, not on the toolbar: undo asks pi to t
   channel.tell({ redo: undefined });
   await page.waitForFunction(() => !window.__talkman.state?.redo);
   assert.equal(await canRedo(page), false);
+  await page.close();
+});
+
+/** Opens the More panel, which the pointer passing onto More may already have opened. */
+async function menuOpens(page) {
+  if ((await menu(page, "more")).open) return;
+  await tool(page, "more").click();
+  await page.waitForFunction(() => !document.querySelector("talkman-overlay").shadowRoot.querySelector('.menu[data-menu="more"]').hidden);
+}
+
+/** The More panel's Undo, Redo and Reset, as a designer meets them: in their order, by the name each is known by, and whether each can be pressed. */
+const acts = (page) =>
+  page.evaluate(() =>
+    [...document.querySelector("talkman-overlay").shadowRoot.querySelectorAll('.menu[data-menu="more"] .acts [role="menuitem"]')].map((item) => ({ item: item.dataset.item, name: item.getAttribute("aria-label"), on: !item.disabled, tip: item.querySelector(".side")?.textContent ?? null })),
+  );
+
+test("Reset is in the More panel, to the left of Undo and Redo: it can be pressed only when pi says there is a change to reset, asks pi to reset, and the panel stays open", { skip }, async () => {
+  const page = await toolbarPage();
+  const now = await acts(page);
+  assert.deepEqual(now.map(({ item, name, on }) => [item, name, on]), [["reset", "Reset", false], ["undo", "Undo", true], ["redo", "Redo", false]]);
+  // Each has its tip: Undo and Redo with their keys, Reset with what it does.
+  assert.match(now[0].tip, /every change/);
+  assert.match(now[1].tip, /^Undo .*Z$/);
+  assert.match(now[2].tip, /^Redo .*Z$/);
+  await menuOpens(page);
+  // Pressed while there is nothing to reset, it asks nothing.
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="reset"]').click({ force: true });
+  await page.waitForTimeout(150);
+  assert.deepEqual(heard.filter((said) => said.type !== "hello"), []);
+  channel.tell({ reset: true });
+  await page.waitForFunction(() => window.__talkman.state?.reset === true);
+  assert.equal((await acts(page))[0].on, true);
+  await fromMore(page, "reset");
+  await page.waitForTimeout(150);
+  assert.deepEqual(heard.filter((said) => said.type !== "hello"), [{ type: "reset" }]);
+  // The panel stays open, as it does after Undo: one Undo brings it all back.
+  assert.equal((await menu(page, "more")).open, true);
+  channel.tell({ reset: undefined });
+  await page.waitForFunction(() => !window.__talkman.state?.reset);
+  assert.equal((await acts(page))[0].on, false);
+  await page.close();
+});
+
+test("Reset, Undo and Redo sit side by side within the More panel in every theme and shade, whole and in order, wherever the toolbar is", { skip }, async () => {
+  const page = await toolbarPage();
+  for (const [theme, shade] of [["graphite", "light"], ["graphite", "dark"], ["humanist", "light"], ["cyanic", "dark"]]) {
+    for (const place of ["b", "l", "t"]) {
+      await page.evaluate(([theme, shade, place]) => {
+        localStorage.setItem("__talkman_theme", theme);
+        localStorage.setItem("__talkman_shade", shade);
+        localStorage.setItem("__talkman_place", place);
+      }, [theme, shade, place]);
+      await page.reload();
+      await page.waitForFunction(() => window.__talkman?.state);
+      channel.tell({ reset: true, redo: true });
+      await page.waitForFunction(() => window.__talkman.state?.reset === true);
+      await page.mouse.move(...(place === "l" ? [10, 300] : place === "t" ? [640, 10] : await nearBottom(page)));
+      await tool(page, "more").hover();
+      await menuOpens(page);
+      const laid = await ofBar(page, (bar) => {
+        const panel = bar.querySelector('.menu[data-menu="more"]').getBoundingClientRect();
+        const items = [...bar.querySelectorAll('.menu[data-menu="more"] .acts [role="menuitem"]')];
+        return {
+          order: items.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map((item) => item.dataset.item),
+          inside: items.every((item) => {
+            const box = item.getBoundingClientRect();
+            return box.left >= panel.left && box.right <= panel.right && box.top >= panel.top && box.bottom <= panel.bottom && box.left >= 0 && box.right <= innerWidth;
+          }),
+          oneRow: new Set(items.map((item) => Math.round(item.getBoundingClientRect().top))).size === 1,
+          whole: items.every((item) => item.scrollWidth <= item.clientWidth),
+          words: items[0].textContent.startsWith("Reset"),
+        };
+      });
+      assert.deepEqual(laid, { order: ["reset", "undo", "redo"], inside: true, oneRow: true, whole: true, words: true }, `${theme} ${shade} at ${place}`);
+      await page.keyboard.press("Escape");
+    }
+  }
+  await page.evaluate(() => ["__talkman_theme", "__talkman_shade", "__talkman_place"].forEach((key) => localStorage.removeItem(key)));
   await page.close();
 });
 
@@ -1752,6 +2050,9 @@ const menu = (page, name) =>
 
 test("the toolbar's look: corners of 12 and 8, a hairline of shadow in place of a border, and the tool that is on drawn filled", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
+  await keepHumanist(page);
   const look = await ofBar(page, (bar) => {
     const of = (name) => bar.querySelector(`[data-tool="${name}"]`);
     const filled = (name) => getComputedStyle(of(name).querySelector(".fills")).fill !== "none";
@@ -1766,14 +2067,16 @@ test("the toolbar's look: corners of 12 and 8, a hairline of shadow in place of 
   assert.match(look.shadow, /0px 0px 0px 1px/);
   assert.deepEqual([look.point, look.inspect, look.pencil], [true, false, false]);
   await tool(page, "pencil").click();
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   assert.deepEqual(await ofBar(page, (bar) => ["point", "pencil"].map((name) => getComputedStyle(bar.querySelector(`[data-tool="${name}"] .fills`)).fill !== "none")), [false, true]);
   await page.close();
 });
 
 test("Comment is the fifth tool of the switch, with C, and its icon is filled while it is on", { skip }, async () => {
   const page = await toolbarPage();
-  // It begins off the toolbar, in the More panel.
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
+  // Kept off the toolbar, it is in the More panel.
   assert.deepEqual((await toolbar(page)).tools.slice(0, 6), ["status", "point", "inspect", "pencil", "text", "more"]);
   await pinned(page, "comment");
   assert.deepEqual((await toolbar(page)).tools.slice(0, 7), ["status", "point", "inspect", "pencil", "text", "comment", "more"]);
@@ -1818,7 +2121,7 @@ async function commentPage() {
   const page = await toolbarPage();
   await pinned(page, "comment");
   await tool(page, "comment").click();
-  await page.waitForFunction(() => window.__talkman.state?.comment === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "comment");
   await page.mouse.move(200, 100);
   await page.evaluate(() => {
     window.clicks = 0;
@@ -1847,7 +2150,7 @@ test("with Comment on a click leaves a comment to type at once; Enter leaves it 
   await page.keyboard.type("too loud");
   await page.keyboard.press("Enter");
   channel.setTool("point");
-  await page.waitForFunction(() => !window.__talkman.state?.comment);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "comment");
   now = await commentsAre(page, (now) => !now.card, "closed");
   assert.deepEqual([now.pins, now.all], [["1", "2"], "Send all 2"]);
   // A pin opens its thread, and what is typed there is added to it.
@@ -1933,11 +2236,14 @@ test("a comment with nothing typed is not left, one can be deleted, and pi not t
   await page.close();
 });
 
-test("More opens a panel of all the tools: one chosen there is the tool, and a tool unpinned leaves the toolbar until it is pinned again", { skip }, async () => {
+test("More opens a panel of all the tools: one chosen there is the tool, and a tool unpinned leaves the toolbar once it is no longer on, until it is pinned again", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
+  await keepHumanist(page);
   assert.equal((await menu(page, "more")).open, false);
   await tool(page, "more").click();
-  assert.deepEqual(await menu(page, "more"), { open: true, items: ["undo", "redo", "point*", "inspect", "pencil", "text", "comment", "theme"] });
+  assert.deepEqual(await menu(page, "more"), { open: true, items: ["reset", "undo", "redo", "point*", "inspect", "pencil", "text", "comment", "dials", "theme"] });
   // Each tool has its icon. Its keys are in a tip out to the left of its row, which shows while the pointer is on the row.
   assert.deepEqual(await ofBar(page, (bar) => [bar.querySelectorAll('.menu[data-menu="more"] .row:not(.theme) > [data-item] svg').length, bar.querySelectorAll('.menu[data-menu="more"] [data-item] kbd').length]), [5, 0]);
   const side = (name) => ofBar(page, `(bar) => {
@@ -1945,36 +2251,37 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
     const tip = (item.closest(".row") ?? item).querySelector(".side");
     return { keys: tip.textContent, shows: getComputedStyle(tip).opacity === "1", left: tip.getBoundingClientRect().right <= bar.querySelector('.menu[data-menu="more"]').getBoundingClientRect().left };
   }`);
-  assert.deepEqual(await side("pencil"), { keys: "P", shows: false, left: true });
+  assert.deepEqual(await side("pencil"), { keys: "D", shows: false, left: true });
   await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="pencil"]').hover();
   await page.waitForTimeout(250);
-  assert.deepEqual(await side("pencil"), { keys: "P", shows: true, left: true });
+  assert.deepEqual(await side("pencil"), { keys: "D", shows: true, left: true });
   assert.match((await side("undo")).keys, /Z$/);
   await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="pencil"]').click();
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   assert.equal((await menu(page, "more")).open, false);
   // The tool that is on is lit in the panel as the microphone is: light blue, with its icon filled. Chosen again there, it is off, and the tool is Point.
   await tool(page, "more").click();
-  assert.deepEqual((await menu(page, "more")).items, ["undo", "redo", "point", "inspect", "pencil*", "text", "comment", "theme"]);
+  assert.deepEqual((await menu(page, "more")).items, ["reset", "undo", "redo", "point", "inspect", "pencil*", "text", "comment", "dials", "theme"]);
   assert.deepEqual(await ofBar(page, (bar) => {
     const row = bar.querySelector('.menu [data-item="pencil"]').closest(".row");
     return [getComputedStyle(row).backgroundColor, getComputedStyle(row.querySelector(".fills")).fill !== "none", getComputedStyle(bar.querySelector('.menu [data-item="text"]').closest(".row")).backgroundColor];
   }), ["rgba(59, 130, 246, 0.15)", true, "rgba(0, 0, 0, 0)"]);
   await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="pencil"]').click();
-  await page.waitForFunction(() => !window.__talkman.state?.pencil);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "pencil");
   assert.equal(channel.tool, "point");
   await fromMore(page, "pencil");
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
-  // Unpinned, the pencil is no longer on the toolbar, and the pill is behind nothing while it is the tool.
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
+  // Unpinned while it is the tool, the pencil stays on the toolbar, drawn as the one on, until another tool is.
   await tool(page, "more").click();
   await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="pencil"]').click();
-  await toolbarIs(page, (now) => !now.tools.includes("pencil"), "the pencil has left the toolbar");
-  // More is lit in its place, so that it is seen where the tool that is on is.
-  assert.deepEqual(await ofBar(page, (bar) => [getComputedStyle(bar.querySelector('[data-tool="more"]')).backgroundColor, getComputedStyle(bar.querySelector('[data-tool="more"]')).color]), ["rgba(59, 130, 246, 0.15)", "rgb(29, 78, 216)"]);
   assert.equal(await ofBar(page, (bar) => bar.querySelector('.menu [data-pin="pencil"]').getAttribute("aria-pressed")), "false");
+  await toolbarIs(page, (now) => now.on === "pencil" && now.lit && now.tools.includes("pencil"), "the pencil stays while it is on");
   // A click away closes the panel, and the page is not given the click.
   await page.mouse.click(200, 100);
   assert.equal((await menu(page, "more")).open, false);
+  await page.mouse.move(...(await nearBottom(page)));
+  await tool(page, "point").click();
+  await toolbarIs(page, (now) => now.on === "point" && !now.tools.includes("pencil"), "the pencil has left the toolbar");
   // It is kept when the page is loaded again.
   await page.reload();
   await page.mouse.move(...(await nearBottom(page)));
@@ -1987,25 +2294,204 @@ test("More opens a panel of all the tools: one chosen there is the tool, and a t
   await page.close();
 });
 
-test("on a page that has kept nothing, Comment is off the toolbar and the other tools are on it", { skip }, async () => {
+test("on a page that has kept nothing, Point is the only tool on the toolbar and the others are in More until pinned", { skip }, async () => {
   const page = await toolbarPage();
   await page.evaluate(() => localStorage.removeItem("__talkman_unpinned"));
   await page.reload();
   await page.mouse.move(...(await nearBottom(page)));
   const bar = await toolbarIs(page, (now) => now?.shown, "the toolbar shows");
-  assert.deepEqual(bar.tools.filter((name) => name !== "voicemenu" && name !== "voice"), ["status", "point", "inspect", "pencil", "text", "more", "end"]);
-  // It is still in the More panel, with a pin that puts it on the toolbar, and that is kept.
+  assert.deepEqual(bar.tools.filter((name) => name !== "voicemenu" && name !== "voice"), ["status", "point", "more", "end"]);
+  assert.equal(await ofBar(page, (bar) => bar.querySelector(".tools").classList.contains("one")), true);
+  // They are in the More panel, each with a pin that puts it on the toolbar, and that is kept.
   await tool(page, "more").click();
+  assert.deepEqual(await ofBar(page, (bar) => [...bar.querySelectorAll(".menu [data-pin]")].map((pin) => pin.dataset.pin + (pin.getAttribute("aria-pressed") === "true" ? "*" : ""))), ["point*", "inspect", "pencil", "text", "comment"]);
   await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="comment"]').click();
   await toolbarIs(page, (now) => now.tools.includes("comment"), "Comment pinned");
-  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("__talkman_unpinned"))), []);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("__talkman_unpinned")).sort()), ["inspect", "pencil", "text"]);
   await page.reload();
   await page.mouse.move(...(await nearBottom(page)));
-  await toolbarIs(page, (now) => now?.shown && now.tools.includes("comment"), "kept through a reload");
+  const kept = await toolbarIs(page, (now) => now?.shown, "the toolbar shows after a reload");
+  assert.deepEqual(kept.tools.slice(0, 4), ["status", "point", "comment", "more"]);
   await page.close();
 });
 
-test("the arrow beside the microphone is as tall as the microphone, in both looks, and as wide where the toolbar stands upright", { skip }, async () => {
+test("a page that kept its pins keeps exactly them: all five, or none at all, and then the tool that is on shows by itself, Point too", { skip }, async () => {
+  const page = await toolbarPage();
+  await keepPins(page, []);
+  assert.deepEqual((await toolbar(page)).tools.slice(0, 7), ["status", "point", "inspect", "pencil", "text", "comment", "more"]);
+  // With Point unpinned too, it still shows while it is the tool, by itself, as any tool that is on does.
+  await keepPins(page, ["point", "inspect", "pencil", "text", "comment"]);
+  let bar = await toolbar(page);
+  assert.equal(bar.on, "point");
+  assert.deepEqual(bar.tools.slice(0, 3), ["status", "point", "more"]);
+  assert.deepEqual(await ofBar(page, (bar) => [bar.querySelector(".tools").hidden, bar.querySelector(".tools").classList.contains("one")]), [false, true]);
+  // A tool turned on shows by itself, drawn as the one on, until it is off again.
+  await page.mouse.move(200, 100);
+  await page.keyboard.press("KeyD");
+  bar = await toolbarIs(page, (now) => now.on === "pencil" && now.tools.includes("pencil"), "the pencil shows while it is on");
+  assert.equal(bar.lit, true);
+  assert.deepEqual(bar.tools.slice(0, 3), ["status", "pencil", "more"]);
+  assert.deepEqual(await ofBar(page, (bar) => [bar.querySelector(".tools").hidden, bar.querySelector(".tools").classList.contains("one")]), [false, true]);
+  await page.keyboard.press("KeyV");
+  bar = await toolbarIs(page, (now) => now.on === "point" && !now.tools.includes("pencil") && now.tools.includes("point"), "the pencil leaves, and Point shows in its stead");
+  assert.deepEqual(bar.tools.slice(0, 3), ["status", "point", "more"]);
+  await page.close();
+});
+
+test("the tool that is on shows on the toolbar even when it is not pinned, drawn as the one on, and More is not lit for it; it leaves when another is chosen", { skip }, async () => {
+  const page = await toolbarPage();
+  const moreLook = () => ofBar(page, (bar) => {
+    const more = bar.querySelector('[data-tool="more"]');
+    return [more.classList.contains("lit"), getComputedStyle(more).backgroundColor, getComputedStyle(more).color];
+  });
+  await page.mouse.move(200, 100);
+  await page.mouse.move(...(await nearBottom(page)));
+  await toolbarIs(page, (now) => now?.shown, "the toolbar shows");
+  const unlit = await moreLook();
+  await fromMore(page, "pencil");
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
+  const bar = await toolbarIs(page, (now) => now.tools.includes("pencil"), "the pencil shows while it is on");
+  // In its own place among the tools, drawn as the one on.
+  assert.deepEqual(bar.tools.slice(0, 4), ["status", "point", "pencil", "more"]);
+  assert.equal(bar.on, "pencil");
+  assert.equal(bar.lit, true);
+  assert.equal(await ofBar(page, (bar) => bar.querySelector(".tools").classList.contains("one")), false);
+  // More is drawn as it always is, with the pointer away from it.
+  await page.mouse.move(...(await nearBottom(page)));
+  await page.waitForTimeout(400);
+  assert.deepEqual(await moreLook(), unlit);
+  // Its pin in the panel still says it is not pinned.
+  assert.equal(await ofBar(page, (bar) => bar.querySelector('.menu [data-pin="pencil"]').getAttribute("aria-pressed")), "false");
+  // Another tool chosen, it leaves the toolbar again.
+  await tool(page, "point").click();
+  await toolbarIs(page, (now) => now.on === "point" && !now.tools.includes("pencil"), "the pencil has left the toolbar");
+  // A tool turned on by its key shows too, and pinned while it is on it stays when it is off.
+  await page.mouse.move(200, 100);
+  await page.keyboard.press("KeyT");
+  await toolbarIs(page, (now) => now.on === "text" && now.tools.includes("text"), "Text shows while it is on");
+  await page.mouse.move(...(await nearBottom(page)));
+  await tool(page, "more").click();
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-pin="text"]').click();
+  assert.equal(await ofBar(page, (bar) => bar.querySelector('.menu [data-pin="text"]').getAttribute("aria-pressed")), "true");
+  await page.keyboard.press("Period");
+  await page.mouse.move(200, 100);
+  await page.keyboard.press("KeyV");
+  await page.mouse.move(...(await nearBottom(page)));
+  await toolbarIs(page, (now) => now.on === "point" && now.tools.includes("text"), "Text pinned stays");
+  // Nothing is lit any more for a tool that is in the panel.
+  assert.equal(await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector("style").textContent.includes(".lit")), false);
+  await page.close();
+});
+
+/** Waits for the More panel to be open, or not. */
+async function moreIs(page, open, what, ms = 1000) {
+  const until = Date.now() + ms;
+  while ((await menu(page, "more")).open !== open && Date.now() < until) await page.waitForTimeout(20);
+  assert.equal((await menu(page, "more")).open, open, what);
+}
+
+/** Where the middle of something of the toolbar's is. */
+const middleOf = (page, selector) =>
+  ofBar(page, `(bar) => {
+    const box = bar.querySelector('${selector}').getBoundingClientRect();
+    return [box.left + box.width / 2, box.top + box.height / 2];
+  }`);
+
+/** Checks that More opens under the pointer and stays open across to its panel and the Theme menu, and closes a moment after the pointer is gone. */
+async function hoverMore(page, where) {
+  await page.mouse.move(...(await middleOf(page, '[data-tool="more"]')), { steps: 4 });
+  await moreIs(page, true, `${where}: More opens with the pointer on it`);
+  // Across the gap to the panel, and into it, it stays open.
+  await page.mouse.move(...(await middleOf(page, '.menu[data-menu="more"] [data-item="pencil"]')), { steps: 12 });
+  await page.waitForTimeout(400);
+  assert.equal((await menu(page, "more")).open, true, `${where}: open over the panel`);
+  // And over Theme, and across into the menu beside it.
+  await page.mouse.move(...(await middleOf(page, '.menu [data-item="theme"]')), { steps: 6 });
+  await page.waitForTimeout(100);
+  await page.mouse.move(...(await middleOf(page, '.menu .sub [data-item="dark"]')), { steps: 8 });
+  await page.waitForTimeout(400);
+  assert.equal((await menu(page, "more")).open, true, `${where}: open over the Theme menu`);
+  // Back over the button it is still open.
+  await page.mouse.move(...(await middleOf(page, '[data-tool="more"]')), { steps: 12 });
+  await page.waitForTimeout(400);
+  assert.equal((await menu(page, "more")).open, true, `${where}: open back over More`);
+  // Away from it all, it stays for a moment, and then is closed.
+  const [x, y] = await middleOf(page, '[data-tool="end"]');
+  await page.mouse.move(x, y);
+  await page.waitForTimeout(60);
+  assert.equal((await menu(page, "more")).open, true, `${where}: not closed at once`);
+  await page.waitForTimeout(400);
+  assert.equal((await menu(page, "more")).open, false, `${where}: closed a moment after the pointer left`);
+}
+
+test("More opens with the pointer on it, stays open across to its panel and its Theme menu, and closes a moment after the pointer leaves, wherever the toolbar is", { skip }, async () => {
+  const page = await toolbarPage();
+  assert.equal((await menu(page, "more")).open, false);
+  await hoverMore(page, "at the bottom");
+  for (const place of ["l", "t", "r", "br", "tl"]) {
+    await page.evaluate((to) => localStorage.setItem("__talkman_place", to), place);
+    await page.reload();
+    await page.waitForFunction(() => window.__talkman?.state);
+    const [x, y] = await page.evaluate((to) => [to.includes("l") ? 20 : to.includes("r") ? innerWidth - 20 : innerWidth / 2, to === "l" || to === "r" ? innerHeight / 2 : to.includes("t") ? 20 : innerHeight - 20], place);
+    await page.mouse.move(x, y);
+    // In a corner it is one button until the pointer is on it.
+    if (place.length === 2) await page.mouse.move(...(await middleOf(page, '[data-tool="end"]')));
+    await toolbarIs(page, (bar) => bar?.shown && bar.place === place && bar.tools.includes("more"), `the toolbar shows at ${place}`);
+    await hoverMore(page, `at ${place}`);
+  }
+  await page.close();
+});
+
+test("a click on More keeps its panel open after the pointer leaves, and another closes it; a touch does not open it by passing over it", { skip }, async () => {
+  const page = await toolbarPage();
+  await tool(page, "more").click();
+  assert.equal((await menu(page, "more")).open, true);
+  await page.mouse.move(...(await middleOf(page, '[data-tool="end"]')));
+  await page.waitForTimeout(500);
+  assert.equal((await menu(page, "more")).open, true, "clicked open, it stays");
+  await tool(page, "more").click();
+  assert.equal((await menu(page, "more")).open, false, "a second click closes it");
+  await page.waitForTimeout(400);
+  assert.equal((await menu(page, "more")).open, false, "and it stays closed with the pointer still on More");
+  // Opened by hover, a tool chosen in it closes it.
+  await page.mouse.move(...(await middleOf(page, '[data-tool="end"]')));
+  await page.mouse.move(...(await middleOf(page, '[data-tool="more"]')));
+  await moreIs(page, true, "opened again by hover");
+  await page.mouse.move(...(await middleOf(page, '.menu[data-menu="more"] [data-item="inspect"]')), { steps: 8 });
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
+  assert.equal((await menu(page, "more")).open, false, "a tool chosen closes it");
+  await tool(page, "point").click();
+  // A touch or a pen passing over it does not open it; a tap does.
+  await page.mouse.move(...(await middleOf(page, '[data-tool="end"]')));
+  await page.waitForTimeout(400);
+  await ofBar(page, (bar) => bar.querySelector('[data-tool="more"]').dispatchEvent(new PointerEvent("pointerenter", { pointerType: "touch" })));
+  await page.waitForTimeout(100);
+  assert.equal((await menu(page, "more")).open, false, "a touch passing over does not open it");
+  await ofBar(page, (bar) => bar.querySelector('[data-tool="more"]').click());
+  assert.equal((await menu(page, "more")).open, true, "a tap opens it");
+  await ofBar(page, (bar) => bar.querySelector('[data-tool="more"]').click());
+  assert.equal((await menu(page, "more")).open, false, "and another closes it");
+  // With the status panel open, passing over More does not close it: More then opens with a click.
+  await tool(page, "status").click();
+  await page.waitForFunction(() => !document.querySelector("talkman-overlay").shadowRoot.querySelector(".panel").hidden);
+  await page.mouse.move(...(await middleOf(page, '[data-tool="more"]')), { steps: 4 });
+  await page.waitForTimeout(300);
+  assert.deepEqual([(await menu(page, "more")).open, await ofBar(page, (bar) => bar.querySelector(".panel").hidden)], [false, false], "the status panel stays open");
+  await tool(page, "more").click();
+  assert.deepEqual([(await menu(page, "more")).open, await ofBar(page, (bar) => bar.querySelector(".panel").hidden)], [true, true], "a click opens More in its place");
+  await page.keyboard.press("Escape");
+  // The microphone's arrow still opens only with a click.
+  channel.tell({ hearing: undefined, computer: "off", mics: [{ id: "a", name: "Built-in" }], mic: "a" });
+  await page.waitForFunction(() => window.__talkman.state?.mics?.length === 1);
+  await page.mouse.move(...(await middleOf(page, '[data-tool="voicemenu"]')), { steps: 4 });
+  await page.waitForTimeout(300);
+  assert.equal((await menu(page, "voice")).open, false, "the microphone's arrow does not open by hover");
+  await page.close();
+});
+
+test("the arrow beside the microphone is as tall as the microphone, in each look, and as wide where the toolbar stands upright", { skip }, async () => {
   const page = await toolbarPage();
   channel.tell({ hearing: undefined, computer: "off", mics: [{ id: "a", name: "Built-in" }], mic: "a" });
   await page.waitForFunction(() => window.__talkman.state?.mics?.length === 1);
@@ -2014,8 +2500,8 @@ test("the arrow beside the microphone is as tall as the microphone, in both look
     const [arrow, mic] = [box("voicemenu"), box("voice")];
     return { arrow: [arrow.width, arrow.height, arrow.top, arrow.left], mic: [mic.width, mic.height, mic.top, mic.left] };
   });
-  for (const theme of ["plain", "cyanic"]) {
-    await ofBar(page, `(bar) => { if ("${theme}" === "cyanic") bar.dataset.theme = "cyanic"; else delete bar.dataset.theme; }`);
+  for (const theme of ["plain", "cyanic", "graphite"]) {
+    await ofBar(page, `(bar) => { if ("${theme}" === "plain") delete bar.dataset.theme; else bar.dataset.theme = "${theme}"; }`);
     const flat = await sizes();
     assert.ok(flat.mic[1] > 20, "the microphone has a height to compare with");
     assert.equal(flat.arrow[1], flat.mic[1], `${theme}: as tall`);
@@ -2032,6 +2518,7 @@ test("the arrow beside the microphone is as tall as the microphone, in both look
 
 test("the microphone is filled and blue while pi listens and a plain outline while it does not; its arrow opens the microphones there are and whether the computer is heard", { skip }, async () => {
   const page = await toolbarPage();
+  await keepHumanist(page);
   channel.tell({ hearing: undefined, computer: "off", mics: [{ id: "a", name: "Built-in" }, { id: "b", name: "Desk" }], mic: "a" });
   await page.waitForFunction(() => window.__talkman.state?.mics?.length === 2);
   const look = () => ofBar(page, (bar) => {
@@ -2039,7 +2526,7 @@ test("the microphone is filled and blue while pi listens and a plain outline whi
     return { back: getComputedStyle(button).backgroundColor, filled: getComputedStyle(button.querySelector(".fills")).fill !== "none", struck: Boolean(button.querySelector(".struck")), pressed: button.getAttribute("aria-pressed"), pulses: getComputedStyle(button.querySelector("svg")).animationName !== "none" };
   });
   let now = await look();
-  assert.match(now.back, /rgba\(59, 130, 246, 0\.15\)|oklch\(.* \/ 0\.15\)/);
+  assert.match(now.back, /rgba\(59, 130, 246, 0\.15\)/);
   assert.deepEqual([now.filled, now.struck, now.pressed, now.pulses], [true, false, "false", true]);
   // The computer has no button of its own any more.
   assert.equal((await toolbar(page)).tools.includes("computer"), false);
@@ -2099,6 +2586,7 @@ test("the status panel's last line is typed on: Enter asks pi what was typed, Sh
 
 test("a ring close around the light says how much of the model's limit is used: nothing until pi says, green as it fills, and red when little is left", { skip }, async () => {
   const page = await toolbarPage();
+  await keepHumanist(page);
   const ring = () => ofBar(page, (bar) => {
     const box = bar.querySelector(".status .ring");
     const used = box.querySelector(".used");
@@ -2153,6 +2641,8 @@ test("Theme, last in the More panel, opens a menu beside it: the look of the too
     };
   });
   const pick = (item) => page.locator("talkman-overlay").locator(`.menu .sub [data-item="${item}"]`).click();
+  // A page that kept Humanist and no shade, as every page did before Graphite, goes on as the system is, and looks as it did.
+  await keepHumanist(page);
   const plain = await look();
   assert.deepEqual([plain.theme, plain.shade, plain.radius, plain.gel, plain.back], ["humanist", "system", "12px", false, "rgba(255, 255, 255, 0.9)"]);
   await tool(page, "more").click();
@@ -2160,10 +2650,10 @@ test("Theme, last in the More panel, opens a menu beside it: the look of the too
   assert.deepEqual([now.last, now.icon, now.says, now.open], [true, true, "ThemeHumanist", false]);
   await page.locator("talkman-overlay").locator('.menu [data-item="theme"]').hover();
   now = await sub();
-  assert.deepEqual([now.open, now.inside, now.beside, now.items], [true, true, true, ["humanist*", "cyanic", "system*", "light", "dark"]]);
+  assert.deepEqual([now.open, now.inside, now.beside, now.items], [true, true, true, ["graphite", "humanist*", "cyanic", "system*", "light", "dark"]]);
   await pick("cyanic");
   now = await sub();
-  assert.deepEqual([now.says, now.items], ["ThemeCyanic", ["humanist", "cyanic*", "system*", "light", "dark"]]);
+  assert.deepEqual([now.says, now.items], ["ThemeCyanic", ["graphite", "humanist", "cyanic*", "system*", "light", "dark"]]);
   const cyanic = await look();
   assert.deepEqual([cyanic.theme, cyanic.radius, cyanic.gel], ["cyanic", "9999px", true]);
   // Dark, whatever the page is: the plain toolbar is then the dark one.
@@ -2196,8 +2686,99 @@ test("Theme, last in the More panel, opens a menu beside it: the look of the too
   await page.close();
 });
 
-test("the status panel is light where the page is, and dark where it is dark", { skip }, async () => {
+test("a page that has kept nothing gets Graphite, dark: DialKit's own panel, menus, controls and icons, light where it is chosen, and kept once chosen", { skip }, async () => {
   const page = await toolbarPage();
+  // Dark whatever the system is, as DialKit is.
+  await page.emulateMedia({ colorScheme: "light" });
+  channel.tell({ computer: "off", mics: [{ id: "a", name: "Built-in" }], mic: "a" });
+  await page.waitForFunction(() => window.__talkman.state?.mics?.length === 1);
+  const look = () => ofBar(page, (bar) => {
+    const style = (element) => getComputedStyle(element);
+    const of = (selector) => bar.querySelector(selector);
+    const more = of('.menu[data-menu="more"]');
+    return {
+      theme: bar.dataset.theme, shade: bar.dataset.shade,
+      bar: [style(bar).backgroundColor, style(bar).borderRadius, style(bar).borderTopWidth, style(bar).backdropFilter, style(bar).boxShadow, style(bar).fontFamily, style(bar).fontSize],
+      // The tool that is on is DialKit's chosen option: a quiet fill and the strongest text, no colour.
+      on: [style(of('.tools [aria-checked="true"]')).backgroundColor, style(of('.tools [aria-checked="true"]')).color],
+      // A tool that is not on has DialKit's one solid icon colour, and its strokes are DialKit's 1.25 at 16px.
+      off: [style(of('[data-tool="inspect"]')).color, style(of('[data-tool="inspect"] svg')).strokeWidth, style(of('[data-tool="inspect"]')).borderRadius],
+      lit: style(of('[data-tool="voice"]')).backgroundColor,
+      end: style(of('[data-tool="end"]')).backgroundColor,
+      menu: [style(more).backgroundColor, style(more).borderRadius, style(more).padding],
+      row: [style(more.querySelector(".row")).minHeight, style(more.querySelector(".row")).borderRadius],
+      // DialKit's check, and its line icons heavier (1.5 at 16px).
+      tick: [style(of(".sub .tick path")).d, style(of(".sub .tick")).strokeWidth, style(of(".chevron")).strokeWidth],
+      sub: style(of(".menu .sub")).backgroundColor,
+      switch: [style(of(".menu .switch")).backgroundColor, style(of(".menu .switch i")).backgroundColor, style(of(".menu .switch")).borderRadius],
+      panel: [style(of(".panel")).backgroundColor, style(of(".panel")).borderRadius, style(of(".panel")).borderTopColor],
+    };
+  });
+  const dark = await look();
+  assert.deepEqual([dark.theme, dark.shade], ["graphite", "dark"]);
+  assert.deepEqual(dark.bar, ["rgb(32, 32, 33)", "14px", "0px", "blur(20px)", "rgba(255, 255, 255, 0.106) 0px 0px 0px 1px inset, rgba(0, 0, 0, 0.25) 0px 4px 16px 0px", "system-ui, sans-serif", "13px"]);
+  assert.deepEqual(dark.on, ["rgba(255, 255, 255, 0.11)", "rgb(247, 247, 247)"]);
+  assert.deepEqual(dark.off, ["rgb(217, 217, 217)", "1.875px", "8px"]);
+  assert.equal(dark.lit, "rgba(255, 255, 255, 0.11)");
+  assert.equal(dark.end, "rgba(255, 255, 255, 0.055)");
+  assert.deepEqual(dark.menu, ["rgb(32, 32, 33)", "15px", "6px"]);
+  assert.deepEqual(dark.row, ["36px", "8px"]);
+  assert.deepEqual(dark.tick, ['path("M 4.5 12.75 L 9.75 18 L 19.5 6.75")', "2.25px", "2.25px"]);
+  assert.equal(dark.sub, "rgb(32, 32, 33)");
+  assert.deepEqual(dark.switch, ["rgba(255, 255, 255, 0.11)", "rgb(247, 247, 247)", "10px"]);
+  assert.deepEqual(dark.panel, ["rgb(32, 32, 33)", "14px", "rgba(255, 255, 255, 0.106)"]);
+  // The Theme menu lists Graphite first, and says it is the one.
+  await tool(page, "more").click();
+  await page.locator("talkman-overlay").locator('.menu [data-item="theme"]').hover();
+  const items = () => ofBar(page, (bar) => [...bar.querySelectorAll(".menu .sub [role=menuitemradio]")].map((item) => item.dataset.item + (item.getAttribute("aria-checked") === "true" ? "*" : "")));
+  assert.deepEqual(await items(), ["graphite*", "humanist", "cyanic", "system", "light", "dark*"]);
+  assert.equal(await ofBar(page, (bar) => bar.querySelector('.menu [data-item="theme"]').textContent), "ThemeGraphite");
+  // Light: DialKit's light tokens.
+  await page.locator("talkman-overlay").locator('.menu .sub [data-item="light"]').click();
+  // Its controls ease from one colour to the next, as DialKit's do.
+  await page.waitForTimeout(300);
+  const light = await look();
+  assert.deepEqual(light.bar.slice(0, 5), ["rgb(240, 240, 241)", "14px", "0px", "blur(20px)", "rgba(0, 0, 0, 0.1) 0px 0px 0px 1px inset, rgba(0, 0, 0, 0.06) 0px 2px 10px 0px"]);
+  assert.deepEqual(light.on, ["rgba(0, 0, 0, 0.12)", "rgba(0, 0, 0, 0.9)"]);
+  assert.equal(light.off[0], "rgb(38, 38, 38)");
+  assert.equal(light.menu[0], "rgb(240, 240, 241)");
+  assert.equal(light.panel[0], "rgb(240, 240, 241)");
+  // Kept, both.
+  await page.reload();
+  await page.mouse.move(...(await nearBottom(page)));
+  await toolbarIs(page, (bar) => bar?.shown, "there again");
+  assert.deepEqual(await ofBar(page, (bar) => [bar.dataset.theme, bar.dataset.shade]), ["graphite", "light"]);
+  // Humanist chosen from here looks as it always did, its icons as they were drawn; and a shade that was never chosen is kept with it, so a reload does not change it.
+  await page.evaluate(() => localStorage.removeItem("__talkman_shade"));
+  await page.reload();
+  await page.mouse.move(...(await nearBottom(page)));
+  await toolbarIs(page, (bar) => bar?.shown, "there again");
+  assert.deepEqual(await ofBar(page, (bar) => [bar.dataset.theme, bar.dataset.shade]), ["graphite", "system"]);
+  await tool(page, "more").click();
+  await page.locator("talkman-overlay").locator('.menu [data-item="theme"]').hover();
+  await page.locator("talkman-overlay").locator('.menu .sub [data-item="humanist"]').click();
+  const humanist = await ofBar(page, (bar) => {
+    const style = (element) => getComputedStyle(element);
+    return [style(bar).backgroundColor, style(bar).borderRadius, style(bar).backdropFilter, style(bar.querySelector('.tools [aria-checked="true"]')).backgroundColor, style(bar.querySelector(".sub .tick path")).d, style(bar.querySelector('[data-tool="inspect"] svg')).strokeWidth, style(bar.querySelector(".menu")).backgroundColor];
+  });
+  assert.deepEqual(humanist, ["rgba(255, 255, 255, 0.9)", "12px", "none", "rgba(59, 130, 246, 0.15)", 'path("M 20 6 L 9 17 L 4 12")', "2px", "rgb(255, 255, 255)"]);
+  assert.deepEqual(await page.evaluate(() => [localStorage.getItem("__talkman_theme"), localStorage.getItem("__talkman_shade")]), ["humanist", "system"]);
+  // A page that kept this look under the name it first had goes on in it, and keeps it under the name it has now.
+  await page.evaluate(() => {
+    localStorage.setItem("__talkman_theme", "obsidian");
+    localStorage.setItem("__talkman_shade", "light");
+  });
+  await page.reload();
+  await page.mouse.move(...(await nearBottom(page)));
+  await toolbarIs(page, (bar) => bar?.shown, "there again");
+  assert.deepEqual(await ofBar(page, (bar) => [bar.dataset.theme, bar.dataset.shade]), ["graphite", "light"]);
+  assert.deepEqual(await page.evaluate(() => [localStorage.getItem("__talkman_theme"), localStorage.getItem("__talkman_shade")]), ["graphite", "light"]);
+  await page.close();
+});
+
+test("the status panel is light where the page is, and dark where it is dark, in Humanist", { skip }, async () => {
+  const page = await toolbarPage();
+  await keepHumanist(page);
   await tool(page, "status").click();
   const back = () => ofBar(page, (bar) => getComputedStyle(bar.querySelector(".panel")).backgroundColor);
   await page.emulateMedia({ colorScheme: "light" });
@@ -2213,13 +2794,16 @@ const endLines = (page) => ofBar(page, (bar) => [...bar.querySelectorAll('[data-
 
 test("the toolbar ends with a grey button that puts Talkman away: pi is asked to end, and nothing changes until pi says", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
+  await keepHumanist(page);
   const bar = await toolbar(page);
   // The microphone's arrow is there only where pi has said what there is to choose.
   assert.deepEqual(bar.tools.filter((name) => name !== "voicemenu"), ["status", "point", "inspect", "pencil", "text", "more", "voice", "end"]);
   // The light is beside the dots, with a divider between it and the tools.
   assert.deepEqual(await ofBar(page, (bar) => [...bar.children].filter((one) => !one.matches(".panel")).slice(0, 4).map((one) => one.className.split(" ")[0])), ["handle", "status", "rule", "tools"]);
   assert.equal(await tool(page, "end").getAttribute("aria-label"), "Pause");
-  const background = await tool(page, "end").evaluate((button) => getComputedStyle(button).backgroundColor);
+  const background = painted(await tool(page, "end").evaluate((button) => getComputedStyle(button).backgroundColor));
   assert.match(background, /^rgba\(0, 0, 0, 0\.0[4-9]\d*\)$/, `grey: ${background}`);
   await tool(page, "end").click();
   await page.waitForTimeout(150);
@@ -2272,7 +2856,7 @@ test("put away, Talkman is one button that is always there: its X has turned to 
   assert.notDeepEqual(folded, open);
   // Its keys are the app's again.
   heard.length = 0;
-  await page.keyboard.press("KeyP");
+  await page.keyboard.press("KeyD");
   await page.keyboard.press("Escape");
   await page.waitForTimeout(150);
   assert.deepEqual(await page.evaluate(() => window.keys.length), 2);
@@ -2354,6 +2938,8 @@ test("the toolbar is dragged by the dots at its left to rest at a side or a corn
 
 test("in a corner the toolbar is one small button, always there, that opens out while the pointer is on it", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
   await dragBar(page, [0.97, 0.97]);
   await page.mouse.move(200, 100);
   const corner = await toolbarIs(page, (bar) => bar.place === "br" && bar.folded && bar.shown, "folded in the corner, and shown with the pointer away");
@@ -2434,6 +3020,455 @@ test("the toolbar's microphone says whether pi is listening, and asks pi to swit
   await toolbarIs(page, (bar) => !bar.tools.includes("voice"), "the microphone is gone");
   channel.tell({ hearing: undefined });
   await toolbarIs(page, (bar) => bar.tools.includes("voice") && !bar.pressed.includes("voice"), "listening again");
+  await page.close();
+});
+
+// The dials: a toggle like the microphone, and the page layer following the store of dials the app was given.
+
+/**
+ * Puts a pretend store of dials on the page, as the app's dial layer would. It behaves as DialKit 3's store
+ * does (spikes/dials shows it on the real one): panels as configs with flat values by path; the global
+ * listeners hear only panels come and go, and a panel's own listeners hear its values change; a write is
+ * taken only for a dial the panel has; and a panel with an id keeps its values when it goes, so that one
+ * registered again under that id gets back every value that was moved from the last one's start.
+ */
+const pretendDials = (page) =>
+  page.evaluate(() => {
+    /** By id: the values, the starting values, and whether the panel is there. */
+    const records = new Map();
+    const everyone = new Set();
+    const each = new Map();
+    const call = (listeners) => {
+      for (const listener of [...(listeners ?? [])]) listener();
+    };
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const live = (id) => (records.get(id)?.there ? records.get(id) : null);
+    window.dialCalls = [];
+    window.dialResets = [];
+    window.__talkmanDials = {
+      getPanels: () => [...records.values()].filter((record) => record.there).map((record) => ({ id: record.id, name: record.id, controls: [], values: record.values, shortcuts: {} })),
+      getPanel: (id) => (live(id) ? { id, name: id, controls: [], values: live(id).values, shortcuts: {} } : undefined),
+      getValues: (id) => ({ ...(records.get(id)?.values ?? {}) }),
+      getDefaults: (id) => (records.get(id) ? { ...records.get(id).defaults } : undefined),
+      updateValues: (id, values) => {
+        window.dialCalls.push([id, values]);
+        const record = live(id);
+        if (!record) return;
+        let changed = false;
+        for (const [path, value] of Object.entries(values)) {
+          if (!(path in record.values) || same(record.values[path], value)) continue;
+          record.values = { ...record.values, [path]: value };
+          changed = true;
+        }
+        if (changed) call(each.get(id));
+      },
+      resetValues: (id) => {
+        window.dialResets.push(id);
+        const record = live(id);
+        if (!record) return;
+        record.values = { ...record.defaults };
+        call(each.get(id));
+      },
+      subscribe: (id, listener) => {
+        if (!each.has(id)) each.set(id, new Set());
+        each.get(id).add(listener);
+        return () => each.get(id)?.delete(listener);
+      },
+      subscribeGlobal: (listener) => {
+        everyone.add(listener);
+        return () => everyone.delete(listener);
+      },
+    };
+    window.dialPanels = {
+      /** A panel registered with its starting values. One kept under its id keeps what was moved from the last start. */
+      add(id, defaults) {
+        const kept = records.get(id);
+        const values = {};
+        for (const [path, start] of Object.entries(defaults)) {
+          const was = kept?.values[path];
+          values[path] = was === undefined || same(was, start) || same(was, kept.defaults[path]) ? start : was;
+        }
+        records.set(id, { id, values, defaults: { ...defaults }, there: true });
+        call(each.get(id));
+        call(everyone);
+      },
+      /** A dial moved on the panel: only the panel's own listeners hear it. */
+      move(id, values) {
+        const record = live(id);
+        record.values = { ...record.values, ...values };
+        call(each.get(id));
+      },
+      /** The panel goes; its values are kept under its id. */
+      remove(id) {
+        if (records.get(id)) records.get(id).there = false;
+        call(everyone);
+      },
+    };
+  });
+/** What pi was told of dials, in order. */
+const dialsTold = () => heard.filter((said) => said.type === "dialValues").map((said) => said.values);
+
+/** The DialKit switch in the More panel, and the More button, as they look. */
+const dialKit = (page) =>
+  ofBar(page, (bar) => {
+    const item = bar.querySelector('.menu[data-menu="more"] [data-item="dials"]');
+    const more = bar.querySelector('[data-tool="more"]');
+    return {
+      role: item.getAttribute("role"),
+      words: item.firstElementChild.textContent,
+      checked: item.getAttribute("aria-checked"),
+      disabled: item.disabled,
+      making: [item.dataset.dials ?? null, more.dataset.dials ?? null],
+      pulses: [getComputedStyle(item.querySelector(".switch i")).animationName !== "none", getComputedStyle(more.querySelector("svg")).animationName !== "none"],
+      tip: item.querySelector(".side")?.textContent ?? null,
+    };
+  });
+
+test("the dials: a DialKit switch in the More panel, under the tools and above Theme, built as Computer audio's; no button or pin on the toolbar, and no key", { skip }, async () => {
+  const page = await toolbarPage();
+  assert.equal(await ofBar(page, (bar) => Boolean(bar.querySelector('[data-tool="dials"], [data-pin="dials"]'))), false);
+  await tool(page, "more").click();
+  assert.deepEqual((await menu(page, "more")).items, ["reset", "undo", "redo", "point*", "inspect", "pencil", "text", "comment", "dials", "theme"]);
+  // The same markup as Computer audio's switch: a checkbox item, its name, and the switch with its knob.
+  assert.deepEqual(await ofBar(page, (bar) => {
+    const item = bar.querySelector('.menu[data-menu="more"] [data-item="dials"]');
+    return [item.parentElement.classList.contains("menu"), [...item.children].map((child) => child.tagName + (child.className ? `.${child.className}` : "")), Boolean(item.querySelector(".switch > i"))];
+  }), [true, ["SPAN", "SPAN.switch"], true]);
+  let now = await dialKit(page);
+  assert.deepEqual([now.role, now.words, now.checked, now.disabled], ["menuitemcheckbox", "DialKit", "false", false]);
+  // A click says dials, changes nothing until pi says, and leaves the panel open, as Computer audio's does.
+  heard.length = 0;
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="dials"]').click();
+  assert.equal(await eventually(() => kinds().includes("dials")), true);
+  assert.deepEqual(kinds(), ["dials"]);
+  assert.equal((await dialKit(page)).checked, "false");
+  assert.equal((await menu(page, "more")).open, true);
+  channel.tell({ dials: "on" });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  assert.equal((await dialKit(page)).checked, "true");
+  // On, the switch is drawn as Computer audio's is on.
+  const look = (which) => ofBar(page, `(bar) => getComputedStyle(bar.querySelector('.menu [data-item="${which}"] .switch')).backgroundColor + " " + getComputedStyle(bar.querySelector('.menu [data-item="${which}"] .switch i')).transform`);
+  await page.waitForTimeout(250);
+  const dials = await look("dials");
+  channel.tell({ computer: "on" });
+  await tool(page, "voicemenu").click();
+  await page.waitForTimeout(250);
+  assert.equal(dials, await look("computer"));
+  await page.mouse.click(200, 100);
+  // No key: Option D is Draw's, and says nothing of the dials.
+  channel.tell({ dials: undefined, computer: undefined });
+  await page.waitForFunction(() => !window.__talkman.state?.dials);
+  heard.length = 0;
+  await page.keyboard.press("Alt+KeyD");
+  await page.waitForTimeout(200);
+  assert.equal(kinds().includes("dials"), false);
+  await page.close();
+});
+
+test("the dials: while a panel is made the DialKit switch and the More button pulse slowly; where the app cannot have them the switch is disabled with why", { skip }, async () => {
+  const page = await toolbarPage();
+  let now = await dialKit(page);
+  assert.deepEqual([now.making, now.pulses], [[null, null], [false, false]]);
+  // Making: the switch is on, and it and More pulse, so it is seen with the panel shut.
+  channel.tell({ dials: "making" });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "making");
+  now = await dialKit(page);
+  assert.deepEqual([now.checked, now.making, now.pulses], ["true", ["making", "making"], [true, true]]);
+  channel.tell({ dials: "on" });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  now = await dialKit(page);
+  assert.deepEqual([now.checked, now.making, now.pulses], ["true", [null, null], [false, false]]);
+  // Where the app cannot have them: disabled, off, and its tip says why.
+  channel.tell({ dials: "none", dialsWhy: "DialKit needs React, Solid, Svelte or Vue." });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "none");
+  now = await dialKit(page);
+  assert.deepEqual([now.checked, now.disabled, now.tip], ["false", true, "DialKit needs React, Solid, Svelte or Vue."]);
+  heard.length = 0;
+  await tool(page, "more").click();
+  await page.locator("talkman-overlay").locator('.menu[data-menu="more"] [data-item="dials"]').click({ force: true });
+  await page.waitForTimeout(150);
+  assert.equal(kinds().includes("dials"), false);
+  // Off again: back as it was, with no tip.
+  channel.tell({ dials: undefined, dialsWhy: undefined });
+  await page.waitForFunction(() => !window.__talkman.state?.dials);
+  now = await dialKit(page);
+  assert.deepEqual([now.checked, now.disabled, now.tip], ["false", false, null]);
+  await page.close();
+});
+
+test("the dials: a panel's values are told to pi as soon as it appears, and once after a change settles; a panel not of talkman is never told", { skip }, async () => {
+  const page = await toolbarPage();
+  await pretendDials(page);
+  channel.tell({ dials: "on" });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  heard.length = 0;
+  await page.evaluate(() => {
+    window.dialPanels.add("talkman:card", { radius: 12, shadow: true });
+    window.dialPanels.add("other", { size: 3 });
+  });
+  await page.waitForTimeout(300);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 12, shadow: true } }]);
+  // Moved twice within 50 ms: told once, with the last.
+  heard.length = 0;
+  await page.evaluate(async () => {
+    window.dialPanels.move("talkman:card", { radius: 14 });
+    await new Promise((done) => setTimeout(done, 40));
+    window.dialPanels.move("talkman:card", { radius: 18 });
+    window.dialPanels.move("other", { size: 9 });
+  });
+  await page.waitForTimeout(500);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 18, shadow: true } }]);
+  // Off, nothing is told.
+  channel.tell({ dials: undefined });
+  await page.waitForFunction(() => !window.__talkman.state?.dials);
+  heard.length = 0;
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30 }));
+  await page.waitForTimeout(400);
+  assert.deepEqual(dialsTold(), []);
+  await page.close();
+});
+
+test("the dials: values pi sets are put into the store once, when their panel is there", { skip }, async () => {
+  const page = await toolbarPage();
+  await pretendDials(page);
+  channel.tell({ dials: "on" });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  channel.tell({ dialSet: { "talkman:card": { radius: 20 } } });
+  await page.waitForFunction(() => window.dialCalls.length > 0);
+  // Told again, as every state is, the same values are not set a second time.
+  channel.tell({ line: "Changed src/card.jsx." });
+  await page.waitForTimeout(700);
+  assert.deepEqual(await page.evaluate(() => window.dialCalls), [["talkman:card", { radius: 20 }]]);
+  await page.close();
+  // Told before the panel is there, they are set when it appears, and what pi is first told of it is them.
+  channel.tell({ dialSet: undefined });
+  const later = await toolbarPage();
+  await pretendDials(later);
+  channel.tell({ dialSet: { "talkman:card": { radius: 24 } } });
+  await later.waitForFunction(() => window.__talkman.state?.dialSet);
+  await later.waitForTimeout(600);
+  assert.deepEqual(await later.evaluate(() => window.dialCalls), []);
+  heard.length = 0;
+  await later.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12, shadow: true }));
+  await later.waitForTimeout(300);
+  assert.deepEqual(await later.evaluate(() => window.dialCalls), [["talkman:card", { radius: 24 }]]);
+  assert.deepEqual(dialsTold()[0], { "talkman:card": { radius: 24, shadow: true } });
+  channel.tell({ line: "Nothing changed." });
+  await later.waitForTimeout(600);
+  assert.equal(await later.evaluate(() => window.dialCalls.length), 1);
+  await later.close();
+});
+
+/** A page with the pretend store and the dials on. */
+async function dialsPage() {
+  const page = await toolbarPage();
+  await pretendDials(page);
+  channel.tell({ dials: "on" });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  return page;
+}
+
+test("the dials: a panel that goes and comes back, as a fresh render does, gets back the values pi set, and pi is not told the file's", { skip }, async () => {
+  const page = await dialsPage();
+  channel.tell({ dialSet: { "talkman:card": { radius: 20 } } });
+  await page.waitForFunction(() => window.__talkman.state?.dialSet);
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForFunction(() => window.dialCalls.length === 1);
+  await page.waitForTimeout(300);
+  heard.length = 0;
+  await page.evaluate(async () => {
+    window.dialPanels.remove("talkman:card");
+    await new Promise((done) => setTimeout(done, 50));
+    window.dialPanels.add("talkman:card", { radius: 12 });
+  });
+  await page.waitForTimeout(500);
+  const calls = await page.evaluate(() => window.dialCalls);
+  assert.equal(calls.length, 2);
+  assert.deepEqual([calls[1][0], calls[1][1].radius], ["talkman:card", 20]);
+  assert.equal(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card").radius), 20);
+  assert.equal(dialsTold().some((told) => told["talkman:card"]?.radius === 12), false);
+  await page.close();
+});
+
+test("the dials: a panel that goes and comes back gets back where the designer moved it, and pi is not told the file's", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30 }));
+  await page.waitForTimeout(400);
+  heard.length = 0;
+  await page.evaluate(async () => {
+    window.dialPanels.remove("talkman:card");
+    await new Promise((done) => setTimeout(done, 50));
+    window.dialPanels.add("talkman:card", { radius: 12 });
+  });
+  await page.waitForTimeout(500);
+  const calls = await page.evaluate(() => window.dialCalls);
+  assert.deepEqual(calls.map(([id, values]) => [id, values.radius]), [["talkman:card", 30]]);
+  assert.equal(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card").radius), 30);
+  assert.equal(dialsTold().some((told) => told["talkman:card"]?.radius === 12), false);
+  await page.close();
+});
+
+test("the dials: once a run has started, a panel that comes back starts as its code starts it, though the store kept what was moved on the last, and nothing is set", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30 }));
+  await page.waitForTimeout(400);
+  channel.tell({ working: true });
+  await page.waitForFunction(() => window.__talkman.state?.working);
+  channel.tell({ working: false, line: "Changed src/card.jsx." });
+  await page.waitForFunction(() => !window.__talkman.state?.working);
+  await page.waitForTimeout(600);
+  heard.length = 0;
+  await page.evaluate(async () => {
+    window.dialPanels.remove("talkman:card");
+    await new Promise((done) => setTimeout(done, 50));
+    window.dialPanels.add("talkman:card", { radius: 16 });
+  });
+  await page.waitForTimeout(500);
+  assert.deepEqual(await page.evaluate(() => window.dialCalls), []);
+  assert.equal(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card").radius), 16);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 16 } }]);
+  await page.close();
+});
+
+test("the dials: a panel the dials were switched off and on again around starts as its code starts it, not as the store kept it", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12, shadow: true }));
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30, shadow: false }));
+  await page.waitForTimeout(400);
+  channel.tell({ dials: undefined });
+  await page.waitForFunction(() => !window.__talkman.state?.dials);
+  await page.evaluate(() => window.dialPanels.remove("talkman:card"));
+  channel.tell({ dials: "on" });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  heard.length = 0;
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 20, shadow: true }));
+  await page.waitForTimeout(400);
+  assert.deepEqual(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card")), { radius: 20, shadow: true });
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 20, shadow: true } }]);
+  await page.close();
+});
+
+test("the dials: a panel that goes and comes back at once, as a hot update does just after a dial was moved, keeps the move", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  heard.length = 0;
+  await page.evaluate(() => {
+    window.dialPanels.move("talkman:card", { radius: 30 });
+    window.dialPanels.remove("talkman:card");
+    window.dialPanels.add("talkman:card", { radius: 12 });
+  });
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card").radius), 30);
+  assert.equal(dialsTold().some((told) => told["talkman:card"]?.radius === 12), false);
+  assert.equal(dialsTold().at(-1)?.["talkman:card"]?.radius, 30);
+  await page.close();
+});
+
+test("the dials: a dial moved while a run is under way is not put back on the panel the run leaves", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  channel.tell({ working: true });
+  await page.waitForFunction(() => window.__talkman.state?.working);
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30 }));
+  await page.waitForTimeout(400);
+  channel.tell({ working: false, line: "Changed src/card.jsx." });
+  await page.waitForFunction(() => !window.__talkman.state?.working);
+  await page.waitForTimeout(300);
+  heard.length = 0;
+  await page.evaluate(async () => {
+    window.dialPanels.remove("talkman:card");
+    await new Promise((done) => setTimeout(done, 50));
+    window.dialPanels.add("talkman:card", { radius: 16 });
+  });
+  await page.waitForTimeout(500);
+  assert.deepEqual(await page.evaluate(() => window.dialCalls), []);
+  assert.equal(await page.evaluate(() => window.__talkmanDials.getValues("talkman:card").radius), 16);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 16 } }]);
+  await page.close();
+});
+
+test("the dials: values pi sets are not told back to it, even with a move waiting to be told", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  heard.length = 0;
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 15 }));
+  channel.tell({ dialSet: { "talkman:card": { radius: 20 } } });
+  await page.waitForFunction(() => window.dialCalls.length === 1);
+  await page.waitForTimeout(500);
+  assert.deepEqual(dialsTold(), []);
+  await page.close();
+});
+
+test("the dials: a store that throws and gives odd things throws nothing out of the layer, and a good panel beside the bad ones is still told", { skip }, async () => {
+  const page = await toolbarPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await page.evaluate(() => {
+    const cyclic = { radius: 1 };
+    cyclic.self = cyclic;
+    const good = { "talkman:good": {}, "talkman:throws": {}, "talkman:function": {}, "talkman:cyclic": {}, other: {} };
+    // Each look gives something odder, and then the panels keyed by id for good: only there is the good panel.
+    const answers = [
+      () => {
+        throw new Error("no panels");
+      },
+      () => null,
+      () => "talkman:good",
+      () => [{}, { id: 5 }, null, { id: "talkman:throws" }, { id: "talkman:function" }, { id: "talkman:cyclic" }],
+      () => good,
+    ];
+    let asked = 0;
+    window.__talkmanDials = {
+      getPanels: () => answers[Math.min(asked++, answers.length - 1)](),
+      getValues: (id) => {
+        if (id === "talkman:throws") throw new Error("no values");
+        if (id === "talkman:function") return () => 1;
+        if (id === "talkman:cyclic") return cyclic;
+        return { radius: 4 };
+      },
+      updateValues: () => {
+        throw new Error("no setting");
+      },
+      subscribeGlobal: () => {
+        throw new Error("no following");
+      },
+    };
+  });
+  channel.tell({ dials: "on", dialSet: { "talkman:good": { radius: 9 }, "talkman:throws": { radius: 9 } } });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  await page.waitForTimeout(3200);
+  assert.deepEqual(errors, []);
+  const told = dialsTold();
+  assert.ok(told.length >= 1);
+  assert.deepEqual(told[0], { "talkman:good": { radius: 4 } });
+  assert.equal(told.every((values) => Object.keys(values).every((id) => id === "talkman:good")), true);
+  await page.close();
+});
+
+test("the dials: with no store on the page, nothing throws and nothing is posted", { skip }, async () => {
+  const page = await toolbarPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const posted = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/dials")) posted.push(request.url());
+  });
+  channel.tell({ dials: "on", dialSet: { "talkman:card": { radius: 20 } } });
+  await page.waitForFunction(() => window.__talkman.state?.dials === "on");
+  await page.waitForTimeout(1200);
+  assert.deepEqual([errors, posted, dialsTold()], [[], [], []]);
   await page.close();
 });
 
@@ -2598,62 +3633,151 @@ test("the panel stays open through a reload of the page", { skip }, async () => 
   await page.close();
 });
 
-// The model picker, in the status panel's footer.
+// The model and the effort, in the status panel's footer: each a button that shows what is chosen and opens a menu.
 
-/** The models the panel offers: each as [id, label, whether it is the one in use]; null when the footer does not show. */
-const pickerOf = (page) =>
-  page.evaluate(() => {
-    const foot = document.querySelector("talkman-overlay").shadowRoot.querySelector(".panel .foot");
-    if (!foot || getComputedStyle(foot).display === "none") return null;
-    return [...foot.querySelectorAll("[data-model]")].map((button) => [button.dataset.model, button.textContent.trim(), button.getAttribute("aria-checked") === "true"]);
-  });
-async function pickerIs(page, test, what) {
+/**
+ * A pick as the panel shows it: what its button says, whether its menu is open, and the menu's rows, each as
+ * [id, label, whether it is the one chosen]. Null when its button does not show.
+ */
+const pickOf = (page, name) =>
+  page.evaluate((name) => {
+    const root = document.querySelector("talkman-overlay").shadowRoot;
+    const button = root.querySelector(`.panel .foot [data-select="${name}"]`);
+    if (!button || getComputedStyle(button).display === "none" || getComputedStyle(button.parentElement).display === "none") return null;
+    const menu = root.querySelector(`.menu[data-menu="${name}"]`);
+    const open = getComputedStyle(menu).display !== "none";
+    const box = menu.getBoundingClientRect();
+    return {
+      shows: button.textContent.trim(),
+      open,
+      expanded: button.getAttribute("aria-expanded") === "true",
+      rows: [...menu.querySelectorAll(`[data-${name}]`)].map((row) => [row.dataset[name], row.textContent.trim(), row.getAttribute("aria-checked") === "true"]),
+      ticks: [...menu.querySelectorAll(".tick")].map((tick) => getComputedStyle(tick).visibility === "visible"),
+      inWindow: !open || (box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && box.height > 0),
+    };
+  }, name);
+async function pickIs(page, name, test, what) {
   const until = Date.now() + 3000;
   let now;
   do {
-    now = await pickerOf(page);
+    now = await pickOf(page, name);
     if (test(now)) return now;
     await page.waitForTimeout(25);
   } while (Date.now() < until);
   assert.fail(`${what}: ${JSON.stringify(now)}`);
 }
+const selectOf = (page, name) => page.locator("talkman-overlay").locator(`.panel .foot [data-select="${name}"]`);
+const rowOf = (page, name, id) => page.locator("talkman-overlay").locator(`.menu[data-menu="${name}"] [data-${name}="${id}"]`);
 const CHOICES = [{ id: "p/middle", label: "Middle" }, { id: "p/large", label: "Large" }, { id: "p/small", label: "Small" }];
+const EFFORTS = ["auto", "low", "medium", "high"];
 
-test("the panel's footer offers the models pi offers, with the one in use filled; a click asks pi, and only pi's word moves it", { skip }, async () => {
+test("the model is a button that shows the one in use; its menu offers those pi offers, a click asks pi, and only pi's word moves it", { skip }, async () => {
   const page = await toolbarPage();
   await tool(page, "status").click();
   await panelIs(page, (panel) => panel.open, "open");
-  // Nothing offered: no footer.
-  assert.equal(await pickerOf(page), null);
+  // Nothing offered: no button.
+  assert.equal(await pickOf(page, "model"), null);
   channel.tell({ model: { now: "p/middle", choices: CHOICES } });
-  const first = await pickerIs(page, (picker) => picker?.length === 3, "the three are offered");
-  assert.deepEqual(first, [["p/middle", "Middle", true], ["p/large", "Large", false], ["p/small", "Small", false]]);
-  const filled = (id) => page.evaluate((id) => getComputedStyle(document.querySelector("talkman-overlay").shadowRoot.querySelector(`.panel [data-model="${id}"]`)).backgroundColor, id);
-  assert.notEqual(await filled("p/middle"), await filled("p/large"));
+  const first = await pickIs(page, "model", (pick) => pick?.rows.length === 3, "the three are offered");
+  assert.equal(first.shows, "Middle");
+  assert.equal(first.open, false);
+  assert.deepEqual(first.rows, [["p/middle", "Middle", true], ["p/large", "Large", false], ["p/small", "Small", false]]);
+  // A click opens the menu, whole and in the window, with a tick by the one in use; the panel stays open.
+  await selectOf(page, "model").click();
+  const open = await pickIs(page, "model", (pick) => pick.open, "the menu opens");
+  assert.equal(open.expanded, true);
+  assert.equal(open.inWindow, true);
+  assert.deepEqual(open.ticks, [true, false, false]);
+  assert.equal((await panelOf(page)).open, true);
   heard.length = 0;
-  await page.locator("talkman-overlay").locator('.panel [data-model="p/large"]').click();
+  await rowOf(page, "model", "p/large").click();
   await eventually(() => kinds().length > 0);
   assert.deepEqual(heard.filter((said) => said.type === "model"), [{ type: "model", id: "p/large" }]);
-  await page.waitForTimeout(150);
-  assert.deepEqual((await pickerOf(page)).map((one) => one[2]), [true, false, false]);
+  // The menu closes, and the button still shows the one in use until pi says.
+  const after = await pickIs(page, "model", (pick) => !pick.open, "the menu closes");
+  assert.equal(after.shows, "Middle");
   channel.tell({ model: { now: "p/large", choices: CHOICES } });
-  await pickerIs(page, (picker) => picker[1][2] && !picker[0][2], "pi says it changed");
-  // A click on the one in use asks nothing.
+  await pickIs(page, "model", (pick) => pick.shows === "Large" && pick.rows[1][2] && !pick.rows[0][2], "pi says it changed");
+  // A click on the one in use asks nothing, and closes the menu.
+  await selectOf(page, "model").click();
+  await pickIs(page, "model", (pick) => pick.open, "open again");
   heard.length = 0;
-  await page.locator("talkman-overlay").locator('.panel [data-model="p/large"]').click();
+  await rowOf(page, "model", "p/large").click();
+  await pickIs(page, "model", (pick) => !pick.open, "closed");
   await page.waitForTimeout(150);
   assert.deepEqual(kinds(), []);
+  // A click elsewhere closes it, and a second click on the button does too.
+  await selectOf(page, "model").click();
+  await pickIs(page, "model", (pick) => pick.open, "open");
+  await page.mouse.click(5, 5);
+  await pickIs(page, "model", (pick) => !pick.open, "a click elsewhere closes it");
+  await selectOf(page, "model").click();
+  await pickIs(page, "model", (pick) => pick.open, "open");
+  // Escape closes the panel, and the menu with it.
+  await page.keyboard.press("Escape");
+  await panelIs(page, (panel) => !panel.open, "Escape closes the panel");
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("talkman-overlay").shadowRoot.querySelector('.menu[data-menu="model"]')).display), "none");
+  await tool(page, "status").click();
+  await panelIs(page, (panel) => panel.open, "open");
+  await selectOf(page, "model").click();
+  await selectOf(page, "model").click();
+  await pickIs(page, "model", (pick) => !pick.open, "the button closes it");
   // One in use that is not of the three is offered as one more.
   channel.tell({ model: { now: "x/auto", choices: [...CHOICES, { id: "x/auto", label: "auto" }] } });
-  await pickerIs(page, (picker) => picker.length === 4 && picker[3][2], "a fourth, in use");
+  await pickIs(page, "model", (pick) => pick.rows.length === 4 && pick.rows[3][2] && pick.shows === "auto", "a fourth, in use");
   channel.tell({ model: undefined });
-  await pickerIs(page, (picker) => picker === null, "none offered, no footer");
+  await pickIs(page, "model", (pick) => pick === null, "none offered, no button");
+  await page.close();
+});
+
+test("the effort is a button beside the model's that shows the one chosen, auto among those offered; on auto it says how hard the last ask was thought about", { skip }, async () => {
+  const page = await toolbarPage();
+  await tool(page, "status").click();
+  await panelIs(page, (panel) => panel.open, "open");
+  assert.equal(await pickOf(page, "effort"), null);
+  channel.tell({ effort: { now: "medium", level: "medium", choices: EFFORTS } });
+  const first = await pickIs(page, "effort", (pick) => pick?.rows.length === 4, "the four are offered");
+  assert.equal(first.shows, "Medium");
+  assert.deepEqual(first.rows, [["auto", "Auto", false], ["low", "Low", false], ["medium", "Medium", true], ["high", "High", false]]);
+  await selectOf(page, "effort").click();
+  const open = await pickIs(page, "effort", (pick) => pick.open, "the menu opens");
+  assert.equal(open.inWindow, true);
+  assert.deepEqual(open.ticks, [false, false, true, false]);
+  heard.length = 0;
+  await rowOf(page, "effort", "auto").click();
+  await eventually(() => kinds().length > 0);
+  assert.deepEqual(heard.filter((said) => said.type === "effort"), [{ type: "effort", level: "auto" }]);
+  assert.equal((await pickIs(page, "effort", (pick) => !pick.open, "the menu closes")).shows, "Medium");
+  channel.tell({ effort: { now: "auto", level: "low", choices: EFFORTS } });
+  const auto = await pickIs(page, "effort", (pick) => pick.rows[0][2], "pi says it is on auto");
+  assert.equal(auto.shows, "Auto · low");
+  assert.deepEqual(auto.rows.map((row) => row[2]), [true, false, false, false]);
+  // With the model offered too, both buttons show, and one menu is open at a time.
+  channel.tell({ model: { now: "p/middle", choices: CHOICES } });
+  await pickIs(page, "model", (pick) => pick?.shows === "Middle", "the model shows too");
+  await selectOf(page, "effort").click();
+  await pickIs(page, "effort", (pick) => pick.open, "the effort's menu");
+  await selectOf(page, "model").click();
+  await pickIs(page, "model", (pick) => pick.open, "the model's menu");
+  assert.equal((await pickOf(page, "effort")).open, false);
+  // Closing the panel closes the menu with it.
+  await tool(page, "status").click();
+  await panelIs(page, (panel) => !panel.open, "closed");
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("talkman-overlay").shadowRoot.querySelector('.menu[data-menu="model"]')).display), "none");
+  await tool(page, "status").click();
+  await panelIs(page, (panel) => panel.open, "open");
+  channel.tell({ effort: undefined });
+  await pickIs(page, "effort", (pick) => pick === null, "no effort offered, no button");
+  assert.equal((await pickOf(page, "model")).shows, "Middle");
   await page.close();
 });
 
 // The pencil: notes drawn on the page, and sent with a picture of it.
 
-const PINK = [236, 72, 153];
+/** The colours ink is drawn in with the toolbar's theme as it begins, Graphite: chalk on what is dark, marker on what is light. */
+const CHALK = [247, 247, 245];
+const MARKER = [28, 28, 30];
+const rgb = (colour) => `rgb(${colour.join(", ")})`;
 /** The ink there is: how many strokes, whether it can be drawn on, and the Send button. */
 const ink = (page) =>
   page.evaluate(() => {
@@ -2665,11 +3789,11 @@ const ink = (page) =>
     const box = seen ? send.getBoundingClientRect() : null;
     return {
       // Ink that was sent and is fading away is there no longer.
-      strokes: layer ? layer.querySelectorAll("path:not(.gone)").length : 0,
-      colour: layer?.querySelector("path") ? getComputedStyle(layer.querySelector("path")).stroke : null,
+      strokes: layer ? layer.querySelectorAll("image:not(.gone)").length : 0,
       open: Boolean(layer) && getComputedStyle(layer).pointerEvents !== "none",
       send: seen ? send.textContent.trim() : null,
       sendColour: seen ? getComputedStyle(send).backgroundColor : null,
+      sendWords: seen ? getComputedStyle(send).color : null,
       sendMiddle: box ? Math.abs(box.left + box.width / 2 - innerWidth / 2) <= 1 : null,
       sendBelow: box ? Math.round(innerHeight - box.bottom) : null,
       // The toolbar lies wholly above the Send button.
@@ -2708,7 +3832,7 @@ async function pencilPage(open = marksPage) {
     for (const kind of ["click", "pointerdown", "mousedown"]) document.addEventListener(kind, () => (window.clicks += 1));
   });
   channel.setTool("pencil");
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   return page;
 }
 /** The drawing pi was last sent, once there are this many. */
@@ -2737,41 +3861,81 @@ const colours = (page, picture, places) =>
     return { size: [image.naturalWidth, image.naturalHeight], window: [innerWidth, innerHeight], at: places.map(([x, y]) => [...pen.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data].slice(0, 3)) };
   }, { picture, places });
 const near = (colour, other, by = 45) => colour.every((part, i) => Math.abs(part - other[i]) <= by);
+/** Each stroke kept, as it is drawn: the colour of what is solid in it, its picture, and where it is. */
+const strokesDrawn = (page) =>
+  page.evaluate(async () => {
+    const images = [...document.querySelector("talkman-overlay").shadowRoot.querySelectorAll(".ink image:not(.gone)")];
+    return Promise.all(images.map(async (element) => {
+      const href = element.getAttribute("href");
+      const image = new Image();
+      image.src = href;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      [canvas.width, canvas.height] = [image.naturalWidth, image.naturalHeight];
+      const pen = canvas.getContext("2d");
+      pen.drawImage(image, 0, 0);
+      const data = pen.getImageData(0, 0, canvas.width, canvas.height).data;
+      const sum = [0, 0, 0];
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] < 220) continue;
+        for (let part = 0; part < 3; part++) sum[part] += data[i + part];
+        count += 1;
+      }
+      return { colour: sum.map((part) => Math.round(part / Math.max(1, count))), solid: count, href, box: ["x", "y", "width", "height"].map((name) => Number(element.getAttribute(name))) };
+    }));
+  });
+/** A page of one colour, or of two side by side: what is at the left, and what is at the right. */
+async function groundPage(left, right = left) {
+  const page = await browser.newPage();
+  await page.goto(`http://localhost:${app.address().port}/plain`);
+  await page.waitForFunction(() => window.__talkman?.state);
+  await page.evaluate(([left, right]) => {
+    document.body.style.cssText = `margin:0;height:100vh;background:${left}`;
+    document.body.insertAdjacentHTML("beforeend", `<div style="position:fixed;left:50%;top:0;width:50%;height:100%;background:${right}"></div>`);
+  }, [left, right]);
+  return page;
+}
 
 test("the pencil is the third tool of the switch, with Option P, and the toolbar does not stay for it", { skip }, async () => {
   const page = await toolbarPage();
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  await keepPins(page);
   assert.deepEqual((await toolbar(page)).tools.slice(0, 4), ["status", "point", "inspect", "pencil"]);
-  assert.match(await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('[data-tool="pencil"]').previousElementSibling.textContent), /^Pencil.*P$/);
+  assert.match(await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('[data-tool="pencil"]').previousElementSibling.textContent), /^Draw.*D$/);
   await tool(page, "pencil").click();
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   assert.equal(channel.tool, "pencil");
   await toolbarIs(page, (bar) => bar.on === "pencil" && bar.lit, "the pencil is on, and it is lit");
   // With the pointer up the page the toolbar goes, as with any tool: it is not in the way of what is drawn.
   await page.mouse.move(200, 100);
   await toolbarIs(page, (bar) => !bar.shown, "it goes with the pointer up the page");
   await page.keyboard.press("Alt+KeyV");
-  await page.waitForFunction(() => !window.__talkman.state?.pencil);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "pencil");
   await page.waitForTimeout(1800);
   await toolbarIs(page, (bar) => bar.on === "point" && !bar.shown, "with Point it goes again");
-  await page.keyboard.press("Alt+KeyP");
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.keyboard.press("Alt+KeyD");
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   assert.equal(channel.tool, "pencil");
   // The key held slides to Inspect, and back to the pencil.
   await page.keyboard.down("AltLeft");
-  await page.waitForFunction(() => window.__talkman.state?.pointing === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
   await page.keyboard.up("AltLeft");
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   await page.close();
 });
 
-test("with the pencil a drag draws a pink stroke that stays, and the app is given none of it", { skip }, async () => {
+test("with the pencil a drag draws a stroke in black marker on a light page, that stays, and the app is given none of it", { skip }, async () => {
   const page = await pencilPage();
-  assert.deepEqual(await inkIs(page, (now) => now.open, "the page can be drawn on"), { strokes: 0, colour: null, open: true, send: null, sendColour: null, sendMiddle: null, sendBelow: null, barAbove: null });
+  assert.deepEqual(await inkIs(page, (now) => now.open, "the page can be drawn on"), { strokes: 0, open: true, send: null, sendColour: null, sendWords: null, sendMiddle: null, sendBelow: null, barAbove: null });
   await toolbarIs(page, (bar) => bar.shown && bar.below === 16, "the toolbar is where it always is");
   await stroke(page, line([100, 300], [300, 340]));
   const now = await inkIs(page, (now) => now.strokes === 1 && now.send, "one stroke, and Send");
-  assert.equal(now.colour, `rgb(${PINK.join(", ")})`);
-  assert.equal(now.sendColour, `rgb(${PINK.join(", ")})`);
+  const [drawnNow] = await strokesDrawn(page);
+  assert.ok(near(drawnNow.colour, MARKER, 12), `the stroke is in marker: ${drawnNow.colour}`);
+  // Send is in the ink's colours: with the toolbar dark, as Graphite begins, chalk with words in marker.
+  assert.equal(now.sendColour, rgb(CHALK));
+  assert.equal(now.sendWords, rgb(MARKER));
   assert.equal(now.send, "Send");
   assert.equal(now.sendMiddle, true);
   assert.equal(now.sendBelow, 16);
@@ -2846,6 +4010,22 @@ test("with ink on the page undo takes back the last stroke, by the key and by th
   await page.close();
 });
 
+test("Reset leaves the ink on the page alone: it asks pi, and the strokes not sent stay", { skip }, async () => {
+  const page = await pencilPage();
+  await stroke(page, line([100, 300], [300, 340]));
+  await stroke(page, line([100, 400], [300, 440]));
+  await inkIs(page, (now) => now.strokes === 2, "two strokes");
+  channel.tell({ reset: true });
+  await page.waitForFunction(() => window.__talkman.state?.reset === true);
+  await fromMore(page, "reset");
+  const until = Date.now() + 2000;
+  while (!heard.some((said) => said.type === "reset") && Date.now() < until) await new Promise((done) => setTimeout(done, 25));
+  assert.equal(heard.filter((said) => said.type === "reset").length, 1);
+  assert.equal(heard.some((said) => said.type === "undo" || said.type === "drawing"), false);
+  assert.equal((await ink(page)).strokes, 2);
+  await page.close();
+});
+
 const redoShown = canRedo;
 
 test("a stroke taken back is put back by redo, by the key and by the toolbar, until another is drawn or pi is the one to ask", { skip }, async () => {
@@ -2879,7 +4059,7 @@ test("a stroke taken back is put back by redo, by the key and by the toolbar, un
   await page.keyboard.press("ControlOrMeta+KeyZ");
   assert.equal(await redoShown(page), true);
   channel.setTool("point");
-  await page.waitForFunction(() => !window.__talkman.state?.pencil);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "pencil");
   assert.equal(await redoShown(page), false);
   await page.close();
 });
@@ -2937,7 +4117,7 @@ const written = async (page) => (await notes(page)).texts.map((text) => text.wor
 test("a note can be sent as soon as it has a letter, and undo in a note with no letters takes back the note before it", { skip }, async () => {
   const page = await pencilPage();
   await page.keyboard.press("KeyT");
-  await page.waitForFunction(() => window.__talkman.state?.text === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "text");
   await page.mouse.click(300, 300);
   await page.waitForFunction(() => document.querySelector("talkman-overlay").shadowRoot.querySelector("input.note"));
   assert.equal((await ink(page)).send, null);
@@ -2973,7 +4153,7 @@ test("a note can be sent as soon as it has a letter, and undo in a note with no 
 test("a click on a note already written edits it where it is: Enter keeps what it now says, and Escape leaves it as it was", { skip }, async () => {
   const page = await pencilPage();
   await page.keyboard.press("KeyT");
-  await page.waitForFunction(() => window.__talkman.state?.text === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "text");
   for (const [y, words] of [[300, "one"], [400, "two"]]) {
     await page.mouse.click(300, y);
     await page.keyboard.type(words);
@@ -3000,11 +4180,16 @@ test("a click on a note already written edits it where it is: Enter keeps what i
   await page.close();
 });
 
-test("text is a tool of the switch, with T: a click starts a note, what is typed is written in pink in a hand's letters, and Enter keeps it", { skip }, async () => {
-  const page = await pencilPage();
+test("text is a tool of the switch, with T: a click starts a note, what is typed is written in marker on a light page in a hand's letters, and Enter keeps it", { skip }, async () => {
+  // The tools on the toolbar as a page had them before only Point was: all but Comment.
+  const page = await pencilPage(async () => {
+    const page = await marksPage();
+    await keepPins(page);
+    return page;
+  });
   assert.deepEqual((await toolbar(page)).tools.slice(0, 5), ["status", "point", "inspect", "pencil", "text"]);
   await page.keyboard.press("KeyT");
-  await page.waitForFunction(() => window.__talkman.state?.text === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "text");
   assert.equal(channel.tool, "text");
   // It is the fourth tool of the switch, with the pill behind it.
   await toolbarIs(page, (bar) => bar.on === "text" && bar.lit, "text is on, and it is lit");
@@ -3014,7 +4199,7 @@ test("text is a tool of the switch, with T: a click starts a note, what is typed
   await page.waitForFunction(() => document.querySelector("talkman-overlay").shadowRoot.querySelector("input.note"));
   let now = await notes(page);
   assert.equal(now.entry.focused, true);
-  assert.equal(now.entry.colour, `rgb(${PINK.join(", ")})`);
+  assert.equal(now.entry.colour, rgb(MARKER));
   assert.match(now.entry.font, HAND);
   // What is typed is the note's: the letters that are shortcuts change no tool, and the app is given none.
   await page.keyboard.type("vip make bigger");
@@ -3023,7 +4208,7 @@ test("text is a tool of the switch, with T: a click starts a note, what is typed
   await page.keyboard.press("Enter");
   now = await notes(page);
   assert.equal(now.entry, null);
-  assert.deepEqual(now.texts, [{ words: "vip make bigger", colour: `rgb(${PINK.join(", ")})`, weight: "700", font: now.texts[0].font }]);
+  assert.deepEqual(now.texts, [{ words: "vip make bigger", colour: rgb(MARKER), weight: "700", font: now.texts[0].font }]);
   assert.match(now.texts[0].font, HAND);
   await inkIs(page, (ink) => ink.send === "Send", "there is something to send");
   assert.equal(await eventually(() => channel.inked === true), true);
@@ -3059,7 +4244,7 @@ test("text is a tool of the switch, with T: a click starts a note, what is typed
 test("a note being typed is kept when another tool is chosen, and goes with what is asked", { skip }, async () => {
   const page = await pencilPage();
   channel.setTool("text");
-  await page.waitForFunction(() => window.__talkman.state?.text === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "text");
   await page.mouse.click(...(await middle(page, "Welcome")));
   await page.keyboard.type("bigger");
   // Not yet kept, it is already ink to ask for.
@@ -3072,7 +4257,7 @@ test("a note being typed is kept when another tool is chosen, and goes with what
   await page.mouse.click(...(await middle(page, "Welcome")));
   await page.keyboard.type("smaller");
   channel.setTool("point");
-  await page.waitForFunction(() => !window.__talkman.state?.text);
+  await page.waitForFunction(() => window.__talkman.state?.tool !== "text");
   const now = await notes(page);
   assert.equal(now.entry, null);
   assert.deepEqual(now.texts.map((text) => text.words), ["smaller"]);
@@ -3088,7 +4273,7 @@ test("ink that was sent fades away slowly, and what is drawn meanwhile does not 
     page.evaluate(() => {
       const layer = document.querySelector("talkman-overlay").shadowRoot.querySelector(".ink");
       const look = (path) => ({ seconds: parseFloat(getComputedStyle(path).transitionDuration), to: path.classList.contains("gone") ? 0 : 1, opacity: Number(getComputedStyle(path).opacity) });
-      return { layer: Number(getComputedStyle(layer).opacity), gone: [...layer.querySelectorAll(".gone")].map(look), kept: [...layer.querySelectorAll("path:not(.gone)")].map(look) };
+      return { layer: Number(getComputedStyle(layer).opacity), gone: [...layer.querySelectorAll(".gone")].map(look), kept: [...layer.querySelectorAll("image:not(.gone)")].map(look) };
     });
   await inkIs(page, (now) => now.strokes === 0 && now.send === null, "nothing is left to send");
   let now = await fading();
@@ -3161,7 +4346,7 @@ test("the drawing goes with a picture of the page as the window shows it, with t
   assert.equal(sent.picture.mimeType, "image/jpeg");
   const seen = await colours(page, sent.picture, [[card.x + 120, card.y + 90], [card.x + 120, card.y + 60], [card.x - 30, card.y + 60], [card.x + 600, card.y + 60], await page.evaluate(() => [innerWidth / 2 - 60, innerHeight - 76])]);
   assert.deepEqual(seen.size, seen.window);
-  assert.ok(near(seen.at[0], PINK), `pink where the stroke was: ${seen.at[0]}`);
+  assert.ok(near(seen.at[0], MARKER, 60), `marker where the stroke was: ${seen.at[0]}`);
   assert.ok(near(seen.at[1], [255, 255, 255], 12), `the card is white: ${seen.at[1]}`);
   assert.ok(near(seen.at[2], [238, 238, 238], 12), `what it lies in is grey: ${seen.at[2]}`);
   // The toolbar, which shows while the pencil is on, is not in the picture: the page is white there.
@@ -3179,7 +4364,7 @@ test("a window larger than a model takes is sent smaller, and one scrolled is dr
     scrollTo(0, 1400);
   });
   channel.setTool("pencil");
-  await page.waitForFunction(() => window.__talkman.state?.pencil === true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "pencil");
   await stroke(page, line([900, 500], [1100, 500]));
   await page.keyboard.press("Enter");
   const sent = await drawn();
@@ -3188,7 +4373,7 @@ test("a window larger than a model takes is sent smaller, and one scrolled is dr
   assert.ok(near(seen.at[0], [0, 128, 0], 20), `what is far down the page is where it is scrolled to: ${seen.at[0]}`);
   assert.ok(!near(seen.at[1], [0, 128, 0], 20), `and not above that: ${seen.at[1]}`);
   assert.ok(near(seen.at[2], [0, 0, 200], 20), `what is fixed to the window stays where it is: ${seen.at[2]}`);
-  assert.ok(near(seen.at[3], PINK), `the ink is where it was drawn: ${seen.at[3]}`);
+  assert.ok(near(seen.at[3], MARKER, 70), `the ink is where it was drawn: ${seen.at[3]}`);
   await page.close();
 });
 
@@ -3204,5 +4389,585 @@ test("when pi does not take the drawing the ink stays, to be sent again", { skip
   await page.keyboard.press("Enter");
   assert.deepEqual(shortMarks(await drawn()), ["around: h1 Welcome"]);
   await inkIs(page, (now) => now.strokes === 0, "sent the second time");
+  await page.close();
+});
+
+// Ink is black marker on what is light and white chalk on what is dark, picked for each stroke from the page under it.
+
+/** A page with the pencil on, made by `open`. */
+const pencilOn = (open) => pencilPage(open);
+/** Places along a line drawn from one place to another, for looking at a picture where the line went. */
+const along = (from, to, count = 7) => Array.from({ length: count }, (_, i) => [from[0] + ((to[0] - from[0]) * (i + 1)) / (count + 1), from[1] + ((to[1] - from[1]) * (i + 1)) / (count + 1)]);
+/** Whether enough of the places seen pass: a place at the very edge of a line may not. */
+const most = (seen, test, share = 0.7) => seen.filter(test).length >= Math.ceil(seen.length * share);
+
+test("a stroke is black marker on a light page and white chalk on a dark one, and on a page half of each, each half's own; both go in one drawing", { skip }, async () => {
+  let page = await pencilOn(() => groundPage("#ffffff"));
+  await stroke(page, line([100, 300], [400, 340]));
+  await inkIs(page, (now) => now.strokes === 1, "one stroke");
+  assert.ok(near((await strokesDrawn(page))[0].colour, MARKER, 12), "marker on white");
+  await page.close();
+  page = await pencilOn(() => groundPage("#111111"));
+  await stroke(page, line([100, 300], [400, 340]));
+  await inkIs(page, (now) => now.strokes === 1, "one stroke");
+  assert.ok(near((await strokesDrawn(page))[0].colour, CHALK, 12), `chalk on black: ${(await strokesDrawn(page))[0].colour}`);
+  await page.close();
+  page = await pencilOn(() => groundPage("#ffffff", "#111111"));
+  await stroke(page, line([100, 300], [400, 340]));
+  await stroke(page, line([800, 300], [1100, 340]));
+  await inkIs(page, (now) => now.strokes === 2, "two strokes");
+  const [left, right] = await strokesDrawn(page);
+  assert.ok(near(left.colour, MARKER, 12), `marker on the light half: ${left.colour}`);
+  assert.ok(near(right.colour, CHALK, 12), `chalk on the dark half: ${right.colour}`);
+  await page.keyboard.press("Enter");
+  const sent = await drawn();
+  assert.deepEqual(sent.shapes.map((shape) => [shape.kind, shape.colour]), [["line", "black"], ["line", "white"]]);
+  await page.close();
+});
+
+test("a stroke begun on what is light that goes on mostly over what is dark is chalk once it is lifted", { skip }, async () => {
+  const page = await pencilOn(() => groundPage("#ffffff", "#111111"));
+  await stroke(page, line([600, 300], [1200, 300]));
+  await inkIs(page, (now) => now.strokes === 1, "one stroke");
+  assert.ok(near((await strokesDrawn(page))[0].colour, CHALK, 12), `chalk: ${(await strokesDrawn(page))[0].colour}`);
+  // One that goes over a little of what is dark stays as it was begun.
+  await stroke(page, line([200, 400], [700, 400]));
+  await inkIs(page, (now) => now.strokes === 2, "two strokes");
+  assert.ok(near((await strokesDrawn(page))[1].colour, MARKER, 12), `marker: ${(await strokesDrawn(page))[1].colour}`);
+  await page.close();
+});
+
+test("a drawing goes with the page with its notes, the page without them, and the notes alone on grey, all of one size", { skip }, async () => {
+  for (const [ground, ink, pageColour] of [["#ffffff", MARKER, [255, 255, 255]], ["#111111", CHALK, [17, 17, 17]]]) {
+    const page = await pencilOn(() => groundPage(ground));
+    const [from, to] = [[200, 300], [600, 300]];
+    await stroke(page, line(from, to));
+    await page.keyboard.press("Enter");
+    const sent = await drawn(heard.filter((said) => said.type === "drawing").length + 1);
+    for (const name of ["picture", "clean", "ink"]) assert.equal(sent[name]?.mimeType, "image/jpeg", name);
+    // Each place along the line is looked at with the pixels just above and below it: a line is a few pixels wide.
+    const places = along(from, to, 21).flatMap(([x, y]) => [[x, y - 1], [x, y], [x, y + 1]]);
+    // Black and white are both solid along the line.
+    const share = ink === CHALK ? 0.5 : 0.8;
+    const [withNotes, without, alone] = await Promise.all([sent.picture, sent.clean, sent.ink].map((picture) => colours(page, picture, [...places, [400, 500], [900, 200]])));
+    assert.deepEqual(without.size, withNotes.size);
+    assert.deepEqual(alone.size, withNotes.size);
+    const on = (seen) => seen.at.slice(0, places.length);
+    /** For each place along the line, of the three pixels looked at, the one nearest the ink's colour. */
+    const nearest = (seen) => Array.from({ length: places.length / 3 }, (_, i) => on(seen).slice(i * 3, i * 3 + 3).sort((a, b) => Math.abs(a[0] - ink[0]) - Math.abs(b[0] - ink[0]))[0]);
+    assert.ok(most(nearest(withNotes), (colour) => near(colour, ink, 70), share), `the ink is on the page: ${JSON.stringify(nearest(withNotes))}`);
+    assert.ok(on(without).every((colour) => near(colour, pageColour, 12)), `the page without it: ${JSON.stringify(on(without))}`);
+    assert.ok(most(nearest(alone), (colour) => near(colour, ink, 70), share), `the ink alone: ${JSON.stringify(nearest(alone))}`);
+    assert.ok(alone.at.slice(places.length).every((colour) => near(colour, [128, 128, 128], 12)), `grey away from it: ${JSON.stringify(alone.at.slice(places.length))}`);
+    await page.close();
+  }
+});
+
+test("each stroke goes as a shape in the picture's pixels: a closed one a ring, an open one a line, a note its words; none of more than sixteen places", { skip }, async () => {
+  const page = await pencilPage();
+  await stroke(page, ring(await boxOf(page, "Welcome")));
+  await stroke(page, line([100, 400], [500, 460]));
+  await page.keyboard.press("KeyT");
+  await page.waitForFunction(() => window.__talkman.state?.tool === "text");
+  await page.mouse.click(600, 500);
+  await page.keyboard.type("make this bigger");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  const sent = await drawn();
+  const { size } = await colours(page, sent.picture, []);
+  assert.deepEqual(sent.shapes.map((shape) => [shape.kind, shape.colour, shape.note]), [["ring", "black", undefined], ["line", "black", undefined], ["note", "black", "make this bigger"]]);
+  for (const shape of sent.shapes) {
+    assert.ok(shape.points.length >= 2 && shape.points.length <= 16, `${shape.points.length} places`);
+    assert.ok(shape.points.every(([x, y]) => Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < size[0] && y < size[1]), JSON.stringify(shape.points));
+  }
+  // A line keeps both its ends, and a note is its line of letters from end to end.
+  assert.deepEqual([sent.shapes[1].points[0], sent.shapes[1].points.at(-1)], [[100, 400], [500, 460]]);
+  const [a, b] = sent.shapes[2].points;
+  assert.deepEqual([sent.shapes[2].points.length, a[0], a[1] === b[1], b[0] > a[0] + 50], [2, 600, true, true]);
+  await page.close();
+});
+
+test("a stroke is drawn the same each time it is drawn: in another theme's colours it is drawn again, and back again it is as it was", { skip }, async () => {
+  const page = await pencilPage();
+  await stroke(page, line([100, 300], [400, 340]));
+  await inkIs(page, (now) => now.strokes === 1, "one stroke");
+  const [first] = await strokesDrawn(page);
+  await page.mouse.move(...(await nearBottom(page)));
+  await toolbarIs(page, (bar) => bar?.shown, "the toolbar shows");
+  const pick = async (item) => {
+    if (await page.evaluate(() => document.querySelector("talkman-overlay").shadowRoot.querySelector('.menu[data-menu="more"]').hidden)) await tool(page, "more").click();
+    await page.locator("talkman-overlay").locator('.menu [data-item="theme"]').hover();
+    await page.locator("talkman-overlay").locator(`.menu .sub [data-item="${item}"]`).click();
+  };
+  await pick("cyanic");
+  const [cyanic] = await strokesDrawn(page);
+  assert.notEqual(cyanic.href, first.href);
+  assert.ok(near(cyanic.colour, [10, 37, 64], 12), `in Cyanic's marker: ${cyanic.colour}`);
+  await pick("graphite");
+  const [again] = await strokesDrawn(page);
+  assert.equal(again.href, first.href);
+  await page.close();
+});
+
+test("ink takes its colours from the toolbar's theme: Cyanic's marker, and its Send; nothing of the overlay is pink", { skip }, async () => {
+  const page = await pencilOn(async () => {
+    const page = await groundPage("#ffffff", "#111111");
+    await page.evaluate(() => {
+      localStorage.setItem("__talkman_theme", "cyanic");
+      localStorage.setItem("__talkman_shade", "light");
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.__talkman?.state);
+    await page.evaluate(() => {
+      document.body.style.cssText = "margin:0;height:100vh;background:#fff";
+      document.body.insertAdjacentHTML("beforeend", '<div style="position:fixed;left:50%;top:0;width:50%;height:100%;background:#111"></div>');
+    });
+    return page;
+  });
+  await stroke(page, line([100, 300], [400, 340]));
+  await stroke(page, line([800, 300], [1100, 340]));
+  const now = await inkIs(page, (now) => now.strokes === 2 && now.send, "two strokes, and Send");
+  const [marker, chalk] = await strokesDrawn(page);
+  assert.ok(near(marker.colour, [10, 37, 64], 12), `Cyanic's marker: ${marker.colour}`);
+  assert.ok(near(chalk.colour, [233, 247, 255], 12), `Cyanic's chalk: ${chalk.colour}`);
+  // With the toolbar light, Send is marker with words in chalk.
+  assert.equal(now.sendColour, "rgb(10, 37, 64)");
+  assert.equal(now.sendWords, "rgb(233, 247, 255)");
+  await page.keyboard.press("KeyT");
+  await page.waitForFunction(() => window.__talkman.state?.tool === "text");
+  await page.mouse.click(900, 500);
+  await page.keyboard.type("dark");
+  assert.equal((await notes(page)).entry.colour, "rgb(233, 247, 255)");
+  await page.keyboard.press("Enter");
+  assert.equal((await notes(page)).texts[0].colour, "rgb(233, 247, 255)");
+  const pink = await page.evaluate(() => {
+    const found = [];
+    for (const element of document.querySelector("talkman-overlay").shadowRoot.querySelectorAll("*")) {
+      const style = getComputedStyle(element);
+      for (const name of ["color", "backgroundColor", "fill", "stroke", "caretColor", "borderColor", "outlineColor"]) if (style[name] === "rgb(236, 72, 153)") found.push(`${element.tagName} ${name}`);
+    }
+    return found;
+  });
+  assert.deepEqual(pink, []);
+  await page.close();
+});
+
+// One move: one movement of the designer's hand is told to pi once, since pi makes each telling a step.
+
+test("the dials: nothing is told while a press is held, however still; the move is told once, after it is let go", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  heard.length = 0;
+  await page.mouse.move(10, 10);
+  await page.mouse.down();
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 14 }));
+  await page.waitForTimeout(600);
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 18 }));
+  await page.waitForTimeout(600);
+  assert.deepEqual(dialsTold(), [], "held: nothing told");
+  await page.mouse.up();
+  await page.waitForTimeout(250);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 18 } }]);
+  await page.close();
+});
+
+test("the dials: with no press held, a move is told when nothing has changed for 350 ms", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  heard.length = 0;
+  await page.evaluate(async () => {
+    window.dialPanels.move("talkman:card", { radius: 13 });
+    await new Promise((done) => setTimeout(done, 250));
+    window.dialPanels.move("talkman:card", { radius: 14 });
+  });
+  await page.waitForTimeout(250);
+  assert.deepEqual(dialsTold(), [], "a pause shorter than 350 ms is the same move");
+  await page.waitForTimeout(300);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 14 } }]);
+  await page.close();
+});
+
+test("the dials: a move waiting to be told is told before anything the page says next, and a new press tells it at once", { skip }, async () => {
+  const page = await dialsPage();
+  await page.evaluate(() => window.dialPanels.add("talkman:card", { radius: 12 }));
+  await page.waitForTimeout(300);
+  heard.length = 0;
+  await page.evaluate(() => {
+    window.dialPanels.move("talkman:card", { radius: 20 });
+    window.__talkman.say("undo");
+  });
+  await eventually(() => heard.some((said) => said.type === "undo"));
+  assert.deepEqual(heard.filter((said) => said.type === "dialValues" || said.type === "undo").map((said) => said.type), ["dialValues", "undo"]);
+  heard.length = 0;
+  await page.evaluate(() => window.dialPanels.move("talkman:card", { radius: 30 }));
+  await page.mouse.move(10, 10);
+  await page.mouse.down();
+  await page.waitForTimeout(100);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 30 } }], "the press began another move");
+  await page.mouse.up();
+  await page.close();
+});
+
+// The one Talkman panel of the app's mount: each dial call a folder in it, and DialKit's own buttons driving pi.
+
+/**
+ * Puts on the page a pretend of DialKit's store with the mount's one panel, as the real ones behave
+ * (spikes/dials shows them): one panel "talkman", registered only while the page shows it, with flat values
+ * by "<folder>.<path>" and a hidden row; folders that come and go with their calls; versions as DialKit keeps
+ * them, a base and presets, each holding its values, the one left keeping what it showed; a new preset
+ * selected at once, and the one before selected when the selected one is deleted. `window.dialHand` does
+ * what a person does with DialKit's buttons.
+ */
+const pretendPanel = (page) =>
+  page.evaluate(() => {
+    const HIDDEN = "talkmanChanges";
+    const listeners = new Set();
+    const everyone = new Set();
+    const call = (set) => {
+      for (const listener of [...set]) listener();
+    };
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const folders = new Map();
+    let shown = false;
+    let values = {};
+    let presets = [];
+    let active = null;
+    let baseName = "Version 1";
+    let baseValues = {};
+    let made = 0;
+    const defaults = () => {
+      const out = { [HIDDEN]: 0 };
+      for (const folder of folders.values()) for (const [path, value] of Object.entries(folder.defaults)) out[`${folder.key}.${path}`] = value;
+      return out;
+    };
+    const fit = (held) => Object.fromEntries(Object.entries(defaults()).map(([path, start]) => [path, held && path in held ? held[path] : start]));
+    const keep = () => {
+      if (active === null) baseValues = { ...values };
+      else presets.find((one) => one.id === active).values = { ...values };
+    };
+    const select = (id) => {
+      keep();
+      active = id;
+      values = fit(id === null ? baseValues : presets.find((one) => one.id === id).values);
+    };
+    window.storeCalls = [];
+    window.__talkmanDials = {
+      getPanels: () => (shown ? [{ id: "talkman", name: "Talkman", controls: [], values, shortcuts: {} }] : []),
+      getPanel: (id) => (shown && id === "talkman" ? { id, name: "Talkman", controls: [], values, shortcuts: {} } : undefined),
+      getValues: (id) => (shown && id === "talkman" ? { ...values } : {}),
+      getDefaults: (id) => (shown && id === "talkman" ? defaults() : undefined),
+      updateValues: (id, updates) => {
+        window.storeCalls.push(["updateValues", id, updates]);
+        if (!shown || id !== "talkman") return;
+        let changed = false;
+        for (const [path, value] of Object.entries(updates)) {
+          if (!(path in values) || same(values[path], value)) continue;
+          values = { ...values, [path]: value };
+          changed = true;
+        }
+        if (changed) call(listeners);
+      },
+      resetValues: () => {},
+      subscribe: (id, listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      subscribeGlobal: (listener) => {
+        everyone.add(listener);
+        return () => everyone.delete(listener);
+      },
+      getPresets: () => presets.map(({ id, name }) => ({ id, name })),
+      getActivePresetId: () => active,
+      getBaseName: () => baseName,
+      savePreset: (id, name) => {
+        window.storeCalls.push(["savePreset", name]);
+        keep();
+        const preset = { id: `preset-${++made}`, name, values: { ...values } };
+        presets.push(preset);
+        active = preset.id;
+        call(listeners);
+        return preset.id;
+      },
+      loadPreset: (id, preset) => {
+        window.storeCalls.push(["loadPreset", preset]);
+        select(preset);
+        call(listeners);
+      },
+      clearActivePreset: () => {
+        window.storeCalls.push(["loadPreset", null]);
+        select(null);
+        call(listeners);
+      },
+      deletePreset: (id, preset) => {
+        window.storeCalls.push(["deletePreset", preset]);
+        const at = presets.findIndex((one) => one.id === preset);
+        if (at < 0) return;
+        if (active === preset) {
+          active = at > 0 ? presets[at - 1].id : null;
+          values = fit(active === null ? baseValues : presets[at - 1].values);
+        }
+        presets.splice(at, 1);
+        call(listeners);
+      },
+      renamePreset: (id, preset, name) => {
+        window.storeCalls.push(["renamePreset", preset, name]);
+        if (preset === null) baseName = name;
+        else presets.find((one) => one.id === preset).name = name;
+        call(listeners);
+      },
+      keepEdits: () => {},
+    };
+    window.__talkmanPanel = {
+      id: "talkman",
+      hidden: HIDDEN,
+      show(on) {
+        if (on === shown) return;
+        shown = on;
+        values = on ? fit(values) : {};
+        call(everyone);
+        call(listeners);
+      },
+      shown: () => shown,
+      folders: () => [...folders].map(([id, folder]) => ({ id, key: folder.key, title: folder.title })),
+    };
+    window.dialFolders = {
+      add(id, key, starts) {
+        folders.set(id, { key, title: key, defaults: starts });
+        values = fit(values);
+        call(everyone);
+        call(listeners);
+      },
+    };
+    window.dialHand = {
+      /** DialKit's "+": a preset named as DialKit names one, selected. */
+      plus: () => window.__talkmanDials.savePreset("talkman", `Version ${presets.length + 2}`),
+      pick(preset) {
+        select(preset);
+        call(listeners);
+      },
+      remove: (preset) => window.__talkmanDials.deletePreset("talkman", preset),
+      rename(preset, name) {
+        if (preset === null) baseName = name;
+        else presets.find((one) => one.id === preset).name = name;
+        call(listeners);
+      },
+      /** The panel's reset arrow: every control to its config's start, the hidden row too. */
+      arrow() {
+        values = defaults();
+        call(listeners);
+      },
+      move(updates) {
+        values = { ...values, ...updates };
+        call(listeners);
+      },
+      presets: () => ({ list: presets.map(({ id, name }) => ({ id, name })), active, baseName }),
+      values: () => ({ ...values }),
+      shown: () => shown,
+    };
+  });
+/** What was said of versions, in order. */
+const versionsSaid = () => heard.filter((said) => ["version", "select", "remove", "rename", "reset"].includes(said.type)).map(({ type, id, name }) => ({ type, ...(id !== undefined ? { id } : {}), ...(name !== undefined ? { name } : {}) }));
+/** A page with the one panel, the dials on and one version, V1, with a card's folder. */
+async function onePanel() {
+  const page = await toolbarPage();
+  await pretendPanel(page);
+  channel.tell({ dials: "on", versions: [{ id: 1, name: "V1" }], version: 1 });
+  await page.waitForFunction(() => window.dialHand.shown());
+  await page.evaluate(() => window.dialFolders.add("talkman:card", "Card", { radius: 12, "inner.gap": 8 }));
+  await eventually(() => dialsTold().length === 1);
+  heard.length = 0;
+  return page;
+}
+const noVersions = () => channel.tell({ dials: undefined, versions: undefined, version: undefined, reset: undefined, dialSet: undefined });
+
+test("the one panel: shown while the dials are on; each folder told to pi as a panel of its own, by its call's id, and set from pi the same way; the hidden row never told", { skip }, async () => {
+  const page = await toolbarPage();
+  await pretendPanel(page);
+  assert.equal(await page.evaluate(() => window.dialHand.shown()), false);
+  channel.tell({ dials: "on", versions: [{ id: 1, name: "V1" }], version: 1 });
+  await page.waitForFunction(() => window.dialHand.shown());
+  await page.evaluate(() => window.dialFolders.add("talkman:card", "Card", { radius: 12, "inner.gap": 8 }));
+  await page.evaluate(() => window.dialFolders.add("talkman:tag", "Says Buy now", { size: 14 }));
+  assert.equal(await eventually(() => dialsTold().length === 2), true, JSON.stringify(dialsTold()));
+  assert.deepEqual(Object.assign({}, ...dialsTold()), { "talkman:card": { radius: 12, "inner.gap": 8 }, "talkman:tag": { size: 14 } });
+  heard.length = 0;
+  await page.evaluate(() => window.dialHand.move({ "Card.radius": 20 }));
+  await page.waitForTimeout(500);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 20, "inner.gap": 8 } }]);
+  channel.tell({ dialSet: { "talkman:tag": { size: 22 } } });
+  await page.waitForFunction(() => window.dialHand.values()["Says Buy now.size"] === 22);
+  await page.waitForTimeout(450);
+  assert.deepEqual(dialsTold(), [{ "talkman:card": { radius: 20, "inner.gap": 8 } }], "what pi set is not told back");
+  assert.equal(JSON.stringify(heard).includes("talkmanChanges"), false);
+  noVersions();
+  await page.waitForFunction(() => !window.dialHand.shown());
+  await page.close();
+});
+
+test("DialKit's +: version is said with DialKit's name once; when pi lists it, it is that preset, and nothing of it is a move", { skip }, async () => {
+  const page = await onePanel();
+  await page.evaluate(() => window.dialHand.plus());
+  assert.equal(await eventually(() => versionsSaid().length === 1), true);
+  await page.waitForTimeout(450);
+  assert.deepEqual(versionsSaid(), [{ type: "version", name: "Version 2" }]);
+  channel.tell({ versions: [{ id: 1, name: "V1" }, { id: 2, name: "Version 2" }], version: 2 });
+  await page.waitForTimeout(400);
+  const now = await page.evaluate(() => window.dialHand.presets());
+  assert.deepEqual(now.list, [{ id: "preset-1", name: "Version 2" }], "no second preset is made for it");
+  assert.equal(now.active, "preset-1");
+  assert.deepEqual(versionsSaid(), [{ type: "version", name: "Version 2" }]);
+  assert.deepEqual(dialsTold(), []);
+  noVersions();
+  await page.close();
+});
+
+test("a thumbnail picked: select is said, and the values DialKit kept for that version are no move; pi's values are set when pi tells the version", { skip }, async () => {
+  const page = await onePanel();
+  channel.tell({ versions: [{ id: 1, name: "V1" }, { id: 2, name: "V2" }], version: 2 });
+  await page.waitForFunction(() => window.dialHand.presets().active === "preset-1");
+  // A move in V2, told; DialKit keeps it with V2.
+  await page.evaluate(() => window.dialHand.move({ "Card.radius": 30 }));
+  await eventually(() => dialsTold().length === 1);
+  heard.length = 0;
+  // The base thumbnail: DialKit shows what it kept for V1.
+  await page.evaluate(() => window.dialHand.pick(null));
+  assert.equal(await eventually(() => versionsSaid().length === 1), true);
+  await page.waitForTimeout(450);
+  assert.deepEqual(versionsSaid(), [{ type: "select", id: 1 }]);
+  assert.deepEqual(dialsTold(), [], "a version switch is no move");
+  channel.tell({ dialSet: { "talkman:card": { radius: 16, "inner.gap": 8 } } });
+  channel.tell({ version: 1 });
+  await page.waitForFunction(() => window.dialHand.values()["Card.radius"] === 16);
+  await page.waitForTimeout(450);
+  assert.deepEqual(dialsTold(), []);
+  assert.equal(await page.evaluate(() => window.dialHand.presets().active), null);
+  noVersions();
+  await page.close();
+});
+
+test("pi's versions are made DialKit's: after a reload each is a preset with pi's name, the selected one loaded and pi's values set over it; one pi removes goes", { skip }, async () => {
+  const page = await toolbarPage();
+  await pretendPanel(page);
+  channel.tell({ dials: "on", versions: [{ id: 1, name: "V1" }, { id: 4, name: "Bold" }, { id: 7, name: "Calm" }], version: 4, dialSet: { "talkman:card": { radius: 40, "inner.gap": 8 } } });
+  await page.waitForFunction(() => window.dialHand.shown());
+  await page.evaluate(() => window.dialFolders.add("talkman:card", "Card", { radius: 12, "inner.gap": 8 }));
+  await page.waitForFunction(() => window.dialHand.presets().list.length === 2);
+  const now = await page.evaluate(() => window.dialHand.presets());
+  assert.deepEqual(now.list.map((one) => one.name), ["Bold", "Calm"]);
+  assert.equal(now.baseName, "V1");
+  assert.equal(now.active, now.list[0].id);
+  await page.waitForFunction(() => window.dialHand.values()["Card.radius"] === 40);
+  assert.deepEqual(versionsSaid(), [], "what pi told is not said back");
+  channel.tell({ versions: [{ id: 1, name: "V1" }, { id: 4, name: "Bold" }], version: 4 });
+  await page.waitForFunction(() => window.dialHand.presets().list.length === 1);
+  await page.waitForTimeout(300);
+  assert.deepEqual(versionsSaid(), []);
+  noVersions();
+  await page.close();
+});
+
+test("DialKit's x says remove, and a double-click's new name says rename, each once", { skip }, async () => {
+  const page = await onePanel();
+  channel.tell({ versions: [{ id: 1, name: "V1" }, { id: 2, name: "V2" }, { id: 3, name: "V3" }], version: 3 });
+  await page.waitForFunction(() => window.dialHand.presets().list.length === 2);
+  await page.evaluate(() => window.dialHand.rename("preset-1", "Warm"));
+  await page.evaluate(() => window.dialHand.rename(null, "Start"));
+  await eventually(() => versionsSaid().length === 2);
+  await page.waitForTimeout(600);
+  assert.deepEqual(versionsSaid(), [{ type: "rename", id: 2, name: "Warm" }, { type: "rename", id: 1, name: "Start" }]);
+  channel.tell({ versions: [{ id: 1, name: "Start" }, { id: 2, name: "Warm" }, { id: 3, name: "V3" }] });
+  heard.length = 0;
+  await page.evaluate(() => window.dialHand.remove("preset-2"));
+  await eventually(() => versionsSaid().length === 1);
+  await page.waitForTimeout(450);
+  assert.deepEqual(versionsSaid(), [{ type: "remove", id: 3 }], "DialKit selecting the one before is not a select");
+  assert.deepEqual(dialsTold(), []);
+  noVersions();
+  await page.close();
+});
+
+test("the reset arrow: the hidden row is 1 while pi says a reset could be made; the arrow says reset, its writes are no move, and pi's values are set after it", { skip }, async () => {
+  const page = await onePanel();
+  channel.tell({ reset: true, dialSet: { "talkman:card": { radius: 12, "inner.gap": 8 } } });
+  await page.waitForFunction(() => window.dialHand.values().talkmanChanges === 1);
+  await page.evaluate(() => window.dialHand.move({ "Card.radius": 30 }));
+  await eventually(() => dialsTold().length === 1);
+  heard.length = 0;
+  await page.evaluate(() => window.dialHand.arrow());
+  assert.equal(await eventually(() => versionsSaid().length === 1), true);
+  await page.waitForTimeout(450);
+  assert.deepEqual(versionsSaid(), [{ type: "reset" }]);
+  assert.deepEqual(dialsTold(), [], "the arrow's writes are no move");
+  // pi goes back to where the version started, which is what it set before, and says nothing more can be reset.
+  channel.tell({ reset: undefined, dialSet: { "talkman:card": { radius: 12, "inner.gap": 8 } } });
+  channel.tell({ reset: undefined, dialSet: { "talkman:card": { radius: 16, "inner.gap": 8 } } });
+  await page.waitForFunction(() => window.dialHand.values()["Card.radius"] === 16);
+  assert.equal(await page.evaluate(() => window.dialHand.values().talkmanChanges), 0);
+  noVersions();
+  await page.close();
+});
+
+test("DialKit's Copy on the one panel copies pi's handoff; other text, and DialKit's prompt when pi has no handoff, go through as they came", { skip }, async () => {
+  const page = await onePanel();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  channel.on.handoff = () => "The handoff, from pi.";
+  const copy = (text) => page.evaluate(async (text) => {
+    await navigator.clipboard.writeText(text);
+    return navigator.clipboard.readText();
+  }, text);
+  const prompt = 'Update the useDialKit configuration for "Talkman" with these values:\n\n{ "talkmanChanges": 1 }';
+  try {
+    assert.equal(await copy(prompt), "The handoff, from pi.");
+    assert.equal(await copy('Update the useDialKit configuration for "Mine" with these values:\n\n{ "size": 3 }'), 'Update the useDialKit configuration for "Mine" with these values:\n\n{ "size": 3 }');
+    assert.equal(await copy("plain words"), "plain words");
+    channel.on.handoff = () => null;
+    assert.equal(await copy(prompt), prompt);
+  } finally {
+    delete channel.on.handoff;
+  }
+  noVersions();
+  await page.close();
+});
+
+test("keys in DialKit are DialKit's: Escape closes its grid, a letter in its panel is no tool, Option over it is no pointing; Cmd/Ctrl+Z on a slider is still undo, in its field it is the field's", { skip }, async () => {
+  const page = await onePanel();
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML("beforeend", '<div class="dialkit-root" style="position:fixed;top:0;left:0;width:200px;height:200px;background:#333"><button id="dk-slider" role="slider">Radius</button><input id="dk-field"></div>');
+    window.gridKeys = [];
+  });
+  // The grid open: DialKit listens on the window, after this layer, and closes on Escape.
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML("beforeend", '<div class="dialkit-version-overlay"></div>');
+    addEventListener("keydown", (event) => window.gridKeys.push(event.key), true);
+  });
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await page.evaluate(() => window.gridKeys), ["Escape"]);
+  assert.equal(kinds().includes("end"), false);
+  await page.evaluate(() => document.querySelector(".dialkit-version-overlay").remove());
+  // A letter with focus in DialKit's panel.
+  await page.focus("#dk-slider");
+  await page.keyboard.press("KeyD");
+  await page.waitForTimeout(150);
+  assert.equal(await page.evaluate(() => window.__talkman.state?.tool === "pencil"), false);
+  assert.equal(kinds().includes("pencil"), false);
+  // Undo on its slider is Talkman's; in its field it is the field's.
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  await page.keyboard.press(`${mod}+KeyZ`);
+  assert.equal(await eventually(() => kinds().includes("undo")), true);
+  heard.length = 0;
+  await page.focus("#dk-field");
+  await page.keyboard.press(`${mod}+KeyZ`);
+  await page.waitForTimeout(150);
+  assert.equal(kinds().includes("undo"), false);
+  // Option held over DialKit's panel: no pointing.
+  await page.evaluate(() => document.activeElement.blur());
+  await page.mouse.move(100, 100);
+  await page.keyboard.down("AltLeft");
+  await page.waitForTimeout(200);
+  assert.notEqual(await page.evaluate(() => window.__talkman.state?.tool), "inspect");
+  await page.keyboard.up("AltLeft");
+  noVersions();
   await page.close();
 });

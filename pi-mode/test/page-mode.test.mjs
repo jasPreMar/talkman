@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { freePort, listen } from "./listen.mjs";
 import { notices, start, status } from "./rpc.mjs";
 import { talkmanHome } from "../../voice/home.mjs";
@@ -79,13 +80,13 @@ test("a page is told when pi starts working, the file being edited, and what cha
   const path = join(cwd, "src/page.jsx");
   await pi.prompt("/talkman");
   const page = await listen(`${at}/events`, ORIGIN);
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "point" });
   await pi.prompt("greet");
-  assert.deepEqual(await page.next(), { working: true, file: null, line: null, at: null });
+  assert.deepEqual(await page.next(), { working: true, file: null, line: null, at: null, tool: "point" });
   // Where the edit is: first from what the model means to replace, then from what the file shows was changed.
-  assert.deepEqual(await page.next(), { working: true, file: "src/page.jsx", line: null, at: { path, lines: [[2, 2]], written: false } });
-  assert.deepEqual(await page.next(), { working: true, file: "src/page.jsx", line: null, at: { path, lines: [[2, 2]], written: true } });
-  assert.deepEqual(await page.next(), { working: false, file: null, line: "Changed src/page.jsx.", at: null });
+  assert.deepEqual(await page.next(), { tool: "point", working: true, file: "src/page.jsx", line: null, at: { path, lines: [[2, 2]], written: false } });
+  assert.deepEqual(await page.next(), { tool: "point", working: true, file: "src/page.jsx", line: null, at: { path, lines: [[2, 2]], written: true } });
+  assert.deepEqual(await page.next(), { tool: "point", working: false, file: null, line: "Changed src/page.jsx.", at: null, reset: true });
   page.close();
 });
 
@@ -108,7 +109,7 @@ test("something asked while a run is under way: the page is told what the first 
   const told = [];
   do told.push(await page.next());
   while (told.at(-1).working);
-  assert.deepEqual(told.at(-1), { working: false, file: null, line: "Changed src/button.jsx.", at: null });
+  assert.deepEqual(told.at(-1), { tool: "point", working: false, file: null, line: "Changed src/button.jsx.", at: null, reset: true });
   assert.ok(told.some((state) => state.working && state.line === "Changed src/page.jsx."), JSON.stringify(told));
 });
 
@@ -117,9 +118,9 @@ test("a page is told of a change taken back", async () => {
   await pi.prompt("/talkman");
   await pi.prompt("greet");
   const page = await listen(`${at}/events`, ORIGIN);
-  assert.deepEqual(await page.next(), { working: false, file: null, line: "Changed src/page.jsx.", at: null });
+  assert.deepEqual(await page.next(), { tool: "point", working: false, file: null, line: "Changed src/page.jsx.", at: null, reset: true });
   await pi.prompt("/undo");
-  assert.deepEqual(await page.next(), { working: false, file: null, line: "Took back the last change: src/page.jsx.", at: null, redo: true });
+  assert.deepEqual(await page.next(), { tool: "point", working: false, file: null, line: "Took back the last change: src/page.jsx.", at: null, redo: true });
   page.close();
 });
 
@@ -131,13 +132,40 @@ test("a page that says undo has the last change taken back, and one that says re
   await pi.prompt("greet");
   assert.match(file(), /Hello/);
   const page = await listen(`${at}/events`, ORIGIN);
-  assert.deepEqual(await page.next(), { working: false, file: null, line: "Changed src/page.jsx.", at: null });
+  assert.deepEqual(await page.next(), { tool: "point", working: false, file: null, line: "Changed src/page.jsx.", at: null, reset: true });
   await say("undo");
-  assert.deepEqual(await page.next(), { working: false, file: null, line: "Took back the last change: src/page.jsx.", at: null, redo: true });
+  assert.deepEqual(await page.next(), { tool: "point", working: false, file: null, line: "Took back the last change: src/page.jsx.", at: null, redo: true });
   assert.match(file(), /Welcome/);
   await say("redo");
   assert.equal((await page.next()).redo, undefined);
   assert.match(file(), /Hello/);
+  page.close();
+});
+
+test("a page that says reset has every change put back as it was at the start, and the page is told when there is something to reset", async () => {
+  const { pi, at, cwd } = await project([
+    { says: "greet", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] },
+    { says: "begin", then: [{ calls: [edit("src/button.jsx", "Start", "Begin")] }] },
+  ]);
+  const say = (type) => fetch(`${at}/say`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify({ type }) });
+  const file = (path) => readFileSync(join(cwd, path), "utf8");
+  await pi.prompt("/talkman");
+  const page = await listen(`${at}/events`, ORIGIN);
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "point" });
+  await pi.prompt("greet");
+  await pi.prompt("begin");
+  let told;
+  do told = await page.next();
+  while (told.working || told.line !== "Changed src/button.jsx.");
+  assert.equal(told.reset, true);
+  await say("reset");
+  assert.deepEqual(await page.next(), { working: false, file: null, line: "Put everything back as it was at the start: src/page.jsx and src/button.jsx.", at: null, tool: "point" });
+  assert.match(file("src/page.jsx"), /Welcome/);
+  assert.match(file("src/button.jsx"), /Start/);
+  await say("undo");
+  assert.deepEqual(await page.next(), { tool: "point", working: false, file: null, line: "Took back the last change: src/page.jsx and src/button.jsx.", at: null, redo: true, reset: true });
+  assert.match(file("src/page.jsx"), /Hello/);
+  assert.match(file("src/button.jsx"), /Begin/);
   page.close();
 });
 
@@ -221,7 +249,7 @@ test("a page that says end has Talkman mode switched off but is not left: it is 
   await say("end");
   // Resting, the mode is off and nothing is pointed with; the page is still told.
   const resting = await until((now) => now.resting === true);
-  assert.equal(resting.pointing, undefined);
+  assert.equal(resting.tool, "point");
   for (let tries = 0; tries < 100 && status(pi.records) !== undefined; tries++) await new Promise((done) => setTimeout(done, 20));
   assert.equal(status(pi.records), undefined);
   assert.match(notices(pi.records).join("\n"), /Talkman mode is off/);
@@ -367,11 +395,11 @@ test("/point on and /point off switch pointing, and a page is told", async () =>
   const { pi, at } = await project([]);
   await pi.prompt("/talkman");
   const page = await listen(`${at}/events`, ORIGIN);
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "point" });
   await pi.prompt("/point on");
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, pointing: true });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "inspect" });
   await pi.prompt("/point off");
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "point" });
   page.close();
 });
 
@@ -381,11 +409,11 @@ test("/point opens the recorder of keys on the page, and says where to press the
   const page = await listen(`${at}/events`, ORIGIN);
   await page.next();
   const { records } = await pi.prompt("/point");
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, recording: true });
+  assert.deepEqual(await page.next(), { tool: "point", working: false, file: null, line: null, at: null, recording: true });
   assert.match(notices(records).join("\n"), /on the page/);
   // /point again closes it.
   await pi.prompt("/point");
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "point" });
   page.close();
 });
 
@@ -395,7 +423,7 @@ test("/point with no page listening says so, and opens nothing", async () => {
   const { records } = await pi.prompt("/point");
   assert.match(notices(records).join("\n"), /No page/);
   const page = await listen(`${at}/events`, ORIGIN);
-  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null });
+  assert.deepEqual(await page.next(), { working: false, file: null, line: null, at: null, tool: "point" });
   page.close();
 });
 
@@ -667,6 +695,19 @@ const MARKS_DRAWN = [
   { how: "around", all: [{ tag: "h1", text: "Welcome", file: "src/page.jsx", line: 2 }] },
   { how: "on", all: [{ tag: "button", text: "Start", file: "src/button.jsx", line: 1 }] },
 ];
+const DRAWN = "Notes are drawn on the page by hand, in white on what is dark and black on what is light. Do what they ask.";
+const ONE = "The picture is the page with the notes.";
+// The page without its notes, and the notes alone, told apart from the first by their kind.
+const CLEAN = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDxyiiiv3E8w//Z";
+const INK = "data:image/webp;base64,UklGRj4AAABXRUJQVlA4IDIAAADQAQCdASoBAAEAAUAmJaACdLoB+AADsAD+6SIf+8+fufP3Pn/Rn/+U/fI4/kcf/KBAAA==";
+const SHAPES = [
+  { kind: "ring", colour: "white", points: [[120, 340], [180, 320], [130, 345]] },
+  { kind: "line", colour: "black", points: [[10, 20], [30, 40]] },
+  { kind: "note", colour: "black", points: [[40, 200], [180, 200]], note: "make this bigger" },
+];
+const SHAPE_LINES = 'Where each note is, in the picture\'s pixels:\n1. A ring, white: 120,340 180,320 130,345\n2. A line, black: 10,20 30,40\n3. Written "make this bigger", black, from 40,200 to 180,200';
+const LINES_DRAWN = 'Drawn around: <h1> "Welcome" (src/page.jsx:2)\nDrawn on: <button> "Start" (src/button.jsx:1)';
+const THREE = "Pictures, in order: the page with the notes, the page without them, the notes alone.";
 const draw = (at, sent) => fetch(`${at}/draw`, { method: "POST", headers: { Origin: ORIGIN }, body: JSON.stringify(sent) });
 /** What the model's service was last sent as the user's words: each part, a picture as its first letters. */
 const lastAsked = (pi) => {
@@ -681,10 +722,39 @@ test("a drawing is given to a model that takes pictures as one message: what to 
   const page = await listen(`${at}/events`, ORIGIN);
   assert.equal((await draw(at, { picture: SHOT, marks: MARKS_DRAWN })).status, 200);
   await eventually(() => page.lines.some((line) => line.kind === "outcome"));
-  assert.deepEqual(lastAsked(pi), ['Notes are drawn on the page in pink. Do what they ask.\nDrawn around: <h1> "Welcome" (src/page.jsx:2)\nDrawn on: <button> "Start" (src/button.jsx:1)', SHOT.slice(0, 40)]);
+  assert.deepEqual(lastAsked(pi), [`${DRAWN}\n${ONE}\nDrawn around: <h1> "Welcome" (src/page.jsx:2)\nDrawn on: <button> "Start" (src/button.jsx:1)`, SHOT.slice(0, 40)]);
   assert.match(readFileSync(join(cwd, "src/page.jsx"), "utf8"), /Hello/);
   assert.deepEqual(linesOf(page), ["asked: Sent a drawing.", 'pointed: Drawn around: <h1> "Welcome" (src/page.jsx:2)', 'pointed: Drawn on: <button> "Start" (src/button.jsx:1)', "doing: Editing src/page.jsx", "outcome: Changed src/page.jsx."]);
   page.close();
+});
+
+test("a drawing with the page without its notes and the notes alone gives the model all three pictures in order, and where each stroke is", async () => {
+  const { pi, at } = await project(noted, { args: ["--talkman"], pictures: true });
+  await pi.prompt("/point off");
+  const page = await listen(`${at}/events`, ORIGIN);
+  assert.equal((await draw(at, { picture: SHOT, clean: CLEAN, ink: INK, shapes: SHAPES, marks: MARKS_DRAWN })).status, 200);
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.deepEqual(lastAsked(pi), [`${DRAWN}\n${THREE}\n${SHAPE_LINES}\n${LINES_DRAWN}`, SHOT.slice(0, 40), CLEAN.slice(0, 40), INK.slice(0, 40)]);
+  // The panel is told what was drawn over, and not where each stroke lies.
+  assert.deepEqual(linesOf(page, ["asked", "pointed"]), ["asked: Sent a drawing.", ...LINES_DRAWN.split("\n").map((line) => `pointed: ${line}`)]);
+  page.close();
+});
+
+test("a drawing whose page could not be pictured still gives the notes alone, and where each stroke is; a model that takes no pictures is given where they are", async () => {
+  const { pi, at } = await project(noted, { args: ["--talkman"], pictures: true });
+  await pi.prompt("/point off");
+  const page = await listen(`${at}/events`, ORIGIN);
+  await draw(at, { picture: null, clean: null, ink: INK, shapes: SHAPES, marks: MARKS_DRAWN });
+  await eventually(() => page.lines.some((line) => line.kind === "outcome"));
+  assert.deepEqual(lastAsked(pi), [`${DRAWN}\nThe picture is the notes alone.\n${SHAPE_LINES}\n${LINES_DRAWN}`, INK.slice(0, 40)]);
+  page.close();
+  const blind = await project(noted, { args: ["--talkman"] });
+  await blind.pi.prompt("/point off");
+  const other = await listen(`${blind.at}/events`, ORIGIN);
+  await draw(blind.at, { picture: SHOT, clean: CLEAN, ink: INK, shapes: SHAPES, marks: [] });
+  await eventually(() => other.lines.some((line) => line.kind === "outcome"));
+  assert.deepEqual(lastAsked(blind.pi), [`Notes were drawn on the page.\n${SHAPE_LINES}`]);
+  other.close();
 });
 
 test("a page that says stop while pi works stops what it is doing, as Escape in pi does, and Talkman stays on; said while pi waits, it does nothing", async () => {
@@ -794,8 +864,7 @@ async function inkedPage(at, sent = { picture: SHOT, marks: MARKS_DRAWN }) {
   return { ...page, close: () => (clearInterval(timer), page.close()) };
 }
 const helloed = [{ says: "say hello", then: [{ calls: [edit("src/page.jsx", "Welcome", "Hello")] }] }];
-const ALONG = "Notes are drawn on the page in pink, and go with what is asked.";
-const LINES_DRAWN = 'Drawn around: <h1> "Welcome" (src/page.jsx:2)\nDrawn on: <button> "Start" (src/button.jsx:1)';
+const ALONG = "Notes are drawn on the page by hand, in white on what is dark and black on what is light, and go with what is asked.";
 
 test("what is asked while a page has ink goes as one message with the drawing: what was drawn over, the words, and the picture", async () => {
   const { pi, at, cwd } = await project(helloed, { args: ["--talkman"], pictures: true });
@@ -803,12 +872,24 @@ test("what is asked while a page has ink goes as one message with the drawing: w
   const page = await inkedPage(at);
   await pi.prompt("make this say hello");
   await eventually(() => page.lines.some((line) => line.kind === "outcome"));
-  assert.deepEqual(lastAsked(pi), [`${ALONG}\n${LINES_DRAWN}\nmake this say hello`, SHOT.slice(0, 40)]);
+  assert.deepEqual(lastAsked(pi), [`${ALONG}\n${ONE}\n${LINES_DRAWN}\nmake this say hello`, SHOT.slice(0, 40)]);
   assert.match(readFileSync(join(cwd, "src/page.jsx"), "utf8"), /Hello/);
   assert.deepEqual(linesOf(page), ["asked: make this say hello", ...LINES_DRAWN.split("\n").map((line) => `pointed: ${line}`), "doing: Editing src/page.jsx", "outcome: Changed src/page.jsx."]);
   // The ink went with that: what is asked next goes by itself.
   await pi.prompt("say hello again");
   assert.deepEqual(lastAsked(pi), ["say hello again"]);
+  page.close();
+});
+
+test("what is asked while a page has ink goes with all three pictures in order, and where each stroke is", async () => {
+  const { pi, at } = await project([{ says: "say hello", then: [{ text: "done" }] }], { args: ["--talkman"], pictures: true });
+  await pi.prompt("/point off");
+  const page = await inkedPage(at, { picture: SHOT, clean: CLEAN, ink: INK, shapes: SHAPES, marks: MARKS_DRAWN });
+  await pi.prompt("make this say hello");
+  assert.deepEqual(lastAsked(pi), [`${ALONG}\n${THREE}\n${SHAPE_LINES}\n${LINES_DRAWN}\nmake this say hello`, SHOT.slice(0, 40), CLEAN.slice(0, 40), INK.slice(0, 40)]);
+  // Carried over to the same words said on, all of it goes again.
+  await pi.prompt("make this say hello and bigger");
+  assert.deepEqual(lastAsked(pi), [`${ALONG}\n${THREE}\n${SHAPE_LINES}\n${LINES_DRAWN}\nmake this say hello and bigger`, SHOT.slice(0, 40), CLEAN.slice(0, 40), INK.slice(0, 40)]);
   page.close();
 });
 
@@ -830,7 +911,7 @@ test("words asked again with more said, as a voice does when it goes on, carry t
   const page = await inkedPage(at);
   await pi.prompt("make this say hello");
   await pi.prompt("make this say hello and make it bigger");
-  assert.deepEqual(lastAsked(pi), [`${ALONG}\n${LINES_DRAWN}\nmake this say hello and make it bigger`, SHOT.slice(0, 40)]);
+  assert.deepEqual(lastAsked(pi), [`${ALONG}\n${ONE}\n${LINES_DRAWN}\nmake this say hello and make it bigger`, SHOT.slice(0, 40)]);
   // Other words do not.
   await pi.prompt("now say hello in red");
   assert.deepEqual(lastAsked(pi), ["now say hello in red"]);
@@ -843,7 +924,7 @@ test("words written on the page are given to the model with what they were writt
   const page = await listen(`${at}/events`, ORIGIN);
   await draw(at, { picture: SHOT, marks: [{ how: "on", note: "make this say Hello", all: MARKS_DRAWN[0].all }, { how: "on", note: "more room", all: [] }] });
   await eventually(() => page.lines.some((line) => line.kind === "outcome"));
-  assert.deepEqual(lastAsked(pi), ['Notes are drawn on the page in pink. Do what they ask.\nWritten "make this say Hello" on: <h1> "Welcome" (src/page.jsx:2)\nWritten on the page, on nothing of its own: "more room"', SHOT.slice(0, 40)]);
+  assert.deepEqual(lastAsked(pi), [`${DRAWN}\n${ONE}\nWritten "make this say Hello" on: <h1> "Welcome" (src/page.jsx:2)\nWritten on the page, on nothing of its own: "more room"`, SHOT.slice(0, 40)]);
   page.close();
 });
 
@@ -857,5 +938,66 @@ test("a drawing sent while pi works is the next thing it does", async () => {
   await first;
   await eventually(() => /Hello/.test(readFileSync(join(cwd, "src/page.jsx"), "utf8")), 8000);
   assert.equal(lastAsked(pi).at(-1), SHOT.slice(0, 40));
+  page.close();
+});
+
+// The effort selector: the status panel offers auto and the fixed efforts, and a click picks one.
+
+/** What a page is told of the effort, once that is so. */
+async function effortIs(page, test) {
+  for (;;) {
+    const told = await page.next(5000);
+    if (told.effort && test(told.effort)) return told.effort;
+  }
+}
+const JUDGED = { ...TIERS, judge: { module: join(dirname(fileURLToPath(import.meta.url)), "slow-judge.mjs"), within: 2000 } };
+
+test("a page is told the effort and those offered, and picks auto or a fixed one: the next thing asked is thought about so", async () => {
+  const { pi, at } = await picking({ tiers: JUDGED, model: ["standin", "middle"], args: ["--talkman", "--thinking", "high"], env: { JUDGE_MS: "20" } });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  assert.deepEqual(await effortIs(page, (effort) => effort.now === "high"), { now: "high", level: "high", choices: ["auto", "low", "medium", "high"] });
+  await pi.prompt("/point off");
+  await say(at, { type: "effort", level: "auto" });
+  await effortIs(page, (effort) => effort.now === "auto");
+  await pi.prompt("make it blue");
+  // The test's judge takes this to be small.
+  assert.deepEqual(pi.requests().map((request) => request.effort), ["low"]);
+  assert.deepEqual(await effortIs(page, (effort) => effort.level === "low"), { now: "auto", level: "low", choices: ["auto", "low", "medium", "high"] });
+  await say(at, { type: "effort", level: "medium" });
+  await effortIs(page, (effort) => effort.now === "medium");
+  await pi.prompt("blue again");
+  assert.equal(pi.requests().at(-1).effort, "medium");
+  // One that is no effort is not picked.
+  await say(at, { type: "effort", level: "enormous" });
+  await say(at, { type: "effort" });
+  await new Promise((done) => setTimeout(done, 150));
+  await pi.prompt("blue once more");
+  assert.equal(pi.requests().at(-1).effort, "medium");
+  page.close();
+});
+
+test("an effort in use that is not one of those offered is offered as one more, and pi's own change of effort is told", async () => {
+  const { pi, at } = await picking({ model: ["standin", "middle"], args: ["--talkman", "--thinking", "minimal"] });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  assert.deepEqual(await effortIs(page, (effort) => effort.now === "minimal"), { now: "minimal", level: "minimal", choices: ["auto", "low", "medium", "high", "minimal"] });
+  await pi.prompt("/effort low");
+  await effortIs(page, (effort) => effort.now === "low" && effort.choices.length === 4);
+  page.close();
+});
+
+test("a model the settings offer besides those that play the tiers is offered after them, and a page picks it", async () => {
+  const { pi, at } = await picking({ model: null, tiers: { standard: TIERS.standard, fast: TIERS.fast, also: [{ provider: "standin", model: "large", label: "Large" }, { provider: "standin", model: "gone" }] } });
+  await eventually(() => answers(at));
+  const page = await listen(`${at}/events`, ORIGIN);
+  // One pi does not know is not offered.
+  const choices = [{ id: "standin/middle", label: "Middle" }, { id: "standin/small", label: "Small" }, { id: "standin/large", label: "Large" }];
+  assert.deepEqual(await modelIs(page, (model) => model.now === "standin/middle"), { now: "standin/middle", choices });
+  await pi.prompt("/point off");
+  await say(at, { type: "model", id: "standin/large" });
+  await modelIs(page, (model) => model.now === "standin/large");
+  await pi.prompt("make it blue");
+  assert.deepEqual(pi.requests().map((request) => request.model), ["large"]);
   page.close();
 });

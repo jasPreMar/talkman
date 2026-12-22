@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ended, note, recovered, went } from "../outcome.ts";
+import { dialled, ended, note, recovered, selected, went } from "../outcome.ts";
 
 const cwd = "/work/app";
 const changed = (path: string) => ({ path, before: "old", after: "new" });
@@ -111,4 +111,43 @@ test("a file of it that was changed since is said to be left alone", () => {
 
 test("when nothing was left half drawn there is nothing to say", () => {
   assert.equal(recovered({ back: [], left: [] }, cwd), "");
+});
+
+test("a reset names the files it put back as they were at the start, and any it left alone", () => {
+  assert.equal(went("reset", null, cwd), "Nothing to reset.");
+  assert.equal(went("reset", { moved: true, restored: ["/work/app/a.tsx", "/work/app/b.css"], left: [] }, cwd), "Put everything back as it was at the start: a.tsx and b.css.");
+  assert.equal(went("reset", { moved: true, restored: ["/work/app/a.tsx"], left: ["/work/app/b.css"] }, cwd), "Put everything back as it was at the start: a.tsx. Left b.css alone: it was changed since.");
+  assert.equal(went("reset", { moved: false, restored: [], left: ["/work/app/a.tsx"] }, cwd), "Nothing was reset. Left a.tsx alone: it was changed since.");
+});
+
+test("the model is told that a reset took back every change, and to read before editing", () => {
+  const told = note("reset", { moved: true, restored: ["/work/app/a.tsx", "/work/app/b.css"], left: ["/work/app/c.css"] }, cwd);
+  assert.match(told, /took back every change you made/);
+  assert.match(told, /as they were at the start: a\.tsx, b\.css\./);
+  assert.match(told, /c\.css was left as it is/);
+  assert.match(told, /Do not make those changes again unless they ask/);
+  assert.match(told, /Read a file again before you edit it/);
+});
+
+test("a dial move is said from its values: each dial that changed, by the name DialKit shows it with", () => {
+  const move = { from: { "talkman:card": { radius: 20, cornerTint: "#1a7f37", "inner.gap": 8 } }, to: { "talkman:card": { radius: 36, cornerTint: "#8250df", "inner.gap": 8 } } };
+  assert.equal(dialled(move), "Radius 20 → 36, Corner Tint #1a7f37 → #8250df");
+  assert.equal(dialled({ from: { "talkman:a": { on: false } }, to: { "talkman:a": { on: true } } }), "On off → on");
+});
+
+test("an undo, a redo and a reset of a dial move say its values", () => {
+  const dial = { from: { "talkman:card": { radius: 36 } }, to: { "talkman:card": { radius: 20 } } };
+  assert.equal(went("undo", { moved: true, restored: [], left: [], dial }, "/p"), "Took back: Radius 36 → 20");
+  assert.equal(went("redo", { moved: true, restored: [], left: [], dial }, "/p"), "Put back: Radius 36 → 20");
+  assert.equal(went("reset", { moved: true, restored: [], left: [], dial }, "/p"), "Put the dials back as they were at the start: Radius 36 → 20");
+});
+
+test("selecting a version names it and the files moved, and any left alone", () => {
+  assert.equal(selected("V2", { moved: true, restored: ["/p/a.css"], left: [] }, "/p"), "Went to V2: a.css.");
+  assert.equal(selected("V1", { moved: false, restored: [], left: [] }, "/p"), "Went to V1.");
+  assert.equal(selected("V1", { moved: false, restored: [], left: ["/p/a.css"] }, "/p"), "Went to V1. Left a.css alone: it was changed since.");
+});
+
+test("after another version is selected, the model is told which files are now as that version has them", () => {
+  assert.equal(note("select", { moved: true, restored: ["/p/a.css"], left: [] }, "/p"), "The designer went to another version of the design. These files are as that version has them: a.css. Read a file again before you edit it.");
 });

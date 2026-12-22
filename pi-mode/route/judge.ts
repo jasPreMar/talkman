@@ -6,7 +6,8 @@
 //
 // Nothing here knows pi or any one decision model: `classify` is whatever puts the question to one.
 // When the judge fails, or takes longer than it is given, the rule answers in its place, so an ask is never
-// held up or lost for want of a judge.
+// held up or lost for want of a judge. The answer says who gave it (`by`), since the rule is not trusted to
+// call an ask small.
 import { decide, type Decision, type Tier } from "./rule.ts";
 
 /** An ask as a judge sees it: the words, and the change before them when there was one. */
@@ -18,7 +19,7 @@ export interface Seen {
 /** How likely the judge holds each size to be. */
 export type Sizes = { small: number; middle: number; large: number };
 /** Puts a question to a decision model. Gives null when it has no answer. */
-export type Classify = (asking: ReturnType<typeof asking>, signal: AbortSignal) => Promise<Sizes | null>;
+export type Classify = (question: ReturnType<typeof asking>, signal: AbortSignal) => Promise<Sizes | null>;
 
 /**
  * An ask is sent to the fast tier only when the judge holds it this likely to be small. It is set high: on
@@ -62,18 +63,46 @@ export async function judged(seen: Seen, classify: Classify, within: number): Pr
   const stop = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((done) => (timer = setTimeout(() => done(null), within)));
+  const began = performance.now();
+  let missed: Decision["missed"] = "late";
   try {
-    const sizes = await Promise.race([classify(asking(seen), stop.signal).catch(() => null), late]);
-    if (sizes) return { tier: tierOf(sizes), why: `the judge holds it ${Math.round(100 * sizes.small)}% small, ${Math.round(100 * sizes.middle)}% middle, ${Math.round(100 * sizes.large)}% large` };
+    const sizes = await Promise.race([classify(asking(seen), stop.signal).catch(() => ((missed = "failed"), null)), late]);
+    const ms = Math.round(performance.now() - began);
+    if (sizes) return { tier: tierOf(sizes), why: `the judge holds it ${Math.round(100 * sizes.small)}% small, ${Math.round(100 * sizes.middle)}% middle, ${Math.round(100 * sizes.large)}% large`, by: "judge", sizes, ms };
+    // An answer that is no answer came in time: the judge failed, it was not late.
+    if (ms < within) missed = "failed";
   } finally {
     clearTimeout(timer);
     stop.abort();
   }
-  return decide(seen.asked);
+  return { ...decide(seen.asked), by: "rule", missed, ms: Math.round(performance.now() - began) };
 }
 
 type Part = { type: string; text?: string; name?: string; arguments?: unknown };
-type Said = { role: string; content?: string | Part[] };
+type Said = { role: string; content?: string | Part[]; stopReason?: string };
+
+/** What a run moved to another model is started again with: a note to the model, and no words of the person's. */
+export const CARRY_ON = "(Nothing has been done about the last thought yet. Act on it now.)";
+
+/** A reply that was stopped, or failed, before it said or did anything: the thought it was for is still open. */
+const nothing = (message: Said) => message.role === "assistant" && (message.stopReason === "aborted" || message.stopReason === "error") && (typeof message.content === "string" ? !message.content.trim() : !(message.content ?? []).some((part) => part.type === "toolCall" || (part.type === "text" && part.text?.trim())));
+
+/** Something the model said or did, or what came of it: a thought ends where the one before was answered. */
+const answer = (message: Said) => message.role === "toolResult" || (message.role === "assistant" && !nothing(message));
+
+/**
+ * The thought a request is for, read from a conversation: everything the person has said since the model
+ * last answered. Words heard come in pieces, and a reply begun on the first piece is stopped when the next
+ * arrives, so a thought is often several messages with stopped replies between them. All of it is the
+ * thought: a judge shown only the newest piece ("the title") is judging half a sentence.
+ * `from` is where the thought begins, `pieces` how many messages it came in.
+ */
+export function thought(messages: readonly Said[]): { from: number; asked: string; pieces: number } {
+  let from = messages.length;
+  while (from > 0 && !answer(messages[from - 1])) from -= 1;
+  const said = messages.slice(from).filter((message) => message.role === "user").map((message) => textOf(message.content).trim()).filter((text) => text && text !== CARRY_ON);
+  return { from, asked: said.join("\n"), pieces: said.length };
+}
 
 const textOf = (content: Said["content"]) => (typeof content === "string" ? content : (content ?? []).map((part) => (part.type === "text" ? (part.text ?? "") : "")).join("\n"));
 /** The most lines of a change a judge is shown, and how wide. */
@@ -85,9 +114,8 @@ const WIDE = 140;
  * took away (-) and put in (+), cut short. Undefined when nothing was asked before.
  */
 export function lastChange(messages: readonly Said[]): Seen["before"] {
-  let newest = messages.length;
-  while (newest > 0 && messages[newest - 1].role !== "assistant") newest -= 1;
-  // `newest` is where the newest ask begins: the run before it ends just ahead of that.
+  const newest = thought(messages).from;
+  // `newest` is where the newest thought begins: the run before it ends just ahead of that.
   let from = newest - 1;
   while (from >= 0 && messages[from].role !== "user") from -= 1;
   if (from < 0) return undefined;

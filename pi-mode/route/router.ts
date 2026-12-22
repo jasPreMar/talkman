@@ -9,7 +9,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type Classify, judged, lastChange, type Seen } from "./judge.ts";
+import { phaseOf } from "../phase.ts";
+import { CARRY_ON, type Classify, judged, lastChange, type Seen } from "./judge.ts";
 import { decide, type Decision, type Tier } from "./rule.ts";
 import { EFFORTS, judgeFrom, type JudgeSetting, nearest, type Tiers, tiersFrom } from "./tiers.ts";
 
@@ -51,7 +52,7 @@ export function moduleJudge(setting: JudgeSetting): Judge {
     try {
       const judge = await loaded;
       const said = judge ? await Promise.race([Promise.resolve(judge(seen)).catch(() => null), late]) : null;
-      return said ?? decide(seen.asked);
+      return said ? { by: "judge", ...said } : { ...decide(seen.asked), by: "rule", missed: judge ? "late" : "failed" };
     } finally {
       clearTimeout(timer);
     }
@@ -60,7 +61,6 @@ export function moduleJudge(setting: JudgeSetting): Judge {
 
 /** What a run that is moved up is restarted with: a note to the model, shown to no one. */
 const MOVED = "talkman-route";
-const CARRY_ON = "(Nothing has been done about the last thought yet. Act on it now.)";
 
 type Part = { type: string; text?: string };
 type Said = { role: string; content?: string | Part[] };
@@ -118,36 +118,14 @@ export function routing(pi: ExtensionAPI, judge?: Judge, env: NodeJS.ProcessEnv 
     return still;
   }
 
-  /** Which run is under way: a judge's answer counts only for the run it was asked in. */
-  let run = 0;
-  let running = false;
-  /** The model has begun to write its change, or a tool has started: from here the run is left alone. */
-  let acting = false;
-  let stop: (() => void) | null = null;
+  /** Where pi's run is, shared with the mode: a judge's answer counts only for the run it was asked in. */
+  const run = phaseOf(pi);
   /** The run under way is being stopped to be started again on this tier. */
   let moving: Tier | null = null;
   /** The tier the next request goes to, already judged: a run moved up starts here. */
   let next: Tier | null = null;
 
-  pi.on("agent_start", async (_event, ctx) => {
-    run += 1;
-    running = true;
-    acting = false;
-    stop = () => ctx.abort();
-  });
-  pi.on("message_update", async (event) => {
-    const typed = event.assistantMessageEvent.type;
-    if (typed === "text_delta" || typed.startsWith("toolcall")) acting = true;
-  });
-  pi.on("message_end", async (event) => {
-    if (event.message.role === "assistant") acting = true;
-  });
-  pi.on("tool_execution_start", async () => {
-    acting = true;
-  });
   pi.on("agent_settled", async (_event, ctx) => {
-    running = false;
-    stop = null;
     if (!moving) return;
     next = moving;
     // Started again once everything that listens for the run's end has heard it. If something else has
@@ -187,16 +165,16 @@ export function routing(pi: ExtensionAPI, judge?: Judge, env: NodeJS.ProcessEnv 
       // A judge that answers at once (the rule), and one that is to be waited for, say where the ask goes.
       if (!(said instanceof Promise)) return player(said.tier, ctx);
       if (!race) return player((await said).tier, ctx);
-      const mine = run;
+      const mine = run.count;
       const fast = nearest(tiers, "fast");
       void said
         .then((decision) => {
-          // Too late, or nothing to do: the run is over or another has begun, the model is already writing,
-          // or the tier the judge names is played by the model that is already at work.
-          if (mine !== run || !running || acting || moving || !stop) return;
+          // Too late, or nothing to do: the run is over or another has begun, the model has begun to write,
+          // something else has stopped the run, or the tier the judge names is played by the model already at work.
+          if (mine !== run.count || run.phase !== "thinking" || run.stopping || moving) return;
           if (nearest(tiers, decision.tier).name === fast.name) return;
           moving = decision.tier;
-          stop();
+          run.stop();
         })
         .catch(() => undefined);
       return player("fast", ctx);

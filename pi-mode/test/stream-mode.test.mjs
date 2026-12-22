@@ -49,12 +49,13 @@ async function withPage(pi, at, how, args = []) {
 
 /**
  * An app with TypeScript in it, and pi started there with nothing set: changes are drawn early. `stream: false`
- * switches that off. The stand-in types slowly enough for several early writes.
+ * switches that off. The stand-in types slowly enough for several early writes. `env` may be a function of the
+ * app's folder.
  */
 async function project(script, { stream = true, files = {}, typescript = true, env = {}, page: how, ...options } = {}) {
   const port = await freePort();
   const cwd = app({ "app/page.tsx": PAGE, ...files }, { typescript });
-  const started = await start({ cwd, script, typing: 30, env: { TALKMAN_PAGE_PORT: String(port), TALKMAN_STREAM: stream ? undefined : "0", TALKMAN_EDIT: undefined, ...env }, ...options });
+  const started = await start({ cwd, script, typing: 30, env: { TALKMAN_PAGE_PORT: String(port), TALKMAN_STREAM: stream ? undefined : "0", TALKMAN_EDIT: undefined, ...(typeof env === "function" ? env(cwd) : env) }, ...options });
   open.push(async () => {
     await started.stop();
     rmSync(cwd, { recursive: true, force: true });
@@ -193,6 +194,16 @@ test("with TALKMAN_STREAM=0 nothing is written before pi's own edit, and nothing
   assert.deepEqual([...new Set(stop().filter((text) => text !== ""))], [PAGE, LISTED]);
   assert.equal(beside(cwd), null);
   assert.deepEqual(notices(records), ["Changed app/page.tsx."]);
+});
+
+test("for websites (TALKMAN_SITE=1) nothing is written before pi's own edit", { skip }, async () => {
+  // The app is the sites' folder: a pi in site mode writes nowhere else.
+  const { pi, cwd, file } = await project(adds, { env: (cwd) => ({ TALKMAN_SITE: "1", TALKMAN_SITES: cwd }) });
+  await pi.prompt("/talkman");
+  const stop = watch(file);
+  await pi.prompt("add a list");
+  assert.deepEqual([...new Set(stop().filter((text) => text !== ""))], [PAGE, LISTED]);
+  assert.equal(beside(cwd), null);
 });
 
 test("TALKMAN_STREAM=1 is the same as nothing set: the change is drawn early", { skip }, async () => {
@@ -712,7 +723,7 @@ test("the page and pi's footer are told what they are told without it: working w
     for (const state of drawn) assert.deepEqual([state.working, state.file], [true, "app/page.tsx"], "while a part is drawn pi is working, on that file");
     ends.push({ last: states.at(-1), footer: status(run.records), said: notices(run.records) });
   }
-  assert.deepEqual(ends[0].last, { working: false, file: null, line: "Changed app/page.tsx.", at: null });
+  assert.deepEqual(ends[0].last, { tool: "point", working: false, file: null, line: "Changed app/page.tsx.", at: null, reset: true });
   assert.equal(ends[0].footer, "talkman · Changed app/page.tsx.");
   assert.deepEqual(ends[0], ends[1]);
 });

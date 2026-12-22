@@ -1,0 +1,7 @@
+{
+  "name": "talkman-spike-dialkit-history",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node server.mjs", "test": "node --test" },
+  "dependencies": { "dialkit": "^3.0.1" }
+}

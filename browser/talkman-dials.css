@@ -1,0 +1,14 @@
+/* The extension's own rules for DialKit on a site (dials.js). A stylesheet of the extension's, so a site's
+   strict policy does not stop it. */
+
+/* Talkman's element in the top layer that holds DialKit's root: the whole window, drawing nothing of its own,
+   and letting the pointer through to the site except on DialKit. */
+talkman-dials[popover] { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; overflow: visible; pointer-events: none; }
+talkman-dials > .dialkit-root { pointer-events: auto; }
+
+/* DialKit's "All versions" grid, put in the top layer as it opens: as DialKit draws it, not as a popover is drawn. */
+.dialkit-version-overlay[popover] { width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: visible; color: inherit; }
+
+/* The Talkman panel's hidden row: kept at 1 while a reset could take something back, read only by the reset
+   arrow. Found by DialKit's own class for a row and the aria-label it gives the slider, from the key. */
+.dialkit-root .dialkit-lock-row:has([role="slider"][aria-label="Talkman Changes"]) { display: none; }

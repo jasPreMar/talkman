@@ -1,0 +1,53 @@
+[
+  {
+    "case": "radius",
+    "words": "make the card's corners rounder",
+    "seconds": 7.7,
+    "edited": true,
+    "shape": "kept",
+    "dials": [
+      "talkman:card: radius, padding"
+    ],
+    "unmoved": "bakes back byte for byte"
+  },
+  {
+    "case": "colour",
+    "words": "make the button green",
+    "seconds": 2.8,
+    "edited": true,
+    "shape": "kept",
+    "dials": [
+      "talkman:buy-button: background, color, paddingY, paddingX, radius"
+    ],
+    "unmoved": "bakes to different text"
+  },
+  {
+    "case": "spring",
+    "words": "make the panel slide in with more bounce",
+    "seconds": 4.5,
+    "edited": true,
+    "shape": "kept",
+    "dials": [
+      "talkman:drawer: stiffness, damping, offset"
+    ],
+    "unmoved": "bakes back byte for byte"
+  },
+  {
+    "case": "class",
+    "words": "give the list more room between its rows",
+    "seconds": 4.8,
+    "edited": true,
+    "shape": "kept",
+    "dials": [
+      "talkman:list-spacing: gap"
+    ],
+    "unmoved": "bakes to different text"
+  },
+  {
+    "case": "server",
+    "words": "make the heading bigger",
+    "seconds": 1.1,
+    "edited": false,
+    "shape": "no edit made"
+  }
+]
