@@ -411,8 +411,8 @@ There are three tiers, and they are roles, not models: `fast` (one small change)
 | Tier | Model | Thinking |
 | --- | --- | --- |
 | fast | Haiku 5.5 | low |
-| standard | Sonnet 5.5 | low |
-| deep | Opus 5.5 | medium |
+| standard | Sonnet 5.6 | low |
+| deep | Opus 5.6 | medium |
 
 It also names the judge: Jev, a decision model, reached through OpenRouter and waited for 400 ms.
 

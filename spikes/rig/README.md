@@ -4,7 +4,7 @@ One command runs Talkman end to end without Jason, a microphone or a window: the
 
 ```bash
 node spikes/rig/run.mjs --standin                    # free: the scripted stand-in, three steps, checks the rig
-node spikes/rig/run.mjs --model claude-sonnet-5-5    # a real model: the card test, 35 things said. Spends money.
+node spikes/rig/run.mjs --model claude-sonnet-5-6    # a real model: the card test, 35 things said. Spends money.
 node spikes/rig/run.mjs --model claude-haiku-5-5 --limit 8
 ```
 
@@ -90,7 +90,7 @@ One change: 86 lines written out with the write tool. A type, a list of six rows
 `--with FILE` has pi load another extension beside the mode. The mode now asks the model for no written summary of its reasoning by itself (`pi-mode/quiet.ts`, and `TALKMAN_QUIET=0` asks for it again): the summary was measured to hold an edit back by about a second and deliver it in a burst, while the model reasons the same and costs the same. `spikes/latency/quiet-thinking.ts` is the trial that was measured with, from when the mode did not. A run with a model that is to judge drawing early needs nothing set (it spends money, and needs Jason's say), and the same command after `TALKMAN_STREAM=0 TALKMAN_QUIET=0` is the mode with neither:
 
 ```bash
-node spikes/rig/run.mjs --model claude-sonnet-5-5
+node spikes/rig/run.mjs --model claude-sonnet-5-6
 ```
 
 ### The one run with a model
