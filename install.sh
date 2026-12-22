@@ -93,7 +93,7 @@ if [ "$what" = install ]; then
 Talkman is set up. For each app you want to use it on:
 
   1. Put this tag in the app's page, for development only. It is the same for every app:
-       <script src="http://127.0.0.1:3418/talkman.js" async></script>
+       <script>(function ask(){var s=document.createElement("script");s.src="http://127.0.0.1:3418/talkman.js";s.onerror=function(){s.remove();setTimeout(ask,2000)};document.head.appendChild(s)})()</script>
   2. Start the app's own dev server, and open the app in a browser.
   3. In a new terminal window, in the app's folder:  talkman
 
