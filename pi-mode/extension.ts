@@ -189,6 +189,8 @@ export default function talkman(pi: ExtensionAPI): void {
           pageName = "";
         }
         ui?.setStatus(PAGE_STATUS, pageName ? `page · ${pageName}` : "page");
+        // Kept in the session's record, so that whether a page was listening can be read afterwards.
+        pi.appendEntry(PAGE_STATUS, { pages: listening, page: pageName });
         channel.log("notice", pageName ? `Page joined: ${pageName}` : "Page joined.");
         // What was put back when pi started, before any page was there to be shown it.
         if (unshown) channel.log("notice", unshown, { level: "warning" });
@@ -255,8 +257,10 @@ export default function talkman(pi: ExtensionAPI): void {
       pi.events.emit(PAGE_SAID, said);
     },
     pages(count) {
+      const had = listening;
       listening = count;
       if (count === 0) ui?.setStatus(PAGE_STATUS, undefined);
+      if (count === 0 && had > 0) pi.appendEntry(PAGE_STATUS, { pages: 0 });
       watch();
     },
     handoff: () => (on ? handoffText() : null),
