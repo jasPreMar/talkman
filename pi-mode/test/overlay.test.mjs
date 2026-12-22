@@ -42,7 +42,7 @@ before(async () => {
       return response.end(JSON.stringify(answer));
     }
     response.writeHead(200, { "Content-Type": "text/html" });
-    const body = request.url === "/marks" ? MARKS : request.url === "/card" ? CARD : "<h1>Welcome</h1>";
+    const body = request.url === "/marks" ? MARKS : request.url === "/card" ? CARD : request.url === "/spaces" ? SPACES : "<h1>Welcome</h1>";
     response.end(`<!doctype html><html><head><script src="http://127.0.0.1:${port}/talkman.js" async></script></head><body>${body}</body></html>`);
   });
   await new Promise((done) => app.listen(0, "127.0.0.1", done));
@@ -110,6 +110,19 @@ const CARD = `
     <div id="card" data-at="/work/app/src/card.jsx:3" style="margin:16px;width:260px;height:120px;border:2px solid #999;border-radius:16px;padding:24px 20px;background:#fff">
       <p data-at="/work/app/src/card.jsx:4" style="margin:0">Grace Hopper</p>
     </div>
+  </div>`;
+
+// A page of things laid out in a row, in a column and in a grid, with the space between them set as a gap, as
+// what is left over shared out, and as one thing pushed away from the rest.
+const box = (more = "") => `<i style="display:block;width:60px;height:40px;background:#999;${more}"></i>`;
+const SPACES = `
+  <div style="padding:40px">
+    <div id="row" style="display:flex;gap:16px;width:400px;padding:10px;background:#eee">${box()}${box()}${box()}</div>
+    <div id="column" style="display:flex;flex-direction:column;gap:12px;width:400px;margin-top:20px;background:#eee">${box()}${box()}</div>
+    <div id="between" style="display:flex;justify-content:space-between;width:400px;margin-top:20px;background:#eee">${box()}${box()}${box()}</div>
+    <div id="pushed" style="display:flex;width:400px;margin-top:20px;background:#eee">${box()}${box("margin-left:auto")}</div>
+    <div id="grid" style="display:grid;grid-template-columns:60px 60px;gap:8px 24px;width:400px;margin-top:20px;background:#eee">${box("height:40px")}${box("height:20px")}${box()}${box()}</div>
+    <div id="touching" style="display:flex;width:400px;margin-top:20px;background:#eee">${box()}${box()}</div>
   </div>`;
 
 /** Opens the page of marked elements, with the place of each read from the page itself. */
@@ -741,6 +754,79 @@ test("gone from a thing into its margin it is still what is pointed at: the marg
   // Past the margin, it is what lies around it that is pointed at.
   await page.mouse.move(card.x + card.width / 2, card.y - 40);
   await measuredIs(page, (now) => now.box && now.box[1] < inside.box[1] - 16, "what is around it is pointed at");
+  await page.close();
+});
+
+/** The page of things with space between them, with pointing on. */
+async function spacesPage() {
+  const page = await browser.newPage();
+  await page.goto(`http://localhost:${app.address().port}/spaces`);
+  await page.waitForFunction(() => window.__talkman?.state);
+  channel.point(true);
+  await page.waitForFunction(() => window.__talkman.state?.tool === "inspect");
+  return page;
+}
+/** Where the band of pointing lies, rounded: left, top, width and height. */
+const bandBox = (page) =>
+  page.evaluate(() => {
+    const rect = document.querySelector("talkman-overlay").shadowRoot.querySelector(".band").getBoundingClientRect();
+    return [rect.left, rect.top, rect.width, rect.height].map(Math.round);
+  });
+
+test("between two things laid out with a gap the gap is tinted and named with its size, across and down, in one colour, and the thing they lie in is what is pointed at", { skip }, async () => {
+  const page = await spacesPage();
+  const row = await page.locator("#row").boundingBox();
+  // Between the first and the second of the row: 10 of padding, 60 of the first, then 16 of gap.
+  await page.mouse.move(row.x + 10 + 60 + 8, row.y + 30);
+  let shown = await measuredIs(page, (now) => now.zone === "gap", "the gap shows");
+  assert.equal(shown.num, "gap 16");
+  assert.deepEqual(shown.box, [row.x, row.y, row.width, row.height].map(Math.round));
+  assert.deepEqual(await bandBox(page), [row.x + 70, row.y + 10, 16, 40].map(Math.round));
+  for (const name of ["wide", "tall", "radius"]) assert.equal(shown[name], null, name);
+  assert.deepEqual([...new Set(shown.colours)], ["rgb(13, 153, 255)"]);
+  // On one of the things themselves, no gap shows.
+  await page.mouse.move(row.x + 10 + 30, row.y + 30);
+  await measuredIs(page, (now) => now.zone === null && now.wide === "60", "the thing itself is pointed at");
+  // Down a column.
+  const column = await page.locator("#column").boundingBox();
+  await page.mouse.move(column.x + 30, column.y + 40 + 6);
+  shown = await measuredIs(page, (now) => now.zone === "gap" && now.num === "gap 12", "the gap of the column shows");
+  assert.deepEqual(await bandBox(page), [column.x, column.y + 40, 60, 12].map(Math.round));
+  // In a grid, across and down have each their own, and the gap runs on past a thing shorter than its row.
+  const grid = await page.locator("#grid").boundingBox();
+  await page.mouse.move(grid.x + 60 + 12, grid.y + 30);
+  await measuredIs(page, (now) => now.zone === "gap" && now.num === "gap 24", "the gap across the grid shows");
+  await page.mouse.move(grid.x + 30, grid.y + 40 + 4);
+  await measuredIs(page, (now) => now.zone === "gap" && now.num === "gap 8", "the gap down the grid shows");
+  await page.close();
+});
+
+test("space between things that is not a gap is tinted too: shared out, it is named as it is shared, and otherwise it is space; where things touch nothing shows", { skip }, async () => {
+  const page = await spacesPage();
+  // Three things of 60 in 400, with what is left shared between them: 110 each.
+  const between = await page.locator("#between").boundingBox();
+  await page.mouse.move(between.x + 60 + 50, between.y + 20);
+  let shown = await measuredIs(page, (now) => now.zone === "space", "the shared space shows");
+  assert.equal(shown.num, "space-between 110");
+  assert.deepEqual(await bandBox(page), [between.x + 60, between.y, 110, 40].map(Math.round));
+  assert.deepEqual(shown.box, [between.x, between.y, between.width, between.height].map(Math.round));
+  // One thing pushed to the far end: 280 between the two.
+  const pushed = await page.locator("#pushed").boundingBox();
+  await page.mouse.move(pushed.x + 200, pushed.y + 20);
+  shown = await measuredIs(page, (now) => now.zone === "space" && now.num === "space 280", "the space shows");
+  // Past the last thing of a row there is nothing on the other side: no space, the width and height as before.
+  const row = await page.locator("#row").boundingBox();
+  await page.mouse.move(row.x + 300, row.y + 30);
+  shown = await measuredIs(page, (now) => now.wide === "420", "the row is pointed at");
+  assert.equal(shown.zone, null);
+  assert.equal(shown.num, null);
+  // Two things that touch have nothing between them.
+  const touching = await page.locator("#touching").boundingBox();
+  await page.mouse.move(touching.x + 60, touching.y + 20);
+  await page.waitForTimeout(100);
+  shown = await measured(page);
+  assert.equal(shown.num, null);
+  assert.ok(shown.zone !== "gap" && shown.zone !== "space", shown.zone);
   await page.close();
 });
 

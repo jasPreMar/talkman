@@ -1313,7 +1313,9 @@
   // is the measure of the part of it the pointer is on. In the middle: its width and its height. On its
   // padding: the padding tinted, and that side's size. On its border: the border tinted, and its thickness.
   // Near a corner: how round that corner is. And gone out into its margin, it is still what is pointed at:
-  // the margin is tinted, with that side's size. What is pointed at is said to pi each time it changes, with
+  // the margin is tinted, with that side's size. Between two of the things laid out in it, in a row, a column
+  // or a grid: the space between them tinted, with its size, named "gap" where it is the gap set, as what is
+  // left over is shared out where it is ("space-between"), and "space" otherwise. What is pointed at is said to pi each time it changes, with
   // where it is written, so that "this" can be understood. All of it is in one colour: one measure shows at a
   // time, and its name beside the number ("padding 24") is what tells it from the others.
   //
@@ -1464,6 +1466,60 @@
   const put = (box, left, top, width, height) => Object.assign(box.style, { display: "block", left: `${left}px`, top: `${top}px`, width: `${Math.max(0, width)}px`, height: `${Math.max(0, height)}px` });
   const size = (value) => parseFloat(value) || 0;
 
+  /** How the space left over along a line is shared out, where it is: these words of the page's own name the space. */
+  const SHARED = ["space-between", "space-around", "space-evenly"];
+  /**
+   * The space between two of the things laid out in a row, a column or a grid that a place is in, or null:
+   * where it lies, across or down, how wide it is, and its name. It is a "gap" when it is as wide as the gap
+   * set, it has the name of how what is left over is shared out when it is ("space-between"), and any other
+   * is "space", such as one thing pushed away from the rest.
+   * @param {Element} element
+   * @param {CSSStyleDeclaration} style
+   * @param {number} x
+   * @param {number} y
+   */
+  function spaceAt(element, style, x, y) {
+    const flex = style.display.includes("flex");
+    if (!flex && !style.display.includes("grid")) return null;
+    const boxes = [];
+    for (const child of element.children) {
+      if (child === host) continue;
+      const box = child.getBoundingClientRect();
+      if (!box.width && !box.height) continue;
+      const position = getComputedStyle(child).position;
+      if (position === "absolute" || position === "fixed") continue;
+      // On one of them, it is in no space between them.
+      if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) return null;
+      boxes.push(box);
+    }
+    const down = flex && style.flexDirection.startsWith("column");
+    // Across first, then down: `at` is the place along that way, and [from, to, start, end] are a box's edges along it and over it.
+    for (const across of [true, false]) {
+      const at = across ? x : y;
+      const over = across ? y : x;
+      const edges = boxes.map((box) => (across ? [box.left, box.right, box.top, box.bottom] : [box.top, box.bottom, box.left, box.right]));
+      const set = size(across ? style.columnGap : style.rowGap);
+      // The two the place lies between are looked for among those beside it. A gap runs on past what is shorter
+      // than its row, so failing that they are looked for among all, and then only a gap counts.
+      for (const beside of [true, false]) {
+        const those = beside ? edges.filter(([, , start, end]) => over >= start && over <= end) : edges;
+        const before = Math.max(...those.filter(([, to]) => to <= at).map(([, to]) => to));
+        const after = Math.min(...those.filter(([from]) => from >= at).map(([from]) => from));
+        const width = after - before;
+        if (!(width > 0.5) || !Number.isFinite(width)) continue;
+        const gap = set > 0 && Math.abs(width - set) <= 1;
+        if (!beside && !gap) continue;
+        // It is as long as the things on either side of it.
+        const sides = those.filter(([from, to]) => Math.abs(to - before) <= 0.5 || Math.abs(from - after) <= 0.5);
+        const start = Math.min(...sides.map((one) => one[2]));
+        const end = Math.max(...sides.map((one) => one[3]));
+        const shared = across === (flex && down) ? style.alignContent : style.justifyContent;
+        return { across, before, start, width, length: end - start, name: gap ? "gap" : SHARED.find((how) => shared.includes(how)) || "space" };
+      }
+    }
+    return null;
+  }
+
   /** Draws a box over each locked thing, and the box, the tints and the label over what the pointer is over; every frame, since the page may scroll or move. */
   function drawPoint() {
     cancelAnimationFrame(pointFrame);
@@ -1509,7 +1565,10 @@
     const [x, y] = lastAt || [rect.left + rect.width / 2, rect.top + rect.height / 2];
     const far = [y - rect.top, rect.right - x, rect.bottom - y, x - rect.left];
     const side = far.indexOf(Math.min(...far));
-    const zone = !TINTS ? "" : far[side] < 0 ? "margin" : border[side] > 0 && far[side] <= border[side] + 1 ? "border" : far[side] <= border[side] + padding[side] ? "padding" : "middle";
+    const part = !TINTS ? "" : far[side] < 0 ? "margin" : border[side] > 0 && far[side] <= border[side] + 1 ? "border" : far[side] <= border[side] + padding[side] ? "padding" : "middle";
+    // In its middle, between two of the things laid out in it: the space between them is the measure.
+    const space = part === "middle" ? spaceAt(element, style, x, y) : null;
+    const zone = space ? (space.name === "gap" ? "gap" : "space") : part;
     /** Tints a band inside these edges, as wide on each side as given, and names it with that side's size, this far in from that edge. One band shows at a time, so its name is what tells them apart. */
     const tint = (out, widths, round, inward, along = 0.5) => {
       put(band, rect.left - out[3], rect.top - out[0], rect.width + out[1] + out[3], rect.height + out[0] + out[2]);
@@ -1529,6 +1588,19 @@
       pointBox.style.borderRadius = radius(0);
     }
     if (zone === "padding") tint(border.map((width) => -width), padding, radius(-border[0]), border[side] + padding[side] / 2);
+    if (space) {
+      const [left, top, width, height] = space.across ? [space.before, space.start, space.width, space.length] : [space.start, space.before, space.length, space.width];
+      put(band, left, top, width, height);
+      band.dataset.zone = zone;
+      band.style.borderWidth = space.across ? `0 0 0 ${width}px` : `${height}px 0 0`;
+      band.style.borderRadius = "0";
+      num.textContent = `${space.name} ${Math.round(space.width)}`;
+      num.style.display = "block";
+      // Its name is in the middle of it, or of as much of it as is on the screen.
+      const within = (from, length, most) => (Math.max(from, 0) + Math.min(from + length, most)) / 2;
+      num.style.left = `${within(left, width, innerWidth)}px`;
+      num.style.top = `${within(top, height, innerHeight)}px`;
+    }
     if (zone === "middle") {
       put(wide, rect.left, rect.bottom + 24, rect.width, 1);
       wide.lastElementChild.textContent = String(Math.round(rect.width));
