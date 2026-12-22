@@ -30,6 +30,7 @@ const PAGE = "talkman:page";
 /**
  * What is said on pi's shared events when listening starts or stops, or the computer starts or stops being heard:
  * `{ on, computer }`. `computer` is "on", "off", or "none" when this machine has no way to hear what it plays.
+ * With `trouble`, the listening could not go on, and those are the words that say why.
  */
 const SET = "talkman:voice";
 /** What is kept in the session for each stretch of speech: its words and its times. */
@@ -229,8 +230,8 @@ export default function voice(pi: ExtensionAPI): void {
   }
 
   /** How things stand, said to whoever follows: the mode tells the pages. */
-  const tell = () =>
-    pi.events.emit(SET, { on: on && hearing, speaking: on && hearing && speaking, computer: !TAP || !existsSync(TAP) ? "none" : tap || (!on && wanted) ? "on" : "off", mics: mics.map(({ id, name }) => ({ id, name })), mic: micNow() });
+  const tell = (trouble?: string) =>
+    pi.events.emit(SET, { ...(trouble ? { trouble } : {}), on: on && hearing, speaking: on && hearing && speaking, computer: !TAP || !existsSync(TAP) ? "none" : tap || (!on && wanted) ? "on" : "off", mics: mics.map(({ id, name }) => ({ id, name })), mic: micNow() });
   /** What the footer says while nothing is being said. */
   const idle = () => (!hearing ? ELSEWHERE : tap ? "voice · listening · computer" : "voice · listening");
 
@@ -284,6 +285,13 @@ export default function voice(pi: ExtensionAPI): void {
     key = "";
   }
 
+  /** Says why the listening could not go on, in the terminal and, through the mode, on the page: whoever pressed its microphone looks only there. */
+  function complain(ctx: ExtensionContext, why: string, detail: string) {
+    const words = trouble(why, detail);
+    ctx.ui.notify(words, "warning");
+    tell(words);
+  }
+
   /** Why the listening could not go on, in words for the person, with what to do about it. */
   function trouble(why: string, detail: string): string {
     const setup = `sh ${join(HERE, "setup.sh")}`;
@@ -304,7 +312,7 @@ export default function voice(pi: ExtensionAPI): void {
     // Seen here, before the ear is joined, so that the commonest trouble is said at once. The ear says it too.
     const missing = STAND_IN ? null : !existsSync(join(HERE, "node_modules", "sherpa-onnx-node")) ? "packages" : !existsSync(join(MODEL, "tokens.txt")) ? "model" : null;
     if (missing) {
-      ctx.ui.notify(trouble(missing, MODEL), "warning");
+      complain(ctx, missing, MODEL);
       return null;
     }
     const made = connectEar({ device: program ? null : chosen, program });
@@ -351,7 +359,7 @@ export default function voice(pi: ExtensionAPI): void {
         pi.appendEntry(HEARD, { text: said.text, ...said.times, arrived, given, ...(program ? { source: "computer" } : {}) });
         ctx.ui.setStatus(STATUS, idle());
       } else if (said.kind === "failed") {
-        ctx.ui.notify(trouble(said.why ?? "", said.detail ?? ""), "warning");
+        complain(ctx, said.why ?? "", said.detail ?? "");
         // Silence may be a microphone that is switched off for the moment: listening goes on. Anything else ends it.
         if (said.why !== "silent") lost();
       }

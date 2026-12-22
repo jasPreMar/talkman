@@ -8,18 +8,23 @@
 // - Everything else goes to the app's development server, the hot reload's open line too, as asked at its
 //   own address, so that the server's checks of who asks pass.
 // - Every page on the way out has the toolbar put in right after its head's tag, said to be at this one
-//   address. Anything else passes as it was.
+//   address. A page that has the toolbar's tag of its own, for a pi on the machine the browser is on, has that
+//   one made to do nothing: here it would look for a pi on the person's own machine. Anything else passes as it was.
+// - With a sound door (`sound`, see sound.mjs), each page is given a script that sends the person's microphone here
+//   while pi listens, and what it sends is handed on to the listener on this machine.
 // - With a key, nothing is answered until the browser has given it once in the address (`?key=…`), after
 //   which it keeps it.
 //
-//   node spikes/hosted/proxy.mjs --app 3400 [--pi 3418] [--port 8080]
+//   node spikes/hosted/proxy.mjs --app 3400 [--pi 3418] [--port 8080] [--sound /tmp/mic.sock]
 //
-// TALKMAN_HOSTED_PORT names the port, and TALKMAN_HOSTED_KEY the key.
+// TALKMAN_HOSTED_PORT names the port, TALKMAN_HOSTED_KEY the key, and TALKMAN_HOSTED_SOUND the sound door's socket.
 import { timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createServer, request as ask } from "node:http";
 import { connect } from "node:net";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { openSound } from "./sound.mjs";
 
 /** Where Talkman's own addresses are, under the one address. */
 export const PATH = "/__talkman";
@@ -27,8 +32,22 @@ export const PATH = "/__talkman";
 export const PORT = 8080;
 /** What a page is given, right after its head's tag: where its Talkman is, said to be this one address, and the script. */
 export const TAG = `<script>window.__talkmanDoor=location.origin+"${PATH}";window.__talkmanOneAddress=true</script><script src="${PATH}/talkman.js" async></script>`;
+/** Where a page sends its sound, and where its script for that is. */
+const MIC = "/__talkman-mic";
+/** What a page is given besides, where there is a sound door. */
+const MIC_TAG = `<script src="${MIC}.js" async></script>`;
+/** The most words a page may say of why it cannot hear. */
+const MOST_WORDS = 400;
 /** The cookie the key is kept in. */
 const COOKIE = "talkman_key";
+/**
+ * The toolbar's tag for a pi on the browser's own machine, as an app's own layout has it: by its name now, and its
+ * old one. It is left where it is and said to be plain text, which a browser does not fetch. Taken out, it came
+ * back: React looks for each script its layout has by its address, and adds one that is not on the page.
+ */
+const LOCAL = /<script\b[^>]*\ssrc=(["']?)http:\/\/(?:127\.0\.0\.1|localhost):\d+\/(?:talkman|pablo)\.js\1(?=[\s>])[^>]*>\s*<\/script\s*>/gi;
+/** The end of what has come of a page, where it may be the start of such a tag: it is held until the rest has come. */
+const MAYBE = /<(?:s(?:c(?:r(?:i(?:p(?:t(?:\s[^>]*)?)?)?)?)?)?)?$|<script\b[^>]*\ssrc=(["']?)http:\/\/(?:127\.0\.0\.1|localhost):\d+\/(?:talkman|pablo)\.js\1(?=[\s>])[^>]*>[^<]*(?:<[^>]*)?$/i;
 /** A page's head's tag. Not a header's. */
 const HEAD = /<head(?:\s[^>]*)?>/i;
 /** How much of a page is held while its head's tag is looked for: past this it goes on as it was. */
@@ -61,15 +80,19 @@ const same = (a, b) => typeof a === "string" && a.length === b.length && timingS
 
 /**
  * Starts the one address. `app` is the development server's port on this machine, and `pi` the channel's,
- * or what gives it when asked (null while there is none). Gives the port it answers on, and a close.
+ * or what gives it when asked (null while there is none). `sound` is where the sound door's socket is made: without
+ * it no page is asked for a microphone. Gives the port it answers on, and a close.
  */
-export async function startProxy({ port = Number(process.env.TALKMAN_HOSTED_PORT) || PORT, host = "0.0.0.0", app, pi, key = process.env.TALKMAN_HOSTED_KEY || undefined }) {
+export async function startProxy({ port = Number(process.env.TALKMAN_HOSTED_PORT) || PORT, host = "0.0.0.0", app, pi, key = process.env.TALKMAN_HOSTED_KEY || undefined, sound = undefined }) {
   // The app is asked by the name "localhost": a development server lets this machine's pages in by it, and
   // Next.js lets no other name in to its own addresses (the hot reload among them) without being told.
   const appHost = `localhost:${app}`;
   const appOrigin = `http://${appHost}`;
   const appOrigins = [appOrigin, `http://127.0.0.1:${app}`];
   const piPort = typeof pi === "function" ? pi : () => pi;
+
+  const door = sound ? await openSound(sound) : null;
+  const tag = Buffer.from(door ? TAG + MIC_TAG : TAG);
 
   /** Whether the browser may be answered. Without a key, anyone who has the address may. */
   const allowed = (request) => !key || same(keptKey(request), key);
@@ -116,6 +139,24 @@ export async function startProxy({ port = Number(process.env.TALKMAN_HOSTED_PORT
       return pass(request, response, { port: channel, path, headers: onward(request.headers, `127.0.0.1:${channel}`, "always") }, false);
     }
 
+    if (door && url.pathname === `${MIC}.js`) {
+      response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" });
+      return response.end(readFileSync(new URL("./mic-page.js", import.meta.url)));
+    }
+    // Why the page cannot hear, in words for the person: pi says them.
+    if (door && url.pathname === MIC && request.method === "POST") {
+      let words = "";
+      request.setEncoding("utf8");
+      request.on("data", (part) => (words = (words + part).slice(0, MOST_WORDS)));
+      request.on("end", () => {
+        // On one line, as pi's notices are.
+        door.trouble(words.replace(/\s+/g, " ").trim() || "the browser gave no sound.");
+        response.writeHead(204);
+        response.end();
+      });
+      return;
+    }
+
     const page = forPage(request);
     const headers = onward(request.headers, appHost);
     if (page) {
@@ -149,20 +190,34 @@ export async function startProxy({ port = Number(process.env.TALKMAN_HOSTED_PORT
       response.writeHead(answer.statusCode, answer.statusMessage, back);
       let held = Buffer.alloc(0);
       let done = false;
+      /** Sends on what has come of the page with the local tag doing nothing, and holds its end while that may be the start of one. */
+      let rest = "";
+      const send = (bytes, last = false) => {
+        // Read byte for byte, so that what is sent on is what came.
+        const text = (rest + bytes.toString("latin1")).replace(LOCAL, (tag) => `<script type="text/plain"${tag.slice("<script".length)}`);
+        const from = last ? null : MAYBE.exec(text);
+        const until = from && text.length - from.index < MOST_HELD ? from.index : text.length;
+        rest = text.slice(until);
+        if (until) response.write(Buffer.from(text.slice(0, until), "latin1"));
+      };
       answer.on("data", (part) => {
-        if (done) return void response.write(part);
+        if (done) return void send(part);
         held = Buffer.concat([held, part]);
         // Read byte for byte, so that what is sent on is what came.
         const found = HEAD.exec(held.toString("latin1"));
         if (found) {
           const at = found.index + found[0].length;
-          response.write(Buffer.concat([held.subarray(0, at), Buffer.from(TAG), held.subarray(at)]));
-        } else if (held.length > MOST_HELD) response.write(held);
+          response.write(Buffer.concat([held.subarray(0, at), tag]));
+          send(held.subarray(at));
+        } else if (held.length > MOST_HELD) send(held);
         else return;
         done = true;
         held = Buffer.alloc(0);
       });
-      answer.on("end", () => response.end(held.length ? held : undefined));
+      answer.on("end", () => {
+        send(held, true);
+        response.end();
+      });
       answer.on("error", () => response.destroy());
     });
     out.on("error", () => (response.headersSent ? response.destroy() : refuse(response, 502, "Nothing answers there yet.")));
@@ -178,6 +233,7 @@ export async function startProxy({ port = Number(process.env.TALKMAN_HOSTED_PORT
       socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
       return;
     }
+    if (door && new URL(request.url ?? "/", "http://here").pathname === MIC) return void door.page(request, socket, head);
     const headers = onward(request.headers, appHost);
     const upstream = connect(app, "127.0.0.1", () => {
       const lines = [`${request.method} ${request.url} HTTP/1.1`];
@@ -198,6 +254,7 @@ export async function startProxy({ port = Number(process.env.TALKMAN_HOSTED_PORT
   return {
     port: server.address().port,
     close() {
+      door?.close();
       server.closeAllConnections();
       server.close();
     },
@@ -205,11 +262,11 @@ export async function startProxy({ port = Number(process.env.TALKMAN_HOSTED_PORT
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { values } = parseArgs({ options: { app: { type: "string" }, pi: { type: "string", default: "3418" }, port: { type: "string" }, host: { type: "string", default: "0.0.0.0" } } });
+  const { values } = parseArgs({ options: { app: { type: "string" }, pi: { type: "string", default: "3418" }, port: { type: "string" }, host: { type: "string", default: "0.0.0.0" }, sound: { type: "string", default: process.env.TALKMAN_HOSTED_SOUND } } });
   if (!values.app) {
     console.error("Say the app's port: --app 3400");
     process.exit(2);
   }
-  const one = await startProxy({ app: Number(values.app), pi: Number(values.pi), host: values.host, ...(values.port ? { port: Number(values.port) } : {}) });
+  const one = await startProxy({ app: Number(values.app), pi: Number(values.pi), host: values.host, sound: values.sound, ...(values.port ? { port: Number(values.port) } : {}) });
   console.log(`The app and its Talkman are at http://localhost:${one.port}/${process.env.TALKMAN_HOSTED_KEY ? " (open it once with ?key=…)" : ""}`);
 }

@@ -71,6 +71,8 @@ async function talkman({ running, standin }, more = {}) {
   const told = page.told;
   return {
     pi,
+    /** What the page's status panel says. */
+    lines: () => page.lines.map((line) => line.text),
     footer: () => status(pi.records, "voice"),
     asked: () => pi.requests().length,
     told,
@@ -212,6 +214,13 @@ test("the page's microphone turns it on, and the mode switched off and on starts
   room.say("greet");
   await pause(400);
   assert.equal(one.asked(), 0);
+});
+
+test("a microphone that cannot be heard is off again on the page, and the page's panel says why, as pi's terminal does", async () => {
+  const one = await talkman(shared(), { ...OFF, TALKMAN_STANDIN_FAIL: "microphone" });
+  await one.page("voice");
+  assert.ok(await eventually(() => one.lines().some((line) => line === "Talkman cannot hear: the stand-in was told to fail")), one.lines().join("\n"));
+  assert.ok(await eventually(() => one.shown().hearing === "off"), JSON.stringify(one.shown()));
 });
 
 test("a second Talkman starting does not take the hearing from the first, nor does its page brought to the front", async () => {

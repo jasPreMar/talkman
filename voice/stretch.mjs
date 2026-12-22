@@ -20,14 +20,15 @@ export function loudness(pcm) {
 /**
  * Gives a function to call with each piece of sound (Int16Array, one channel), in order.
  *
- * `recognizer` has `accept(Float32Array)`, `text()` for the words so far, and `reset()` to start afresh.
+ * `recognizer` has `accept(Float32Array)`, `text()` for the words so far, and `reset()` to start afresh: with
+ * `true`, in the middle of what was being said, so that sound not yet turned into words is let go too.
  * `quietMs` is the quiet that ends a stretch, and `level` how loud a piece must be to count as voice.
  * `onWords(text)` is called when the words so far change, and `onSettled(text, times)` when a stretch is over.
  * The function given has `letGo()`, which drops what is half heard.
  * The times are on `now`'s clock: `spoke` the first words, `last` their last change, `quiet` the last voice,
  * `settled` the moment of handing on.
  *
- * @typedef {{ accept(samples: Float32Array): void, text(): string, reset(): void }} Recognizer
+ * @typedef {{ accept(samples: Float32Array): void, text(): string, reset(dropped?: boolean): void }} Recognizer
  * @typedef {{ spoke: number, last: number, quiet: number, settled: number }} Times
  * @typedef {((pcm: Int16Array) => void) & { letGo(): void }} Hear
  * @param {{ recognizer: Recognizer, quietMs?: number, level?: number, flushSeconds?: number, rate?: number, now?: () => number, onWords?: (text: string) => void, onSettled: (text: string, times: Times) => void }} options
@@ -43,7 +44,7 @@ export function stretches({ recognizer, quietMs = 400, level = 0.015, flushSecon
 
   /** Lets go of what is half heard, as when no one is to be given it: the next stretch starts clean. */
   hear.letGo = () => {
-    recognizer.reset();
+    recognizer.reset(true);
     voiced = false;
     text = "";
     spoke = 0;

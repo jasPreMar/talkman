@@ -58,6 +58,8 @@ export function settings(env = process.env) {
     quietMs: Number(env.TALKMAN_VOICE_QUIET_MS ?? 400),
     level: Number(env.TALKMAN_VOICE_LEVEL ?? 0.015),
     file: env.TALKMAN_VOICE_FILE || undefined,
+    // A program whose output is the microphone, as when the person's own is on another machine.
+    micProgram: env.TALKMAN_VOICE_PROGRAM || undefined,
     // Another module that says what listener.mjs says, in its place. For the tests.
     listener: env.TALKMAN_VOICE_LISTENER || join(HERE, "listener.mjs"),
     restMs: Number(env.TALKMAN_EAR_REST_MS ?? 30_000),
@@ -219,7 +221,7 @@ export async function startEar(options = {}) {
   /** Starts the microphone's thread, paused while nobody hears. */
   function startMic() {
     const device = hearer()?.device ?? null;
-    const worker = new Worker(set.listener, { workerData: { model: set.model, file: set.file, quietMs: set.quietMs, level: set.level, paused: holder === null, device: device ?? undefined } });
+    const worker = new Worker(set.listener, { workerData: { model: set.model, file: set.file, micProgram: set.micProgram, quietMs: set.quietMs, level: set.level, paused: holder === null, device: device ?? undefined } });
     worker.unref();
     /** @type {Mic} */
     const made = { worker, ready: false, devices: null, device, resting: false };

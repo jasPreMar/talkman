@@ -292,7 +292,9 @@ export default function talkman(pi: ExtensionAPI): void {
   /** What the hearing last said, to say in the status panel only what is new. */
   let heardAs = "";
   pi.events.on(VOICE_SET, (data) => {
-    const { on: hears, computer, mics, mic, speaking } = data as { on?: boolean; computer?: string; mics?: unknown; mic?: unknown; speaking?: boolean };
+    const { on: hears, computer, mics, mic, speaking, trouble } = data as { on?: boolean; computer?: string; mics?: unknown; mic?: unknown; speaking?: boolean; trouble?: unknown };
+    // Why it cannot listen, which the hearing has said in the terminal itself.
+    if (typeof trouble === "string") channel.log("notice", trouble, { level: "warning" });
     // While a voice is heard the page's light says so.
     channel.tell({ speaking: hears && speaking === true ? true : undefined });
     // The microphones there are to choose from, where the hearing can say.

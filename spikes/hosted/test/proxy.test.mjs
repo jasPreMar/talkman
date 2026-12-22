@@ -7,6 +7,21 @@ import { startProxy } from "../proxy.mjs";
 
 const TAG = `<script>window.__talkmanDoor=location.origin+"/__talkman";window.__talkmanOneAddress=true</script><script src="/__talkman/talkman.js" async></script>`;
 const PAGE = `<!doctype html><html lang="en"><head><title>Home</title></head><body><h1>Welcome</h1><p>&lt;head&gt; in words</p></body></html>`;
+/** Pages with the tag for a local pi, or what looks like it, and what each comes out as, besides the toolbar put in. */
+const LOCAL_PAGES = [
+  ['<script src="http://127.0.0.1:3418/talkman.js" async></script>', '<script type="text/plain" src="http://127.0.0.1:3418/talkman.js" async></script>'],
+  ['<script src="http://localhost:3418/talkman.js" async=""></script>', '<script type="text/plain" src="http://localhost:3418/talkman.js" async=""></script>'],
+  ['<script async src="http://127.0.0.1:3418/pablo.js"></script>', '<script type="text/plain" async src="http://127.0.0.1:3418/pablo.js"></script>'],
+  ["<script defer src='http://localhost:3999/pablo.js'>\n</script>", "<script type=\"text/plain\" defer src='http://localhost:3999/pablo.js'>\n</script>"],
+  // Any other script stays, one of this machine's among them, and so do words that only speak of the tag.
+  ['<script src="http://127.0.0.1:3418/other.js" async></script>'],
+  ['<script src="/talkman.js"></script>'],
+  ['<script>x("<script src=\\"http://127.0.0.1:3418/talkman.js\\">")</script>'],
+  ['<p>&lt;script src="http://127.0.0.1:3418/talkman.js"&gt;</p>'],
+].map(([tag, out = tag]) => {
+  const page = (one) => `<!doctype html><html><head><meta charset="utf-8">${one}<title>Café — home</title></head><body>${one}<p>1 < 2</p><script>go()</script></body></html>`;
+  return { tag, from: page(tag), to: page(out) };
+});
 /** Bytes that are no page, with what looks like a head in them. */
 const BYTES = Buffer.concat([Buffer.from("<head>"), Buffer.from([0, 1, 2, 255, 254, 0x3c]), Buffer.from("<head>")]);
 
@@ -36,6 +51,19 @@ before(async () => {
       response.write(`ad data-x="1"><meta charset="utf-8">`);
       await new Promise((done) => (goOn = done));
       return response.end("</head><body>Later</body></html>");
+    }
+    if (request.url.startsWith("/local")) {
+      // A page whose own layout has the toolbar's tag for a pi on the browser's machine, sent whole or a few letters at a time.
+      const page = LOCAL_PAGES[Number(new URL(request.url, "http://here").searchParams.get("n"))].from;
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      if (request.url.startsWith("/local-pieces")) {
+        for (const part of page.match(/[^]{1,7}/gu)) {
+          response.write(part);
+          await new Promise((done) => setImmediate(done));
+        }
+        return response.end();
+      }
+      return response.end(page);
     }
     if (request.url === "/packed") {
       const packed = /gzip/.test(request.headers["accept-encoding"] ?? "");
@@ -128,6 +156,21 @@ test("a page sent in pieces has it put in once its head's tag has come, without 
     one.end();
   });
   assert.equal(got, `<!doctype html><html><head data-x="1">${TAG}<meta charset="utf-8"></head><body>Later</body></html>`);
+});
+
+test("a page's own tag for a pi on the browser's machine is made to do nothing, whole or in pieces, and nothing else is touched", async () => {
+  for (const [n, { tag, to }] of LOCAL_PAGES.entries()) {
+    for (const path of ["/local", "/local-pieces"]) {
+      const got = await get(`${path}?n=${n}`, PAGE_ASKED);
+      assert.equal(got.body.toString(), to.replace("<head>", `<head>${TAG}`), `${path}: ${tag}`);
+    }
+  }
+});
+
+test("a page that ends in the middle of what may be the tag is sent on whole", async () => {
+  LOCAL_PAGES.push({ from: '<html><head></head><body>cut <script src="http://127.0.0.1:3418/talk' });
+  const got = await get(`/local?n=${LOCAL_PAGES.length - 1}`, PAGE_ASKED);
+  assert.equal(got.body.toString(), LOCAL_PAGES.at(-1).from.replace("<head>", `<head>${TAG}`));
 });
 
 test("a browser that takes packed pages is sent this one unpacked, with the toolbar in", async () => {

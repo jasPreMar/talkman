@@ -73,11 +73,11 @@ test("a page at one address that is not this machine's finds its pi under that a
   channel.tell({ working: true, file: "src/page.jsx", line: null, at: null });
   await page.waitForFunction(() => window.__talkman.state.working === true, null, { timeout: 5000 });
   // What the page says reaches pi, and the line typed into the panel does too.
-  assert.ok(await page.evaluate(() => window.__talkman.say("page", { from: "here" })));
+  assert.ok(await page.evaluate(() => window.__talkman.say("ask", { text: "make it blue" })));
   const until = Date.now() + 5000;
   while (!heard.some((said) => said.type === "hello") && Date.now() < until) await new Promise((done) => setTimeout(done, 25));
   assert.ok(heard.some((said) => said.type === "hello"));
-  assert.ok(heard.some((said) => said.type === "page" && said.from === "here"));
+  assert.ok(heard.some((said) => said.type === "ask" && said.text === "make it blue"));
   // Everything went through the one address: the script, which pi, the listening, what was said, the library.
   for (const path of ["/talkman.js", "/mine", "/events", "/say", "/source.js"]) assert.ok(passed.includes(path), `${path} was not asked through the one address: ${passed.join(" ")}`);
   assert.deepEqual(page404, []);

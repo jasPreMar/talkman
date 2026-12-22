@@ -8,37 +8,10 @@
 //
 // It needs pi, the blank app's packages and Playwright with a browser; where any is missing it is skipped.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { serve } from "../../../pi-mode/test/standin.mjs";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const blank = join(here, "..", "..", "blank-app");
-const START = join(here, "..", "start.mjs");
-const DEV_PORT = 3416;
-/** The name the browser reaches the one address by: not this machine's, as a workspace's link is not. */
-const NAME = "preview.test";
-
-let chromium = null;
-try {
-  chromium = createRequire(import.meta.url)("playwright").chromium;
-} catch {
-  // No Playwright here.
-}
-const hasPi = (() => {
-  try {
-    execFileSync(process.env.PI_BIN || "pi", ["--version"], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-})();
-const skip = !chromium ? "Playwright is not installed" : !hasPi ? "pi is not installed" : !existsSync(join(blank, "node_modules", "next")) ? "the blank app's packages are not installed" : false;
+import { begin, missing as skip } from "../rig.mjs";
 
 const PAGE = (words) => `"use client";
 
@@ -54,86 +27,34 @@ export default function Page() {
   );
 }
 `;
-const LAYOUT = `export default function Layout({ children }: { children: React.ReactNode }) {
-  return (
-    <html lang="en">
-      <head />
-      <body>{children}</body>
-    </html>
-  );
-}
-`;
 /** What the stand-in does when asked: one edit of the title, typed a few letters at a time as a model types. */
 const SCRIPT = [{ says: "say goodbye", then: [{ edit: { path: "app/page.tsx", oldText: `<h1 data-t="title">Hello</h1>`, newText: `<h1 data-t="title">Goodbye</h1>` } }, { text: "Done." }] }];
 
+/** The tag the blank app's own layout has, for a pi on the machine the browser is on. */
+const LOCAL_TAG = `<script src="http://127.0.0.1:3418/talkman.js" async />`;
+
+let all;
 let dir;
-let home;
-let model;
-let started;
-let out = "";
-let address;
-let browser;
 let tab;
+let until;
 const troubles = [];
+/** What the browser asked for that is not at the one address. */
+const elsewhere = [];
 
 before(async () => {
   if (skip) return;
-  for (const name of readdirSync(here)) if (name.startsWith(".app-")) rmSync(join(here, name), { recursive: true, force: true });
-  dir = mkdtempSync(join(here, ".app-"));
-  for (const name of ["package.json", "tsconfig.json"]) copyFileSync(join(blank, name), join(dir, name));
-  symlinkSync(join(blank, "node_modules"), join(dir, "node_modules"), "dir");
-  // Turbopack compiles only what is under its root, and the packages are the blank app's: the root holds both.
-  writeFileSync(join(dir, "next.config.mjs"), `export default { turbopack: { root: ${JSON.stringify(join(here, "..", ".."))} } };\n`);
-  mkdirSync(join(dir, "app"));
-  writeFileSync(join(dir, "app", "layout.tsx"), LAYOUT);
-  writeFileSync(join(dir, "app", "page.tsx"), PAGE("Hello"));
-  // pi is given a settings folder of its own with only the stand-in in it, as the mode's tests give it.
-  home = mkdtempSync(join(tmpdir(), "talkman-hosted-"));
-  model = await serve(SCRIPT, { delay: 300, typing: 40 });
-  writeFileSync(join(home, "models.json"), JSON.stringify({ providers: { standin: { baseUrl: model.url, api: "openai-completions", apiKey: "none", models: [{ id: "scripted" }] } } }));
-  const env = { ...process.env, PI_CODING_AGENT_DIR: home, PI_OFFLINE: "1", TALKMAN_RUNNING: join(home, "running"), TALKMAN_PAGE_PORT: "0", TALKMAN_VOICE_PORT: "0", NEXT_TELEMETRY_DISABLED: "1" };
-  started = spawn(process.execPath, [START, "--dev", `${join(dir, "node_modules", ".bin", "next")} dev -p ${DEV_PORT}`, "--dev-port", String(DEV_PORT), "--port", "0", "--host", "127.0.0.1", "--provider", "standin", "--model", "scripted", "--no-session"], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
-  started.stdout.on("data", (part) => (out += part));
-  started.stderr.on("data", (part) => (out += part));
-  for (let waited = 0; waited < 90_000 && !address && started.exitCode === null; waited += 250) {
-    address = /Talkman is at (http:\/\/\S+)/.exec(out)?.[1];
-    if (!address) await new Promise((done) => setTimeout(done, 250));
-  }
-  assert.ok(address, `start.mjs gave no address:\n${out}`);
-  // The browser is given no proxy for the web: where one is set (as in a cloud container) it takes the hot
-  // reload's open line there too, for a name that is not this machine's, and never reaches the one address.
-  const direct = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/proxy/i.test(name)));
-  browser = await chromium.launch({ args: [`--host-resolver-rules=MAP ${NAME} 127.0.0.1`], env: direct });
-  tab = await browser.newPage({ viewport: { width: 1100, height: 760 } });
+  // As from a coding agent, for which Next.js writes AGENTS.md.
+  all = await begin({ devPort: 3416, page: PAGE("Hello"), head: LOCAL_TAG, script: SCRIPT, pace: { delay: 300, typing: 40 }, env: { CLAUDECODE: "1" } });
+  ({ dir, until } = all);
+  tab = await (await all.browse()).newPage({ viewport: { width: 1100, height: 760 } });
   tab.on("pageerror", (error) => troubles.push(`page error: ${error.message}`));
+  tab.on("request", (request) => /^http/.test(request.url()) && !request.url().startsWith(`${all.address}/`) && elsewhere.push(request.url()));
 });
 
-after(async () => {
-  await browser?.close();
-  if (started && started.exitCode === null) {
-    started.kill("SIGINT");
-    await new Promise((done) => started.once("exit", done));
-  }
-  await model?.close();
-  if (dir) rmSync(dir, { recursive: true, force: true });
-  if (home) rmSync(home, { recursive: true, force: true });
-});
-
-/** Waits until `test` gives something true, or says what it gave last. */
-async function until(what, test, within = 20_000) {
-  const end = Date.now() + within;
-  let last;
-  do {
-    last = await test();
-    if (last) return last;
-    await new Promise((done) => setTimeout(done, 25));
-  } while (Date.now() < end);
-  assert.fail(`${what}: not within ${within} ms (last: ${JSON.stringify(last)})\n${out.slice(-3000)}`);
-}
+after(() => all?.stop());
 
 test("a page reached by a name that is not this machine's has the toolbar, finds its pi, and what is typed into it is made and drawn without loading the page again", { skip, timeout: 180_000 }, async () => {
-  const port = new URL(address).port;
-  await tab.goto(`http://${NAME}:${port}/`);
+  await tab.goto(`${all.address}/`);
   // The toolbar is drawn, and the page has found its pi.
   await until("the toolbar is drawn", () => tab.evaluate(() => Boolean(document.querySelector("talkman-overlay")?.shadowRoot?.querySelector(".toolbar"))));
   await until("the page found its pi", () => tab.evaluate(() => window.__talkman?.state !== null && window.__talkman?.state !== undefined));
@@ -182,7 +103,7 @@ test("a page reached by a name that is not this machine's has the toolbar, finds
 
 test("with Inspect on, what is under the pointer has a box and is told to pi through the one address", { skip, timeout: 60_000 }, async () => {
   await tab.evaluate(() => window.__talkman.post("/tool", { tool: "inspect" }));
-  await until("Inspect is on", () => tab.evaluate(() => window.__talkman.state?.pointing === true));
+  await until("Inspect is on", () => tab.evaluate(() => window.__talkman.state?.tool === "inspect"));
   const title = await tab.locator('[data-t="title"]').boundingBox();
   await tab.mouse.move(title.x + 5, title.y + 5);
   await tab.mouse.move(title.x + 10, title.y + 8);
@@ -215,4 +136,16 @@ test("the typed line in the toolbar's panel reaches pi through the one address",
   // The stand-in says "ok" to anything it has no script for: the panel shows what was asked.
   await until("the panel shows what was asked", () => tab.evaluate(() => [...document.querySelector("talkman-overlay").shadowRoot.querySelectorAll(".panel .lines *")].some((line) => line.textContent.includes("say hello again"))), 30_000);
   assert.equal(readFileSync(join(dir, "app", "page.tsx"), "utf8"), before);
+});
+
+test("the app's own tag for a pi on the browser's machine asks nothing of that machine", { skip }, async () => {
+  // React knows the tag, and would add it again were it gone from the page.
+  assert.match(await tab.content(), /type="text\/plain" src="http:\/\/127\.0\.0\.1:3418\/talkman\.js"/);
+  assert.deepEqual(elsewhere, []);
+});
+
+test("stopped, it leaves no AGENTS.md of Next.js's in the app's folder", { skip, timeout: 30_000 }, async () => {
+  assert.equal(existsSync(join(dir, "AGENTS.md")), true, "Next.js wrote none, so this tests nothing");
+  await all.interrupt();
+  assert.equal(existsSync(join(dir, "AGENTS.md")), false);
 });

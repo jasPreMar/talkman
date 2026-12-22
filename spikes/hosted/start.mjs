@@ -8,8 +8,13 @@
 // it let go, as no one is there to answer. What is asked comes from the toolbar's own line on the page. What pi
 // says to the person is written here. All of it stops together: on Ctrl+C, and when any one of them ends.
 //
+// The microphone is the browser's: the toolbar's opens it, its sound comes over the one address, and the hearing here
+// (voice/) takes it from mic.mjs in place of a microphone of this machine's. It needs `sh voice/setup.sh` run once.
+//
 // TALKMAN_HOSTED_KEY, when set, is a key the browser must give once (`?key=…`) before anything is answered.
 import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { all, runningDir } from "../../pi-mode/running.ts";
@@ -18,6 +23,10 @@ import { PORT, startProxy } from "./proxy.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 /** The mode's package: what pi is given with -e. */
 const PACKAGE = resolve(here, "..", "..", "pi-mode");
+/** The program that is the listener's microphone. */
+const MIC = join(here, "mic.mjs");
+/** What Next.js's development server writes into an app's folder for coding agents: the whole of it, from its first words to its last. */
+const NEXT_RULES = /^\s*<!-- BEGIN:nextjs-agent-rules -->(?:(?!<!-- END:nextjs-agent-rules -->)[^])*<!-- END:nextjs-agent-rules -->\s*$/;
 /** What pi asks of whoever drives it and waits for an answer to. No one is there to answer: each is let go. */
 const DIALOGS = new Set(["select", "confirm", "input", "editor"]);
 /** How long the app and pi may take to start, in ms. */
@@ -41,6 +50,28 @@ const app = resolve(given.app ?? process.cwd());
 const devPort = Number(given["dev-port"]);
 const log = (line) => console.log(line);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+// The app's folder is left without the AGENTS.md Next.js writes there, where there was none before.
+const rules = join(app, "AGENTS.md");
+const hadRules = existsSync(rules);
+function tidy() {
+  if (ownRunning) rmSync(running, { recursive: true, force: true });
+  try {
+    // One with anything else in it is somebody's.
+    if (!hadRules && NEXT_RULES.test(readFileSync(rules, "utf8"))) rmSync(rules);
+  } catch {
+    // There is none.
+  }
+}
+
+// pi's record of itself and its listener's (voice/ear.mjs) are kept apart from any other Talkman's on this machine: a
+// listener that is there already hears with its own microphone, or one that was of a start before this.
+const ownRunning = !process.env.TALKMAN_RUNNING;
+if (ownRunning) process.env.TALKMAN_RUNNING = mkdtempSync(join(tmpdir(), "talkman-hosted-"));
+const running = process.env.TALKMAN_RUNNING;
+mkdirSync(running, { recursive: true });
+/** Where the page's sound is handed from the one address to the listener. */
+const sound = join(running, "mic.sock");
 
 const children = [];
 let ending = false;
@@ -71,6 +102,7 @@ async function end(code, why) {
       return gone.then(() => clearTimeout(hard));
     }),
   );
+  tidy();
   process.exit(code);
 }
 process.on("SIGINT", () => void end(0));
@@ -99,7 +131,7 @@ for (const until = Date.now() + WAIT; ; ) {
 
 // 2. pi in the mode, with no terminal.
 log(`Starting pi in Talkman mode${piArgs.length ? `: ${piArgs.join(" ")}` : ""}`);
-const env = { ...process.env, TALKMAN_VOICE_PORT: process.env.TALKMAN_VOICE_PORT ?? "0" };
+const env = { ...process.env, TALKMAN_VOICE_HEAR: "1", TALKMAN_VOICE_PROGRAM: MIC, TALKMAN_HOSTED_SOUND: sound };
 const pi = run("pi", spawn(process.env.PI_BIN || "pi", ["-e", PACKAGE, "--talkman", "--mode", "rpc", ...piArgs], { cwd: app, env, stdio: ["pipe", "pipe", "pipe"] }));
 pi.stdin.on("error", () => {});
 let piErrors = "";
@@ -136,7 +168,7 @@ for (const until = Date.now() + WAIT; !channel && !ending; ) {
 // 3. The one address.
 if (!ending) {
   try {
-    proxy = await startProxy({ ...(given.port !== undefined ? { port: Number(given.port) } : {}), ...(given.host ? { host: given.host } : {}), app: devPort, pi: channel });
+    proxy = await startProxy({ ...(given.port !== undefined ? { port: Number(given.port) } : {}), ...(given.host ? { host: given.host } : {}), app: devPort, pi: channel, sound });
   } catch (error) {
     await end(1, `The one address could not open on port ${given.port ?? process.env.TALKMAN_HOSTED_PORT ?? PORT}: ${error.message}`);
   }

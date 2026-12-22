@@ -2,7 +2,9 @@
 // on this machine that turns sound into words, and the end of each stretch (stretch.mjs).
 //
 // What it hears is the microphone, or a recording played in its place (`file`), or what a program writes to its
-// output (`program`): that is how the computer's own sound is heard, through the tap in tap/.
+// output (`program`): that is how the computer's own sound is heard, through the tap in tap/. The microphone
+// itself may be a program's output too (`micProgram`), as when the person's is on another machine and their
+// sound comes over a line: it is started and stopped where a real microphone is opened and closed.
 //
 // It is told { kind: "stop" }: the sound is let go and the thread ends by itself, between one piece
 // of sound and the next. Ended from outside in the middle of a piece, the model can bring the whole of pi down.
@@ -39,7 +41,7 @@ import { stretches } from "./stretch.mjs";
 
 const RATE = 16000;
 const PIECE = 1280; // 80 ms
-const { model, file, program, quietMs, level } = workerData;
+const { model, file, program, micProgram, quietMs, level } = workerData;
 const require = createRequire(import.meta.url);
 /** This runs only as a thread, which always has a parent. */
 const parent = /** @type {import("node:worker_threads").MessagePort} */ (parentPort);
@@ -134,14 +136,19 @@ function recognizerIn(sherpa, folder) {
     },
     enableEndpoint: false,
   });
-  const stream = recognizer.createStream();
+  let stream = recognizer.createStream();
   return {
     accept(samples) {
       stream.acceptWaveform({ sampleRate: RATE, samples });
       while (recognizer.isReady(stream)) recognizer.decode(stream);
     },
     text: () => recognizer.getResult(stream).text.trim(),
-    reset: () => recognizer.reset(stream),
+    // Reset, a stream still holds the sound the model has not come to yet: let go in the middle of a word, that
+    // would be heard at the start of what is said next. So then it is given a stream with nothing in it.
+    reset(dropped) {
+      if (dropped) stream = recognizer.createStream();
+      else recognizer.reset(stream);
+    },
   };
 }
 
@@ -211,24 +218,33 @@ function microphone(decibri, hear) {
 
 /**
  * Runs a program and hears what it writes to its output. Quiet from it is no trouble: the computer is often
- * playing nothing. The program is stopped when this thread is.
+ * playing nothing. The program is stopped when this thread is, and for a rest. `why` is what kind of trouble it
+ * is when it cannot go on.
  * @param {string} path
  * @param {Hear} hear
+ * @param {"program" | "microphone"} why
  */
-function output(path, hear) {
+function output(path, hear, why) {
   let said = "";
   const child = spawn(path, [], { stdio: ["ignore", "pipe", "pipe"] });
-  child.stdout.on("data", pieces(PIECE, hear));
+  // Stopped for a rest: what it still writes is not heard, and that it ends is no trouble.
+  let shut = false;
+  close = () => {
+    shut = true;
+    child.kill();
+  };
+  reopen = () => output(path, hear, why);
+  const cut = pieces(PIECE, hear);
+  child.stdout.on("data", (bytes) => shut || cut(bytes));
   child.stderr.on("data", (words) => (said = `${said}${words}`.slice(-400)));
-  child.on("error", (error) => say({ kind: "failed", why: "program", detail: error.message }));
-  child.on("exit", (code) => stopped || say({ kind: "failed", why: "program", detail: said.trim() || `it stopped (${code})` }));
-  lettingGo.push(() => child.kill());
-  process.on("exit", () => child.kill());
+  child.on("error", (error) => shut || say({ kind: "failed", why, detail: error.message }));
+  // Not before all it said has been read: its last words are why it ended.
+  child.on("close", (code) => stopped || shut || say({ kind: "failed", why, detail: said.trim() || `it stopped (${code})` }));
 }
 
 const sherpa = /** @type {Sherpa | null} */ (load("sherpa-onnx-node"));
-const decibri = /** @type {Decibri | null} */ (sherpa && !file && !program ? load("decibri") : null);
-if (sherpa && (file || program || decibri)) {
+const decibri = /** @type {Decibri | null} */ (sherpa && !file && !program && !micProgram ? load("decibri") : null);
+if (sherpa && (file || program || micProgram || decibri)) {
   const recognizer = recognizerIn(sherpa, model);
   if (!recognizer) {
     say({ kind: "failed", why: "model", detail: model });
@@ -247,7 +263,7 @@ if (sherpa && (file || program || decibri)) {
     const hear = (pcm) => stopped || paused || resting || taken(pcm);
     say({ kind: "ready" });
     // The microphones there are, for whoever wants to choose: those that can be asked for by a name that lasts.
-    if (!program) {
+    if (!program && !micProgram) {
       try {
         const list = process.env.TALKMAN_VOICE_MICS ? JSON.parse(process.env.TALKMAN_VOICE_MICS) : decibri ? decibri.Microphone.devices() : null;
         if (Array.isArray(list)) say({ kind: "devices", list: list.filter((one) => one && one.id && one.name).map((one) => ({ id: String(one.id), name: String(one.name), isDefault: one.isDefault === true })) });
@@ -255,7 +271,13 @@ if (sherpa && (file || program || decibri)) {
         // None can be said: the machine's own choice is used.
       }
     }
-    if (program) output(program, hear);
+    if (program || micProgram) {
+      // However often it was started again, the one that runs now is stopped with this thread.
+      lettingGo.push(() => close());
+      process.on("exit", () => close());
+    }
+    if (program) output(program, hear, "program");
+    else if (micProgram) output(micProgram, hear, "microphone");
     else if (file) play(sherpa, file, hear).catch((error) => say({ kind: "failed", why: "microphone", detail: error.message }));
     else if (decibri) microphone(decibri, hear);
   }

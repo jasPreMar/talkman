@@ -39,6 +39,8 @@ interface Window {
   __talkman?: Talkman;
   /** Where the page asks which pi is its own, when something other than the tag brought the script in. */
   __talkmanDoor?: string;
+  /** That address is the one everything of Talkman's is reached at, path and all: the app and pi are on another machine. */
+  __talkmanOneAddress?: boolean;
   /** The script was brought in for websites, by the extension. */
   __talkmanSite?: boolean;
   /** Which tab of the browser this page is in, as the extension names it. */
