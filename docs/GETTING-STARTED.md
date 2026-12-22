@@ -50,8 +50,10 @@ Run this from `CHECKOUT`. It is safe to run again.
 
 ```bash
 grep -qs talkman.js apps/cloud/.storybook/preview-head.html || \
-  printf '%s\n' '<script src="http://127.0.0.1:3418/talkman.js" async></script>' >> apps/cloud/.storybook/preview-head.html
+  printf '%s\n' '<script>(function ask(){var s=document.createElement("script");s.src="http://127.0.0.1:3418/talkman.js";s.onerror=function(){s.remove();setTimeout(ask,2000)};document.head.appendChild(s)})()</script>' >> apps/cloud/.storybook/preview-head.html
 ```
+
+If the file already has the earlier one-line tag, the command leaves it. That tag works only when the page is loaded while Talkman is running, so replace the line with the one above when you can.
 
 This file is for your machine only. **Do not commit it.** To keep git from offering it:
 

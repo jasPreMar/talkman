@@ -1362,6 +1362,14 @@ test("the tag in the README is the tag, for the port every app uses", () => {
   assert.ok(!tag().includes("\n"), "one line");
 });
 
+test("every guide that gives the tag gives the one that keeps asking", () => {
+  for (const guide of ["../../SETUP.md", "../../install.sh", "../../docs/GETTING-STARTED.md"]) {
+    const text = readFileSync(new URL(guide, import.meta.url), "utf8");
+    assert.ok(text.includes(tag()), `${guide} gives the tag as it is`);
+    assert.ok(!text.includes(`<script src="http://127.0.0.1:${PORT}/talkman.js"`), `${guide} no longer gives the tag that asks once`);
+  }
+});
+
 test("a page opened while pi is not there brings the layer in once pi is", { skip }, async () => {
   const late = await freePort();
   const said = [];

@@ -41,7 +41,7 @@ Open a new terminal window, so the `talkman` command is there.
 Put this tag in the app's page, for development only. It is the same for every app.
 
 ```html
-<script src="http://127.0.0.1:3418/talkman.js" async></script>
+<script>(function ask(){var s=document.createElement("script");s.src="http://127.0.0.1:3418/talkman.js";s.onerror=function(){s.remove();setTimeout(ask,2000)};document.head.appendChild(s)})()</script>
 ```
 
 | The app | Where the tag goes |
@@ -50,7 +50,7 @@ Put this tag in the app's page, for development only. It is the same for every a
 | Vite, or anything with an `index.html` | `index.html`, before `</body>` |
 | Storybook | `.storybook/preview-head.html` (restart Storybook after) |
 
-The tag does nothing unless Talkman is running for that app. Leave it out of what you commit unless your team wants it there.
+The tag asks Talkman for its layer, and while Talkman is not running it asks again every two seconds. So the app and Talkman can be started in either order, and the page needs no reload. The tag does nothing unless Talkman is running for that app. Leave it out of what you commit unless your team wants it there.
 
 The app needs a dev server that redraws the page when a file changes, as Next.js, Vite and Storybook do. A plain file server does not.
 
@@ -124,4 +124,5 @@ Talkman was called Pablo before. Nothing has to be set up again:
 - Run `sh install.sh` once more. It adds the `talkman` command, and says that the old `pablo` line in your shell's file can be deleted.
 - What was kept in `~/.pablo` (your settings, and the model that hears) is still used where there is no `~/.talkman`. To move over, rename the folder to `~/.talkman`.
 - An app that still has the old tag (`/pablo.js`) goes on working. The tag is now `/talkman.js`.
+- An app with the earlier one-line tag (`<script src=".../talkman.js" async>`) goes on working too, but only when its page is loaded while Talkman is running: reload the page after starting Talkman, or put the tag above in its place.
 - A setting named the old way, such as `PABLO_STREAM=0`, is taken as `TALKMAN_STREAM=0`.
