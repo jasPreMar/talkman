@@ -5,9 +5,10 @@
 // comes from side.ts in a file named by TALKMAN_DIALS_ASK. It ends itself at once if its parent is gone, so
 // nothing is edited with no one there to check it, and takes the folder of copies it worked in with it.
 import { createEditToolDefinition, createReadToolDefinition, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
-import { fileOf } from "../paths.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { extname, isAbsolute, join, relative, sep } from "node:path";
+import { endWithParent } from "../orphan.ts";
+import { fileOf, truePath } from "../paths.ts";
 import { DIAL_RULES, ROOT_RULES, SITE_DIAL_RULES } from "./rules.ts";
 
 /**
@@ -21,19 +22,6 @@ export type Handed = { parent?: number; cwd: string; allowed: string[]; root?: s
 
 /** The files setting up may add lines to. */
 const SOURCE = new Set([".js", ".jsx", ".ts", ".tsx", ".mjs"]);
-
-/**
- * The one true path of a file, with links followed and, on a disk that ignores case, the case as stored, so
- * two ways of naming one file compare equal. A file not there yet is its folder's true path and its name.
- */
-export function truePath(path: string): string {
-  try {
-    return realpathSync.native(path);
-  } catch {
-    const up = dirname(path);
-    return up === path ? path : join(truePath(up), basename(path));
-  }
-}
 
 /** The tools the child may use. Setting up also needs to find the app's root. */
 export const TOOLS = ["read", "edit"];
@@ -70,25 +58,8 @@ export default function (pi: ExtensionAPI) {
   const handed = JSON.parse(readFileSync(named, "utf8")) as Handed;
   const tools = handed.root ? ROOT_TOOLS : TOOLS;
 
-  // A parent that is gone (killed outright, so it could not end this one) leaves no one to check the edits:
-  // this pi ends at once, without its usual orderly end, which would let the run finish.
-  const first = process.ppid;
-  const orphaned = () => {
-    if (process.ppid !== first) return true;
-    if (!handed.parent) return false;
-    try {
-      process.kill(handed.parent, 0);
-      return false;
-    } catch {
-      return true;
-    }
-  };
-  const endIfOrphaned = () => {
-    if (!orphaned()) return;
-    if (handed.scratch) rmSync(handed.scratch, { recursive: true, force: true });
-    process.kill(process.pid, "SIGKILL");
-  };
-  setInterval(endIfOrphaned, 100).unref();
+  // A parent that is gone leaves no one to check the edits: this pi ends at once (see orphan.ts).
+  const endIfOrphaned = endWithParent(handed.parent, handed.scratch);
 
   // The tools are set here and nowhere else. One that is not active is answered by pi as not found.
   pi.on("session_start", async () => pi.setActiveTools(tools));

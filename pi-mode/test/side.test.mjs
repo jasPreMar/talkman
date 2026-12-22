@@ -51,10 +51,11 @@ async function setup(script, { delay = 0, models = ["scripted"], settings, hold 
   const pids = join(home, "pids");
   const bin = join(home, "pi.sh");
   // With hold, pi is kept alive when its parent goes: its stdin stays open and its output goes nowhere, as
-  // though pi did not end by itself when its pipes close. So only Talkman's own measures can end it.
+  // though pi did not end by itself when its pipes close. (What is run behind has no stdin on Linux, so it is
+  // handed on by number.) So only Talkman's own measures can end it.
   const cwds = join(home, "cwds");
   const plain = `#!/bin/sh\necho "$ $*" >> "${pids}"\npwd >> "${cwds}"\nexec "${piBin()}" "$@"\n`;
-  const held = `#!/bin/sh\npwd >> "${cwds}"\n( cat; sleep 5 ) | "${piBin()}" "$@" > /dev/null 2>"${home}/held-err" &\necho "$! $*" >> "${pids}"\necho "$$" >> "${pids}.groups"\nwait\n`;
+  const held = `#!/bin/sh\npwd >> "${cwds}"\nexec 3<&0\n( cat <&3; sleep 5 ) | "${piBin()}" "$@" > /dev/null 2>"${home}/held-err" &\necho "$! $*" >> "${pids}"\necho "$$" >> "${pids}.groups"\nwait\n`;
   writeFileSync(bin, hold ? held : plain);
   chmodSync(bin, 0o755);
   const saved = {};

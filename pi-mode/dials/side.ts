@@ -7,7 +7,9 @@
 // reading it (dials/bake.ts). Setting an app up is the one time it edits the app's own files. Aborting kills
 // it at once. The folder is always removed.
 //
-// How it is started, from pi's own documentation (docs/cli.md, rpc.md, extensions.md) and tried here:
+// How a child pi is started, talked to and ended is in ../child.ts.
+//
+// Why it is started as it is, from pi's own documentation (docs/cli.md, rpc.md, extensions.md) and tried here:
 // - `--no-extensions` turns off every extension pi would find or that its settings name (so the
 //   talkman-pi-mode package, which opens the page's channel and the microphone, and its voice), and the
 //   built-in ones. An extension given with `-e` still loads: only agent.ts is. test/side.test.mjs shows an
@@ -26,11 +28,11 @@
 //   that is not counted on: the group is killed and the folder removed when this process exits or is
 //   signalled, and agent.ts removes the folder and ends the child at once if it sees its parent gone (the
 //   one case no handler here can cover is SIGKILL).
-import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { converse, remove } from "../child.ts";
 import type { Change } from "../steps.ts";
 import type { Handed } from "./agent.ts";
 import { importLine } from "./setup.ts";
@@ -71,9 +73,6 @@ const AGENT = join(dirname(fileURLToPath(import.meta.url)), "agent.ts");
 export function longest(): number {
   return Number(process.env.TALKMAN_DIALS_LONGEST) || 180_000;
 }
-/** How long pi is given to end in order once it is done. */
-const ENDING = 3_000;
-
 /** A step's changes as the side agent is given them: only the files that are there after it. */
 export function filesOf(changes: Change[]): Asked["files"] {
   return changes.filter((change) => change.after !== null).map((change) => ({ path: change.path, before: change.before, after: change.after as string }));
@@ -113,52 +112,6 @@ export function askOf(asked: Asked): string {
   return parts.join("\n\n");
 }
 
-/** The arguments pi is started with. */
-function argsOf(asked: Asked): string[] {
-  const model = [...(asked.provider ? ["--provider", asked.provider] : []), ...(asked.model ? ["--model", asked.model] : [])];
-  return ["--mode", "rpc", "--no-session", "--no-extensions", "-e", AGENT, "--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-mcp", "--no-approve", "--offline", ...model];
-}
-
-/** The process groups of the children still running, with their folders: killed and removed if this process ends first. */
-const running = new Map<number, string>();
-const killGroup = (pid: number) => {
-  try {
-    process.kill(-pid, "SIGKILL");
-  } catch {
-    // Already gone.
-  }
-};
-const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-const onExit = () => {
-  for (const [pid, dir] of running) {
-    killGroup(pid);
-    remove(dir);
-  }
-};
-/**
- * On a signal the children go first. If nothing else listens for it, the signal is then given again with
- * these handlers gone, so this process ends as it would have; otherwise what else listens decides.
- */
-const onSignal = (signal: NodeJS.Signals) => {
-  onExit();
-  if (process.listenerCount(signal) > 1) return;
-  unwatch();
-  process.kill(process.pid, signal);
-};
-function watch(pid: number, dir: string) {
-  if (!running.size) {
-    process.on("exit", onExit);
-    for (const signal of SIGNALS) process.on(signal, onSignal);
-  }
-  running.set(pid, dir);
-}
-function unwatch(pid?: number) {
-  if (pid !== undefined) running.delete(pid);
-  if (pid !== undefined && running.size) return;
-  process.off("exit", onExit);
-  for (const signal of SIGNALS) process.off(signal, onSignal);
-}
-
 /** The deepest folder that holds both `a` and `b`. */
 function common(a: string, b: string): string {
   const one = a.split(sep);
@@ -173,14 +126,6 @@ const textOf = (path: string) => {
     return readFileSync(path, "utf8");
   } catch {
     return null;
-  }
-};
-
-const remove = (dir: string) => {
-  try {
-    rmSync(dir, { recursive: true, force: true });
-  } catch {
-    // Left for the next pi to find: see sweep.
   }
 };
 
@@ -262,96 +207,24 @@ export function makeDials(asked: Asked, signal: AbortSignal, judge?: Judge): Pro
   // Named to the child from where it works, as they are named from the app.
   const ask = askOf(copy ? { ...asked, cwd: work, files: files.map((file) => ({ ...file, path: at(file.path) })), earlier: asked.earlier?.map((file) => ({ ...file, path: at(file.path) })) } : asked);
 
-  return new Promise<Made>((done) => {
-    let child: ReturnType<typeof spawn>;
-    try {
-      child = spawn(process.env.PI_BIN ?? "pi", argsOf(asked), { cwd: work, env: { ...process.env, TALKMAN_DIALS_ASK: join(dir, "ask.json") }, detached: true, stdio: ["pipe", "pipe", "ignore"] });
-    } catch {
-      remove(dir);
-      return done(made);
-    }
-    const stdin = child.stdin!;
-    const stdout = child.stdout!;
-    let over = false;
-    /** Each copy as it is now, by the path it was given. */
-    const texts = () => new Map(copy ? files.map((file) => [file.path, textOf(at(file.path))] as const) : []);
-    if (child.pid) watch(child.pid, dir);
-    const kill = () => {
-      if (child.pid) killGroup(child.pid);
-    };
-    const finish = () => {
-      if (over) return;
-      over = true;
-      clearTimeout(timer);
-      clearTimeout(ending);
-      clearTimeout(closing);
-      signal.removeEventListener("abort", onAbort);
-      if (child.pid) {
-        // What the child may have left in its group goes with it.
-        killGroup(child.pid);
-        unwatch(child.pid);
-      }
-      made.texts = texts();
-      remove(dir);
-      done(made);
-    };
-    // Done: pi is asked to end in order, and killed if it does not.
-    let ending: ReturnType<typeof setTimeout> | undefined;
-    const end = () => {
-      if (ending || over) return;
-      stdin.end();
-      ending = setTimeout(kill, ENDING);
-    };
-    const onAbort = () => kill();
-    const timer = setTimeout(() => {
-      made.timedOut = true;
-      kill();
-    }, longest());
-    signal.addEventListener("abort", onAbort);
-    // Its end is read once its output is: what it said last is in. Whatever still holds its output is ended.
-    let closing: ReturnType<typeof setTimeout> | undefined;
-    child.on("exit", (code) => {
-      made.exit = code;
-      kill();
-      closing = setTimeout(finish, 1_000);
-    });
-    child.on("close", finish);
-    child.on("error", finish);
-    stdin.on("error", () => {});
-
-    /** The calls under way, by their id, and the calls of the run under way, for the judge. */
-    const calls = new Map<string, Tried>();
-    let run: Tried[] = [];
-    /** The child has settled: it is judged, and either asked to put its work right or ended. */
-    const settled = () => {
-      if (over || ending || !judge || !made.started || made.repairs >= REPAIRS || made.timedOut || signal.aborted) return end();
-      let complaint: string | null;
-      try {
-        complaint = judge(texts(), run);
-      } catch {
-        complaint = null;
-      }
-      if (!complaint) return end();
-      made.repairs += 1;
-      made.complaints.push(complaint);
-      run = [];
-      stdin.write(`${JSON.stringify({ id: "repair", type: "prompt", message: complaint })}\n`);
-    };
-    let buffer = "";
-    stdout.setEncoding("utf8");
-    stdout.on("data", (data: string) => {
-      buffer += data;
-      let at;
-      while ((at = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, at).replace(/\r$/, "");
-        buffer = buffer.slice(at + 1);
-        if (!line.trim()) continue;
-        let record: { type?: string; id?: string; success?: boolean; error?: unknown; data?: { disposition?: string }; toolName?: string; toolCallId?: string; args?: { path?: unknown }; isError?: boolean; result?: unknown };
-        try {
-          record = JSON.parse(line);
-        } catch {
-          continue;
-        }
+  /** The calls under way, by their id, and the calls of the run under way, for the judge. */
+  const calls = new Map<string, Tried>();
+  let run: Tried[] = [];
+  /** Each copy as it is now, by the path it was given. */
+  const texts = () => new Map(copy ? files.map((file) => [file.path, textOf(at(file.path))] as const) : []);
+  return converse(
+    {
+      name: "dials",
+      agent: AGENT,
+      cwd: work,
+      dir,
+      env: { TALKMAN_DIALS_ASK: join(dir, "ask.json") },
+      prompt: ask,
+      provider: asked.provider,
+      model: asked.model,
+      longest: longest(),
+      repairs: REPAIRS,
+      heard(record) {
         if (record.type === "tool_execution_start") {
           const call: Tried = { tool: String(record.toolName), ...(typeof record.args?.path === "string" ? { path: named(record.args.path) } : {}), ok: true };
           if (made.tried.length < TRIED) made.tried.push(call);
@@ -362,15 +235,21 @@ export function makeDials(asked: Asked, signal: AbortSignal, judge?: Judge): Pro
           calls.delete(String(record.toolCallId));
           if (call && record.isError) Object.assign(call, { ok: false, why: errorOf(record.result) });
           if (record.toolName === "edit" && !record.isError) made.edits += 1;
-        } else if (record.type === "agent_settled") settled();
-        else if (record.type === "response" && record.id === "dials") {
-          // Taken: pi has the prompt. Refused: pi's own reason, from its process, not from a model.
-          if (record.success) made.started = true;
-          else made.refused = typeof record.error === "string" && record.error ? record.error : "no reason given";
-          if (!record.success || record.data?.disposition === "handled") end();
-        } else if (record.type === "response" && record.id === "repair" && (!record.success || record.data?.disposition === "handled")) end();
-      }
-    });
-    stdin.write(`${JSON.stringify({ id: "dials", type: "prompt", message: ask })}\n`);
-  });
+        }
+      },
+      ...(judge
+        ? {
+            judge() {
+              const complaint = judge(texts(), run);
+              run = [];
+              return complaint;
+            },
+          }
+        : {}),
+      leaving() {
+        made.texts = texts();
+      },
+    },
+    signal,
+  ).then((went) => Object.assign(made, went));
 }

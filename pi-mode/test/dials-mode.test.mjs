@@ -1375,6 +1375,11 @@ test("a dial move is a step: said from its values, undo sets the dial back, redo
   await pi.prompt("/undo");
   await pi.prompt("/undo");
   assert.equal(read("src/page.jsx"), PAGE, "the second undo takes back the change");
+  // Each is a decision of the designer's, and written down as one.
+  const decided = readFileSync(join(pi.home, "memory", "decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(decided.map((one) => one.kind), ["change", "dial", "undo", "redo", "undo", "undo"]);
+  assert.equal(decided[1].what, "Size 32 → 40");
+  assert.equal(decided[2].what, "A dial back: Size 40 → 32");
 });
 
 test("a dial move after an undo drops what could be redone", async () => {
