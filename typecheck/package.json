@@ -1,0 +1,15 @@
+{
+  "name": "talkman-typecheck",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Type checks the TypeScript and JavaScript of pi-mode, voice and browser. Its packages live here, never in pi-mode.",
+  "scripts": {
+    "check": "tsc -p tsconfig.json && tsc -p tsconfig.page.json"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@types/node": "24.19.5",
+    "typebox": "1.3.27",
+    "typescript": "7.1.2"
+  }
+}

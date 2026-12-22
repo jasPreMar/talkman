@@ -61,7 +61,7 @@ pi is in a terminal and the app is in a browser beside it (any browser; [termina
 ```
 
 - **pi tells the page how things stand** (`page.ts`): whether it is working, the file being edited and the lines the edit is on, and the last line the mode showed. Each change is sent whole, and a page that joins late is told at once.
-- **The page can speak** to pi. What it says is given to other extensions as the `talkman:page` event. When it says hello, pi's footer names the page.
+- **The page can speak** to pi. Each kind of thing it says, and what goes with it, is in `said.ts`, and is checked there as it arrives: a kind nobody knows, or one said wrong, is refused, and the status panel says so. What it says is given to other extensions as the `talkman:page` event. When it says hello, pi's footer names the page.
 - **On the page** (`overlay.js`), `window.__talkman` has `state`, `follow(fn)` and `say(type, more)`. Anything to be drawn on the page is built on those, in a shadow root of its own. It draws the toolbar, whose light says what pi is doing, and an outline over what is being edited.
 - **What is being edited is outlined** on the page. While the model is still typing an edit, pi finds the lines it will replace (`where.ts`) and the page outlines every element drawn from them: a filled amber box, rounded as the element is, with a label that says "Changing…". Once the edit is written, pi sends the lines that changed, and the box turns green and says "✓ Changed" on what the page then draws, and fades. A page not drawn by React is outlined nowhere yet. An edit to something that is not an element, such as a stylesheet, outlines nothing.
 - **Which element comes from which lines** is read on the page itself where it can be. A build for development writes, beside every element in a component's code, the file and line it is on, and the component's code is on the page and is new after every edit. So an element is found among the elements its component's code writes: the one of its kind, and where there are several, the one written as far down the code as React says the element was made. For what the server drew, whose code is not on the page, the app's development server is asked, which Next.js answers; and last, [bippy](https://www.npmjs.com/package/bippy), kept in `vendor/` and served beside the script, reads the source maps. React keeps for an element the place it was first drawn from and does not renew it when the element stays on the page through an edit, so the place is taken from what the element's parent was last given to draw, which is always of the code as it now is. Nothing is added to the app's build. `spikes/lines` checks this on a real development server: every element, after every edit.
@@ -129,7 +129,7 @@ Point at something on the page and say what to do with it. Nothing of it shows u
 - **Through an edit**, what is locked stays so, and its line is said anew when the edit moves it. When the page draws it anew as another element, the one of the same kind with the same words is taken instead.
 - **While a change is drawn a piece at a time** (below), the file holds code the model has not finished, and pi and the model go by what it truly holds. A line read off the page then is a line of neither. So of what is written in that file only the file is told, with no line, until the edit is made or the pieces are taken back; then the line is told again. In a browser, something pointed at on line 9 was told as line 11 partway through a change before this, and as line 19 only when the change was whole. The words told are the page's own at that moment, and may be a piece's.
 - **For anything else that wants it**, all of it is plain requests to the channel on this machine, so another harness or tool can use the same:
-  - `POST /tool` with `{"tool": "point"}`, `{"tool": "inspect"}` or `{"tool": "pencil"}` chooses the tool, and answers with the one now on. Inspect is pointing switched on, and the other two are it switched off: it is the one switch. A page is told `pencil: true` while the pencil is on, never together with `pointing`.
+  - `POST /tool` with `{"tool": "point"}`, `{"tool": "inspect"}` or `{"tool": "pencil"}` chooses the tool, and answers with the one now on. Inspect is pointing switched on, and the other two are it switched off: it is the one switch. A page is told the one tool that is on, as `tool`.
   - `POST /point` with `{"on": true}` or `{"on": false}` switches pointing without a key (with nothing sent, it is switched over); `/point on` and `/point off` in pi do the same. Switched on this way, it is as if the key were held until it is switched off.
   - `GET /pointed` gives `{ pointing, pointed, line }`: the records, as a list, and the same lines, ready to be put ahead of a prompt. A page says them as `{"type": "pointed", "all": [...]}`.
   - `GET /keys` and `POST /keys` with `{"keys": [...]}` read and set the keys; `POST /record` with `{"on": true}` opens the recorder.
@@ -212,24 +212,35 @@ The lines are the channel's (`page.ts`): pi keeps the last 200, each cut to 400 
 
 ### Picking the model
 
-The status panel's footer offers the models to pick from, with the one in use filled. A click asks pi for another, as `/model` would, and the filled one moves when pi says the model changed; the panel then says `Model: …`.
+The status panel's footer has a button that shows the model in use. A click opens a menu of the models to pick from, drawn as the toolbar's other menus are, with a tick by the one in use. A click there asks pi for another, as `/model` would, and the button changes when pi says the model changed; the panel then says `Model: …`. A click elsewhere closes the menu, and so does closing the panel.
 
-- **Which models**: whoever plays the `standard`, `deep` and `fast` tiers in the tier settings (`route/tiers.json`, or the file `TALKMAN_TIERS` names; see below), in that order. As it comes that is Sonnet, Opus and Haiku. Each is shown by its `"label"` there, or else by its name. No model is named in the mode's code, and nothing in the mode asks which is in use.
-- **Only what pi can use** is offered: a model pi does not know, or is not signed in to, is left out, and with none left there is no footer.
+- **Which models**: whoever plays the `standard`, `deep` and `fast` tiers in the tier settings (`route/tiers.json`, or the file `TALKMAN_TIERS` names; see below), in that order. After them come any the settings offer besides, in their `"also"` list: models to pick that play no tier. As it comes that is Sonnet, Opus and Haiku, and then Fable. Each is shown by its `"label"` there, or else by its name. No model is named in the mode's code, and nothing in the mode asks which is in use.
+- **Only what pi can use** is offered: a model pi does not know, or is not signed in to, is left out, and with none left there is no button.
 - **A new session started in the mode begins on the standard tier's model** (`./talkman`, `--talkman`), whatever pi's own default is, unless pi was started with `--model`, `--provider` or `--models`. A session carried on (`--continue`) keeps the model it had, and so does a pi whose mode is switched on later with `/talkman`. pi's own default is not changed.
 - **A pick lasts for the session.** It is pi's own change of model, which pi keeps with the session.
 - **Between runs only.** A run stays with the model it began on: a pick while pi works is refused, and the panel says so.
-- A model in use that is none of the three (`--model talkman/auto`) is offered as one more, by its own name.
+- A model in use that is none of those offered (`--model talkman/auto`) is offered as one more, by its own name.
 - Only the model is changed. How hard it is to think stays as pi has it.
 
 A page is told `model: { now, choices: [{ id, label }] }` and asks with `{"type": "model", "id": "…"}`.
+
+### Picking the effort
+
+Beside the model's button is one for how hard the model thinks. It works the same way. Its menu offers **Auto**, **Low**, **Medium** and **High**, and an effort in use that is none of those as one more. On auto the button says how hard the last thing asked was thought about (`Auto · low`). What auto does is under "Auto effort" below.
+
+- A pick is what `/effort` does, and lasts for the session.
+- It may be picked while pi works: the run under way keeps its effort, and the next one has the new one.
+- A model that cannot be told how hard to think is offered no efforts, and the button is not there.
+- The button follows pi's own changes of effort too (`/thinking`, or a model that cannot think as hard).
+
+A page is told `effort: { now, level, choices }`, where `now` is `"auto"` or an effort and `level` is the effort in use, and asks with `{"type": "effort", "level": "…"}`.
 
 ### Draw
 
 Some things are quicker to draw than to say: this one, these three, this moved over there. With Draw on (the third tool, or D; it was called the pencil, and is still `pencil` to `POST /tool`) the pointer is a crosshair, and a drag anywhere on the app draws a stroke. The app is given none of the press.
 
 - **Black on light, white on dark.** Ink is a smooth line, black on what is light and white on what is dark (the code calls them marker and chalk), picked for each stroke from what the page shows under the pen where it begins: the point and four around it. Once it is lifted, a dozen places along the whole stroke are looked at again, and if two thirds of those that can be told say the other, it is the other. What the page shows at a place is found from the element there up through what it lies in, until something solid: a picture, canvas or film is read at that pixel where the page may read it, a gradient is taken as all its colours together, a background picture is read once it has been fetched, and a colour that is not solid lies over what is behind it. At the bottom is the page's own colour, white if it has none. Marker has a thin soft white edge and chalk a thin soft black one, so each is seen on what is busy.
-- **The theme tints it.** Chalk and marker are the toolbar's theme's own white and black: Graphite `#f7f7f5` and `#1c1c1e`, Humanist `#fbf5e9` and `#2b2622`, Cyanic `#e9f7ff` and `#0a2540`. Another theme draws the ink there is again in its colours. A stroke has a seed of its own, so it is drawn the same each time: while it is drawn, once it is kept, and in the pictures.
+- **The theme tints it.** Chalk and marker are the toolbar's theme's own white and black: Graphite `oklch(0.976 0.003 106.4)` and `oklch(0.227 0.004 286.1)`, Humanist `oklch(0.9715 0.0171 84.59)` and `oklch(0.2727 0.0104 61.03)`, Cyanic `oklch(0.9681 0.0183 232.5)` and `oklch(0.2599 0.0604 251.32)`. Another theme draws the ink there is again in its colours. A stroke has a seed of its own, so it is drawn the same each time: while it is drawn, once it is kept, and in the pictures.
 
 - **Ink stays** through anything said, through pi working, and through another tool and back. It is fixed to the window, so while there is ink the wheel does not scroll the page from under it. Escape rubs all of it out, as does the Clear button beside Send, and so does loading the page afresh. While there is ink, undo takes back the last stroke and redo puts it back, by the keys and by the toolbar; with no stroke left to take back or put back they are pi's again, and take back or put back a change to the app. A press with no drag is no stroke.
 - **Send.** While there is ink and the pencil is on, one button, "Send" with a return key on it, in marker with words in chalk beside a light toolbar and the other way round beside a dark one, sits where the toolbar is, and the toolbar and the status panel move up to make room. Enter, or a click on it, sends. Enter in a field of the app's is the field's own.
@@ -357,7 +368,7 @@ Which effort each size gets is a setting, in the same file as the tiers: `"effor
 
 Every decision is kept with the session, as a `talkman-effort` entry: what was asked, in how many pieces, the size, the effort, who said (the judge or the rule), why, and how long the judging took.
 
-The code is in `route/`: `effort.ts` (sizes and efforts, no harness), `auto.ts` (the join to pi). A selector switches it through what `autoEffort` gives back in `extension.ts`: `auto()`, `choose("auto" | effort, ctx)`, and `onChange` to follow it.
+The code is in `route/`: `effort.ts` (sizes and efforts, no harness), `auto.ts` (the join to pi). The status panel's effort button switches it ("Picking the effort", above), through what `autoEffort` gives back in `extension.ts`.
 
 What it is not yet: tried with a real model, or with a real judge on live speech. Words that arrive while a run is under way do not change that run's effort.
 
@@ -447,3 +458,9 @@ The dials have their parts tested by themselves (`bake`, `setup`, `held`, and th
 ```
 
 This folder has no `node_modules` on purpose: pi supplies its own packages to an extension, and a second copy here could get in their way.
+
+The types are checked from a folder of their own, which has the packages the check needs. It covers this folder's TypeScript, `voice/`, and `overlay.js` with the extension's page scripts through their JSDoc comments. It must pass before and after a change:
+
+```bash
+(cd ../typecheck && npm install && npm run check)
+```

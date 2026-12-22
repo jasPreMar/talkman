@@ -7,7 +7,10 @@
 //
 // Nothing here knows where the sound comes from or which model reads it.
 
-/** How loud a piece of sound is, from 0 to 1. */
+/**
+ * How loud a piece of sound is, from 0 to 1.
+ * @param {ArrayLike<number>} pcm
+ */
 export function loudness(pcm) {
   let sum = 0;
   for (let i = 0; i < pcm.length; i++) sum += (pcm[i] / 32768) ** 2;
@@ -23,6 +26,12 @@ export function loudness(pcm) {
  * The function given has `letGo()`, which drops what is half heard.
  * The times are on `now`'s clock: `spoke` the first words, `last` their last change, `quiet` the last voice,
  * `settled` the moment of handing on.
+ *
+ * @typedef {{ accept(samples: Float32Array): void, text(): string, reset(): void }} Recognizer
+ * @typedef {{ spoke: number, last: number, quiet: number, settled: number }} Times
+ * @typedef {((pcm: Int16Array) => void) & { letGo(): void }} Hear
+ * @param {{ recognizer: Recognizer, quietMs?: number, level?: number, flushSeconds?: number, rate?: number, now?: () => number, onWords?: (text: string) => void, onSettled: (text: string, times: Times) => void }} options
+ * @returns {Hear}
  */
 export function stretches({ recognizer, quietMs = 400, level = 0.015, flushSeconds = 1, rate = 16000, now = Date.now, onWords = () => {}, onSettled }) {
   const hush = new Float32Array(Math.round(rate * flushSeconds));
@@ -42,6 +51,7 @@ export function stretches({ recognizer, quietMs = 400, level = 0.015, flushSecon
   };
   return hear;
 
+  /** @param {Int16Array} pcm */
   function hear(pcm) {
     const at = now();
     if (loudness(pcm) > level) {

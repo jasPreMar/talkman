@@ -1,7 +1,7 @@
 // Auto effort, the part that knows no harness: how big an ask is taken to be, and how hard that is thought about.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LEVELS, levelsFrom, sizeFor } from "../route/effort.ts";
+import { chosenEffort, LEVELS, levelsFrom, offeredEfforts, sizeFor } from "../route/effort.ts";
 import { CARRY_ON, lastChange, thought } from "../route/judge.ts";
 import { unfinished } from "../route/rule.ts";
 import { tiersFrom } from "../route/tiers.ts";
@@ -58,4 +58,15 @@ test("a reply stopped after it had begun to change something ends the thought be
   assert.equal(thought([user("add a"), began, user("button")]).asked, "button");
   assert.deepEqual(thought([user("add a footer"), stopped, user(CARRY_ON)]), { from: 0, asked: "add a footer", pieces: 1 });
   assert.equal(thought([user("one")]).asked, "one");
+});
+
+test("a selector is offered auto and three efforts, and the one in use when it is another", () => {
+  assert.deepEqual(offeredEfforts(false, "medium"), { now: "medium", level: "medium", choices: ["auto", "low", "medium", "high"] });
+  assert.deepEqual(offeredEfforts(true, "low"), { now: "auto", level: "low", choices: ["auto", "low", "medium", "high"] });
+  assert.deepEqual(offeredEfforts(false, "off"), { now: "off", level: "off", choices: ["auto", "low", "medium", "high", "off"] });
+  assert.deepEqual(offeredEfforts(true, "xhigh").choices, ["auto", "low", "medium", "high", "xhigh"]);
+  assert.equal(chosenEffort("auto"), "auto");
+  assert.equal(chosenEffort("high"), "high");
+  assert.equal(chosenEffort("enormous"), null);
+  assert.equal(chosenEffort(undefined), null);
 });

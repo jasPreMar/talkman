@@ -14,16 +14,17 @@
 // rules.ts, how a tool's path is read in paths.ts, where in a file an edit is in where.ts, the channel
 // to the page in page.ts, what writes a change while it is still being typed in stream/, and what is asked
 // of the model's reasoning in quiet.ts.
-import { createEditToolDefinition, createReadToolDefinition, createWriteToolDefinition, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createEditToolDefinition, createReadToolDefinition, createWriteToolDefinition, type ExtensionAPI, type ExtensionContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { constants, readFileSync, writeFileSync } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
-import { Type } from "typebox";
+import { type TSchema, Type } from "typebox";
 import { join, relative, resolve } from "node:path";
 import { dialled, ended, note, recovered, selected, went } from "./outcome.ts";
 import { settingsFile } from "./keys.ts";
 import { usedOf } from "./usage.ts";
-import { Channel, type Drawing, type Picture, PORT, type Said } from "./page.ts";
-import { type Comment, describeComments, describeMarks, describeShapes, type Mark, type Shape } from "./pointed.ts";
+import { Channel, type Drawing, type Picture, PORT } from "./page.ts";
+import type { Said, SaidOf } from "./said.ts";
+import { type Comment, describeComments, describeMarks, describeShapes } from "./pointed.ts";
 import { fileOf } from "./paths.ts";
 import { rangesOf } from "./lines.ts";
 import { lineTools } from "./linetools.ts";
@@ -31,17 +32,19 @@ import { shown } from "./shown.ts";
 import { changed, found, pathOf } from "./where.ts";
 import { RULES, RULES_BY_LINE } from "./rules.ts";
 import { quiet } from "./quiet.ts";
+import { phaseOf, started } from "./phase.ts";
 import { runningDir } from "./running.ts";
 import { copyNotes, inside, sitesDir } from "./site.ts";
-import { disk, type Move, type Step, type Values } from "./steps.ts";
+import { disk, type Move, type Step } from "./steps.ts";
 import { type Kept as HistoryKept, Versions } from "./versions.ts";
 import { handoff, siteHandoff } from "./handoff.ts";
 import { Records } from "./stream/record.ts";
 import { type Early, Speculator } from "./stream/speculate.ts";
 import { swapping } from "./stream/swap.ts";
 import { autoEffort } from "./route/auto.ts";
+import { chosenEffort, offeredEfforts } from "./route/effort.ts";
 import { DEFAULT_TIERS, routing } from "./route/router.ts";
-import { tiersFrom } from "./route/tiers.ts";
+import { alsoFrom, tiersFrom } from "./route/tiers.ts";
 import { asked as askedFor, type Choice, choicesFrom, offered } from "./picker.ts";
 import { DIALS, DialTool, type Kept as DialsKept, MADE, type Outcome, type Told as DialsTold, whyOf } from "./dials/tool.ts";
 import { outOf } from "./dials/held.ts";
@@ -111,7 +114,7 @@ const HISTORY = "talkman-history";
 const MODE = "talkman-mode";
 const NOTE = "talkman-note";
 /** What a page says of DialKit's versions. */
-const VERSION_SAID = new Set(["version", "select", "remove", "rename"]);
+type VersionSaid = SaidOf<"version" | "select" | "remove" | "rename">;
 /** How long an undo waits for a run it stopped to be over. */
 const STOP_WAIT_MS = 10_000;
 
@@ -131,6 +134,9 @@ function textOf(path: string): string | null {
 }
 
 export default function talkman(pi: ExtensionAPI): void {
+  // Asked first, so that where the run is has moved before any handler here reads it.
+  /** Where pi's run is, shared with the routing and the hearing. */
+  const piRun = phaseOf(pi);
   let on = false;
   /** The tools pi had before the mode was switched on, to give back when it is switched off. */
   let own: string[] | undefined;
@@ -143,8 +149,6 @@ export default function talkman(pi: ExtensionAPI): void {
   let notes: string[] = [];
   /** For each file, whether its last edit could not be made ("" is an edit that never had a file). */
   let run = fresh();
-  /** A run is under way. */
-  let running = false;
   /** Those waiting for a run that was stopped to be over, to be given the step it left. */
   let settling: ((step: Step | null) => void)[] = [];
   /** Those waiting for the run under way to be over, to do what was asked of the versions meanwhile. */
@@ -178,7 +182,7 @@ export default function talkman(pi: ExtensionAPI): void {
   let unshown: string | null = null;
   const channel = new Channel({
     heard(said: Said) {
-      if (said.type === "hello" && typeof said.url === "string") {
+      if (said.type === "hello") {
         try {
           pageName = new URL(said.url).host;
         } catch {
@@ -197,7 +201,7 @@ export default function talkman(pi: ExtensionAPI): void {
         watch();
       }
       // The page has drawn a piece and did not fail on it: the next piece need not wait any longer.
-      if (said.type === "drawn" && typeof said.piece === "number" && early) {
+      if (said.type === "drawn" && early) {
         early.drawn(said.piece);
         early.flush();
         soon();
@@ -205,27 +209,32 @@ export default function talkman(pi: ExtensionAPI): void {
       // Something went wrong on the page while a change is drawn early. Whatever the cause, what was written
       // early is taken back at once: the app is whole again, and the change is made when the tool makes it.
       if (said.type === "error" && early?.showing()) {
-        channel.log("trouble", `The page failed while a change was drawn, and what was drawn was taken back: ${typeof said.message === "string" ? said.message : "no reason given"}`);
+        channel.log("trouble", `The page failed while a change was drawn, and what was drawn was taken back: ${said.message}`);
         early.standDown();
       }
       // Pointing may be switched from the page or from another tool: pi shows how it stands either way.
       if (said.type === "point") ui?.setStatus(POINT_STATUS, said.on ? "pointing" : undefined);
-      if (said.type === "keys" && Array.isArray(said.keys) && ui) notice(ui, `Hold to point: ${(said.keys as string[][]).map((one) => one.join(" + ")).join(", or ")}. Saved.`, "info");
+      if (said.type === "keys" && ui) notice(ui, `Hold to point: ${said.keys.map((one) => one.join(" + ")).join(", or ")}. Saved.`, "info");
       // A page may ask for the last change to be taken back or put back, or for every change to be, as `/undo`, `/redo` and `/reset` do.
       if ((said.type === "undo" || said.type === "redo" || said.type === "reset") && on && last) void go(said.type, last);
       // A page may pick the model, from those offered.
       if (said.type === "model" && on && last) void pick(said.id, last).catch((error) => ui?.notify(`The model could not be changed: ${error}`, "warning"));
+      // A page may pick the effort: auto, or a fixed one.
+      if (said.type === "effort" && on && last) {
+        const picked = chosenEffort(said.level);
+        if (picked) effort.choose(picked, last);
+      }
       // A page may send what was drawn on it with the pencil.
       if (said.type === "drawing" && on && last) sendDrawing(said, last);
       // A page may switch the dials tool, as `/dials` does.
       if (said.type === "dials" && on && last) void dials.toggle(last.model);
-      if (said.type === "dialValues" && on) dials.values(said.values as Values);
+      if (said.type === "dialValues" && on) dials.values(said.values);
       // A page may make, select, remove and rename versions, while the dials are on: they are DialKit's.
-      if (VERSION_SAID.has(said.type) && on && last && dials.on) void versioned(said, last);
+      if ((said.type === "version" || said.type === "select" || said.type === "remove" || said.type === "rename") && on && last && dials.on) void versioned(said, last);
       // What is typed on the status panel's line is asked as if typed here. While pi works it is what it does next.
-      if (said.type === "ask" && on && last && typeof said.text === "string" && said.text.trim()) pi.sendUserMessage(said.text.trim(), last.isIdle() ? undefined : { deliverAs: "followUp" });
+      if (said.type === "ask" && on && last && said.text.trim()) pi.sendUserMessage(said.text.trim(), last.isIdle() ? undefined : { deliverAs: "followUp" });
       // And the comments left on it.
-      if (said.type === "comments" && on && last) sendComments(said, last);
+      if (said.type === "comments" && on && last) sendComments(said.comments, last);
       // A page's End puts Talkman away: the mode is off, as `/talkman` leaves it, but the page is still answered,
       // so that it can start Talkman again.
       if (said.type === "end" && on && last) {
@@ -236,8 +245,9 @@ export default function talkman(pi: ExtensionAPI): void {
           if (on) resting = false;
         }, 0);
       }
-      // A page's Stop stops what pi is doing, as Escape here does. The mode stays on.
-      if (said.type === "stop" && on && last && !last.isIdle()) last.abort();
+      // A page's Stop stops what pi is doing, as Escape here does. The mode stays on. A run is stopped where its
+      // phase is kept, so that the routing and the hearing know it was; anything else pi is busy with, by pi.
+      if (said.type === "stop" && on && last && !last.isIdle() && !piRun.stop()) last.abort();
       if (said.type === "start" && !on && resting && last) {
         const ctx = last;
         setTimeout(() => void switchMode(true, ctx), 0);
@@ -349,7 +359,8 @@ export default function talkman(pi: ExtensionAPI): void {
   // settings cannot be read, none is.
   let choices: Choice[] = [];
   try {
-    choices = choicesFrom(tiersFrom(readFileSync(process.env.TALKMAN_TIERS || DEFAULT_TIERS, "utf8")));
+    const settings = readFileSync(process.env.TALKMAN_TIERS || DEFAULT_TIERS, "utf8");
+    choices = choicesFrom(tiersFrom(settings), alsoFrom(settings));
   } catch {
     // The routing says what is wrong with them.
   }
@@ -380,7 +391,7 @@ export default function talkman(pi: ExtensionAPI): void {
     return false;
   }
   /** A page asks for a model. A run stays with the model it began on, so it is picked only between runs. */
-  async function pick(id: unknown, ctx: ExtensionContext) {
+  async function pick(id: string, ctx: ExtensionContext) {
     const choice = askedFor(usable, id);
     if (!choice) return;
     if (!ctx.isIdle()) {
@@ -393,6 +404,7 @@ export default function talkman(pi: ExtensionAPI): void {
     if (!on) return;
     channel.log("notice", `Model: ${modelName(event.model)}`);
     tellModel(ctx);
+    tellEffort();
   });
 
   // Sending each ask to the right size of model (a trial): it does something only when talkman/auto is the model chosen.
@@ -400,6 +412,11 @@ export default function talkman(pi: ExtensionAPI): void {
   // An effort called auto: how hard the model thinks is chosen for each ask, whatever the model. Off unless
   // chosen (`/effort auto`, or TALKMAN_EFFORT=auto). A selector switches it through this.
   const effort = autoEffort(pi);
+  // The effort selector, beside the model picker: the status panel offers auto and a few fixed efforts, and a
+  // click picks one, as `/effort` would.
+  // A model that cannot be told how hard to think is offered none.
+  const tellEffort = () => channel.tell({ effort: on && last?.model?.reasoning ? offeredEfforts(effort.auto(), effort.effort()) : undefined });
+  effort.onChange(tellEffort);
 
   // Writing early. While the model is still typing an edit, what its file will most likely hold is written
   // each time that is safe, so the app's own dev server shows the change building. pi's own tool then runs
@@ -613,6 +630,7 @@ export default function talkman(pi: ExtensionAPI): void {
     if (on) await findUsable(ctx);
     if (on && !mode && reason === "startup" && !MODEL_NAMED && usable[0]?.id === choices[0]?.id) await setModel(usable[0], ctx);
     tellModel(ctx);
+    tellEffort();
     if (on !== was) await announce(ctx);
   }
 
@@ -659,6 +677,7 @@ export default function talkman(pi: ExtensionAPI): void {
         tellVersions();
         if (on) await findUsable(ctx);
         tellModel(ctx);
+        tellEffort();
         await announce(ctx);
       }
       notice(ctx.ui, on ? "Talkman mode is on. Say what to change. /undo and /redo move one change at a time, and /talkman leaves." : "Talkman mode is off.", "info");
@@ -689,12 +708,12 @@ export default function talkman(pi: ExtensionAPI): void {
     if (!ctx.isIdle()) {
       // Only an undo or a reset, in the mode, stops a run. An undo takes back what that run wrote, and nothing
       // before it; a reset takes back that and every change before it.
-      if (kind === "redo" || !on || !running) {
+      if (kind === "redo" || !on || !started(piRun.phase)) {
         notice(ctx.ui, "pi is working. Try again when it has finished.", "warning");
         return;
       }
       const settled = new Promise<Step | null>((done) => settling.push(done));
-      ctx.abort();
+      piRun.stop();
       const step = await Promise.race([settled, new Promise<null>((done) => setTimeout(() => done(null), STOP_WAIT_MS).unref())]);
       if (!step && kind === "undo") {
         const line = "Stopped before it changed anything.";
@@ -721,7 +740,7 @@ export default function talkman(pi: ExtensionAPI): void {
 
   /** What a page says of the versions is done one at a time, in the order it was said. */
   let versioning: Promise<void> = Promise.resolve();
-  function versioned(said: Said, ctx: ExtensionContext): Promise<void> {
+  function versioned(said: VersionSaid, ctx: ExtensionContext): Promise<void> {
     versioning = versioning.then(() => version(said, ctx)).catch((error) => notice(ctx.ui, `The versions could not be changed: ${error}`, "warning"));
     return versioning;
   }
@@ -729,10 +748,9 @@ export default function talkman(pi: ExtensionAPI): void {
    * A version made ("+"), selected, removed or renamed. A new one waits for the run under way and a panel being
    * made, so that they go with the version they were asked in. Selecting and removing stop the run, as undo does.
    */
-  async function version(said: Said, ctx: ExtensionContext) {
-    const id = Number(said.id);
+  async function version(said: VersionSaid, ctx: ExtensionContext) {
     if (said.type === "rename") {
-      if (typeof said.name === "string" && versions.rename(id, said.name)) tellVersions();
+      if (versions.rename(said.id, said.name)) tellVersions();
       return;
     }
     if (said.type === "version") {
@@ -743,20 +761,20 @@ export default function talkman(pi: ExtensionAPI): void {
         else break;
       }
     } else if (!ctx.isIdle()) {
-      if (!running) return notice(ctx.ui, "pi is working. Try again when it has finished.", "warning");
+      if (!started(piRun.phase)) return notice(ctx.ui, "pi is working. Try again when it has finished.", "warning");
       const settled = new Promise<Step | null>((done) => settling.push(done));
-      ctx.abort();
+      piRun.stop();
       await Promise.race([settled, new Promise<null>((done) => setTimeout(() => done(null), STOP_WAIT_MS).unref())]);
     }
     if (!on || !dials.on) return;
-    if (said.type === "remove" && versions.list[0]?.id === id) return notice(ctx.ui, "The first version cannot be removed.", "warning");
-    await dials.beforeMove(said.type as "version" | "select" | "remove");
+    if (said.type === "remove" && versions.list[0]?.id === said.id) return notice(ctx.ui, "The first version cannot be removed.", "warning");
+    await dials.beforeMove(said.type);
     if (said.type === "version") {
-      const made = versions.add(typeof said.name === "string" ? said.name : undefined, dials.base());
+      const made = versions.add(said.name, dials.base());
       dials.afterMove();
       channel.log("notice", `Started ${versions.list.find((one) => one.id === made)?.name}.`);
     } else {
-      const moved = said.type === "select" ? versions.select(id) : versions.remove(id);
+      const moved = said.type === "select" ? versions.select(said.id) : versions.remove(said.id);
       if (moved && (said.type === "select" || moved.moved || moved.left.length)) {
         dials.afterMove();
         const now = versions.list.find((one) => one.id === versions.selected)?.name ?? "";
@@ -846,10 +864,10 @@ export default function talkman(pi: ExtensionAPI): void {
   }
   /** The words of the drawing last given to pi: they are said to the panel here, and not again as something asked. */
   let drawnWords: string | null = null;
-  function sendDrawing(said: Said, ctx: ExtensionContext) {
-    const lines = describeMarks((said.marks ?? []) as Mark[]);
-    const shapes = describeShapes(((said.shapes ?? []) as Shape[]));
-    const given = picturesOf(said as Partial<Drawing>);
+  function sendDrawing(said: Drawing, ctx: ExtensionContext) {
+    const lines = describeMarks(said.marks);
+    const shapes = describeShapes(said.shapes);
+    const given = picturesOf(said);
     const takes = ctx.model?.input?.includes("image") === true;
     const { images, line } = takes ? given : { images: [], line: null };
     const had = given.images.length > 0;
@@ -865,8 +883,7 @@ export default function talkman(pi: ExtensionAPI): void {
   }
   // Comments: a page sends those left on it, one or all together. They are what is asked, as a drawing is.
   const COMMENTED = "Comments were left on the page. Do what they ask.";
-  function sendComments(said: Said, ctx: ExtensionContext) {
-    const comments = (said.comments ?? []) as Comment[];
+  function sendComments(comments: Comment[], ctx: ExtensionContext) {
     const lines = describeComments(comments);
     if (!lines) return;
     channel.log("asked", `Sent ${comments.length} comment${comments.length === 1 ? "" : "s"}.`);
@@ -939,21 +956,21 @@ export default function talkman(pi: ExtensionAPI): void {
   //
   // In the mode an edit also shows the model the file as it now is (see shown.ts), made or not, so that it has
   // no reason to read the file again before its next edit. A whole file just written needs no showing.
-  const usual: unknown[] = [];
   const reach = STREAM && !BY_LINE ? { operations: io } : undefined;
-  for (const own of [createEditToolDefinition(process.cwd(), reach), createWriteToolDefinition(process.cwd(), reach)]) {
-    usual.push({
+  function inMode<T extends TSchema, D, S>(own: ToolDefinition<T, D, S>): ToolDefinition<T, D, S> {
+    return {
       ...own,
       async execute(id, input, signal, onUpdate, ctx) {
-        if (!on) return own.execute(id, input as never, signal, onUpdate, ctx);
+        if (!on) return own.execute(id, input, signal, onUpdate, ctx);
         const cwd = ctx?.cwd ?? process.cwd();
-        const file = typeof (input as { path?: unknown }).path === "string" && (input as { path: string }).path ? fileOf((input as { path: string }).path, cwd) : "";
+        const named = (input as { path?: unknown }).path;
+        const file = typeof named === "string" && named ? fileOf(named, cwd) : "";
         const was = file ? truly(file) : null;
         const path = own.name === "edit" ? file : "";
         const before = path ? was : null;
         let result: Awaited<ReturnType<typeof own.execute>>;
         try {
-          result = await own.execute(id, input as never, signal, onUpdate, ctx);
+          result = await own.execute(id, input, signal, onUpdate, ctx);
         } catch (error) {
           // What was drawn of it early is taken back.
           if (file) early?.failed(id, file);
@@ -963,7 +980,7 @@ export default function talkman(pi: ExtensionAPI): void {
           if (!more || !(error instanceof Error)) throw error;
           throw new Error(`${error.message}\n\n${more}`, { cause: error });
         }
-        if ((result as { isError?: boolean }).isError) return result;
+        if (result.isError) return result;
         // The page is told the lines that changed, from the file itself, for it to show once it has drawn them.
         const made = file ? textOf(file) : null;
         if (file) early?.ran(id, file, made);
@@ -973,9 +990,11 @@ export default function talkman(pi: ExtensionAPI): void {
         const more = now === null ? "" : shown(before, now);
         return { ...result, content: more ? [...result.content, { type: "text" as const, text: more }] : result.content, terminate: true };
       },
-    });
+    };
   }
-  for (const tool of usual) pi.registerTool(tool as never);
+  const usual = [inMode(createEditToolDefinition(process.cwd(), reach)), inMode(createWriteToolDefinition(process.cwd(), reach))] as const;
+  pi.registerTool(usual[0]);
+  pi.registerTool(usual[1]);
 
   // Editing by line (the trial): while the mode is on, read, edit and write are the ones in linetools.ts, and
   // when it is off they are pi's own again, exactly. One tool answers to each name at a time, so they are
@@ -1065,7 +1084,6 @@ export default function talkman(pi: ExtensionAPI): void {
   });
 
   pi.on("agent_start", async () => {
-    running = true;
     if (on) channel.tell({ working: true, file: null, line: null, at: null });
   });
 
@@ -1174,7 +1192,6 @@ export default function talkman(pi: ExtensionAPI): void {
   });
 
   pi.on("agent_settled", async (event, ctx) => {
-    running = false;
     const waiting = settling;
     settling = [];
     // A run stopped only to be started again on a larger model is not over: it changed nothing, and

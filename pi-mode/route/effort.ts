@@ -40,3 +40,18 @@ export function levelsFrom(text: string): Levels {
   }
   return levels;
 }
+
+/** What a selector is told: what is chosen ("auto", or a fixed effort), the effort now in use, and what may be picked. */
+export type OfferedEfforts = { now: "auto" | Effort; level: Effort; choices: ("auto" | Effort)[] };
+/** The efforts a selector offers beside auto: a few, not all a harness has. */
+const OFFERED: Effort[] = ["low", "medium", "high"];
+
+/** What a selector is told. An effort in use that is not one of those offered is offered as one more. */
+export function offeredEfforts(auto: boolean, level: Effort): OfferedEfforts {
+  return { now: auto ? "auto" : level, level, choices: ["auto", ...OFFERED, ...(OFFERED.includes(level) ? [] : [level])] };
+}
+
+/** What a selector asks for, when it is auto or an effort; null when it is neither. */
+export function chosenEffort(asked: unknown): "auto" | Effort | null {
+  return asked === "auto" || EFFORTS.includes(asked as Effort) ? (asked as "auto" | Effort) : null;
+}

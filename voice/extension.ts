@@ -16,7 +16,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { settings } from "./ear.mjs";
-import { connectEar } from "./ears.mjs";
+import { phaseOf } from "../pi-mode/phase.ts";
+import type { Said } from "../pi-mode/said.ts";
+import { connectEar, type EarLink } from "./ears.mjs";
 import { talkmanHome } from "./home.mjs";
 import { Turn } from "./turn.mjs";
 
@@ -86,9 +88,14 @@ const MAX_BYTES = 20_000;
 const LOOK_MS = 250;
 
 /** The way to the ear (ears.mjs), which looks to this pi like the thread that heard once did. */
-type Ear = { on(event: "message", listener: (said: never) => void): unknown; postMessage(message: unknown): void };
+type Ear = EarLink;
 
 export default function voice(pi: ExtensionAPI): void {
+  /**
+   * Where pi's run is: shared with the mode when it is loaded, this pi's own when the hearing is alone. Asked
+   * first, so that it has moved before any handler here reads it.
+   */
+  const run = phaseOf(pi);
   /** Listening is switched on. */
   let on = false;
   /** Talkman mode is on. */
@@ -127,35 +134,7 @@ export default function voice(pi: ExtensionAPI): void {
   let server: Server | null = null;
   /** What must be sent with words posted at the door, so that no page on this machine can put words into pi. */
   let key = "";
-  /** pi is at work on something. */
-  let running = false;
-  /** The run's first reply is written, or one of its tools has started: from here to its end nothing is stopped. */
-  let acting = false;
-  /** The run under way has been told to stop, and has not yet settled. */
-  let stopping = false;
-  /** How to stop the run under way. */
-  let stop: (() => void) | null = null;
-  /** When the run under way began. */
-  let began = 0;
-
-  pi.on("agent_start", async (_event, ctx) => {
-    running = true;
-    acting = false;
-    began = Date.now();
-    stop = () => ctx.abort();
-  });
-  // Stopping a reply whose tools have started can leave an edit made and recorded as not made. So the moment
-  // the reply is written, before its first tool, is the last at which it may be stopped.
-  pi.on("message_end", async (event) => {
-    if (event.message.role === "assistant") acting = true;
-  });
-  pi.on("tool_execution_start", async () => {
-    acting = true;
-  });
   pi.on("agent_settled", async () => {
-    running = false;
-    stopping = false;
-    stop = null;
     // Heard after the run's last reply, or while it was being stopped: it starts the next run.
     const text = waiting();
     if (text) give(text);
@@ -174,15 +153,17 @@ export default function voice(pi: ExtensionAPI): void {
    * The words before it are already in the conversation, so the model reads the whole thought, in order.
    */
   function give(text: string): "now" | "joined" | "stopped" {
-    if (!running) {
-      running = true;
+    if (run.phase === "idle") {
+      run.ask();
       pi.sendUserMessage(text);
       return "now";
     }
     held.push(text);
-    if (stopping || acting || !stop || Date.now() - began >= TAKE_BACK_MS) return "joined";
-    stopping = true;
-    stop();
+    // Not before the run has started, nor while something is stopping it already. Stopping a reply whose tools
+    // have started can leave an edit made and recorded as not made: so once the run acts (its first reply is
+    // written, or a tool has started) nothing is stopped.
+    if (run.phase === "asked" || run.phase === "acting" || run.stopping || Date.now() - run.began >= TAKE_BACK_MS) return "joined";
+    run.stop();
     return "stopped";
   }
 
@@ -197,7 +178,7 @@ export default function voice(pi: ExtensionAPI): void {
   // A reply is over and its tools have run: what waited joins the run, before the model is next asked.
   pi.on("turn_end", async () => {
     // A run that is being stopped takes nothing more: what waits starts the next one.
-    if (stopping) return;
+    if (run.stopping) return;
     const text = waiting();
     if (text) pi.sendUserMessage(text, { deliverAs: "steer" });
   });
@@ -326,7 +307,7 @@ export default function voice(pi: ExtensionAPI): void {
       ctx.ui.notify(trouble(missing, MODEL), "warning");
       return null;
     }
-    const made: Ear = connectEar({ device: program ? null : chosen, program });
+    const made = connectEar({ device: program ? null : chosen, program });
     /** This is still the way to the ear for its source. */
     const mine = () => (program ? tap : ears) === made;
     made.on("message", (said: { kind: string; on?: boolean; text?: string; times?: Record<string, unknown>; why?: string; detail?: string; list?: { id: string; name: string; isDefault: boolean }[] }) => {
@@ -543,14 +524,15 @@ export default function voice(pi: ExtensionAPI): void {
 
   // A page may ask for listening to be switched, as `/voice` does.
   pi.events.on(PAGE, (data) => {
-    const type = (data as { type?: unknown }).type;
+    // Only the mode says this, and what it says was checked where the page said it (pi-mode/said.ts).
+    const said = data as Said;
     // A page that is brought to the front or clicked says so: its pi is the one turned to.
-    if (type === "front") turned();
+    if (said.type === "front") turned();
     // A pi that listens while another hears shows as muted on its page: the button there makes it the one that hears.
-    if (type === "voice" && last) on && !hearing ? turned() : void listen(!on, last, true);
+    if (said.type === "voice" && last) on && !hearing ? turned() : void listen(!on, last, true);
     // The page's switch for the computer is a setting: with the microphone off it is kept for when it is on again.
-    if (type === "computer" && last) void want(on ? !tap : !wanted, last);
-    if (type === "mic" && last && typeof (data as { id?: unknown }).id === "string") pick((data as { id: string }).id, last);
+    if (said.type === "computer" && last) void want(on ? !tap : !wanted, last);
+    if (said.type === "mic" && last) pick(said.id, last);
   });
 
   // Something typed in this pi's terminal turns to it too. What the hearing itself gives pi does not.

@@ -182,7 +182,7 @@ test("what is locked is said with its component, its line and which of a list it
     await tab.waitForFunction(() => window.__talkman && window.__talkmanSource);
     await tab.waitForFunction(() => !document.querySelector("[data-t^=new]"));
     channel.point(true);
-    await tab.waitForFunction(() => window.__talkman.state?.pointing === true);
+    await tab.waitForFunction(() => window.__talkman.state?.tool === "inspect");
     await tab.getByText("Two", { exact: true }).click();
     const { box: _box, ...item } = await pointed((now) => now.tag === "li" && !now.hover);
     assert.deepEqual(item, { tag: "li", text: "Two", component: "Page", file: "app/page.tsx", line: Number(truth().item.split(":")[1]), nth: 2, of: 3 });

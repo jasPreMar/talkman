@@ -115,30 +115,31 @@ export default function (pi: ExtensionAPI) {
   const reading = createReadToolDefinition(handed.cwd);
   if (handed.app && handed.tree) {
     const { app, tree } = handed;
-    pi.registerTool({
+    const read: typeof reading = {
       ...reading,
       async execute(id, input, signal, onUpdate, ctx) {
-        const given = input as { path?: unknown };
-        if (typeof given.path === "string" && given.path) {
-          const file = fileOf(given.path, handed.cwd);
+        if (input.path) {
+          const file = fileOf(input.path, handed.cwd);
           const inside = relative(tree, file);
-          if (!existsSync(file) && inside && !inside.startsWith("..") && !isAbsolute(inside)) given.path = join(app, inside);
+          if (!existsSync(file) && inside && !inside.startsWith("..") && !isAbsolute(inside)) input.path = join(app, inside);
         }
-        return reading.execute(id, given as never, signal, onUpdate, ctx);
+        return reading.execute(id, input, signal, onUpdate, ctx);
       },
-    } as never);
+    };
+    pi.registerTool(read);
   }
 
   // pi's own edit, except that the run is over once it is made: the model is not asked again for words.
   // pi ends a run only when every call of a reply says so, so a reply that also reads, or an edit that failed, carries on.
   const own = createEditToolDefinition(handed.cwd);
-  pi.registerTool({
+  const edit: typeof own = {
     ...own,
     async execute(id, input, signal, onUpdate, ctx) {
       endIfOrphaned();
-      const result = await own.execute(id, input as never, signal, onUpdate, ctx);
-      if ((result as { isError?: boolean }).isError) return result;
+      const result = await own.execute(id, input, signal, onUpdate, ctx);
+      if (result.isError) return result;
       return { ...result, terminate: true };
     },
-  } as never);
+  };
+  pi.registerTool(edit);
 }

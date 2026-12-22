@@ -264,6 +264,18 @@ test("an ear that cannot hear says why to its Talkmans, rather than end in silen
   assert.ok(["packages", "model"].includes(failed.why), failed.why);
 });
 
+test("when no ear can be joined, a Talkman is told so, with where the ear's log is", async () => {
+  const { dir } = folders();
+  const told = [];
+  const client = connectEar({ dir, pid: process.pid, start: false, retryMs: 20, giveUpMs: 200 });
+  client.on("message", (said) => told.push(said));
+  open.push(() => client.close());
+  const failed = await eventually(() => told.find((said) => said.kind === "failed"));
+  assert.ok(failed, "nothing was said");
+  assert.equal(failed.why, "ear");
+  assert.ok(failed.detail.includes(join(dir, "ear.log")), failed.detail);
+});
+
 test("what the computer plays is heard only by the Talkman that hears, and goes off when the turn moves", async () => {
   const { dir, say, state, starts } = folders();
   await ear(dir);

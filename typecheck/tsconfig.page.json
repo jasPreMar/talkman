@@ -1,0 +1,23 @@
+// The check of the page script (pi-mode/overlay.js) and of the extension's scripts that go on a page with it.
+// They are plain JavaScript, served or copied as they are, so their types are JSDoc comments. What they say to
+// pi is checked against pi-mode/said.ts. Strict, but for two settings: an untyped name is let be any
+// (noImplicitAny), and null is not told apart (strictNullChecks). Either would ask for hundreds of comments
+// on elements a script makes itself and knows are there.
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": true,
+    "strict": true,
+    "noImplicitAny": false,
+    "strictNullChecks": false,
+    "skipLibCheck": true,
+    "types": []
+  },
+  "files": ["page-globals.d.ts", "../pi-mode/overlay.js", "../browser/tweaks.js", "../browser/dials.js", "../browser/here.js"]
+}
