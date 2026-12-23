@@ -324,7 +324,7 @@ What a designer decides while they design is written down, and a second agent, t
 
 **Reading a record again.** `node memory/again.ts <new folder> <provider> <model>` writes a new book in a folder of its own from all the decisions there are, to see what the agent would make of them as it is now. The book in use is only read. Each forty decisions are one pass of the model named, and the going over at the end one more.
 
-Tried with a real model: once on 191 decisions, before a reason was asked for, and twice on going over the twelve pages that came of it. The first of those gave each its reason. The second, for how they belong together, linked none, and what it is asked was changed after it. That is not tried.
+Tried with a real model: once on 191 decisions, before a reason was asked for, and three times on going over the twelve pages that came of it. The first of those gave each its reason. The second linked none, and after that the agent was asked first how the pages belong together. The third wrote four larger patterns, two of them hunches, with ten of the twelve under them. How the model designs with nested patterns has not been measured.
 
 ## Comments
 
