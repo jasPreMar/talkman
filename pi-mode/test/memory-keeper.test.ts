@@ -20,7 +20,7 @@ afterEach(() => {
   delete process.env.TALKMAN_PATTERNS_TIDY;
 });
 
-const pageOn = (ids: string[], solution = "Take away.") => read("quiet-first", `# Quiet first\nLess.\n\n## Problem\nLoud.\n\n## Solution\n${solution}\n\n## Seen in\n${ids.map((id) => `- \`${id}\` It went.`).join("\n")}`);
+const pageOn = (ids: string[], solution = "Take away.", hunch = "") => read("quiet-first", `# Quiet first\nLess.\n\n${hunch}\n\n## When\nAt the top.\n\n## Problem\nLoud.\n\n## Solution\n${solution}\n\n## Seen in\n${ids.map((id) => `- \`${id}\` It went.`).join("\n")}`);
 
 function keeper(answer: (asked: Asked, signal: AbortSignal) => Wrote | Promise<Wrote>, more: Partial<Needs> = {}) {
   const dir = more.dir ?? mkdtempSync(join(tmpdir(), "talkman-memory-"));
@@ -82,7 +82,7 @@ test("each decision says which patterns the model had, so that one not followed 
   undo(one, "d");
   await rest();
   assert.deepEqual(asked[1].fresh.map((each) => each.had), [["quiet-first"], ["quiet-first"]]);
-  assert.match(askOf(asked[1]), /quiet-first\.md: Quiet first\. Less\. \(in use, last seen 2 decisions ago\)[\s\S]*The model had these patterns from here on: quiet-first\./);
+  assert.match(askOf(asked[1]), /quiet-first\.md: Quiet first\. Less\. \(in use\)[\s\S]*The model had these patterns from here on: quiet-first\./);
 });
 
 test("after many decisions the book is gone over once, with nothing new to read", async () => {
@@ -168,8 +168,22 @@ test("off, nothing is written down, read or carried, by the command or by the en
   assert.ok(existsSync(join(dir, "decisions.jsonl")));
 });
 
+test("a record already read is read again whole, part by part and then gone over, and the names added are told", async () => {
+  const learned: string[][] = [];
+  const { one, asked } = keeper((what) => ({ pages: what.tidy || what.pages.size ? [] : [pageOn([what.fresh[0].id])], faulty: [] }), { live: () => false, learned: (names) => learned.push(names) });
+  for (let i = 0; i < 45; i += 1) undo(one, String(i));
+  const left: number[] = [];
+  assert.equal(await one.readAll((now) => left.push(now)), null);
+  assert.deepEqual(left, [5, 0]);
+  assert.deepEqual(asked.map((what) => [what.fresh.length, what.tidy]), [[40, false], [5, false], [0, true]]);
+  assert.deepEqual(learned, [["quiet-first"]]);
+  const failing = keeper(() => ({ pages: [], faulty: [], failed: "no credit" }));
+  undo(failing.one, "a");
+  assert.match((await failing.one.readAll())!, /no credit/);
+});
+
 test("/patterns shows each with what it rests on, and one is used or left out there", async () => {
-  const { one } = keeper((what) => ({ pages: [pageOn(what.fresh.slice(0, 1).map((each) => each.id))], faulty: [] }));
+  const { one } = keeper((what) => ({ pages: [pageOn(what.fresh.slice(0, 1).map((each) => each.id), undefined, "Hunch: why is not clear.")], faulty: [] }));
   undo(one, "a");
   undo(one, "b");
   await rest();
@@ -179,7 +193,7 @@ test("/patterns shows each with what it rests on, and one is used or left out th
     seen.push(`${title}\n${options.join("|")}`);
     return answers.shift();
   } });
-  assert.match(seen[1], /Problem: Loud\.[\s\S]*Solution: Take away\.[\s\S]*Seen in 1 decision\.\nUse it\|Leave it out\|Back/);
+  assert.match(seen[1], /Hunch: why is not clear\.\n\nWhen: At the top\.\n\nProblem: Loud\.[\s\S]*Solution: Take away\.[\s\S]*Seen in 1 decision\.\nUse it\|Leave it out\|Back/);
   assert.match(seen[4], /Quiet first \(left out\)/);
   assert.equal(one.taste(), null);
 });

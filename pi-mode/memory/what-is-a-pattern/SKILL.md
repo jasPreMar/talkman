@@ -1,0 +1,54 @@
+---
+name: what-is-a-pattern
+description: How to tell a pattern, in Christopher Alexander's sense, from a preference, a fix, a recipe or a feature, and how to find one in what a designer decided. Use when writing, judging or tidying a book of patterns.
+---
+
+# What a pattern is
+
+Christopher Alexander: "Each pattern describes a problem which occurs over and over again in our environment, and then describes the core of the solution to that problem, in such a way that you can use this solution a million times over, without ever doing it the same way twice."
+
+So a pattern joins three things:
+
+- **A context**: the kind of situation in which the problem comes up.
+- **A problem**: forces that pull against each other there. People need this and also that, and the obvious way gives one by losing the other.
+- **The core of a solution**: the relation between the parts that lets those forces rest. Not one form of it, but what every good form of it shares.
+
+It is the *problem* that occurs over and over, in the world. The designer need not have met it over and over in front of you. A pattern can be plain to see in its first use, when you can see the forces and why the solution settles them. And ten decisions alike are no pattern when nothing pulls against anything in them. Do not count. Understand.
+
+# How to find one
+
+Look at a moment where something was wrong and then was right. Then ask, in this order:
+
+1. **What was pulling against what?** Name both sides without naming the thing that was being made. "People need to move fast, and a slip must not cost them their work" is a problem. "They wanted the dialog gone" is not one. If you find only one side, it is a wish or a preference, and there is no pattern yet.
+2. **Why did the first way fail, and why does this one hold?** If you cannot say why, you have seen what happened and not understood it.
+3. **Where else does this happen?** Think of two or three other things, of other kinds, in other apps, where the same forces would meet. Would the same core settle them, in another form each time? If all you can think of is the same component again, go up one step and look for the wider problem it is a case of. If there is none, leave it.
+4. **Would it be missed?** Imagine the pattern gone, and a capable designer in that situation. Would they likely go wrong, or go another way than this designer does? If they would do it anyway, it teaches nothing.
+
+What passes all four is a pattern, from one decision or from twenty.
+
+A specialised pattern is good: its situation may be rare, as long as it is a kind of situation and not the one screen it was seen on. Name that situation exactly, so that it is used there and nowhere else.
+
+# What is not one
+
+- **A fix**: something was broken or badly made, and was put right. Two edges that did not line up, a wrong size, a missing label.
+- **A feature or a request**: what was asked for because this app needed it.
+- **A choice of form**: this icon, that typeface, green. The outcome of a choice is not a pattern. How the choice had to be made may be one.
+- **A recipe**: steps that lead to one particular component. It can only be done the same way twice.
+- **A step still being tried**: exploring is play. What was tried and passed on from, or not judged yet, settles nothing.
+- **Common sense**: true everywhere and for everyone, so it says nothing of this designer. "Make it clear."
+
+# How sure to be
+
+Alexander marked his patterns: some he believed were a true invariant, some were on the way to one, and for some he only gave one way to solve the problem. Be as honest. When you see the forces but are not sure that this is what settles them for this designer, write the page and mark it a hunch. When you do not see the forces, write nothing.
+
+# Patterns belong together
+
+No pattern stands alone. Each helps to complete larger ones above it, and is completed by smaller ones within it. When you write one, ask which larger problem it is a part of and which smaller ones finish it, and link them. A gap there often shows the pattern you should have written instead.
+
+# An example
+
+A designer has a list where things can be deleted. The model adds a dialog: "Are you sure?" They take it out: "I just click through it anyway." The model deletes at once, with a line that offers to undo it. It stands.
+
+- Not a pattern: "They do not like dialogs." A preference, with one side only.
+- Not a pattern: "After a delete, show a line at the bottom with an undo button for five seconds." A recipe for one component.
+- A pattern. *When*: someone does something often that is costly when it was a slip. *Problem*: they need to move fast, and a slip must not cost them their work. Asking first guards against the slip only until the question is a habit, and slows every time that was meant. *Solution*: do what was asked at once, and make it easy to take back for as long as a slip would take to notice. It holds for sending a letter, for moving a wall in a drawing, for closing a tab, and it looks different in each.

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { refusal } from "../memory/agent.ts";
 import { Book, faults, read } from "../memory/book.ts";
+import { PATTERN_RULES } from "../memory/rules.ts";
 
 const made: string[] = [];
 const folder = () => {
@@ -17,8 +18,11 @@ afterEach(() => {
 });
 
 const ids = ["0a1b2c3d", "4e5f6a7b"];
-const body = ({ solution = "Take weight away before adding any.", ids = ["0a1b2c3d", "4e5f6a7b"], more = "" } = {}) => `# Quiet first
+const body = ({ hunch = "", solution = "Take weight away before adding any.", ids = ["0a1b2c3d", "4e5f6a7b"], more = "" } = {}) => `# Quiet first
 Emphasis comes from removing.
+${hunch && `\n${hunch}\n`}
+## When
+One thing on a screen has to lead.
 
 ## Problem
 Everything asks to be looked at.
@@ -36,6 +40,8 @@ test("a page is read into its parts, with or without a head", () => {
   const page = read("quiet-first", `---\ntype: x\ntitle: "Other"\n---\n\n${body()}`);
   assert.equal(page.title, "Quiet first");
   assert.equal(page.about, "Emphasis comes from removing.");
+  assert.equal(page.when, "One thing on a screen has to lead.");
+  assert.equal(page.hunch, "");
   assert.equal(page.problem, "Everything asks to be looked at.");
   assert.equal(page.solution, "Take weight away before adding any.");
   assert.deepEqual(page.rests, ids);
@@ -52,17 +58,19 @@ test("what a page rests on is checked: a decision not in the record, no decision
   assert.equal(wrong("# One\nRetired: it is a case of [One](one.md).\n"), "");
 });
 
-test("a page on one decision is a hunch and is not carried, until another agrees or the designer has it used", () => {
+test("a page may rest on one decision; one the agent marks a hunch is kept and not carried, until the mark goes or the designer has it used", () => {
   const book = new Book(folder());
-  const hunch = body({ ids: ids.slice(0, 1) });
-  assert.deepEqual(book.put([read("quiet-first", hunch), read("other", hunch)], new Map(), "agent"), ["quiet-first", "other"]);
+  const hunch = body({ ids: ids.slice(0, 1), hunch: "Hunch: it is not clear yet why this holds." });
+  book.put([read("quiet-first", hunch), read("other", hunch)], new Map(), "agent");
   const file = join(book.dir, "patterns", "quiet-first.md");
   assert.match(readFileSync(file, "utf8"), /^---\ntype: Design Pattern\n[\s\S]*status: draft\n/);
   assert.equal(book.taste(), null);
+  assert.equal(book.standings()[0].standing, "hunch");
   assert.match(readFileSync(join(book.dir, "SKILL.md"), "utf8"), /Nothing has been settled yet/);
-  book.put([read("quiet-first", body())], book.texts(), "agent");
+  book.put([read("quiet-first", body({ ids: ids.slice(0, 1) }))], book.texts(), "agent");
   assert.match(readFileSync(file, "utf8"), /status: stable\n/);
   assert.deepEqual(book.taste()!.full, ["quiet-first"]);
+  assert.match(book.taste()!.text, /When: One thing on a screen has to lead\.\nProblem:/);
   assert.match(readFileSync(join(book.dir, "SKILL.md"), "utf8"), /^---\nname: design-taste\n[\s\S]*Take weight away/);
   assert.match(readFileSync(join(book.dir, "index.md"), "utf8"), /# In use\n\n\* \[Quiet first\]\(patterns\/quiet-first\.md\)/);
   book.judge("other", true);
@@ -91,17 +99,21 @@ test("a page turned down is not carried and is not written again", () => {
   assert.deepEqual(book.put([read("quiet-first", body({ solution: "Again." }))], book.texts(), "agent"), []);
 });
 
-test("room is short: the pages seen most and latest are carried in full, then some by their problem, and the rest fade", () => {
+test("the pages met most and latest are carried in full, and one seldom met still by its situation", () => {
   const wide = (seen: string[]) => body({ ids: seen, solution: "x".repeat(550) });
-  const old = ["00000001", "00000002"];
-  const book = new Book(folder(), agesOf({ "00000001": 2_000, "00000002": 2_000, "0a1b2c3d": 1, "4e5f6a7b": 0 }));
-  const pages = Array.from({ length: 45 }, (_, i) => read(`p-${String(i).padStart(2, "0")}`, wide(i === 44 ? ids : old)));
-  book.put(pages, new Map(), "agent");
+  const book = new Book(folder(), agesOf({ "00000001": 2_000, "0a1b2c3d": 1, "4e5f6a7b": 0 }));
+  book.put(Array.from({ length: 45 }, (_, i) => read(`p-${String(i).padStart(2, "0")}`, wide(i === 44 ? ids : ["00000001"]))), new Map(), "agent");
   const { full, listed, text } = book.taste()!;
   assert.equal(full[0], "p-44", "the one met lately is first");
-  assert.ok(full.length >= 8 && listed.length > 5 && full.length + listed.length < 45, `${full.length} ${listed.length}`);
-  assert.ok(text.length < 8_700, String(text.length));
-  assert.equal(book.standings().find(({ page }) => page.name === "p-43")!.standing, "faded");
+  assert.ok(full.length >= 7 && full.length < 12, String(full.length));
+  assert.equal(full.length + listed.length, 45);
+  assert.match(text, /- One thing on a screen has to lead\. \(patterns\/p-43\.md\)/);
+});
+
+test("what the agent judges by is a skill of its own, and is in its rules whole", () => {
+  assert.match(readFileSync(new URL("../memory/what-is-a-pattern/SKILL.md", import.meta.url), "utf8"), /^---\nname: what-is-a-pattern\ndescription: .+\n---\n/);
+  assert.match(PATTERN_RULES, /## Problem[\s\S]*# What a pattern is\n[\s\S]*What was pulling against what/);
+  assert.doesNotMatch(PATTERN_RULES, /^name: what-is/m);
 });
 
 test("before a tidying the pages are copied as they were", () => {

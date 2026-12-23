@@ -29,6 +29,8 @@ export type Needs = {
   /** The model the designer is on, when the pattern agent can be given it. */
   model: () => { provider: string; id: string } | undefined;
   notice: (text: string, level?: Level) => void;
+  /** Told the names of the pages a pass added, once they are in the book. */
+  learned?: (names: string[]) => void;
   dir?: string;
   /** Runs the pattern agent: another may be given for a test. */
   write?: typeof writePatterns;
@@ -43,7 +45,7 @@ const MOST = 40;
 const MOST_CHARACTERS = 60_000;
 const EARLIER = 6;
 
-const STANDINGS: { [S in Standing]: string } = { used: "in use", listed: "in use, by its problem only", faded: "faded", hunch: "a hunch, not used yet", dropped: "left out", retired: "retired" };
+const STANDINGS: { [S in Standing]: string } = { used: "in use", listed: "in use, by its situation only", faded: "no room for it", hunch: "a hunch, not used yet", dropped: "left out", retired: "retired" };
 const USE = "Use it";
 const LEAVE = "Leave it out";
 const BACK = "Back";
@@ -154,7 +156,7 @@ export class Keeper {
     if (this.reading || !this.lock()) return null;
     const reading = (this.reading = new AbortController());
     try {
-      const { read = 0, since: untidied = 0, provider, model } = this.state();
+      const { read = 0, since = 0, provider, model } = this.state();
       const all = this.record.after();
       // A record that was begun again is shorter than what was read of the one before.
       const start = all.length && read > all[all.length - 1].end ? 0 : read;
@@ -170,8 +172,6 @@ export class Keeper {
       }
       const before = all.length - unread.length;
       const ids = new Set(all.map((one) => one.decision.id));
-      const last = new Map(all.map((one, i) => [one.decision.id, all.length - 1 - i]));
-      const since = (page: Page) => Math.min(all.length, ...page.seen.map((id) => last.get(id) ?? all.length));
       const on = provider && model ? { provider, id: model } : this.needs.model();
       const wrote: Wrote = await (this.needs.write ?? writePatterns)(
         {
@@ -179,7 +179,7 @@ export class Keeper {
           fresh: fresh.map((one) => one.decision),
           pages,
           verdicts: this.book.verdicts(),
-          stands: new Map(this.book.standings().map(({ page, standing }) => [page.name, `${STANDINGS[standing]}${page.retired ? "" : `, last seen ${count(since(page), "decision")} ago`}`])),
+          stands: new Map(this.book.standings().map(({ page, standing }) => [page.name, STANDINGS[standing]])),
           tidy,
           known: (id) => ids.has(id),
           provider: on?.provider,
@@ -194,12 +194,14 @@ export class Keeper {
         return null;
       }
       const put = new Set(wrote.pages.length ? this.book.put(wrote.pages, pages, `Talkman's pattern agent${on ? ` (${on.id})` : ""}`, tidy) : []);
-      this.set(tidy ? { since: 0 } : { read: fresh[fresh.length - 1].end, since: untidied + fresh.length });
+      this.set(tidy ? { since: 0 } : { read: fresh[fresh.length - 1].end, since: since + fresh.length });
       this.trouble = "";
       // What was left over, or came meanwhile, and whether the book is due to be gone over.
       this.wake();
       const written = wrote.pages.filter((page) => put.has(page.name));
-      const added = written.filter((page) => !pages.has(page.name) && !page.retired).length;
+      const fresher = written.filter((page) => !pages.has(page.name) && !page.retired).map((page) => page.name);
+      const added = fresher.length;
+      if (added) this.needs.learned?.(fresher);
       const retired = written.filter((page) => page.retired).length;
       const changed = written.filter((page) => {
         const was = pages.has(page.name) ? readPage(page.name, pages.get(page.name)!) : null;
@@ -211,6 +213,24 @@ export class Keeper {
       this.reading = null;
       this.unlock();
     }
+  }
+
+  /** Reads everything that has not been read, one pass after another, and then goes over the book. Gives why it stopped, or null when it is done. */
+  async readAll(passed: (left: number) => void = () => {}): Promise<string | null> {
+    for (let left = Infinity; ; ) {
+      this.trouble = "";
+      await this.work(false);
+      clearTimeout(this.timer);
+      this.timer = undefined;
+      const now = this.record.after(this.state().read ?? 0).length;
+      if (this.trouble) return this.trouble;
+      if (now >= left) return "Another Talkman is reading, or nothing could be read.";
+      passed((left = now));
+      if (!left) break;
+    }
+    await this.work(true);
+    this.close();
+    return this.trouble || null;
   }
 
   private get lockFile() {
@@ -247,7 +267,7 @@ export class Keeper {
     }
   }
 
-  /** What a page rests on, counted from the record: one decision is a hunch, whatever the page says of itself. */
+  /** What a page rests on, counted from the record. */
   private ground(page: Page, decisions: Map<string, Decision>): string {
     const on = page.seen.map((id) => decisions.get(id)).filter((one): one is Decision => Boolean(one));
     const [sittings, apps] = [new Set(on.map((one) => one.session)).size, new Set(on.map((one) => one.app)).size];
@@ -309,7 +329,7 @@ export class Keeper {
       const one = listed.find((candidate) => candidate.row === picked);
       if (!one) return;
       const { page, standing } = one;
-      const said = page.retired ? page.body.split("\n").slice(1).join("\n").trim() : `Problem: ${page.problem}\n\nSolution: ${page.solution}\n\n${this.ground(page, new Map(this.record.after().map((each) => [each.decision.id, each.decision])))}`;
+      const said = page.retired ? page.body.split("\n").slice(1).join("\n").trim() : `${page.hunch ? `${page.hunch}\n\n` : ""}${page.when ? `When: ${page.when}\n\n` : ""}Problem: ${page.problem}\n\nSolution: ${page.solution}\n\n${this.ground(page, new Map(this.record.after().map((each) => [each.decision.id, each.decision])))}`;
       const verdict = await ui.select(`${page.title || page.name}\n\n${said}`, [...(standing === "hunch" || (standing === "dropped" && !page.retired) ? [USE] : []), ...(standing === "dropped" || page.retired ? [] : [LEAVE]), BACK]);
       if (verdict === undefined) return;
       if (verdict !== BACK) this.book.judge(page.name, verdict === USE);

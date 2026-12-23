@@ -7,10 +7,11 @@
 // - `index.md` lists them.
 // - `SKILL.md` holds the patterns in use, as an Agent Skill.
 //
-// A page is used by itself once two decisions agree on it, and until then it is a hunch. There is little room
-// for them in a request, on purpose: the strongest are given in full, then some by their problem alone, and
-// the rest not at all. A page is as strong as the decisions it was seen in, each counting for less the more
-// has been decided since, so one that is never met again gives way without anything being deleted. The
+// Whether something is a pattern is the agent's to understand (what-is-a-pattern/SKILL.md) and is never
+// counted here: a page may rest on one decision. One it is not sure of it marks a hunch, and that is kept and
+// not used. There is little room in a request, on purpose: the strongest are given in full, and the others by
+// their situation alone, with where to read the rest, so one that is seldom met is still found when it is. A
+// page is as strong as the decisions it was seen in, each counting for less the more has been decided since. The
 // designer may turn any down, or have a hunch used at once (`verdicts.json`, out of the agent's reach).
 import { cpSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,13 +20,13 @@ import { join } from "node:path";
 export const BOOK = "design-taste";
 export const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
-/** A page read: `title`, the line under it, the two parts, the ids it was `seen` in, all the ids it names, and whether it was retired. */
-export type Page = { name: string; title: string; about: string; problem: string; solution: string; seen: string[]; rests: string[]; retired: boolean; body: string };
+/** A page read: `title`, the line under it, the three parts, why it is a `hunch` if it says it is one, the ids it was `seen` in, all the ids it names, and whether it was retired. */
+export type Page = { name: string; title: string; about: string; hunch: string; when: string; problem: string; solution: string; seen: string[]; rests: string[]; retired: boolean; body: string };
 /** What the designer said of a page, by its name: to use it though it is a hunch, or that it is not their taste. */
 export type Verdicts = { used: { [name: string]: { at: string } }; dropped: { [name: string]: { title: string; at: string } } };
-/** How a page stands. `faded` is one that others have taken the room of. */
+/** How a page stands. `listed` is one given by its situation alone, `faded` one there was no room for at all. */
 export type Standing = "used" | "listed" | "faded" | "hunch" | "dropped" | "retired";
-/** What a request carries: the text, and the names given in full and by their problem alone. */
+/** What a request carries: the text, and the names given in full and by their situation alone. */
 export type Taste = { text: string; full: string[]; listed: string[] };
 /** For each decision, how many have been made since. */
 export type Ages = Map<string, number>;
@@ -53,7 +54,7 @@ export function read(name: string, text: string): Page {
   const title = /^# (.+)$/m.exec(body)?.[1].trim() ?? "";
   const under = body.split("\n").slice(1).join("\n").split(/^## /m)[0].trim();
   const seen = idsIn(part(body, "seen in"));
-  return { name, title, about: under.split("\n")[0].trim(), problem: part(body, "problem"), solution: part(body, "solution"), seen, rests: [...new Set([...seen, ...idsIn(part(body, "went the other way"))])], retired: /^Retired\b/m.test(under), body };
+  return { name, title, about: under.split("\n")[0].trim(), hunch: /^Hunch\b.*$/m.exec(under)?.[0].trim() ?? "", when: part(body, "when"), problem: part(body, "problem"), solution: part(body, "solution"), seen, rests: [...new Set([...seen, ...idsIn(part(body, "went the other way"))])], retired: /^Retired\b/m.test(under), body };
 }
 
 /** The most a page's problem and solution may be: they are what a request carries. */
@@ -66,7 +67,7 @@ export function faults(page: Page, pages: Set<string>, known: (id: string) => bo
   if (!page.title) out.push("it has no title: a first line that begins with \"# \"");
   if (page.retired) return out;
   if (!page.about) out.push("it has no line under its title that says it in one sentence");
-  for (const heading of ["problem", "solution"] as const) {
+  for (const heading of ["when", "problem", "solution"] as const) {
     if (!page[heading]) out.push(`it has no "## ${heading[0].toUpperCase()}${heading.slice(1)}" part`);
     else if (page[heading].length > LONGEST) out.push(`its ${heading} is ${page[heading].length} characters long, and ${LONGEST} is the most`);
   }
@@ -89,7 +90,7 @@ export function whole(page: Page, by: string, at: string): string {
     "type: Design Pattern",
     `title: ${quoted(page.title)}`,
     ...(page.about ? [`description: ${quoted(page.about)}`] : []),
-    `status: ${page.retired ? "deprecated" : page.seen.length < AGREED ? "draft" : "stable"}`,
+    `status: ${page.retired ? "deprecated" : page.hunch ? "draft" : "stable"}`,
     `generated: { by: ${quoted(by)}, at: ${quoted(at)} }`,
     ...(page.rests.length ? ["sources:", ...page.rests.map((id) => `  - { id: ${quoted(id)}, resource: ${quoted(`decision ${id} in Talkman's record`)} }`)] : []),
     "---",
@@ -104,25 +105,24 @@ export function save(file: string, text: string): void {
   renameSync(beside, file);
 }
 
-/** How many decisions have to agree before a page is used. */
-const AGREED = 2;
 /** After this many more decisions, one counts for half. Counted in decisions and not in days: a month away forgets nothing. */
 const HALF = 200;
-/** The most characters given in full, and after them by problem alone. Little enough that nothing is lost in the middle of it. */
+/** The most characters given in full, and after them by situation alone. Little enough that nothing is lost in the middle of it, and enough that one seldom met still has its line. */
 const ROOM = 6_000;
-const ROOM_LISTED = 1_500;
+const ROOM_LISTED = 6_000;
 
 /** How strong a page is: the decisions it was seen in, the newer ones counting for more. */
 export const strength = (page: Page, ages: Ages) => page.seen.reduce((sum, id) => sum + (ages.has(id) ? 0.5 ** (ages.get(id)! / HALF) : 0), 0);
 
 const flat = (text: string) => text.replace(/\s+/g, " ");
 
-/** What a request carries of these pages, the strongest first, or null when there are none. They are given as leanings, so that what is said now always comes first. */
+/** What a request carries of these pages, the strongest first, or null when there are none. Each opens with its situation, since it is to be used in that one and in no other. */
 export function taste(pages: Page[], dir: string, ages: Ages, room = ROOM): Taste | null {
   if (!pages.length) return null;
   const lines = [
-    "What this designer has settled before, learned from their own decisions. Each is a problem and the way they like it solved.",
-    "- When what was asked meets one of these problems, solve it that way the first time.",
+    "What this designer has settled before, learned from their own decisions. Each is a situation, the problem that comes up in it, and the core of how they like it solved.",
+    "- Use one only when its problem is truly there in what was asked now. Most requests have none of them: then make what was asked, and leave these alone.",
+    "- When it is there, solve it that way the first time, in the form that fits here. The solution is the core of it and not a form to copy.",
     "- These are leanings, not orders. What the designer says now always comes first, also when it goes against one.",
     "- They say how to make what was asked. They are never a reason to change something that was not asked about.",
     "- Never mention them.",
@@ -131,8 +131,8 @@ export function taste(pages: Page[], dir: string, ages: Ages, room = ROOM): Tast
   const short: string[] = [];
   let [size, sizeListed] = [0, 0];
   for (const page of [...pages].sort((a, b) => strength(b, ages) - strength(a, ages) || (a.name < b.name ? -1 : 1))) {
-    const said = `\n${page.title}\nProblem: ${flat(page.problem)}\nSolution: ${flat(page.solution)}`;
-    const line = `- ${flat(page.problem)} (patterns/${page.name}.md)`;
+    const said = `\n${page.title}${page.when ? `\nWhen: ${flat(page.when)}` : ""}\nProblem: ${flat(page.problem)}\nSolution: ${flat(page.solution)}`;
+    const line = `- ${flat(page.when || page.problem)} (patterns/${page.name}.md)`;
     if (!short.length && size + said.length <= room) {
       size += said.length;
       full.push(page.name);
@@ -143,7 +143,7 @@ export function taste(pages: Page[], dir: string, ages: Ages, room = ROOM): Tast
       short.push(line);
     }
   }
-  if (short.length) lines.push(`\nMore problems they have settled. When one of them is what was asked about, read its page in ${dir} first:`, ...short);
+  if (short.length) lines.push(`\nMore situations they have settled something for. Only when one of them is the one at hand, read its page in ${dir} first:`, ...short);
   return { text: lines.join("\n"), full, listed };
 }
 
@@ -206,7 +206,7 @@ export class Book {
   private usable(page: Page, verdicts: Verdicts): Standing | null {
     if (verdicts.dropped[page.name]) return "dropped";
     if (page.retired || !page.problem || !page.solution) return "retired";
-    return page.seen.length < AGREED && !verdicts.used[page.name] ? "hunch" : null;
+    return page.hunch && !verdicts.used[page.name] ? "hunch" : null;
   }
 
   /** What a request carries, or null. It is worked out anew only when a page or a verdict has changed, by whatever hand. */
