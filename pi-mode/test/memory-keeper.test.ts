@@ -20,7 +20,7 @@ afterEach(() => {
   delete process.env.TALKMAN_PATTERNS_TIDY;
 });
 
-const pageOn = (ids: string[], solution = "Take away.", hunch = "") => read("quiet-first", `# Quiet first\nLess.\n\n${hunch}\n\n## When\nAt the top.\n\n## Problem\nLoud.\n\n## Solution\n${solution}\n\n## Seen in\n${ids.map((id) => `- \`${id}\` It went.`).join("\n")}`);
+const pageOn = (ids: string[], solution = "Take away.", hunch = "") => read("quiet-first", `# Quiet first\nLess.\n\n${hunch}\n\n## When\nAt the top.\n\n## Problem\nLoud.\n\n## Solution\n${solution}\n\n## Why\nQuiet is heard.\n\n## Seen in\n${ids.map((id) => `- \`${id}\` It went.`).join("\n")}`);
 
 function keeper(answer: (asked: Asked, signal: AbortSignal) => Wrote | Promise<Wrote>, more: Partial<Needs> = {}) {
   const dir = more.dir ?? mkdtempSync(join(tmpdir(), "talkman-memory-"));
@@ -193,9 +193,14 @@ test("/patterns shows each with what it rests on, and one is used or left out th
     seen.push(`${title}\n${options.join("|")}`);
     return answers.shift();
   } });
-  assert.match(seen[1], /Hunch: why is not clear\.\n\nWhen: At the top\.\n\nProblem: Loud\.[\s\S]*Solution: Take away\.[\s\S]*Seen in 1 decision\.\nUse it\|Leave it out\|Back/);
+  assert.match(seen[1], /Hunch: why is not clear\.\n\nWhen: At the top\.\n\nProblem: Loud\.[\s\S]*Solution: Take away\.\n\nWhy: Quiet is heard\.[\s\S]*Seen in 1 decision\.\nUse it\|Leave it out\|Back/);
   assert.match(seen[4], /Quiet first \(left out\)/);
   assert.equal(one.taste(), null);
+});
+
+test("going over the book, a page that gives no reason is given one or retired, and what is only liked is not kept", () => {
+  const said = askOf({ earlier: [], fresh: [], pages: new Map(), verdicts: { used: {}, dropped: {} }, stands: new Map(), tidy: true, known: () => true });
+  assert.match(said, /no "Why"/);
 });
 
 test("a memory that cannot be written stops nothing and is said once", () => {

@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 const ids = ["0a1b2c3d", "4e5f6a7b"];
-const body = ({ hunch = "", solution = "Take weight away before adding any.", ids = ["0a1b2c3d", "4e5f6a7b"], more = "" } = {}) => `# Quiet first
+const body = ({ hunch = "", solution = "Take weight away before adding any.", why = "The eye goes to what differs, and when all is loud nothing does.", ids = ["0a1b2c3d", "4e5f6a7b"], more = "" } = {}) => `# Quiet first
 Emphasis comes from removing.
 ${hunch && `\n${hunch}\n`}
 ## When
@@ -29,6 +29,9 @@ Everything asks to be looked at.
 
 ## Solution
 ${solution}
+
+## Why
+${why}
 
 ## Seen in
 ${ids.map((id) => `- \`${id}\` The border went.`).join("\n")}
@@ -44,6 +47,7 @@ test("a page is read into its parts, with or without a head", () => {
   assert.equal(page.hunch, "");
   assert.equal(page.problem, "Everything asks to be looked at.");
   assert.equal(page.solution, "Take weight away before adding any.");
+  assert.equal(page.why, "The eye goes to what differs, and when all is loud nothing does.");
   assert.deepEqual(page.rests, ids);
   assert.deepEqual(faults(page, new Set(["quiet-first"]), known), []);
 });
@@ -53,6 +57,8 @@ test("what a page rests on is checked: a decision not in the record, no decision
   assert.match(wrong(body({ ids: ["ffffffff"] })), /not decisions in the record: ffffffff/);
   assert.match(wrong(body().replace(/- `.*\n/g, "")), /names no decision/);
   assert.match(wrong(body().replace("## Problem", "## Trouble")), /no "## Problem"/);
+  assert.match(wrong(body({ why: "" })), /no "## Why"/, "a page that gives no reason is no pattern");
+  assert.match(wrong(body({ why: "", hunch: "Hunch: it may be only a liking." })), /no "## Why"/, "nor is a hunch");
   assert.match(wrong(body({ more: "\n## Related\n- See [Two](two.md)." })), /links to two\.md/);
   assert.match(wrong(body({ solution: "x".repeat(700) })), /700 characters/);
   assert.equal(wrong("# One\nRetired: it is a case of [One](one.md).\n"), "");
@@ -75,6 +81,13 @@ test("a page may rest on one decision; one the agent marks a hunch is kept and n
   assert.match(readFileSync(join(book.dir, "index.md"), "utf8"), /# In use\n\n\* \[Quiet first\]\(patterns\/quiet-first\.md\)/);
   book.judge("other", true);
   assert.deepEqual(book.taste()!.full, ["other", "quiet-first"]);
+});
+
+test("a request carries why each holds, and a page from before that was asked for is still used", () => {
+  const book = new Book(folder());
+  book.put([read("quiet-first", body()), read("older", body().replace(/## Why\n.*\n\n/, ""))], new Map(), "agent");
+  assert.deepEqual(book.taste()!.full, ["older", "quiet-first"]);
+  assert.equal(book.taste()!.text.match(/^Why: The eye goes to what differs/gm)?.length, 1);
 });
 
 test("a page put right is carried as it now is, and so is one changed or taken out by hand", () => {
@@ -113,6 +126,7 @@ test("the pages met most and latest are carried in full, and one seldom met stil
 test("what the agent judges by is a skill of its own, and is in its rules whole", () => {
   assert.match(readFileSync(new URL("../memory/what-is-a-pattern/SKILL.md", import.meta.url), "utf8"), /^---\nname: what-is-a-pattern\ndescription: .+\n---\n/);
   assert.match(PATTERN_RULES, /## Problem[\s\S]*# What a pattern is\n[\s\S]*What was pulling against what/);
+  assert.match(PATTERN_RULES, /## Solution[\s\S]*## Why[\s\S]*## Seen in/);
   assert.doesNotMatch(PATTERN_RULES, /^name: what-is/m);
 });
 
