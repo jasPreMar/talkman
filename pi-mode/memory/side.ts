@@ -41,8 +41,9 @@ const TIDY = `There are no new decisions. Go over the whole book, as one rests a
 - Two pages that go against each other: find from their evidence what tells the cases apart, and say it in both.
 - A page that newer decisions have overtaken is put right, or retired.
 - A page that says two things is split. Several that are cases of one wider thing get a page for it, if it says more than they do.
-- A page whose evidence is one decision, long ago and never met again, is retired.
-- Cut words, and sharpen each problem until it says when it applies. Do not make a page vaguer to make it shorter.
+- Hold each page against what a pattern is, by the four questions. One that is a fix, a feature, a choice of form or a recipe is retired, or becomes the wider pattern it is a case of. One that has no "When" is given it.
+- A page is not retired for being old, rare or seen once. A hunch you still cannot settle stays a hunch.
+- Cut words, and sharpen each "When" until it says where the page applies and where it does not. Do not make a page vaguer to make it shorter.
 A page that is good is left alone. Use only what the pages hold.`;
 
 /** What the agent is asked. */
