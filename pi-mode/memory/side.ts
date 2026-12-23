@@ -42,6 +42,7 @@ const TIDY = `There are no new decisions. Go over the whole book, as one rests a
 - A page that newer decisions have overtaken is put right, or retired.
 - A page that says two things is split. Several that are cases of one wider thing get a page for it, if it says more than they do.
 - Hold each page against what a pattern is, by the four questions. One that is a fix, a feature, a choice of form or a recipe is retired, or becomes the wider pattern it is a case of. One that has no "When" is given it.
+- Hold each "Why" against what a reason is. A page with no "Why" is given one if its evidence shows it, and retired if there is none to give. Where only a part of a page has a reason, keep that part and cut what is only liked.
 - A page is not retired for being old, rare or seen once. A hunch you still cannot settle stays a hunch.
 - Cut words, and sharpen each "When" until it says where the page applies and where it does not. Do not make a page vaguer to make it shorter.
 A page that is good is left alone. Use only what the pages hold.`;

@@ -14,7 +14,7 @@ afterEach(async () => {
 });
 
 const BEFORE = { id: "0a1b2c3d", at: "2030-01-02T03:04:05.000Z", app: "/other", session: "s1", kind: "change", asked: "the border is too loud", changes: [{ file: "a.css", diff: "- 2\n+ 1" }] };
-const page = (id, solution = "Take weight away before adding any.") => `# Quiet first\nEmphasis comes from removing.\n\nHunch: it is new.\n\n## When\nOne thing has to lead.\n\n## Problem\nEverything asks to be looked at.\n\n## Solution\n${solution}\n\n## Seen in\n- \`${id}\` The border went.\n`;
+const page = (id, solution = "Take weight away before adding any.") => `# Quiet first\nEmphasis comes from removing.\n\nHunch: it is new.\n\n## When\nOne thing has to lead.\n\n## Problem\nEverything asks to be looked at.\n\n## Solution\n${solution}\n\n## Why\nThe eye goes to what differs.\n\n## Seen in\n- \`${id}\` The border went.\n`;
 const write = (path, content) => ({ name: "write", arguments: { path, content } });
 const TO_AGENT = "Bring the book up to date";
 const systemOf = (request) => request.messages.filter((message) => message.role === "system").map((message) => message.content).join("\n");
