@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { refusal } from "../memory/agent.ts";
-import { Book, faults, read } from "../memory/book.ts";
+import { Book, faults, type Page, read } from "../memory/book.ts";
 import { PATTERN_RULES } from "../memory/rules.ts";
 
 const made: string[] = [];
@@ -36,6 +36,7 @@ ${why}
 ## Seen in
 ${ids.map((id) => `- \`${id}\` The border went.`).join("\n")}
 ${more}`;
+const shelf = (...pages: Page[]) => new Map(pages.map((page) => [page.name, page]));
 const known = (id: string) => ids.includes(id);
 const agesOf = (ages: { [id: string]: number }) => () => new Map(Object.entries(ages));
 
@@ -49,11 +50,11 @@ test("a page is read into its parts, with or without a head", () => {
   assert.equal(page.solution, "Take weight away before adding any.");
   assert.equal(page.why, "The eye goes to what differs, and when all is loud nothing does.");
   assert.deepEqual(page.rests, ids);
-  assert.deepEqual(faults(page, new Set(["quiet-first"]), known), []);
+  assert.deepEqual(faults(page, shelf(page), known), []);
 });
 
 test("what a page rests on is checked: a decision not in the record, no decision, a missing part, a link to no page", () => {
-  const wrong = (text: string) => faults(read("one", text), new Set(["one"]), known).join("\n");
+  const wrong = (text: string) => faults(read("one", text), shelf(read("one", text)), known).join("\n");
   assert.match(wrong(body({ ids: ["ffffffff"] })), /not decisions in the record: ffffffff/);
   assert.match(wrong(body().replace(/- `.*\n/g, "")), /names no decision/);
   assert.match(wrong(body().replace("## Problem", "## Trouble")), /no "## Problem"/);
@@ -126,8 +127,55 @@ test("the pages met most and latest are carried in full, and one seldom met stil
 test("what the agent judges by is a skill of its own, and is in its rules whole", () => {
   assert.match(readFileSync(new URL("../memory/what-is-a-pattern/SKILL.md", import.meta.url), "utf8"), /^---\nname: what-is-a-pattern\ndescription: .+\n---\n/);
   assert.match(PATTERN_RULES, /## Problem[\s\S]*# What a pattern is\n[\s\S]*What was pulling against what/);
-  assert.match(PATTERN_RULES, /## Solution[\s\S]*## Why[\s\S]*## Seen in/);
+  assert.match(PATTERN_RULES, /## Solution[\s\S]*## Why[\s\S]*## Part of[\s\S]*## Seen in/);
   assert.doesNotMatch(PATTERN_RULES, /^name: what-is/m);
+});
+
+const partOf = (...names: string[]) => `\n## Part of\n${names.map((name) => `- [${name}](${name}.md): it is not whole without this.`).join("\n")}\n`;
+const called = (name: string, given: Parameters<typeof body>[0] = {}) => read(name, body(given).replace("Quiet first", name));
+
+test("a page names the larger ones it is part of, and that is checked", () => {
+  const small = called("small", { more: partOf("large") });
+  assert.deepEqual(small.larger, ["large"]);
+  assert.deepEqual(faults(small, shelf(small, called("large")), known), []);
+  const wrong = (page: Page, ...others: Page[]) => faults(page, shelf(page, ...others), known).join("\n");
+  assert.match(wrong(small), /links to large\.md/);
+  assert.match(wrong(called("one", { more: partOf("one") })), /part of itself/);
+  assert.match(wrong(small, called("large", { more: partOf("largest") }), called("largest", { more: partOf("small") })), /part of itself: small, large, largest, small/);
+  assert.match(wrong(called("small", { more: "\n## Part of\n- [large](large.md)\n" }), called("large")), /does not say what large\.md lacks without it/);
+  const gone = read("large", "# Large\nRetired: it says little.");
+  assert.match(wrong(small, gone), /part of large\.md, which is retired/);
+  assert.match(wrong(gone, small), /small\.md is still part of it/);
+});
+
+test("a request carries a larger pattern with those that are part of it after it, each once", () => {
+  const book = new Book(folder(), agesOf({ "0a1b2c3d": 0, "4e5f6a7b": 0 }));
+  book.put([called("a-part", { ids: ids.slice(0, 1), more: partOf("large", "other-large") }), called("large", { ids: ids.slice(0, 1) }), called("middle"), called("other-large", { ids: ids.slice(0, 1) }), called("z-part", { more: partOf("large") })], new Map(), "agent");
+  const { full, text } = book.taste()!;
+  assert.deepEqual([...full].sort(), ["a-part", "large", "middle", "other-large", "z-part"]);
+  assert.deepEqual([...text.matchAll(/^(a-part|large|middle|other-large|z-part)$/gm)].map((found) => found[1]), ["large", "z-part", "a-part", "middle", "other-large"]);
+  assert.match(text, /\na-part\nPart of: large; other-large\nWhen:/);
+  assert.match(readFileSync(join(book.dir, "index.md"), "utf8"), /\* \[large\]\(patterns\/large\.md\) - .*\n {2}\* \[z-part\]/);
+});
+
+test("a part there is no room for is named by its situation under its larger one, and a larger one not in use leaves its parts standing alone", () => {
+  const long = "x".repeat(590);
+  const pages = Array.from({ length: 14 }, (_, i) => called(`p-${String(i).padStart(2, "0")}`, { solution: long, why: long }));
+  const book = new Book(folder(), agesOf({ "0a1b2c3d": 0, "4e5f6a7b": 0 }));
+  book.put([...pages, called("z-part", { more: partOf("p-00"), ids: ids.slice(0, 1) }), called("guess", { hunch: "Hunch: not clear." }), called("under-a-guess", { ids, more: partOf("guess") })], new Map(), "agent");
+  const { full, listed, text } = book.taste()!;
+  assert.ok(full.includes("p-00") && listed.includes("z-part"));
+  assert.match(text, /\np-00\n[^]*?\nWhy: x+\n- Part of it: One thing on a screen has to lead\. \(patterns\/z-part\.md\)\n\np-01\n/);
+  assert.equal(text.match(/z-part\.md/g)?.length, 1);
+  assert.doesNotMatch(text, /Part of: guess/);
+  assert.ok(listed.includes("under-a-guess"));
+});
+
+test("pages that go round, by a hand's mistake, are still all carried", () => {
+  const book = new Book(folder());
+  book.put([called("one", { more: partOf("two") }), called("two", { more: partOf("one") })], new Map(), "agent");
+  assert.deepEqual([...book.taste()!.full].sort(), ["one", "two"]);
+  assert.match(readFileSync(join(book.dir, "index.md"), "utf8"), /\[one\][^]*\[two\]|\[two\][^]*\[one\]/);
 });
 
 test("before a tidying the pages are copied as they were", () => {

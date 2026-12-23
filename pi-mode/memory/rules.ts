@@ -34,7 +34,7 @@ Before adding a page, look for the one it belongs to. In this order:
 1. A decision that agrees with a page is added to that page's evidence.
 2. A decision that goes against a page is the most useful kind. Add it under "Went the other way", and narrow the page's problem or solution so that both are true.
 3. When a page is holding two ideas, or a narrower case keeps coming up, make that a page of its own and link the two.
-4. Only what fits no page becomes a new one.
+4. Only what fits no page becomes a new one. Then ask what it is part of, and whether that is in the book.
 Change what the decisions give you reason to change, and leave the rest of a page as it is worded. When two pages have become one, move what matters into one of them and retire the other.
 
 How to write a page: a file patterns/<name>.md, its name lowercase words joined by hyphens, in exactly this shape:
@@ -56,6 +56,9 @@ One to three sentences: the core that settles it, whatever form it takes. Nothin
 ## Why
 One to three sentences: why that settles the problem, and why the obvious way does not, in terms of people and things and not of what the designer likes.
 
+## Part of
+- [A larger pattern](a-larger-pattern.md): what it lacks when this one is missing.
+
 ## Seen in
 - \`1a2b3c4d\` What was decided there, with a few of their own words when they say it best.
 
@@ -63,13 +66,14 @@ One to three sentences: why that settles the problem, and why the obvious way do
 - \`5e6f7a8b\` Where they chose otherwise, and what was different.
 
 ## Related
-- A narrower case of [Another pattern](another-pattern.md).
+- Pulls against [Another pattern](another-pattern.md), and which gives way when.
 
 - The "Hunch" line is only for a page you are not sure of. Such a page is kept and not used. Leave the line out, or take it away, when you are sure. How many decisions there are does not decide it: whether you understand them does. A hunch gives its "Why" too: the reason you think it is.
-- "Went the other way" and "Related" are left out when there is nothing to put in them.
+- "Part of", "Went the other way" and "Related" are left out when there is nothing to put in them.
 - Every decision is named by its id in backticks, as given to you. Never name one you were not shown here or did not find on a page.
-- Patterns are seldom alone: most are a wider or narrower case of another, pull against one, or come with one. Say how in plain words and link to it.
-- To retire a page, leave its title and replace the rest with one line that begins with "Retired" and says why, with a link to the page that took its place.
+- "Part of" names only the larger patterns this one helps to complete, as "Patterns belong together" below says it. Which ones are part of a page is worked out from that and told to you: never write it on the larger page. Most pages have one or two, and many have none yet.
+- "Related" is for what is neither larger nor smaller: one that pulls against this one, or one it is easily taken for. Say how in plain words.
+- Before a page is retired, take it out of the "Part of" of others, or put there the one that took its place. To retire it, leave its title and replace the rest with one line that begins with "Retired" and says why, with a link to the page that took its place.
 - "Seen in" and "Went the other way" hold the dozen most telling decisions at most. When there are more, leave out older ones that say the same.
 - Write plain, short sentences. The model reads them with each request, so each word has to earn its place.
 

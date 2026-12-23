@@ -198,9 +198,27 @@ test("/patterns shows each with what it rests on, and one is used or left out th
   assert.equal(one.taste(), null);
 });
 
+test("the agent is told which pages are part of which, and /patterns shows it both ways", async () => {
+  const large = pageOn(["00000000"]);
+  const small = read("small", `${large.body.replace("# Quiet first", "# Small")}\n\n## Part of\n- [Quiet first](quiet-first.md): it is loud at the edges without this.`);
+  const said = askOf({ earlier: [], fresh: [], pages: new Map([["quiet-first", large.body], ["small", small.body]]), verdicts: { used: {}, dropped: {} }, stands: new Map(), tidy: true, known: () => true });
+  assert.match(said, /- small\.md: Small\. .*Part of quiet-first\.md\./);
+  const { one } = keeper(() => ({ pages: [], faulty: [] }));
+  one.book.put([large, small], new Map(), "agent");
+  const seen: string[] = [];
+  const answers = ["Quiet first (in use)", "Back", "Small (in use)", "Back", undefined];
+  await one.command("", { notify: () => {}, select: async (title) => {
+    seen.push(title);
+    return answers.shift();
+  } });
+  assert.match(seen[1], /\n\nMade of: Small\n\n/);
+  assert.match(seen[3], /\n\nPart of: Quiet first\n\n/);
+});
+
 test("going over the book, a page that gives no reason is given one or retired, and what is only liked is not kept", () => {
   const said = askOf({ earlier: [], fresh: [], pages: new Map(), verdicts: { used: {}, dropped: {} }, stands: new Map(), tidy: true, known: () => true });
   assert.match(said, /no "Why"/);
+  assert.match(said, /First, see how the pages belong together[^]*larger pattern is missing[^]*Then, each page by itself/);
 });
 
 test("a memory that cannot be written stops nothing and is said once", () => {
