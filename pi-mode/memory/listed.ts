@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { Book, Standing } from "./book.ts";
 
 /** A pattern as a page is given it. `fresh` on one that came since pi started. */
-export type Listed = { name: string; title: string; about: string; when: string; problem: string; solution: string; standing: Standing; fresh?: true };
+export type Listed = { name: string; title: string; about: string; when: string; problem: string; solution: string; why: string; standing: Standing; fresh?: true };
 
 /** The order they are listed in: what is in use first, what is left out last. */
 const ORDER: Standing[] = ["used", "listed", "hunch", "faded", "retired", "dropped"];
@@ -56,6 +56,6 @@ export class Shelf {
     return this.book
       .standings()
       .sort((a, b) => ORDER.indexOf(a.standing) - ORDER.indexOf(b.standing) || (a.page.title < b.page.title ? -1 : 1))
-      .map(({ page, standing }) => ({ name: page.name, title: page.title || page.name, about: page.about, when: page.when, problem: page.problem, solution: page.solution, standing, ...(this.added.includes(page.name) ? { fresh: true as const } : {}) }));
+      .map(({ page, standing }) => ({ name: page.name, title: page.title || page.name, about: page.about, when: page.when, problem: page.problem, solution: page.solution, why: page.why, standing, ...(this.added.includes(page.name) ? { fresh: true as const } : {}) }));
   }
 }

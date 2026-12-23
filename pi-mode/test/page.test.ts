@@ -767,7 +767,7 @@ test("the handoff is given as plain text to this machine's pages, and is not the
 });
 
 test("the patterns are listed to this machine's pages, read anew each time, and are not there when pi has none to list", async () => {
-  let patterns: Pattern[] | null = [{ name: "quiet-first", title: "Quiet first", about: "Emphasis comes from removing.", when: "", problem: "Everything asks to be looked at.", solution: "Take weight away.", standing: "used" }];
+  let patterns: Pattern[] | null = [{ name: "quiet-first", title: "Quiet first", about: "Emphasis comes from removing.", when: "", problem: "Everything asks to be looked at.", solution: "Take weight away.", why: "", standing: "used" }];
   const made = new Channel({ heard: () => {}, pages: () => {}, patterns: () => patterns });
   open.push(made);
   const at = `http://127.0.0.1:${await made.open(0)}`;

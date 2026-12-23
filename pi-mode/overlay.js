@@ -3600,7 +3600,7 @@
         what.append(fresh);
       }
       item.append(what);
-      for (const [key, label] of [["about", ""], ["when", "When"], ["problem", "Problem"], ["solution", "Solution"]]) {
+      for (const [key, label] of [["about", ""], ["when", "When"], ["problem", "Problem"], ["solution", "Solution"], ["why", "Why"]]) {
         if (typeof one[key] !== "string" || !one[key]) continue;
         const part = document.createElement("span");
         part.className = label ? "part" : "about";

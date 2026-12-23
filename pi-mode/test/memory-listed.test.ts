@@ -28,6 +28,9 @@ Everything asks to be looked at.
 ## Solution
 Take weight away before adding any.
 
+## Why
+What is left is what is read.
+
 ## Seen in
 - \`0a1b2c3d\` The border went.
 `;
@@ -66,5 +69,5 @@ test("the list has every pattern with how it stands, those in use first, and mar
   book.put([read("one-accent", body("One accent"))], book.texts(), "agent");
   shelf.look();
   assert.deepEqual(shelf.list().map((one) => [one.name, one.standing, one.fresh ?? false]), [["one-accent", "used", true], ["quiet-first", "used", false], ["soft-edges", "hunch", false], ["loud", "dropped", false]]);
-  assert.deepEqual(shelf.list()[1], { name: "quiet-first", title: "Quiet first", about: "Quiet first in one line.", when: "A screen with much on it.", problem: "Everything asks to be looked at.", solution: "Take weight away before adding any.", standing: "used" });
+  assert.deepEqual(shelf.list()[1], { name: "quiet-first", title: "Quiet first", about: "Quiet first in one line.", when: "A screen with much on it.", problem: "Everything asks to be looked at.", solution: "Take weight away before adding any.", why: "What is left is what is read.", standing: "used" });
 });

@@ -4984,8 +4984,8 @@ test("keys in DialKit are DialKit's: Escape closes its grid, a letter in its pan
 });
 
 // Patterns: the list of what pi has learned from the designer's decisions, in the status panel's footer.
-const QUIET = { name: "quiet-first", title: "Quiet first", about: "Emphasis comes from removing.", when: "A screen with much on it.", problem: "Everything asks to be looked at.", solution: "Take weight away before adding any.", standing: "used" };
-const SOFT = { name: "soft-edges", title: "Soft <b>edges</b>", about: "Corners are rounded a little.", when: "", problem: "Sharp corners read as harsh.", solution: "Round them by a few pixels.", standing: "hunch" };
+const QUIET = { name: "quiet-first", title: "Quiet first", about: "Emphasis comes from removing.", when: "A screen with much on it.", problem: "Everything asks to be looked at.", solution: "Take weight away before adding any.", why: "What is left is what is read.", standing: "used" };
+const SOFT = { name: "soft-edges", title: "Soft <b>edges</b>", about: "Corners are rounded a little.", when: "", problem: "Sharp corners read as harsh.", solution: "Round them by a few pixels.", why: "", standing: "hunch" };
 const inBar = (page, selector) => page.locator("talkman-overlay").locator(selector);
 /** The list as the page shows it: whether it is open, its headings and patterns in order, and its words when it has no pattern to show. */
 const patternList = (page) =>
@@ -5043,7 +5043,7 @@ test("patterns: a button in the status panel's footer, apart from the model and 
   // Under each title its one line; the parts only once it is clicked, and again not when clicked again.
   assert.deepEqual(list.parts, [["Emphasis comes from removing."], ["Corners are rounded a little."]]);
   await inBar(page, '[data-pattern="quiet-first"]').click();
-  assert.deepEqual((await patternList(page)).parts[0], ["Emphasis comes from removing.", "WhenA screen with much on it.", "ProblemEverything asks to be looked at.", "SolutionTake weight away before adding any."]);
+  assert.deepEqual((await patternList(page)).parts[0], ["Emphasis comes from removing.", "WhenA screen with much on it.", "ProblemEverything asks to be looked at.", "SolutionTake weight away before adding any.", "WhyWhat is left is what is read."]);
   assert.equal((await patternList(page)).open, true);
   // Nothing of it is said to pi: the list is only read.
   assert.deepEqual(heard.filter((said) => !["front", "hello", "page"].includes(said.type)), []);

@@ -124,7 +124,7 @@ test("a page is told when a pattern comes, by a count that grows, and is given t
   while (told.patterns === undefined);
   assert.equal(told.patterns, 1);
   const { patterns } = await (await fetch(`${at}/patterns`, { headers: { Origin: ORIGIN } })).json();
-  assert.deepEqual(patterns, [{ name: "quiet-first", title: "Quiet first", about: "Emphasis comes from removing.", when: "One thing has to lead.", problem: "Everything asks to be looked at.", solution: "Take weight away before adding any.", standing: "hunch", fresh: true }]);
+  assert.deepEqual(patterns, [{ name: "quiet-first", title: "Quiet first", about: "Emphasis comes from removing.", when: "One thing has to lead.", problem: "Everything asks to be looked at.", solution: "Take weight away before adding any.", why: "The eye goes to what differs.", standing: "hunch", fresh: true }]);
   // Switched off, there is no list to give.
   await pi.prompt("/patterns off");
   assert.equal((await fetch(`${at}/patterns`, { headers: { Origin: ORIGIN } })).status, 404);

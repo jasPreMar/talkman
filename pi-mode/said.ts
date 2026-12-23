@@ -84,8 +84,8 @@ export type State = {
  */
 export type At = { path: string; lines: [from: number, to: number][]; written: boolean; early?: boolean; piece?: number };
 
-/** A pattern as a page lists it: its name in the book, its title, what it says in one line, the situation it is for, its problem and solution, and how it stands. `fresh` on one that came since pi started. */
-export type Pattern = { name: string; title: string; about: string; when: string; problem: string; solution: string; standing: string; fresh?: true };
+/** A pattern as a page lists it: its name in the book, its title, what it says in one line, the situation it is for, its problem, its solution and why that solves it, and how it stands. `fresh` on one that came since pi started. */
+export type Pattern = { name: string; title: string; about: string; when: string; problem: string; solution: string; why: string; standing: string; fresh?: true };
 
 /** A picture a page sends: the picture itself in base64, and what kind it is. */
 export type Picture = { data: string; mimeType: string };
