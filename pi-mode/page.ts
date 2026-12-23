@@ -35,7 +35,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checked, DEFAULT_KEYS, type Keys, load, save } from "./keys.ts";
 import { describeAll, takenComments, takenMarks, takenShapes, type Pointed } from "./pointed.ts";
-import { type At, type Drawing, isPageKind, type Level, type Line, type LineKind, type Picture, type Said, saidOf, type State, TOOLS, type Tool, type Values } from "./said.ts";
+import { type At, type Drawing, isPageKind, type Level, type Line, type LineKind, type Pattern, type Picture, type Said, saidOf, type State, TOOLS, type Tool, type Values } from "./said.ts";
 import { all, folderOf, forSites, nearest, portOf, remove, write } from "./running.ts";
 import { folderFor, Sites, type Tweaks } from "./site.ts";
 
@@ -117,7 +117,7 @@ export class Channel {
   /** In site mode, the page of a site last said to be looked at: its address, its host, and its folder from the sites' folder. */
   sitePage: { url: string; host: string; folder: string } | null = null;
   private standing: State = { working: false, file: null, line: null, at: null, tool: "point" };
-  private on: { heard: (said: Said) => void; pages: (count: number) => void; handoff?: () => string | null };
+  private on: { heard: (said: Said) => void; pages: (count: number) => void; handoff?: () => string | null; patterns?: () => Pattern[] | null };
 
   /** `heard` is given what a page says. `pages` is given how many pages are listening, each time that changes. */
   /** The settings file the keys held to point are kept in, or none: they are then kept only while this lives. */
@@ -127,7 +127,7 @@ export class Channel {
   /** The keys held to point: each one key, or several held together. */
   keys: Keys[];
 
-  constructor(on: { heard: (said: Said) => void; pages: (count: number) => void; handoff?: () => string | null }, options: { keysFile?: string; linger?: number; running?: { dir: string; cwd: string }; site?: { dir: string } } = {}) {
+  constructor(on: { heard: (said: Said) => void; pages: (count: number) => void; handoff?: () => string | null; patterns?: () => Pattern[] | null }, options: { keysFile?: string; linger?: number; running?: { dir: string; cwd: string }; site?: { dir: string } } = {}) {
     this.on = on;
     if (options.site) this.sites = new Sites(options.site.dir);
     this.running = options.running;
@@ -427,6 +427,16 @@ export class Channel {
     if (request.method === "GET" && url.pathname === "/handoff") {
       const text = this.on.handoff?.() ?? null;
       return text === null ? end(404, "No handoff.") : end(200, text);
+    }
+    // The patterns learned from the designer's decisions, read anew each time they are asked for, or nothing when pi has none to list.
+    if (request.method === "GET" && url.pathname === "/patterns") {
+      let patterns: Pattern[] | null = null;
+      try {
+        patterns = this.on.patterns?.() ?? null;
+      } catch {
+        // A book that cannot be read is as none.
+      }
+      return patterns === null ? end(404, "No patterns.") : end(200, JSON.stringify({ patterns }), "application/json; charset=utf-8");
     }
     if (request.method === "GET" && url.pathname === "/keys") return end(200, JSON.stringify({ keys: this.keys }), "application/json; charset=utf-8");
     if (request.method === "POST" && ["/point", "/tool", "/record", "/keys"].includes(url.pathname)) {

@@ -49,6 +49,7 @@ import { asked as askedFor, type Choice, choicesFrom, offered } from "./picker.t
 import { DIALS, DialTool, type Kept as DialsKept, MADE, type Outcome, type Told as DialsTold, whyOf } from "./dials/tool.ts";
 import { outOf } from "./dials/held.ts";
 import { Keeper } from "./memory/keeper.ts";
+import { Shelf } from "./memory/listed.ts";
 import type { Made } from "./memory/record.ts";
 import { SiteDials } from "./site/tool.ts";
 
@@ -268,6 +269,7 @@ export default function talkman(pi: ExtensionAPI): void {
       if (count === 0 && had > 0) pi.appendEntry(PAGE_STATUS, { pages: 0 });
       watch();
     },
+    patterns: () => (listable() ? shelf.list() : null),
     handoff: () => (on ? handoffText() : null),
     }, { keysFile: settingsFile(), running: { dir: runningDir(), cwd: process.cwd() }, ...(SITE ? { site: { dir: sitesDir() } } : {}) });
   // The notes that tell the model what a site's files are, where pi finds a project's notes.
@@ -333,6 +335,17 @@ export default function talkman(pi: ExtensionAPI): void {
     model: () => (last?.model && last.model.provider !== "talkman" ? { provider: last.model.provider, id: last.model.id } : undefined),
     notice: (text, level) => (ui ? notice(ui, text, level) : channel.log("notice", text, { level })),
   });
+  // The patterns as a page lists them (see memory/listed.ts). The book is looked at every little while, while a
+  // page is there to be told: a pattern may come from this pi's pattern agent or from another Talkman's.
+  const shelf = new Shelf(memory.book);
+  // What is in the book now is what there was: only what comes after this is new.
+  shelf.look();
+  const listable = () => on && memory.on;
+  const lookAtPatterns = () => {
+    if (channel.isOpen) channel.tell({ patterns: (listable() && shelf.look()) || undefined });
+  };
+  const lookingAtPatterns = setInterval(lookAtPatterns, Number(process.env.TALKMAN_PATTERNS_LOOK) || 2000);
+  lookingAtPatterns.unref();
   /** Writes a decision of the designer's down, under the app it was made in, or the website. */
   const decided = (made: Made) => memory.made(siteFolder() ?? process.cwd(), made);
   /** A change taken back or put back, whether they pressed for it or said it. */
@@ -1262,6 +1275,7 @@ export default function talkman(pi: ExtensionAPI): void {
   // Nothing drawn early outlives the session it was drawn in.
   pi.on("session_shutdown", async () => {
     memory.close();
+    clearInterval(lookingAtPatterns);
     await dials.leave();
     early?.takeBack();
     channel.close();

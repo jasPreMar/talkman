@@ -21,12 +21,14 @@ let app;
 let channel;
 let port;
 const heard = [];
+/** The patterns pi has to list, or null when it has none to. */
+let patternsNow = null;
 /** What the app's own server was asked about places in built code. */
 const asked = [];
 
 before(async () => {
   if (skip) return;
-  channel = new Channel({ heard: (said) => heard.push(said), pages: () => {} });
+  channel = new Channel({ heard: (said) => heard.push(said), pages: () => {}, patterns: () => patternsNow });
   port = await channel.open(0);
   // Any app's page, with the one tag in it.
   app = createServer(async (request, response) => {
@@ -63,11 +65,12 @@ before(async () => {
 
 // Each test starts with pi at rest and nothing heard.
 beforeEach(() => {
-  channel?.tell({ working: false, file: null, line: null, at: null, redo: undefined, reset: undefined, hearing: undefined, computer: undefined, model: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined });
+  channel?.tell({ working: false, file: null, line: null, at: null, redo: undefined, reset: undefined, hearing: undefined, computer: undefined, model: undefined, patterns: undefined, dials: undefined, dialsWhy: undefined, dialSet: undefined });
   channel?.setTool("point");
   channel?.record(false);
   channel?.setKeys([["AltLeft"]]);
   heard.length = 0;
+  patternsNow = null;
 });
 
 // The overlay writes its colours as oklch(), and a browser reads them back as written. These tests name each
@@ -4977,5 +4980,147 @@ test("keys in DialKit are DialKit's: Escape closes its grid, a letter in its pan
   assert.notEqual(await page.evaluate(() => window.__talkman.state?.tool), "inspect");
   await page.keyboard.up("AltLeft");
   noVersions();
+  await page.close();
+});
+
+// Patterns: the list of what pi has learned from the designer's decisions, in the status panel's footer.
+const QUIET = { name: "quiet-first", title: "Quiet first", about: "Emphasis comes from removing.", when: "A screen with much on it.", problem: "Everything asks to be looked at.", solution: "Take weight away before adding any.", why: "What is left is what is read.", larger: [], parts: ["soft-edges", "gone"], standing: "used" };
+const SOFT = { name: "soft-edges", title: "Soft <b>edges</b>", about: "Corners are rounded a little.", when: "", problem: "Sharp corners read as harsh.", solution: "Round them by a few pixels.", why: "", larger: ["quiet-first"], parts: [], standing: "hunch" };
+const inBar = (page, selector) => page.locator("talkman-overlay").locator(selector);
+/** The list as the page shows it: whether it is open, its headings and patterns in order, and its words when it has no pattern to show. */
+const patternList = (page) =>
+  page.evaluate(() => {
+    const menu = document.querySelector("talkman-overlay").shadowRoot.querySelector('.menu[data-menu="patterns"]');
+    return {
+      open: !menu.hidden,
+      rows: [...menu.children].filter((row) => row.matches(".title, .pattern")).map((row) => (row.matches(".title") ? `# ${row.textContent}` : `${row.querySelector(".what span").textContent}${row.querySelector(".fresh") ? " (New)" : ""}`)),
+      none: menu.querySelector(".none")?.textContent ?? null,
+      parts: [...menu.querySelectorAll(".pattern")].map((row) => [...row.querySelectorAll(".about, .part")].filter((part) => part.getClientRects().length).map((part) => part.textContent)),
+    };
+  });
+async function patternsAre(page, test, what, ms = 2000) {
+  const until = Date.now() + ms;
+  let now;
+  do {
+    now = await patternList(page);
+    if (test(now)) return now;
+    await page.waitForTimeout(25);
+  } while (Date.now() < until);
+  assert.fail(`${what}: ${JSON.stringify(now)}`);
+}
+/** The light, and the dot on the Patterns button: whether the light shows that a pattern came, in what colour, and whether the dot shows. */
+const learned = (page) =>
+  page.evaluate(() => {
+    const root = document.querySelector("talkman-overlay").shadowRoot;
+    const light = root.querySelector(".toolbar .light");
+    return { lit: light.classList.contains("learned"), animation: getComputedStyle(light).animationName, colour: getComputedStyle(light).backgroundColor, glow: getComputedStyle(light).boxShadow !== "none", dot: !root.querySelector('[data-select="patterns"] .came').hidden };
+  });
+/** A page with the status panel open. */
+async function panelPage() {
+  const page = await plainPage();
+  await page.mouse.move(...(await nearBottom(page)));
+  await toolbarIs(page, (now) => now?.shown, "the toolbar shows");
+  await tool(page, "status").click();
+  return page;
+}
+
+test("patterns: a button in the status panel's footer, apart from the model and the effort, opens the list pi gives, under how each stands; a click on one shows what it is for, its problem and its solution", { skip }, async () => {
+  const page = await panelPage();
+  // It is there with no model or effort offered, and is the first thing of the footer.
+  assert.deepEqual(await page.evaluate(() => [...document.querySelector("talkman-overlay").shadowRoot.querySelectorAll(".panel .foot button")].filter((one) => one.getClientRects().length).map((one) => one.textContent.trim())), ["Patterns"]);
+  channel.tell({ model: { now: "a", choices: [{ id: "a", label: "Small" }] } });
+  await page.waitForFunction(() => window.__talkman.state?.model);
+  const [patterns, model, foot] = await page.evaluate(() => ["patterns", "model"].map((name) => document.querySelector("talkman-overlay").shadowRoot.querySelector(`.foot [data-select="${name}"]`).getBoundingClientRect()).concat(document.querySelector("talkman-overlay").shadowRoot.querySelector(".foot").getBoundingClientRect()).map((box) => [box.left, box.right]));
+  assert.ok(patterns[0] - foot[0] < 12 && foot[1] - model[1] < 12 && model[0] - patterns[1] > 40, `at the two ends: ${JSON.stringify([patterns, model, foot])}`);
+  assert.equal((await patternList(page)).open, false);
+  patternsNow = [QUIET, SOFT];
+  await inBar(page, '[data-select="patterns"]').click();
+  const list = await patternsAre(page, (now) => now.open && now.rows.length === 4, "the list is drawn");
+  assert.deepEqual(list.rows, ["# In use", "Quiet first", "# Hunches", "Soft <b>edges</b>"]);
+  // It is above its button, and all of it is on the page.
+  const [menu, button] = await page.evaluate(() => ['.menu[data-menu="patterns"]', '[data-select="patterns"]'].map((selector) => document.querySelector("talkman-overlay").shadowRoot.querySelector(selector).getBoundingClientRect()).map((box) => [box.left, box.top, box.right, box.bottom]));
+  assert.ok(menu[3] <= button[1] && menu[1] >= 0 && menu[0] >= 0, `above its button: ${JSON.stringify([menu, button])}`);
+  // Under each title its one line; the parts only once it is clicked, and again not when clicked again.
+  assert.deepEqual(list.parts, [["Emphasis comes from removing."], ["Corners are rounded a little."]]);
+  await inBar(page, '[data-pattern="quiet-first"]').click();
+  assert.deepEqual((await patternList(page)).parts[0], ["Emphasis comes from removing.", "WhenA screen with much on it.", "ProblemEverything asks to be looked at.", "SolutionTake weight away before adding any.", "WhyWhat is left is what is read.", "Made ofSoft <b>edges</b>"]);
+  assert.equal((await patternList(page)).open, true);
+  // What it is made of is a link: it opens that one, which says what it is part of, and leaves this one open. One that is not in the list is not named.
+  await inBar(page, '[data-pattern="quiet-first"] a[data-to="soft-edges"]').click();
+  const both = await patternList(page);
+  assert.equal(both.parts[0].length, 6);
+  assert.deepEqual(both.parts[1], ["Corners are rounded a little.", "ProblemSharp corners read as harsh.", "SolutionRound them by a few pixels.", "Part ofQuiet first"]);
+  assert.equal(both.open, true);
+  await inBar(page, '[data-pattern="soft-edges"]').click();
+  // Nothing of it is said to pi: the list is only read.
+  assert.deepEqual(heard.filter((said) => !["front", "hello", "page"].includes(said.type)), []);
+  await inBar(page, '[data-pattern="quiet-first"]').click();
+  assert.deepEqual((await patternList(page)).parts[0], ["Emphasis comes from removing."]);
+  // The model's menu opening closes it, a click elsewhere does, and so does the panel closing.
+  await inBar(page, '[data-select="model"]').click();
+  assert.equal((await patternList(page)).open, false);
+  await inBar(page, '[data-select="patterns"]').click();
+  await page.mouse.click(20, 20);
+  assert.equal((await patternList(page)).open, false);
+  await inBar(page, '[data-select="patterns"]').click();
+  assert.equal((await patternList(page)).open, true);
+  await tool(page, "status").click();
+  assert.equal((await patternList(page)).open, false);
+  await page.close();
+});
+
+test("patterns: the list is read anew each time it is opened, and says so when there is none yet or pi has none to list", { skip }, async () => {
+  const page = await panelPage();
+  const press = () => inBar(page, '[data-select="patterns"]').click();
+  patternsNow = [];
+  await press();
+  await patternsAre(page, (now) => /No patterns yet/.test(now.none ?? ""), "none yet");
+  await press();
+  patternsNow = [QUIET];
+  await press();
+  await patternsAre(page, (now) => now.rows.join() === "# In use,Quiet first", "one now");
+  await press();
+  patternsNow = null;
+  await press();
+  await patternsAre(page, (now) => /switched off/.test(now.none ?? ""), "none to list");
+  await page.close();
+});
+
+test("patterns: when pi says one came the light is purple with a glow for a moment and the toolbar shows; a dot stays on Patterns until the list is opened; what was there when the page loaded is not new", { skip }, async () => {
+  channel.tell({ patterns: 2 });
+  const page = await plainPage();
+  await page.waitForFunction(() => window.__talkman.state?.patterns === 2);
+  const before = await learned(page);
+  assert.deepEqual([before.lit, before.animation, before.glow, before.dot], [false, "none", false, false]);
+  // The pointer is nowhere near the toolbar, and it has stopped showing for pi being found.
+  await toolbarIs(page, (now) => now && !now.shown, "the toolbar is away", 4000);
+  patternsNow = [{ ...SOFT, fresh: true }, QUIET];
+  channel.tell({ patterns: 3 });
+  await page.waitForFunction(() => window.__talkman.state?.patterns === 3);
+  await page.waitForTimeout(300);
+  const lit = await learned(page);
+  assert.deepEqual([lit.lit, lit.animation, lit.glow, lit.dot], [true, "learned", true, true]);
+  // Purple, as none of its other colours are: in Oklab, as a browser gives a colour on its way, well to the red and well to the blue.
+  const [, , a, b] = (/^oklab\(([\d.e-]+) ([\d.e-]+) ([\d.e-]+)/.exec(lit.colour) ?? []).map(Number);
+  assert.ok(a > 0.08 && b < -0.12, `purple: ${lit.colour}`);
+  await toolbarIs(page, (now) => now?.shown, "the toolbar shows for it");
+  // Something else told does not light it again; it goes by itself, to the colour pi's state has, and the dot stays.
+  channel.tell({ working: true });
+  await page.waitForFunction(() => window.__talkman.state?.working);
+  await page.waitForFunction(() => !document.querySelector("talkman-overlay").shadowRoot.querySelector(".toolbar .light").classList.contains("learned"), null, { timeout: 5000 });
+  const after = await learned(page);
+  assert.deepEqual([after.animation, after.glow, after.dot], ["pulse", false, true]);
+  channel.tell({ working: false });
+  await page.mouse.move(...(await nearBottom(page)));
+  await tool(page, "status").click();
+  await inBar(page, '[data-select="patterns"]').click();
+  const list = await patternsAre(page, (now) => now.rows.length === 4, "the list is drawn");
+  assert.deepEqual(list.rows, ["# Hunches", "Soft <b>edges</b> (New)", "# In use", "Quiet first"]);
+  assert.equal((await learned(page)).dot, false);
+  // One that comes while the list is open is read into it, and leaves no dot.
+  patternsNow = [QUIET];
+  channel.tell({ patterns: 4 });
+  await patternsAre(page, (now) => now.rows.join() === "# In use,Quiet first", "read again");
+  assert.equal((await learned(page)).dot, false);
   await page.close();
 });
