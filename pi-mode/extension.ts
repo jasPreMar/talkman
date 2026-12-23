@@ -955,10 +955,11 @@ export default function talkman(pi: ExtensionAPI): void {
       return { action: "continue" as const };
     }
     const words = Boolean(event.text.trim()) && !event.text.startsWith("/");
-    // A panel that is up is baked before anything is told of where things are written: the page told those
-    // lines of the files with their dials in, so they are moved to where they are once baked.
-    const baked = on && words && ctx.isIdle();
-    if (baked) await dials.beforeRun();
+    // A panel that is up is baked when the run first reaches for a file. The page told its lines of the files
+    // with their dials in, so they are moved to where they will be once baked: also for what joins a run
+    // that has not reached for a file yet.
+    if (on && words && ctx.isIdle()) await dials.beforeRun();
+    const baked = on && words && (ctx.isIdle() || dials.unbaked);
     const moved = (text: string | null) => (baked && text ? dials.moveLines(text) : text);
     const line = on ? moved(channel.told()) : null;
     // The status panel is sent what was asked, as pi was given it, and what was pointed at with it.
@@ -1107,7 +1108,7 @@ export default function talkman(pi: ExtensionAPI): void {
   });
 
   pi.on("before_agent_start", async (event) => {
-    // A panel the dials tool has up is baked before the run reads anything.
+    // A panel the dials tool has up is baked when the run first reaches for a file, and not before.
     await dials.beforeRun();
     if (on) {
       // The role opens the prompt in place of pi's own opening. pi's is for a coding assistant, and brings rules
@@ -1146,11 +1147,13 @@ export default function talkman(pi: ExtensionAPI): void {
   // While the model is still typing an edit, the text it means to replace says where the edit will be. The
   // page is told then, which is seconds before the edit is made: what is being changed shows while it waits.
   pi.on("message_update", async (event, ctx) => {
-    if (!on) return;
     const typed = event.assistantMessageEvent;
     if (typed.type !== "toolcall_start" && typed.type !== "toolcall_delta" && typed.type !== "toolcall_end") return;
     const call = typed.type === "toolcall_end" ? typed.toolCall : typed.partial.content[typed.contentIndex];
     if (call?.type !== "toolCall") return;
+    // The model has begun to call a tool: a panel that is up is baked before anything is read, drawn or written.
+    if (call.name && call.name !== TO_DIALS) dials.reach();
+    if (!on) return;
     // The one that writes early is told of every call: a reply with any other tool in it is not drawn early.
     early?.update(call.id, call.name, call.arguments, typed.type === "toolcall_end");
     soon();
@@ -1184,6 +1187,8 @@ export default function talkman(pi: ExtensionAPI): void {
   // In site mode a write anywhere but the sites' folder is refused, with where to make it. It fails as an edit
   // that could not be made does, so the run is carried on and the model makes it there.
   pi.on("tool_call", async (event, ctx) => {
+    // A call that was not seen while it was typed: the panel is baked before the tool runs.
+    if (event.toolName !== TO_DIALS) dials.reach();
     if (!on || !WRITES.has(event.toolName)) return undefined;
     const input = event.input as { path?: unknown };
     if (typeof input.path !== "string" || !input.path) return undefined;

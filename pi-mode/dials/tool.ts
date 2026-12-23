@@ -207,7 +207,12 @@ export class DialTool {
   private requests: string[] = [];
   /** What was asked in the run under way, for the side agent. */
   private words: string[] = [];
-  /** Each file the last bake changed, as it was and as it is, so lines the page told of it can be moved. */
+  /**
+   * A run is under way and has not reached for a file yet, so the panel that was up when it started is still
+   * up. Something said that needs no file leaves it so.
+   */
+  private waiting = false;
+  /** Each file the bake changes, as it was and as it is, so lines the page told of it can be moved. */
   private moves = new Map<string, { before: string; after: string }>();
 
   /** The record on disk of the panel that is up, for a pi that is killed with one up. */
@@ -385,8 +390,9 @@ export class DialTool {
 
   /**
    * A run is about to start. What the root's part of setting up was doing gives way to it. A panel that is up
-   * is baked before the run reads anything; if it was baked whole, it may be given back when the run has
-   * settled. A side agent goes on: it touches nothing of the designer's.
+   * stays up until the run reaches for a file (`reach`): what it will be baked to is worked out now, so that
+   * lines a page told can be moved to where they will be. A side agent goes on: it touches nothing of the
+   * designer's.
    */
   async beforeRun(): Promise<void> {
     this.running = true;
@@ -399,10 +405,43 @@ export class DialTool {
     const history = this.needs.history();
     // A run started before the last one's give-back was judged finds the dials already out: it carries on.
     if (!history.layerOn) return;
+    this.waiting = true;
+    this.foresee();
+  }
+
+  /** Whether the panel is still up in a run that has not reached for a file: a page tells lines with the dials in. */
+  get unbaked(): boolean {
+    return this.waiting && this.needs.history().layerOn;
+  }
+
+  /**
+   * The run under way is about to read or change a file, or to call any tool but the dials': the panel that
+   * is up is baked first, so the model reads and edits plain code. If it was baked whole, it may be given
+   * back when the run has settled. Does nothing once done, and in a run that started with no panel up.
+   */
+  reach(): void {
+    if (!this.waiting) return;
+    this.waiting = false;
+    const history = this.needs.history();
+    if (!history.layerOn) return;
     const baked = this.bakeNow();
     if (baked && !baked.stuck.length && !baked.lost.length && !baked.beside.length && this.kept.on && this.needs.live()) {
       this.giving = history.current;
       this.carry = history.current?.layer ?? null;
+    }
+  }
+
+  /** What the bake would make of each file of the panel that is up, with nothing written: only for moving lines. */
+  private foresee(): void {
+    this.moves.clear();
+    const history = this.needs.history();
+    const layer = history.layerOn ? history.current?.layer : null;
+    if (!layer) return;
+    for (const file of layer.files) {
+      const before = disk.read(file.path);
+      if (before === null || before === file.plain || !/["'`]talkman:/.test(before)) continue;
+      const after = before === file.dialled && !history.moved ? file.plain : (bake(file.plain, before, layer.latest as Dialled) ?? bake(file.plain, before, {}) ?? (before === file.dialled ? file.plain : null));
+      if (after !== null && after !== before) this.moves.set(file.path, { before, after });
     }
   }
 
@@ -622,6 +661,10 @@ export class DialTool {
    */
   settled(model: Model, how: { again?: boolean; panel?: boolean; keep?: boolean } = {}): void {
     this.running = false;
+    // Something was said of the dials in a run that reached for no file, and a dial was moved since the last
+    // bake: the values are baked now, as a run that reads would have, so the side agent starts from them.
+    if (!how.again && how.panel && this.requests.length && this.unbaked && this.needs.history().moved) this.reach();
+    this.waiting = false;
     if (how.again) return;
     const words = this.words.join("\n");
     this.words = [];
