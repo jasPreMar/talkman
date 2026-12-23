@@ -43,6 +43,8 @@ const TIDY = `There are no new decisions. Go over the whole book, as one rests a
 - A page that says two things is split. Several that are cases of one wider thing get a page for it, if it says more than they do.
 - Hold each page against what a pattern is, by the four questions. One that is a fix, a feature, a choice of form or a recipe is retired, or becomes the wider pattern it is a case of. One that has no "When" is given it.
 - Hold each "Why" against what a reason is. A page with no "Why" is given one if its evidence shows it, and retired if there is none to give. Where only a part of a page has a reason, keep that part and cut what is only liked.
+- Hold each "Part of" against the test for it: with this one gone, is the larger one left wanting in its own situation? If not, take the link away, and leave none in its place.
+- Look for larger patterns nobody has written: pages that stop at the same thing, or say it in their "Related". Write one only if it passes the four questions by itself, on the evidence of the pages under it. Finding none is a good outcome.
 - A page is not retired for being old, rare or seen once. A hunch you still cannot settle stays a hunch.
 - Cut words, and sharpen each "When" until it says where the page applies and where it does not. Do not make a page vaguer to make it shorter.
 A page that is good is left alone. Use only what the pages hold.`;
@@ -51,7 +53,7 @@ A page that is good is left alone. Use only what the pages hold.`;
 export function askOf(asked: Asked): string {
   const pages = [...asked.pages].filter(([name]) => !asked.verdicts.dropped[name]).map(([name, text]) => read(name, text));
   const parts: string[] = [];
-  parts.push(pages.length ? `The book holds these pages, in patterns/:\n${pages.map((page) => `- ${page.name}.md: ${page.title}. ${page.about}${asked.stands.has(page.name) ? ` (${asked.stands.get(page.name)})` : ""}`).join("\n")}` : "The book is empty.");
+  parts.push(pages.length ? `The book holds these pages, in patterns/:\n${pages.map((page) => `- ${page.name}.md: ${page.title}. ${page.about}${page.larger.length ? ` Part of ${page.larger.map((larger) => `${larger}.md`).join(", ")}.` : ""}${asked.stands.has(page.name) ? ` (${asked.stands.get(page.name)})` : ""}`).join("\n")}` : "The book is empty.");
   const dropped = Object.entries(asked.verdicts.dropped);
   if (dropped.length) parts.push(`The designer turned these down. They are not their taste: do not write them again, under this name or another.\n${dropped.map(([name, one]) => `- ${name}.md: ${one.title}`).join("\n")}`);
   if (asked.tidy) return [...parts, TIDY].join("\n\n");
@@ -85,8 +87,8 @@ export async function writePatterns(asked: Asked, signal: AbortSignal): Promise<
   /** The pages written or changed, and what is wrong with each. */
   function look(): { page: Page; wrong: string[] }[] {
     const names = readdirSync(join(book, "patterns")).filter((file) => file.endsWith(".md")).map((file) => file.slice(0, -3));
-    const all = new Set(names);
-    const changed = names.map((name) => read(name, readFileSync(join(book, "patterns", `${name}.md`), "utf8"))).filter((page) => page.body !== bodyOf(asked.pages.get(page.name) ?? ""));
+    const all = new Map(names.map((name) => [name, read(name, readFileSync(join(book, "patterns", `${name}.md`), "utf8"))]));
+    const changed = [...all.values()].filter((page) => page.body !== bodyOf(asked.pages.get(page.name) ?? ""));
     return changed.map((page) => ({ page, wrong: [...(asked.verdicts.dropped[page.name] ? ["the designer turned this pattern down"] : []), ...faults(page, all, asked.known)] }));
   }
 
