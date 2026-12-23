@@ -70,6 +70,8 @@ export type State = {
   /** The versions, each by its id and name, in order, and the id of the one selected. Only while the dials are on. */
   versions?: { id: number; name: string }[];
   version?: number;
+  /** How many patterns have come to the book of what the designer has settled since pi started: a page that sees it grow shows that one came. Not there until one has. */
+  patterns?: number;
 };
 
 /**
@@ -81,6 +83,9 @@ export type State = {
  * that ever were. A page says `drawn` with that number when it has drawn the piece and nothing failed.
  */
 export type At = { path: string; lines: [from: number, to: number][]; written: boolean; early?: boolean; piece?: number };
+
+/** A pattern as a page lists it: its name in the book, its title, what it says in one line, the situation it is for, its problem and solution, and how it stands. `fresh` on one that came since pi started. */
+export type Pattern = { name: string; title: string; about: string; when: string; problem: string; solution: string; standing: string; fresh?: true };
 
 /** A picture a page sends: the picture itself in base64, and what kind it is. */
 export type Picture = { data: string; mimeType: string };

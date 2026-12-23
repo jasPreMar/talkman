@@ -577,7 +577,7 @@
   root.innerHTML = `
     <style>
       /* The blue that marks what is chosen, as its three numbers, so that it can be written with a see-through alpha too. */
-      :host > * { --accent: 0.623 0.188 259.8; }
+      :host > * { --accent: 0.623 0.188 259.8; --learned: 0.64 0.25 303; }
       @keyframes pulse { 50% { opacity: 0.25; } }
       .mark, .lock { position: fixed; box-sizing: border-box; --tint: 0.76859 0.16466 70.08; --r: 4px; }
       .mark { opacity: 1; transition: opacity 0.35s ease-out; }
@@ -797,6 +797,10 @@
       .toolbar .panel .foot button[data-select] { display: flex; align-items: center; gap: 4px; }
       .toolbar .panel .foot button[data-select][hidden] { display: none; }
       .toolbar .panel .foot button[data-select] .chevron { width: 10px; height: 10px; opacity: 0.7; }
+      /* Patterns is not a choice as the model and the effort are: it stands apart from them, at the other end. A dot on it says one came that was not looked at. */
+      .toolbar .panel .foot button[data-select="patterns"] { margin-right: auto; }
+      .toolbar .panel .foot .came { width: 6px; height: 6px; border-radius: 50%; background: oklch(var(--learned)); }
+      .toolbar .panel .foot .came[hidden] { display: none; }
       .toolbar .panel .foot button[data-select][aria-expanded="true"] { color: var(--strong); background: var(--hover); }
       .toolbar .panel .line, .toolbar .panel .now { flex: none; padding-left: 14px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--plain); }
       .toolbar .panel .sign { color: var(--dim); }
@@ -847,11 +851,29 @@
       .toolbar button[data-tool="voicemenu"] { display: flex; align-items: center; align-self: stretch; margin-left: -4px; padding: 0 2px; }
       .toolbar [data-tool="voicemenu"] svg { width: 12px; height: 12px; }
       .toolbar :is([data-tool="more"], [data-tool="voicemenu"])[aria-expanded="true"] { background: var(--bar-open); }
+      /* A pattern came: the light is purple, a colour it has for nothing else, with a glow round it, and lets both go again. */
+      .toolbar .light.learned { animation: learned 2.8s cubic-bezier(0.4, 0, 0.2, 1) 1; }
+      @keyframes learned {
+        0% { background: oklch(var(--learned)); box-shadow: 0 0 0 0 oklch(var(--learned) / 0.8), 0 0 3px 1px oklch(var(--learned) / 0.6); transform: scale(1); }
+        14% { background: oklch(var(--learned)); box-shadow: 0 0 0 4px oklch(var(--learned) / 0.3), 0 0 16px 6px oklch(var(--learned) / 0.95); transform: scale(1.4); }
+        55% { background: oklch(var(--learned)); box-shadow: 0 0 0 3px oklch(var(--learned) / 0.2), 0 0 12px 4px oklch(var(--learned) / 0.7); transform: scale(1.15); }
+        100% { box-shadow: 0 0 0 0 oklch(var(--learned) / 0), 0 0 0 0 oklch(var(--learned) / 0); transform: scale(1); }
+      }
       /* The panels over More and over the microphone's arrow. */
       .toolbar .menu { position: absolute; bottom: 100%; left: 50%; z-index: 1; transform: translateX(-50%); margin-bottom: 8px; width: 176px; padding: 2px; border-radius: 12px; text-align: left;
         color: var(--menu-text); background: var(--menu); box-shadow: var(--menu-shadow); }
       .toolbar .menu[data-menu="more"] { width: 208px; }
       .toolbar .menu[data-menu="voice"] { width: 192px; margin-bottom: 4px; }
+      /* The list of patterns: wider, for a line of words under each title, and no taller than the page has room for. */
+      .toolbar .menu[data-menu="patterns"] { width: 300px; max-height: min(400px, calc(100vh - 120px)); overflow-y: auto; overscroll-behavior: contain; }
+      .toolbar .menu .pattern { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 1px; padding: 6px 12px; cursor: pointer; }
+      .toolbar .menu .pattern .what { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-weight: 500; }
+      .toolbar .menu .pattern .fresh { flex: none; padding: 0 5px; border-radius: 5px; font-size: 10px; line-height: 15px; font-weight: 500; font-style: normal; color: oklch(1 0 0); background: oklch(var(--accent)); }
+      .toolbar .menu .pattern :is(.about, .part) { font-size: 12px; line-height: 17px; opacity: 0.7; white-space: normal; overflow-wrap: anywhere; }
+      .toolbar .menu .pattern .part { margin-top: 5px; opacity: 0.9; }
+      .toolbar .menu .pattern .part b { display: block; font-size: 10px; line-height: 15px; font-weight: 500; letter-spacing: 0.025em; text-transform: uppercase; opacity: 0.6; }
+      .toolbar .menu .pattern[aria-expanded="false"] .part { display: none; }
+      .toolbar .menu .none { padding: 8px 12px; font-size: 12px; line-height: 17px; opacity: 0.7; white-space: normal; }
       .toolbar .menu .name { display: flex; align-items: center; gap: 8px; }
       .toolbar .menu .name svg { flex: none; opacity: 0.6; }
       .toolbar .menu .row, .toolbar .menu .acts { position: relative; }
@@ -1084,7 +1106,7 @@
           --bar-text: oklch(0.976 0 0); --menu-text: oklch(1 0 0 / 0.7); --grip: oklch(1 0 0 / 0.4); --icon: oklch(0.885 0 0); --focus: oklch(1 0 0 / 0.6);
           --bar-shadow: inset 0 0 0 1px var(--divider), 0 4px 16px oklch(0 0 0 / 0.25); --panel-shadow: 0 8px 32px oklch(0 0 0 / 0.5); --knob-shadow: none; }
       }
-      @media (prefers-reduced-motion: reduce) { .toolbar .light, .toolbar .cursor, .toolbar [data-tool="voice"] svg, .toolbar [data-dials="making"] :is(.switch i, svg), .mark::before { animation: none !important; } .toolbar, .toolbar .tip, .toolbar .hint, .toolbar [data-tool="end"] path, .ink .gone { transition: none; } button.send.refused { animation: none; } }
+      @media (prefers-reduced-motion: reduce) { .toolbar .light, .toolbar .cursor, .toolbar [data-tool="voice"] svg, .toolbar [data-dials="making"] :is(.switch i, svg), .mark::before { animation: none !important; } .toolbar .light.learned { background: oklch(var(--learned)); box-shadow: 0 0 0 3px oklch(var(--learned) / 0.25), 0 0 12px 4px oklch(var(--learned) / 0.8); } .toolbar, .toolbar .tip, .toolbar .hint, .toolbar [data-tool="end"] path, .ink .gone { transition: none; } button.send.refused { animation: none; } }
     </style>
     <div class="band"></div><div class="point"></div>
     <span class="chip num"></span><svg class="arc"><path /></svg><span class="chip radius"></span>
@@ -3456,14 +3478,19 @@
       const open = key === pickOpen;
       menu.hidden = !open;
       button.setAttribute("aria-expanded", String(open));
-      if (!open) continue;
-      const by = button.getBoundingClientRect();
-      const rect = bar.getBoundingClientRect();
-      const half = menu.offsetWidth / 2;
-      const middle = Math.min(Math.max(by.left + by.width / 2, half + 8), innerWidth - half - 8);
-      const up = by.top > menu.offsetHeight + 12;
-      menu.style.cssText = `left: ${middle - rect.left}px; right: auto; transform: translateX(-50%); margin: 0; ${up ? `top: auto; bottom: ${rect.bottom - by.top + 4}px` : `bottom: auto; top: ${by.bottom - rect.top + 4}px`};`;
     }
+    placePick();
+  }
+  /** Puts the menu that is open by its button, above it where there is room. Again when what is in it changes, since it is then another height. */
+  function placePick() {
+    if (!pickOpen) return;
+    const { button, menu } = picks[pickOpen];
+    const by = button.getBoundingClientRect();
+    const rect = bar.getBoundingClientRect();
+    const half = menu.offsetWidth / 2;
+    const middle = Math.min(Math.max(by.left + by.width / 2, half + 8), innerWidth - half - 8);
+    const up = by.top > menu.offsetHeight + 12;
+    menu.style.cssText = `left: ${middle - rect.left}px; right: auto; transform: translateX(-50%); margin: 0; ${up ? `top: auto; bottom: ${rect.bottom - by.top + 4}px` : `bottom: auto; top: ${by.bottom - rect.top + 4}px`};`;
   }
   function makePick(name, label) {
     const button = document.createElement("button");
@@ -3510,6 +3537,127 @@
   }
   makePick("effort", "Effort");
   makePick("model", "Model");
+  // Patterns: what pi has learned from the designer's decisions, each a problem and the way they like it solved.
+  // They are in the footer with the model and the effort, as a button that opens the list. The list is pi's,
+  // read anew each time it is opened, since any Talkman may have added to the book; nothing is changed from
+  // here. A click on one shows its parts. When pi says one came, the toolbar's light is purple with a glow
+  // for a moment, the toolbar shows for it, and a dot stays on the button until the list is opened.
+  makePick("patterns", "Patterns");
+  foot.prepend(picks.patterns.button);
+  picks.patterns.button.querySelector(".now").textContent = "Patterns";
+  const cameDot = Object.assign(document.createElement("i"), { className: "came", hidden: true });
+  picks.patterns.button.querySelector(".now").after(cameDot);
+  const patternsMenu = picks.patterns.menu;
+  picks.patterns.button.addEventListener("click", () => {
+    if (pickOpen === "patterns") readPatterns();
+  });
+  // It is there whenever pi is: the footer is then never empty.
+  picks.patterns.button.hidden = false;
+  foot.hidden = false;
+  /** What each way of standing is listed under. One this page does not know is listed under its own word. */
+  const STANDS = { used: "In use", listed: "In use", hunch: "Hunches", faded: "Faded", retired: "Left out", dropped: "Left out" };
+  /** Which patterns are open, by name, so that one stays open when the list is read again. */
+  const patternsOpen = new Set();
+  /** Each reading, counted: an answer that comes after a later one was asked for is dropped. */
+  let patternsAsked = 0;
+  const noPatterns = (words) => {
+    const none = document.createElement("div");
+    none.className = "none";
+    none.textContent = words;
+    patternsMenu.replaceChildren(none);
+    placePick();
+  };
+  function drawPatterns(patterns) {
+    const all = patterns.filter((one) => one && typeof one.name === "string" && typeof one.title === "string");
+    if (!all.length) return noPatterns("No patterns yet. They are made from what you decide while you design.");
+    patternsMenu.replaceChildren();
+    let under = null;
+    for (const one of all) {
+      const stands = STANDS[one.standing] || String(one.standing || "Patterns");
+      if (stands !== under) {
+        if (under !== null) patternsMenu.append(document.createElement("hr"));
+        const title = document.createElement("div");
+        title.className = "title";
+        title.textContent = stands;
+        patternsMenu.append(title);
+        under = stands;
+      }
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "pattern";
+      item.setAttribute("role", "menuitem");
+      item.dataset.pattern = one.name;
+      item.setAttribute("aria-expanded", String(patternsOpen.has(one.name)));
+      const what = document.createElement("span");
+      what.className = "what";
+      const named = document.createElement("span");
+      named.textContent = one.title;
+      what.append(named);
+      if (one.fresh) {
+        const fresh = document.createElement("i");
+        fresh.className = "fresh";
+        fresh.textContent = "New";
+        what.append(fresh);
+      }
+      item.append(what);
+      for (const [key, label] of [["about", ""], ["when", "When"], ["problem", "Problem"], ["solution", "Solution"]]) {
+        if (typeof one[key] !== "string" || !one[key]) continue;
+        const part = document.createElement("span");
+        part.className = label ? "part" : "about";
+        if (label) part.append(Object.assign(document.createElement("b"), { textContent: label }));
+        part.append(one[key]);
+        item.append(part);
+      }
+      item.addEventListener("click", () => {
+        const open = item.getAttribute("aria-expanded") !== "true";
+        item.setAttribute("aria-expanded", String(open));
+        if (open) patternsOpen.add(one.name);
+        else patternsOpen.delete(one.name);
+        placePick();
+      });
+      patternsMenu.append(item);
+    }
+    placePick();
+  }
+  async function readPatterns() {
+    cameDot.hidden = true;
+    const asked = ++patternsAsked;
+    if (!patternsMenu.childElementCount) noPatterns("Reading…");
+    /** @type {{ patterns?: unknown } | null | undefined} */
+    let got;
+    try {
+      const answer = await fetch(`${base}/patterns`);
+      got = answer.ok ? await answer.json() : answer.status === 404 ? null : undefined;
+    } catch {
+      got = undefined;
+    }
+    if (asked !== patternsAsked) return;
+    if (got === undefined) return noPatterns("The patterns could not be read.");
+    if (got === null || !Array.isArray(got.patterns)) return noPatterns("No patterns to list: they are switched off. /patterns on in pi switches them on.");
+    drawPatterns(got.patterns);
+  }
+  /** How long the light is purple for a pattern that came, in milliseconds: as long as its glow takes to go. */
+  const LEARNED_SHOWS = 2800;
+  let learnedShown = 0;
+  /** How many patterns pi last said had come, or null before pi has said how things stand. */
+  let patternsCame = null;
+  talkman.follow((state) => {
+    if (!state) return void (patternsCame = null);
+    const now = typeof state.patterns === "number" ? state.patterns : 0;
+    const came = patternsCame !== null && now > patternsCame;
+    patternsCame = now;
+    if (!came) return;
+    // Begun again when another comes while it glows.
+    light.classList.remove("learned");
+    void light.offsetWidth;
+    light.classList.add("learned");
+    clearTimeout(learnedShown);
+    learnedShown = setTimeout(() => light.classList.remove("learned"), LEARNED_SHOWS);
+    // With the list open the new one is read into it, and there is nothing left to point out.
+    if (pickOpen === "patterns") readPatterns();
+    else cameDot.hidden = false;
+    flash(LEARNED_SHOWS);
+  });
   // A click anywhere else closes a menu, and so do the other one opening and the panel closing, as it does on Escape.
   addEventListener("pointerdown", (event) => {
     if (!pickOpen) return;

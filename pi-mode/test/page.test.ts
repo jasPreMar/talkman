@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import type { Pattern } from "../said.ts";
 import { Channel } from "../page.ts";
 import { listen } from "./listen.mjs";
 
@@ -763,4 +764,22 @@ test("the handoff is given as plain text to this machine's pages, and is not the
   assert.equal((await fetch(`${at}/handoff`, { headers: { Origin: "https://example.com" } })).status, 403);
   text = null;
   assert.equal((await fetch(`${at}/handoff`, { headers: { Origin: PAGE } })).status, 404);
+});
+
+test("the patterns are listed to this machine's pages, read anew each time, and are not there when pi has none to list", async () => {
+  let patterns: Pattern[] | null = [{ name: "quiet-first", title: "Quiet first", about: "Emphasis comes from removing.", when: "", problem: "Everything asks to be looked at.", solution: "Take weight away.", standing: "used" }];
+  const made = new Channel({ heard: () => {}, pages: () => {}, patterns: () => patterns });
+  open.push(made);
+  const at = `http://127.0.0.1:${await made.open(0)}`;
+  const given = await fetch(`${at}/patterns`, { headers: { Origin: PAGE } });
+  assert.equal(given.status, 200);
+  assert.deepEqual(await given.json(), { patterns });
+  patterns = [];
+  assert.deepEqual(await (await fetch(`${at}/patterns`, { headers: { Origin: PAGE } })).json(), { patterns: [] });
+  assert.equal((await fetch(`${at}/patterns`, { headers: { Origin: "https://example.com" } })).status, 403);
+  patterns = null;
+  assert.equal((await fetch(`${at}/patterns`, { headers: { Origin: PAGE } })).status, 404);
+  const without = new Channel({ heard: () => {}, pages: () => {} });
+  open.push(without);
+  assert.equal((await fetch(`http://127.0.0.1:${await without.open(0)}/patterns`, { headers: { Origin: PAGE } })).status, 404);
 });

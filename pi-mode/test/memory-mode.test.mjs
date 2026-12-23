@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { freePort } from "./listen.mjs";
+import { freePort, listen } from "./listen.mjs";
 import { notices, start } from "./rpc.mjs";
 
 const open = [];
@@ -98,4 +98,36 @@ test("a model that cannot be asked loses nothing: the record is as it was and is
   assert.equal(existsSync(join(memory, "design-taste")), false);
   assert.equal(existsSync(join(memory, "state.json")), false);
   assert.equal(existsSync(join(memory, "reading.lock")), false);
+});
+
+test("a page is told when a pattern comes, by a count that grows, and is given the list when it asks", async () => {
+  const port = await freePort();
+  const { pi, memory } = await project([{ says: TO_AGENT, then: [{ calls: [write("patterns/quiet-first.md", page(BEFORE.id))] }, { text: "Done" }] }, thinner], { TALKMAN_PAGE_PORT: String(port), TALKMAN_PATTERNS_LOOK: "100" });
+  const at = `http://127.0.0.1:${port}`;
+  const ORIGIN = "http://localhost:3400";
+  // The channel opens a moment after pi starts.
+  let listening;
+  for (let tries = 0; !listening; tries += 1) {
+    try {
+      listening = await listen(`${at}/events`, ORIGIN);
+    } catch (error) {
+      if (tries === 50) throw error;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }
+  assert.equal((await listening.next()).patterns, undefined);
+  assert.deepEqual(await (await fetch(`${at}/patterns`, { headers: { Origin: ORIGIN } })).json(), { patterns: [] });
+  await pi.prompt("make it thinner");
+  await said(pi, /1 new pattern/);
+  let told;
+  do told = await listening.next();
+  while (told.patterns === undefined);
+  assert.equal(told.patterns, 1);
+  const { patterns } = await (await fetch(`${at}/patterns`, { headers: { Origin: ORIGIN } })).json();
+  assert.deepEqual(patterns, [{ name: "quiet-first", title: "Quiet first", about: "Emphasis comes from removing.", when: "One thing has to lead.", problem: "Everything asks to be looked at.", solution: "Take weight away before adding any.", standing: "hunch", fresh: true }]);
+  // Switched off, there is no list to give.
+  await pi.prompt("/patterns off");
+  assert.equal((await fetch(`${at}/patterns`, { headers: { Origin: ORIGIN } })).status, 404);
+  listening.close();
+  assert.ok(memory);
 });
