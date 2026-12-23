@@ -218,6 +218,7 @@ test("the agent is told which pages are part of which, and /patterns shows it bo
 test("going over the book, a page that gives no reason is given one or retired, and what is only liked is not kept", () => {
   const said = askOf({ earlier: [], fresh: [], pages: new Map(), verdicts: { used: {}, dropped: {} }, stands: new Map(), tidy: true, known: () => true });
   assert.match(said, /no "Why"/);
+  assert.match(said, /First, see how the pages belong together[^]*larger pattern is missing[^]*Then, each page by itself/);
 });
 
 test("a memory that cannot be written stops nothing and is said once", () => {

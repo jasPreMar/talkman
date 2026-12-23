@@ -36,18 +36,24 @@ const REPAIRS = 2;
 const longest = () => Number(process.env.TALKMAN_PATTERNS_LONGEST) || 300_000;
 
 /** What is asked when the book is gone over. */
-const TIDY = `There are no new decisions. Go over the whole book, as one rests after a day's work: read every page that is not retired, and leave the book smaller and clearer than it was, with nothing true lost.
+const TIDY = `There are no new decisions. Go over the whole book, as one rests after a day's work: read every page that is not retired, and leave the book clearer than it was, with nothing true lost.
+
+First, see how the pages belong together. A book of small patterns with nothing above them is a list and not yet a language.
+- Ask of each page: what larger thing is this for? Finish the sentence "without this, ... is not whole", and look at what you put there. If the book has a page for it, that is its "Part of".
+- Where two or more pages finish it with the same thing and the book has no page for that, the larger pattern is missing, and is yours to write. Its situation is wider than any of theirs, its problem is the one they all answer a piece of, and it rests on the decisions they were seen in. Hold it against the four questions. When it passes, write it. When you see its forces but are not sure, write it as a hunch. When it says only what they have in common, leave it. Then name it in the "Part of" of each.
+- Hold each "Part of" there is against the test for it: with this one gone, is the larger one left wanting in its own situation? If not, take the link away.
+- A page that is for nothing larger you can name stays alone.
+
+Then, each page by itself.
 - Two pages that say the same become one: bring the evidence of both together, and retire the other.
 - Two pages that go against each other: find from their evidence what tells the cases apart, and say it in both.
 - A page that newer decisions have overtaken is put right, or retired.
-- A page that says two things is split. Several that are cases of one wider thing get a page for it, if it says more than they do.
+- A page that says two things is split.
 - Hold each page against what a pattern is, by the four questions. One that is a fix, a feature, a choice of form or a recipe is retired, or becomes the wider pattern it is a case of. One that has no "When" is given it.
 - Hold each "Why" against what a reason is. A page with no "Why" is given one if its evidence shows it, and retired if there is none to give. Where only a part of a page has a reason, keep that part and cut what is only liked.
-- Hold each "Part of" against the test for it: with this one gone, is the larger one left wanting in its own situation? If not, take the link away, and leave none in its place.
-- Look for larger patterns nobody has written: pages that stop at the same thing, or say it in their "Related". Write one only if it passes the four questions by itself, on the evidence of the pages under it. Finding none is a good outcome.
 - A page is not retired for being old, rare or seen once. A hunch you still cannot settle stays a hunch.
 - Cut words, and sharpen each "When" until it says where the page applies and where it does not. Do not make a page vaguer to make it shorter.
-A page that is good is left alone. Use only what the pages hold.`;
+The words of a page that is good are left alone. Use only what the pages hold.`;
 
 /** What the agent is asked. */
 export function askOf(asked: Asked): string {

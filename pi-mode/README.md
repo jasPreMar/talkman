@@ -312,7 +312,7 @@ What a designer decides while they design is written down, and a second agent, t
 
 **What is used.** Each page opens with its situation ("When"), and the model is told to use one only when its problem is truly there in what was asked, and otherwise to leave them alone. What the designer says now comes first, and a pattern is never a reason to change what was not asked about. A request has little room, so that nothing is lost in the middle: about 8,000 characters of patterns in full, those seen most and latest first, and 6,000 more of others by their situation alone, with the page to read when it is the one at hand. A larger pattern comes with those that are part of it after it, or, where there is no room for them, with their situations under it. So one that is specialised and seldom met costs a line, and is there when it is needed.
 
-**Going over the book.** After every forty decisions read, the agent is given the whole book and nothing new, to leave it smaller and clearer: pages that say the same become one, pages that disagree are told apart, what has been overtaken is put right, each link to a larger pattern is tested again, what has no reason is given one or retired, and so is what is no pattern. A page from before a reason was asked for is used as it is until then. None is retired for being old or rare. The pages as they were before are in `before-tidying/`.
+**Going over the book.** After every forty decisions read, the agent is given the whole book and nothing new, to leave it clearer. It looks first at how the pages belong together, and what larger pattern they are for. Then pages that say the same become one, pages that disagree are told apart, what has been overtaken is put right, each link to a larger pattern is tested again, what has no reason is given one or retired, and so is what is no pattern. A page from before a reason was asked for is used as it is until then. None is retired for being old or rare. The pages as they were before are in `before-tidying/`.
 
 - `/patterns`: show them, each with how it stands and what it was seen in, to leave out or, for a hunch, to use at once. One left out is not written again. `/patterns use <name>` and `/patterns drop <name>` do so by its file's name.
 - `/patterns now`: read what is new at once. `/patterns tidy`: go over the whole book.
@@ -324,7 +324,7 @@ What a designer decides while they design is written down, and a second agent, t
 
 **Reading a record again.** `node memory/again.ts <new folder> <provider> <model>` writes a new book in a folder of its own from all the decisions there are, to see what the agent would make of them as it is now. The book in use is only read. Each forty decisions are one pass of the model named, and the going over at the end one more.
 
-Tried once with a real model, on 191 decisions and before a reason was asked for. Not tried with a real model since.
+Tried with a real model: once on 191 decisions, before a reason was asked for, and twice on going over the twelve pages that came of it. The first of those gave each its reason. The second, for how they belong together, linked none, and what it is asked was changed after it. That is not tried.
 
 ## Comments
 
