@@ -36,22 +36,30 @@ const REPAIRS = 2;
 const longest = () => Number(process.env.TALKMAN_PATTERNS_LONGEST) || 300_000;
 
 /** What is asked when the book is gone over. */
-const TIDY = `There are no new decisions. Go over the whole book, as one rests after a day's work: read every page that is not retired, and leave the book smaller and clearer than it was, with nothing true lost.
+const TIDY = `There are no new decisions. Go over the whole book, as one rests after a day's work: read every page that is not retired, and leave the book clearer than it was, with nothing true lost.
+
+First, see how the pages belong together. A book of small patterns with nothing above them is a list and not yet a language.
+- Ask of each page: what larger thing is this for? Finish the sentence "without this, ... is not whole", and look at what you put there. If the book has a page for it, that is its "Part of".
+- Where two or more pages finish it with the same thing and the book has no page for that, the larger pattern is missing, and is yours to write. Its situation is wider than any of theirs, its problem is the one they all answer a piece of, and it rests on the decisions they were seen in. Hold it against the four questions. When it passes, write it. When you see its forces but are not sure, write it as a hunch. When it says only what they have in common, leave it. Then name it in the "Part of" of each.
+- Hold each "Part of" there is against the test for it: with this one gone, is the larger one left wanting in its own situation? If not, take the link away.
+- A page that is for nothing larger you can name stays alone.
+
+Then, each page by itself.
 - Two pages that say the same become one: bring the evidence of both together, and retire the other.
 - Two pages that go against each other: find from their evidence what tells the cases apart, and say it in both.
 - A page that newer decisions have overtaken is put right, or retired.
-- A page that says two things is split. Several that are cases of one wider thing get a page for it, if it says more than they do.
+- A page that says two things is split.
 - Hold each page against what a pattern is, by the four questions. One that is a fix, a feature, a choice of form or a recipe is retired, or becomes the wider pattern it is a case of. One that has no "When" is given it.
 - Hold each "Why" against what a reason is. A page with no "Why" is given one if its evidence shows it, and retired if there is none to give. Where only a part of a page has a reason, keep that part and cut what is only liked.
 - A page is not retired for being old, rare or seen once. A hunch you still cannot settle stays a hunch.
 - Cut words, and sharpen each "When" until it says where the page applies and where it does not. Do not make a page vaguer to make it shorter.
-A page that is good is left alone. Use only what the pages hold.`;
+The words of a page that is good are left alone. Use only what the pages hold.`;
 
 /** What the agent is asked. */
 export function askOf(asked: Asked): string {
   const pages = [...asked.pages].filter(([name]) => !asked.verdicts.dropped[name]).map(([name, text]) => read(name, text));
   const parts: string[] = [];
-  parts.push(pages.length ? `The book holds these pages, in patterns/:\n${pages.map((page) => `- ${page.name}.md: ${page.title}. ${page.about}${asked.stands.has(page.name) ? ` (${asked.stands.get(page.name)})` : ""}`).join("\n")}` : "The book is empty.");
+  parts.push(pages.length ? `The book holds these pages, in patterns/:\n${pages.map((page) => `- ${page.name}.md: ${page.title}. ${page.about}${page.larger.length ? ` Part of ${page.larger.map((larger) => `${larger}.md`).join(", ")}.` : ""}${asked.stands.has(page.name) ? ` (${asked.stands.get(page.name)})` : ""}`).join("\n")}` : "The book is empty.");
   const dropped = Object.entries(asked.verdicts.dropped);
   if (dropped.length) parts.push(`The designer turned these down. They are not their taste: do not write them again, under this name or another.\n${dropped.map(([name, one]) => `- ${name}.md: ${one.title}`).join("\n")}`);
   if (asked.tidy) return [...parts, TIDY].join("\n\n");
@@ -85,8 +93,8 @@ export async function writePatterns(asked: Asked, signal: AbortSignal): Promise<
   /** The pages written or changed, and what is wrong with each. */
   function look(): { page: Page; wrong: string[] }[] {
     const names = readdirSync(join(book, "patterns")).filter((file) => file.endsWith(".md")).map((file) => file.slice(0, -3));
-    const all = new Set(names);
-    const changed = names.map((name) => read(name, readFileSync(join(book, "patterns", `${name}.md`), "utf8"))).filter((page) => page.body !== bodyOf(asked.pages.get(page.name) ?? ""));
+    const all = new Map(names.map((name) => [name, read(name, readFileSync(join(book, "patterns", `${name}.md`), "utf8"))]));
+    const changed = [...all.values()].filter((page) => page.body !== bodyOf(asked.pages.get(page.name) ?? ""));
     return changed.map((page) => ({ page, wrong: [...(asked.verdicts.dropped[page.name] ? ["the designer turned this pattern down"] : []), ...faults(page, all, asked.known)] }));
   }
 

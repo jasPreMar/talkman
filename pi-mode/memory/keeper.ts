@@ -13,7 +13,7 @@
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { alive } from "../running.ts";
-import { Book, type Page, read as readPage, save, type Standing } from "./book.ts";
+import { Book, type Page, partsOf, read as readPage, save, type Standing } from "./book.ts";
 import { type Decision, type Made, memoryDir, Record, told } from "./record.ts";
 import { writePatterns, type Wrote } from "./side.ts";
 
@@ -205,7 +205,7 @@ export class Keeper {
       const retired = written.filter((page) => page.retired).length;
       const changed = written.filter((page) => {
         const was = pages.has(page.name) ? readPage(page.name, pages.get(page.name)!) : null;
-        return was && !page.retired && (was.problem !== page.problem || was.solution !== page.solution);
+        return was && !page.retired && (was.problem !== page.problem || was.solution !== page.solution || was.why !== page.why || was.larger.join() !== page.larger.join());
       }).length;
       const said = [...(added ? [count(added, "new pattern")] : []), ...(changed ? [`${changed} put right`] : []), ...(retired ? [`${retired} retired`] : [])];
       return said.length ? `${tidy ? "The patterns were gone over" : "From your decisions"}: ${said.join(", ")}. /patterns shows them.` : null;
@@ -329,7 +329,13 @@ export class Keeper {
       const one = listed.find((candidate) => candidate.row === picked);
       if (!one) return;
       const { page, standing } = one;
-      const said = page.retired ? page.body.split("\n").slice(1).join("\n").trim() : `${page.hunch ? `${page.hunch}\n\n` : ""}${page.when ? `When: ${page.when}\n\n` : ""}Problem: ${page.problem}\n\nSolution: ${page.solution}\n\n${page.why ? `Why: ${page.why}\n\n` : ""}${this.ground(page, new Map(this.record.after().map((each) => [each.decision.id, each.decision])))}`;
+      const live = new Map(listed.filter((each) => !["dropped", "retired"].includes(each.standing)).map((each) => [each.page.name, each.page]));
+      const parts = partsOf([...live.values()]);
+      const names = (heading: string, some: string[]) => {
+        const titles = some.flatMap((name) => live.get(name)?.title ?? []);
+        return titles.length ? `${heading}: ${titles.join("; ")}\n\n` : "";
+      };
+      const said = page.retired ? page.body.split("\n").slice(1).join("\n").trim() : `${page.hunch ? `${page.hunch}\n\n` : ""}${page.when ? `When: ${page.when}\n\n` : ""}Problem: ${page.problem}\n\nSolution: ${page.solution}\n\n${page.why ? `Why: ${page.why}\n\n` : ""}${names("Part of", page.larger)}${names("Made of", parts.get(page.name) ?? [])}${this.ground(page, new Map(this.record.after().map((each) => [each.decision.id, each.decision])))}`;
       const verdict = await ui.select(`${page.title || page.name}\n\n${said}`, [...(standing === "hunch" || (standing === "dropped" && !page.retired) ? [USE] : []), ...(standing === "dropped" || page.retired ? [] : [LEAVE]), BACK]);
       if (verdict === undefined) return;
       if (verdict !== BACK) this.book.judge(page.name, verdict === USE);
