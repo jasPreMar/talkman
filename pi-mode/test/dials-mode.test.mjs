@@ -271,11 +271,21 @@ const slowSide = (words, wait) => side(words, [{ wait, calls: [edit("src/page.js
 /** How many times the side agent was asked for what was asked with `words`. */
 const sideAsked = (pi, words) => pi.requests().filter((request) => JSON.stringify(request.messages).includes(`The designer asked: ${words}`)).length;
 /** The main model's reply to "anything": words after `wait` ms, and no change. */
-const anything = (wait = 800) => ({ says: "anything", then: [{ wait, text: "ok" }] });
-/** Asks `words` and gives the page's file as it was while the run was under way. */
+/** The model's reply to `words`: it looks at the page's file, then changes nothing. A panel is baked when a run first reaches for a file. */
+const looks = (words, wait = 0) => ({ says: words, then: [{ calls: [{ name: "read", arguments: { path: "src/page.jsx" } }] }, { ...(wait ? { wait } : {}), text: "ok" }] });
+const anything = (wait = 800) => looks("anything", wait);
+/** The model's reply to "nice": words only, with no file looked at. */
+const talk = (wait = 800) => ({ says: "nice", then: [{ wait, text: "ok" }] });
+/** Waits until the run under way has reached for a file, so that the panel that was up is baked: the page's file is no longer as it was. */
+async function reached(read, was = read("src/page.jsx")) {
+  await eventually(() => ![was, ""].includes(read("src/page.jsx")));
+}
+/** Asks `words` and gives the page's file as it was while the run was under way, once the run had looked at it. */
 async function during({ pi, seen, read }, words) {
+  const was = read("src/page.jsx");
   const asked = pi.prompt(words);
   await seen.until((state) => state.working === true);
+  await reached(read, was);
   const text = read("src/page.jsx");
   await asked;
   return text;
@@ -803,6 +813,60 @@ test("what is pointed at below the dials is told to the model at its line in the
   assert.ok(asked.includes("(src/page.jsx:2)"), asked);
 });
 
+// Something said that reaches for no file leaves the panel as it is: with a voice, most of what is said is that.
+
+/** Asks `words`, and gives each text the page's file held from then until the run was over. */
+async function throughout({ pi, read }, words) {
+  const texts = new Set([read("src/page.jsx")]);
+  const watching = setInterval(() => texts.add(read("src/page.jsx")), 5);
+  try {
+    await pi.prompt(words);
+  } finally {
+    clearInterval(watching);
+  }
+  texts.add(read("src/page.jsx"));
+  texts.delete("");
+  return [...texts];
+}
+
+test("a request the model answers without reaching for a file: the panel stays up throughout, nothing is baked or set, and a later change bakes the moved value", async () => {
+  const made = await panelUp([talk(), run("smaller", "fontSize: 40 }}>Hello", "fontSize: 40 }}>Hi")], { session: true });
+  const { pi, dials, read, seen, entries } = made;
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
+  const bakes = () => entries().filter((entry) => entry.customType === "talkman-history" && entry.data.kind === "baked").length;
+  const before = bakes();
+  assert.deepEqual(await throughout(made, "nice"), [DIALLED], "the file holds its dials from start to end");
+  assert.equal(bakes(), before, "nothing was baked");
+  await pi.prompt("smaller");
+  assert.equal(read("src/page.jsx"), BAKED_40_HI, "a later change bakes the moved value");
+  assert.ok(!seen.lines().includes(NOT_KEPT_LINE), JSON.stringify(seen.lines()));
+});
+
+test("a dial moved while such a request is under way is a move like any other, and is baked by the next change", async () => {
+  const { pi, dials, read, seen } = await panelUp([talk(1500), run("smaller", "fontSize: 48 }}>Hello", "fontSize: 48 }}>Hi")]);
+  await dials({ "talkman:page": { size: 32 } });
+  const asked = pi.prompt("nice");
+  await seen.until((state) => state.working === true);
+  await dials({ "talkman:page": { size: 48 } });
+  await asked;
+  await seen.line("Size 32 → 48");
+  assert.equal(read("src/page.jsx"), DIALLED);
+  await pi.prompt("smaller");
+  assert.equal(read("src/page.jsx"), BAKED_40_HI.replaceAll("40", "48"));
+});
+
+test("what is pointed at in such a request is still told at its line in the baked file, which the model finds when it next looks", async () => {
+  const made = await panelUp([talk()]);
+  const { pi, dials, say } = made;
+  await dials({ "talkman:page": { size: 32 } });
+  await dials({ "talkman:page": { size: 40 } });
+  await say({ type: "pointed", kept: true, all: [{ tag: "h1", text: "Hello", file: "src/page.jsx", line: 4 }] });
+  assert.deepEqual(await throughout(made, "nice"), [DIALLED]);
+  const asked = JSON.stringify(pi.requests().at(-1).messages);
+  assert.ok(asked.includes("(src/page.jsx:2)"), asked);
+});
+
 test("with nothing moved, the next request finds the file as the step left it, byte for byte", async () => {
   const { pi, dials, read } = await panelUp([run("smaller", "<h1>Hello</h1>", "<h1>Hi</h1>")]);
   await dials({ "talkman:page": { size: 32 } });
@@ -897,7 +961,7 @@ test("switching the tool on again puts back the panel the current step has", asy
 });
 
 test("a file changed by hand while its panel is up: the next request takes the dials out of it as it is, with the values dialled, and keeps the change", async () => {
-  const { pi, dials, read, seen, cwd } = await panelUp([{ says: "anything", then: [{ text: "ok" }] }]);
+  const { pi, dials, read, seen, cwd } = await panelUp([looks("anything")]);
   await dials({ "talkman:page": { size: 32 } });
   await dials({ "talkman:page": { size: 40 } });
   writeFileSync(join(cwd, "src/page.jsx"), DIALLED.replace(">Hello<", ">Howdy<"));
@@ -907,7 +971,7 @@ test("a file changed by hand while its panel is up: the next request takes the d
 });
 
 test("a file reformatted while its panel is up: the next request bakes the moved value into it, keeps the reformatting, and leaves no dial code", async () => {
-  const { pi, dials, read, cwd } = await panelUp([{ says: "anything", then: [{ text: "ok" }] }]);
+  const { pi, dials, read, cwd } = await panelUp([looks("anything")]);
   await dials({ "talkman:page": { size: 32 } });
   await dials({ "talkman:page": { size: 40 } });
   const reformatted = DIALLED.replace("\n  return <main", "\n\n    return <main").replace("\n}\n", "\n}\n\nexport const kept = 1;\n");
@@ -967,7 +1031,7 @@ async function twoUp(more = [], options = {}) {
 }
 
 test("a dial's start changed by hand in its config, nothing moved: the next request bakes what the file says now", async () => {
-  const { pi, dials, read, cwd } = await panelUp([{ says: "anything", then: [{ text: "ok" }] }]);
+  const { pi, dials, read, cwd } = await panelUp([looks("anything")]);
   await dials({ "talkman:page": { size: 32 } });
   writeFileSync(join(cwd, "src/page.jsx"), DIALLED.replace("[32, 8, 96]", "[48, 8, 96]"));
   await pi.prompt("anything");
@@ -975,7 +1039,7 @@ test("a dial's start changed by hand in its config, nothing moved: the next requ
 });
 
 test("two dials, one moved and the other's start changed by hand: the next request gives each its own value", async () => {
-  const { pi, read, cwd } = await twoUp([{ says: "anything", then: [{ text: "ok" }] }]);
+  const { pi, read, cwd } = await twoUp([looks("anything")]);
   writeFileSync(join(cwd, "src/page.jsx"), TWO_EDITED);
   await pi.prompt("anything");
   assert.equal(read("src/page.jsx"), TWO_BAKED);
@@ -1004,7 +1068,7 @@ test("two dials, one moved and the other's start changed by hand, then pi killed
 });
 
 test("Talkman's call taken out by hand while its panel is up: the next request leaves the file, and nothing is said stuck", async () => {
-  const { pi, read, cwd, seen } = await panelUp([{ says: "anything", then: [{ text: "ok" }] }]);
+  const { pi, read, cwd, seen } = await panelUp([looks("anything")]);
   const mine = DIALLED.replace(/  const d = .*\n/, "").replace("d.size", "50");
   writeFileSync(join(cwd, "src/page.jsx"), mine);
   await pi.prompt("anything");
@@ -1079,7 +1143,9 @@ test("a panel up, a dial moved, a request that changes nothing: during it the fi
     clearInterval(watching);
   }
   // The panel may be back before pi says the run is over: its text can only come last.
-  assert.deepEqual(texts.at(-1) === DIALLED ? texts.slice(0, -1) : texts, [BAKED_40], "the baked value, and no dial code, while the request ran");
+  // The panel is up until the run looks at the file, and may be back before pi says the run is over: its text can only come first or last.
+  const between = texts.filter((text) => text !== "").filter((text, n, all) => !(text === DIALLED && (n === 0 || n === all.length - 1)));
+  assert.deepEqual(between, [BAKED_40], "the baked value, and no dial code, from when the request looked at the file");
   const back = await seen.until((state) => state.dialSet);
   assert.deepEqual(back.dialSet, { "talkman:page": { size: 40 } });
   assert.equal(read("src/page.jsx"), DIALLED, "the panel is back");
@@ -1095,6 +1161,7 @@ test("a request that changes nothing, stopped midway, gives the panel back too",
   await dials({ "talkman:page": { size: 40 } });
   const asked = pi.prompt("anything");
   await seen.until((state) => state.working === true);
+  await reached(read, DIALLED);
   assert.equal(read("src/page.jsx"), BAKED_40);
   await say({ type: "stop" });
   const { records } = await asked;
@@ -1112,6 +1179,7 @@ test("undo during a request that changes nothing stops it, takes back nothing, a
   await dials({ "talkman:page": { size: 40 } });
   const asked = pi.prompt("anything");
   await seen.until((state) => state.working === true);
+  await reached(read, DIALLED);
   assert.equal(read("src/page.jsx"), BAKED_40);
   await say({ type: "undo" });
   await asked;
@@ -1137,7 +1205,7 @@ async function givenBack(more = [], options = {}) {
 }
 
 test("a panel given back, then a line added by hand: the next request bakes the dialled value, keeps the line, and says nothing lost", async () => {
-  const { pi, read, cwd, seen } = await givenBack([{ says: "again", then: [{ text: "ok" }] }]);
+  const { pi, read, cwd, seen } = await givenBack([looks("again")]);
   writeFileSync(join(cwd, "src/page.jsx"), MINE(DIALLED));
   await pi.prompt("again");
   assert.equal(read("src/page.jsx"), MINE(BAKED_40));
@@ -1180,6 +1248,7 @@ test("pi killed while a panel is given back: a session carried on finds plain co
   await dials({ "talkman:page": { size: 40 } });
   void pi.prompt("anything").catch(() => {});
   await seen.until((state) => state.working === true);
+  await reached(read, DIALLED);
   assert.equal(read("src/page.jsx"), BAKED_40);
   await pi.kill();
   const again = await project([], { home, cwd, session: true, args: ["--continue"] });
@@ -1313,8 +1382,10 @@ const aboutDials = (then) => ({ says: "About the dials themselves, the designer 
 
 test("something said of the dials: the model passes it on, no file is changed by the run, and the side agent makes the panel over", async () => {
   const { pi, read, seen } = await tallUp([aboutDials([{ wait: 300, calls: [edit("src/page.jsx", TALL_40, AS_SELECT)] }]), passOn("make that a select")]);
-  const text = await during({ pi, seen, read }, "make that a select");
-  assert.equal(text, TALL_40, "plain code while the run was under way");
+  const asked = pi.prompt("make that a select");
+  await seen.until((state) => state.working === true);
+  assert.equal(read("src/page.jsx"), TALL_DIALLED, "the panel stays up while the run is under way: it reaches for no file");
+  await asked;
   await seen.until((state) => state.dials === "making");
   await seen.until((state) => state.dials === "on" && read("src/page.jsx") === AS_SELECT);
   const ask = sideAsk(pi, "make that a select");

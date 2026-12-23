@@ -158,6 +158,13 @@ export class SiteDials {
     return text;
   }
 
+  /** A site's dials are never in the way of a run: nothing is baked. */
+  reach(): void {}
+
+  get unbaked(): boolean {
+    return false;
+  }
+
   /**
    * Values a page tells for the site's dials, once for each move of the designer's: by the page's id for each
    * group. Those that differ from the file are one move, written into it as a step. While a run is under way
