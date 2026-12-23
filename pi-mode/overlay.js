@@ -873,6 +873,9 @@
       .toolbar .menu .pattern .part { margin-top: 5px; opacity: 0.9; }
       .toolbar .menu .pattern .part b { display: block; font-size: 10px; line-height: 15px; font-weight: 500; letter-spacing: 0.025em; text-transform: uppercase; opacity: 0.6; }
       .toolbar .menu .pattern[aria-expanded="false"] .part { display: none; }
+      .toolbar .menu .pattern .part a { display: block; width: fit-content; cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in oklab, currentColor 40%, transparent); text-underline-offset: 2px; border-radius: 3px; }
+      .toolbar .menu .pattern .part a:hover { text-decoration-color: currentColor; }
+      .toolbar .menu .pattern .part a:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
       .toolbar .menu .none { padding: 8px 12px; font-size: 12px; line-height: 17px; opacity: 0.7; white-space: normal; }
       .toolbar .menu .name { display: flex; align-items: center; gap: 8px; }
       .toolbar .menu .name svg { flex: none; opacity: 0.6; }
@@ -3606,6 +3609,36 @@
         part.className = label ? "part" : "about";
         if (label) part.append(Object.assign(document.createElement("b"), { textContent: label }));
         part.append(one[key]);
+        item.append(part);
+      }
+      // Patterns are nested: the larger ones it is part of, and those that are part of it, each a link that opens that one.
+      for (const [key, label] of [["larger", "Part of"], ["parts", "Made of"]]) {
+        const names = Array.isArray(one[key]) ? one[key].filter((name) => all.some((other) => other.name === name)) : [];
+        if (!names.length) continue;
+        const part = document.createElement("span");
+        part.className = "part";
+        part.append(Object.assign(document.createElement("b"), { textContent: label }));
+        for (const name of names) {
+          const link = document.createElement("a");
+          link.setAttribute("role", "link");
+          link.tabIndex = 0;
+          link.dataset.to = name;
+          link.textContent = all.find((other) => other.name === name).title;
+          const go = (event) => {
+            event.stopPropagation();
+            event.preventDefault();
+            const to = [...patternsMenu.querySelectorAll(".pattern")].find((row) => /** @type {HTMLElement} */ (row).dataset.pattern === name);
+            if (!to) return;
+            patternsOpen.add(name);
+            to.setAttribute("aria-expanded", "true");
+            placePick();
+            to.scrollIntoView({ block: "nearest" });
+            /** @type {HTMLElement} */ (to).focus({ preventScroll: true });
+          };
+          link.addEventListener("click", go);
+          link.addEventListener("keydown", (/** @type {KeyboardEvent} */ event) => (event.key === "Enter" || event.key === " ") && go(event));
+          part.append(link);
+        }
         item.append(part);
       }
       item.addEventListener("click", () => {

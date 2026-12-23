@@ -4,10 +4,10 @@
 // designer's apps, so what is new is found by looking at the book's folder and not by being told.
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Book, Standing } from "./book.ts";
+import { type Book, partsOf, type Standing } from "./book.ts";
 
-/** A pattern as a page is given it. `fresh` on one that came since pi started. */
-export type Listed = { name: string; title: string; about: string; when: string; problem: string; solution: string; why: string; standing: Standing; fresh?: true };
+/** A pattern as a page is given it. `larger` are the names of those it is part of, and `parts` of those that are part of it. `fresh` on one that came since pi started. */
+export type Listed = { name: string; title: string; about: string; when: string; problem: string; solution: string; why: string; larger: string[]; parts: string[]; standing: Standing; fresh?: true };
 
 /** The order they are listed in: what is in use first, what is left out last. */
 const ORDER: Standing[] = ["used", "listed", "hunch", "faded", "retired", "dropped"];
@@ -53,9 +53,11 @@ export class Shelf {
 
   /** Every pattern, those in use first. */
   list(): Listed[] {
-    return this.book
-      .standings()
+    const all = this.book.standings();
+    const there = new Set(all.map(({ page }) => page.name));
+    const parts = partsOf(all.map(({ page }) => page));
+    return all
       .sort((a, b) => ORDER.indexOf(a.standing) - ORDER.indexOf(b.standing) || (a.page.title < b.page.title ? -1 : 1))
-      .map(({ page, standing }) => ({ name: page.name, title: page.title || page.name, about: page.about, when: page.when, problem: page.problem, solution: page.solution, why: page.why, standing, ...(this.added.includes(page.name) ? { fresh: true as const } : {}) }));
+      .map(({ page, standing }) => ({ name: page.name, title: page.title || page.name, about: page.about, when: page.when, problem: page.problem, solution: page.solution, why: page.why, larger: page.larger.filter((name) => name !== page.name && there.has(name)), parts: parts.get(page.name) ?? [], standing, ...(this.added.includes(page.name) ? { fresh: true as const } : {}) }));
   }
 }

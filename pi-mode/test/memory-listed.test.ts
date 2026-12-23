@@ -16,7 +16,7 @@ afterEach(() => {
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-const body = (title: string, hunch = false) => `# ${title}
+const body = (title: string, hunch = false, larger = "") => `# ${title}
 ${title} in one line.
 ${hunch ? "\nHunch: seen once.\n" : ""}
 ## When
@@ -31,7 +31,7 @@ Take weight away before adding any.
 ## Why
 What is left is what is read.
 
-## Seen in
+${larger ? `## Part of\n- [${larger}](${larger}.md): it is not whole without this.\n\n` : ""}## Seen in
 - \`0a1b2c3d\` The border went.
 `;
 
@@ -66,8 +66,9 @@ test("the list has every pattern with how it stands, those in use first, and mar
   book.judge("loud", false);
   const shelf = new Shelf(book);
   shelf.look();
-  book.put([read("one-accent", body("One accent"))], book.texts(), "agent");
+  book.put([read("one-accent", body("One accent", false, "quiet-first"))], book.texts(), "agent");
   shelf.look();
   assert.deepEqual(shelf.list().map((one) => [one.name, one.standing, one.fresh ?? false]), [["one-accent", "used", true], ["quiet-first", "used", false], ["soft-edges", "hunch", false], ["loud", "dropped", false]]);
-  assert.deepEqual(shelf.list()[1], { name: "quiet-first", title: "Quiet first", about: "Quiet first in one line.", when: "A screen with much on it.", problem: "Everything asks to be looked at.", solution: "Take weight away before adding any.", why: "What is left is what is read.", standing: "used" });
+  assert.deepEqual(shelf.list()[1], { name: "quiet-first", title: "Quiet first", about: "Quiet first in one line.", when: "A screen with much on it.", problem: "Everything asks to be looked at.", solution: "Take weight away before adding any.", why: "What is left is what is read.", larger: [], parts: ["one-accent"], standing: "used" });
+  assert.deepEqual(shelf.list()[0].larger, ["quiet-first"]);
 });
