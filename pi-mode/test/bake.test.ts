@@ -262,7 +262,7 @@ const whereOf = (dialled: string, plain = PLAIN) => {
 
 test("a refusal says in full where check gave up: what it found and its line in the dialled text; a file it cannot read gives the line even in the short reason", () => {
   // Line 6 of the dialled text: two imports, a blank line, the component, the call, then this.
-  const regex = swap(`  return (`, `  if (s) /p.radius/.test(s);\n  return (`);
+  const regex = swap(`  return (`, `  if (s) {} /p.radius/.test(s);\n  return (`);
   assert.equal(check(PLAIN, regex).ok ? "" : (check(PLAIN, regex) as { why: string }).why, "the file could not be read surely at line 6");
   assert.equal(whereOf(regex), "the file could not be read surely at line 6: a / that may start a regular expression or divide");
   assert.equal(whereOf(swap(`  return (`, `  const s = "open;\n  return (`)), "the file could not be read surely at line 6: a string that is not closed on its line");
@@ -294,15 +294,39 @@ test("check reads a comment inside an element's tag and a division after a non-n
 
 // What a review found: inputs that were accepted and baked wrong. Each must now bake right or be refused.
 
-test("a slash that could start a regular expression or divide is refused when the line could hold either", () => {
-  const regex = swap(`  return (`, `  if (s) /p.radius/.test(s);\n  return (`);
+test("a slash after a closing brace is refused when the line could hold a regular expression or a division", () => {
+  const regex = swap(`  return (`, `  if (s) {} /p.radius/.test(s);\n  return (`);
   refused(regex, /could not be read/);
   assert.equal(bake(PLAIN, regex, VALUES), null);
-  const divide = swap(`  return (`, `  let i = 0; i++ / 2 + p.radius / 3;\n  return (`);
-  refused(divide, /could not be read/);
-  assert.equal(bake(PLAIN, divide, VALUES), null);
   const sure = swap(`  return (`, `  const half = (p.radius + 1) / 2;\n  return (`);
   assert.match(bake(PLAIN, sure, VALUES) ?? "", /const half = \(20 \+ 1\) \/ 2;/);
+});
+
+test("a slash after a closing bracket divides, however many slashes its line holds", () => {
+  // After a bracketed value, an index, a call, a ++ and a non-null assertion: each is a value, so each slash divides.
+  for (const line of [
+    "const a = (p.radius * Math.PI) / 180 + s / 126;",
+    "const a = list[0] / 2 + p.radius / 3;",
+    "const a = Math.max(s, 1) / 2 / p.radius;",
+    "let i = 0; i++ / 2 + p.radius / 3;",
+    "const a = (s as number)! / 2 + p.radius / 3;",
+    "const a = s.if(1) / 2 + p.radius / 3;",
+    "const a = s?.for(1) / 2 + p.radius / 3;",
+  ]) {
+    const dialled = swap(`  return (`, `  ${line}\n  return (`);
+    const got = check(PLAIN, dialled);
+    assert.equal(got.ok, true, `${line}: ${JSON.stringify(got)}`);
+    assert.ok(bake(PLAIN, dialled, VALUES)?.includes(line.replace("p.radius", "20")), line);
+  }
+});
+
+test("a slash after the head of an if, a while or a for starts a regular expression, and a name in it is no read", () => {
+  for (const head of ["if (s)", "while (s)", "for (;;)", "for await (const x of s)", "if ((s))"]) {
+    const dialled = swap(`  return (`, `  ${head} /p.radius/.test(s);\n  return (`);
+    const got = check(PLAIN, dialled);
+    assert.equal(got.ok, true, `${head}: ${JSON.stringify(got)}`);
+    assert.ok(bake(PLAIN, dialled, VALUES)?.includes(`  ${head} /p.radius/.test(s);\n`), head);
+  }
 });
 
 test("anything after the call but a semicolon and the end of the line is refused", () => {

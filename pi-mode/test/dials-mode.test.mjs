@@ -408,7 +408,7 @@ test("a side agent that edits a file it was not given: refused by its own extens
 });
 
 test("a side agent whose edit breaks the shape: the short reason is said, and the record holds the full one with its line, and what it wrote", async () => {
-  const broken = DIALLED.replace("  return <main", "  if (d) /x/.test(d);\n  return <main");
+  const broken = DIALLED.replace("  return <main", "  if (d) {} /x/.test(d);\n  return <main");
   const { pi, seen, read, entries } = await dialling([dialsIn("greet", GREETED, broken), run("greet")], { session: true });
   await pi.prompt("greet");
   await seen.line("No panel: the file could not be read surely at line 4.");
@@ -425,7 +425,7 @@ test("a side agent whose edit breaks the shape: the short reason is said, and th
 });
 
 test("what a side agent wrote is kept to 20,000 characters, with a mark where it was cut, and /dials why prints its first 40 lines", async () => {
-  const long = DIALLED.replace("  return <main", `${Array.from({ length: 2000 }, (_, i) => `  // ${String(i).padStart(4, "0")} a line that pads\n`).join("")}  if (d) /x/.test(d);\n  return <main`);
+  const long = DIALLED.replace("  return <main", `${Array.from({ length: 2000 }, (_, i) => `  // ${String(i).padStart(4, "0")} a line that pads\n`).join("")}  if (d) {} /x/.test(d);\n  return <main`);
   const { pi, seen, entries } = await dialling([dialsIn("greet", GREETED, long), run("greet")], { session: true });
   await pi.prompt("greet");
   await seen.line("No panel: the file could not be read surely at line 2004.");
