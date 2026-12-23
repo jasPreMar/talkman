@@ -329,7 +329,7 @@ export class Keeper {
       const one = listed.find((candidate) => candidate.row === picked);
       if (!one) return;
       const { page, standing } = one;
-      const said = page.retired ? page.body.split("\n").slice(1).join("\n").trim() : `${page.hunch ? `${page.hunch}\n\n` : ""}${page.when ? `When: ${page.when}\n\n` : ""}Problem: ${page.problem}\n\nSolution: ${page.solution}\n\n${this.ground(page, new Map(this.record.after().map((each) => [each.decision.id, each.decision])))}`;
+      const said = page.retired ? page.body.split("\n").slice(1).join("\n").trim() : `${page.hunch ? `${page.hunch}\n\n` : ""}${page.when ? `When: ${page.when}\n\n` : ""}Problem: ${page.problem}\n\nSolution: ${page.solution}\n\n${page.why ? `Why: ${page.why}\n\n` : ""}${this.ground(page, new Map(this.record.after().map((each) => [each.decision.id, each.decision])))}`;
       const verdict = await ui.select(`${page.title || page.name}\n\n${said}`, [...(standing === "hunch" || (standing === "dropped" && !page.retired) ? [USE] : []), ...(standing === "dropped" || page.retired ? [] : [LEAVE]), BACK]);
       if (verdict === undefined) return;
       if (verdict !== BACK) this.book.judge(page.name, verdict === USE);
