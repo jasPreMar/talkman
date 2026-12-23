@@ -30,6 +30,8 @@ const NAME_PART = /[A-Za-z0-9_$\u0080-\uffff]/;
 const JSX_NAME = /[A-Za-z0-9_$.:\-\u0080-\uffff]/;
 /** Words after which an expression may start, so a `/` is a regular expression and a `<` an element. */
 const BEFORE_EXPR = new Set(["return", "default", "yield", "case", "do", "else", "typeof", "void", "in", "of", "await", "throw", "new", "delete", "instanceof"]);
+/** Words whose bracket is the head of a statement: what follows its `)` starts a statement. */
+const HEADS = new Set(["if", "while", "for", "with"]);
 const PUNCT = [">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "&&=", "||=", "??=", "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "**", "<<", ">>"];
 /** What writes to the thing before it. */
 const ASSIGN = new Set(["=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=", "&&=", "||=", "??=", "++", "--"]);
@@ -61,15 +63,31 @@ function tokenize(text: string, templates?: Template[], stop?: Stop): Token[] | 
     out.push({ t, v, s, e });
     if (t !== "jsx") prev = { t, v };
   };
+  /** For each `(` open now, whether it is the head of an `if`, `while`, `for` or `with`: a statement follows its `)`. */
+  const heads: boolean[] = [];
+  /** Whether the `)` that came last closed such a head. */
+  let afterHead = false;
+  /** Whether the `(` at hand opens the head of a statement: the word before it is the keyword, not a property's name. */
+  const opensHead = () => {
+    let k = out.length - 1;
+    if (out[k]?.t === "name" && out[k].v === "await" && out[k - 1]?.t === "name" && out[k - 1].v === "for") k -= 1;
+    const word = out[k];
+    if (word?.t !== "name" || !HEADS.has(word.v) || prev.t !== "name") return false;
+    return !(is(out[k - 1], ".") || is(out[k - 1], "?."));
+  };
   /**
-   * Whether an expression may start here. After `)`, `]`, `}`, `++` or `--` it cannot be known from what came
-   * before: `(a) / 2` divides, while `if (a) /x/.test(s)` holds a regular expression.
+   * Whether an expression may start here. After `)` it is known from what the bracket was: `(a) / 2` divides,
+   * while `if (a) /x/.test(s)` holds a regular expression, since a statement follows the head of an `if`.
+   * After `]`, `++` or `--` a value has ended, so what follows divides or compares. After `}` it cannot be
+   * known from what came before: a block or an object may have ended.
    */
   const exprMayStart = (): "yes" | "no" | "unsure" => {
     if (prev.t === "start") return "yes";
     if (prev.t === "name") return BEFORE_EXPR.has(prev.v) ? "yes" : "no";
-    if (prev.t === "punct") return [")", "]", "}", "++", "--"].includes(prev.v) ? "unsure" : "yes";
-    return "no";
+    if (prev.t !== "punct") return "no";
+    if (prev.v === ")") return afterHead ? "yes" : "no";
+    if (prev.v === "]" || prev.v === "++" || prev.v === "--") return "no";
+    return prev.v === "}" ? "unsure" : "yes";
   };
   /** Leaves JSX once the outermost element is closed: the element is a value. */
   const afterElement = () => {
@@ -235,7 +253,7 @@ function tokenize(text: string, templates?: Template[], stop?: Stop): Token[] | 
       const was = stack.pop();
       // A template's `${}` goes back to its text; a JSX `{}` is a value; only a brace of code is a token.
       if (was === "brace") emit("punct", i, i + 1);
-      else if (was === "jsxExpr") prev = { t: "punct", v: ")" };
+      else if (was === "jsxExpr") (prev = { t: "punct", v: ")" }), (afterHead = false);
       else if (was !== "tmplExpr") return unsure("a } that closes nothing open");
       else {
         const expr = opened[opened.length - 1]?.exprs.at(-1);
@@ -244,10 +262,12 @@ function tokenize(text: string, templates?: Template[], stop?: Stop): Token[] | 
       i += 1;
     } else if (c === "(" || c === "[") {
       stack.push(c === "(" ? "paren" : "bracket");
+      if (c === "(") heads.push(opensHead());
       emit("punct", i, i + 1);
       i += 1;
     } else if (c === ")" || c === "]") {
       if (stack.pop() !== (c === ")" ? "paren" : "bracket")) return unsure(`a ${c} that closes nothing open`);
+      if (c === ")") afterHead = heads.pop() ?? false;
       emit("punct", i, i + 1);
       i += 1;
     } else if (/[0-9]/.test(c) || (c === "." && /[0-9]/.test(text[i + 1] ?? ""))) {
@@ -270,7 +290,7 @@ function tokenize(text: string, templates?: Template[], stop?: Stop): Token[] | 
       const last = out[out.length - 1];
       const asserts = p === "!" && last?.e === i && (last.t === "name" || last.t === "num" || is(last, ")") || is(last, "]"));
       emit("punct", i, i + p.length);
-      if (asserts) prev = { t: "punct", v: ")" };
+      if (asserts) (prev = { t: "punct", v: ")" }), (afterHead = false);
       i += p.length;
     }
   }
