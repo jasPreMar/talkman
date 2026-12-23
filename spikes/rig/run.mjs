@@ -4,7 +4,7 @@
 // how long every stage took, whether the badge and the outline showed on the page, and pictures of the page.
 //
 //   node spikes/rig/run.mjs --standin                 the scripted stand-in: checks the rig, costs nothing
-//   node spikes/rig/run.mjs --model claude-sonnet-5-5 a real model. This spends money (ANTHROPIC_API_KEY).
+//   node spikes/rig/run.mjs --model claude-sonnet-5-6 a real model. This spends money (ANTHROPIC_API_KEY).
 //
 //   --say FILE        what to say: a JSON list of { at, say }, `at` in seconds from the first (default: card-test.json)
 //   --limit N         only the first N things

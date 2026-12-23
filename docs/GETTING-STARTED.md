@@ -87,7 +87,7 @@ In a second Rex tab:
 
 ```bash
 cd ~/code/web/apps/cloud        # inside CHECKOUT, the app's own folder
-talkman --model claude-opus-5-5 --thinking medium
+talkman --model claude-opus-5-6 --thinking medium
 ```
 
 pi opens with Talkman mode on and says "Listening. Speak."
@@ -143,7 +143,7 @@ Talkman is in a different checkout than Storybook. Quit pi, `cd` to the app fold
 
 ### Changes appear all at once, not while they are typed
 
-Start with `TALKMAN_STREAM=1 talkman --model claude-opus-5-5 --thinking medium`. pi then says why it cannot draw early. The usual reason is being started from the wrong folder: start from the app's folder, such as `apps/cloud`.
+Start with `TALKMAN_STREAM=1 talkman --model claude-opus-5-6 --thinking medium`. pi then says why it cannot draw early. The usual reason is being started from the wrong folder: start from the app's folder, such as `apps/cloud`.
 
 ### It does not hear me
 
